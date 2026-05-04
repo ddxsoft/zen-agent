@@ -1,0 +1,10 @@
+[package]
+name = "zen-agent-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zen-agent-core = { path = "../zen-agent-core" }
+zen-agent-domain = { path = "../zen-agent-domain" }
+zen-agent-ports = { path = "../zen-agent-ports" }
