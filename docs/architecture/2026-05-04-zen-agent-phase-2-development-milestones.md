@@ -91,6 +91,11 @@
 
 **目标：** 让前端通过 control-plane 看见后端生成的 transcript 与 streaming 事件。
 
+**实施与基线文档：**
+
+- [2026-05-04-p2-m3-transcript-and-streaming-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p2-m3-transcript-and-streaming-baseline-implementation-plan.md)
+- [2026-05-04-zen-agent-transcript-and-streaming-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-transcript-and-streaming-baseline.md)
+
 **成功标志：**
 
 - transcript read model 成立

@@ -43,6 +43,26 @@ impl RuntimeEventStorePort for NoopStore {
             recorded_at: OffsetDateTime::UNIX_EPOCH,
         }])
     }
+
+    async fn list_session_events_after(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let mut events = self.list_session_events(session_id).await?;
+        events.push(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::from_u128(1)),
+            session_id: session_id.clone(),
+            sequence_no: 2,
+            event_kind: RuntimeEventKind::UserPromptSubmitted,
+            payload_json: r#"{"prompt_text":"hello world"}"#.to_owned(),
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        });
+        Ok(events
+            .into_iter()
+            .filter(|event| event.sequence_no > after_sequence_no)
+            .collect())
+    }
 }
 
 #[tokio::test]
@@ -55,9 +75,13 @@ async fn runtime_state_ports_smoke() -> Result<()> {
         .await?
         .expect("session snapshot should exist");
     let events = store.list_session_events(&session_id).await?;
+    let unseen = store.list_session_events_after(&session_id, 1).await?;
 
     assert_eq!(session.lifecycle_state, SessionLifecycleState::Idle);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_kind, RuntimeEventKind::SessionStarted);
+    assert_eq!(unseen.len(), 1);
+    assert_eq!(unseen[0].sequence_no, 2);
+    assert_eq!(unseen[0].event_kind, RuntimeEventKind::UserPromptSubmitted);
     Ok(())
 }

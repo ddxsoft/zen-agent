@@ -40,20 +40,22 @@ impl ServiceShellAppService {
             service_name: "zen-agent-service".to_owned(),
             crate_version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: "zenagent.control.v1".to_owned(),
-            phase: "p2-m2".to_owned(),
+            phase: "p2-m3".to_owned(),
         }
     }
 
     pub fn session_shell(&self) -> SessionShellSnapshot {
         SessionShellSnapshot {
             service_name: "zen-agent-service".to_owned(),
-            phase: "p2-m2".to_owned(),
+            phase: "p2-m3".to_owned(),
             session_store_ready: true,
             supported_rpcs: vec![
                 "GetSessionShell".to_owned(),
                 "StartSession".to_owned(),
                 "GetSession".to_owned(),
                 "SubmitPrompt".to_owned(),
+                "GetSessionTranscript".to_owned(),
+                "WatchSessionEvents".to_owned(),
             ],
         }
     }

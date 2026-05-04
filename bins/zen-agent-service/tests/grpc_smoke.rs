@@ -6,7 +6,8 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
-    GetVersionRequest, HealthCheckRequest, StartSessionRequest, SubmitPromptRequest,
+    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, StartSessionRequest,
+    SubmitPromptRequest, WatchSessionEventsRequest,
 };
 
 #[tokio::test]
@@ -25,7 +26,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p2-m2");
+    assert_eq!(reply.phase, "p2-m3");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -40,7 +41,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p2-m2");
+    assert_eq!(reply.phase, "p2-m3");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -49,6 +50,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
+            "GetSessionTranscript".to_owned(),
+            "WatchSessionEvents".to_owned(),
         ]
     );
     let _ = shutdown_tx.send(());
@@ -107,6 +110,79 @@ async fn grpc_submit_prompt_runs_single_turn_over_persisted_session() -> Result<
     assert_eq!(fetched.runtime_event_count, 3);
     assert_eq!(fetched.last_event_type, "AssistantTurnCompleted");
 
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello world".to_owned(),
+        })
+        .await?;
+
+    let transcript = client
+        .get_session_transcript(GetSessionTranscriptRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(transcript.items.len(), 2);
+    assert_eq!(transcript.items[0].role, "user");
+    assert_eq!(transcript.items[1].role, "assistant");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = submitter
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+        })
+        .await?
+        .into_inner();
+
+    submitter
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello world".to_owned(),
+        })
+        .await?;
+
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+
+    assert_eq!(first.event_type, "UserPromptSubmitted");
+    assert_eq!(second.event_type, "AssistantTurnCompleted");
+    drop(stream);
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

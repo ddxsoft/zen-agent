@@ -24,3 +24,31 @@ pub async fn run_status_command(endpoint: String) -> Result<String> {
         supported_rpcs = snapshot.supported_rpcs.join(","),
     ))
 }
+
+pub async fn run_transcript_command(endpoint: String, session_id: String) -> Result<String> {
+    let snapshot = client::fetch_session_transcript(endpoint, session_id).await?;
+    let lines = snapshot
+        .items
+        .into_iter()
+        .map(|item| format!("{}: {}", item.role, item.text))
+        .collect::<Vec<_>>();
+    Ok(lines.join("\n"))
+}
+
+pub async fn run_watch_events_command(
+    endpoint: String,
+    session_id: String,
+    limit: usize,
+) -> Result<String> {
+    let events = client::watch_session_events_until(endpoint, session_id, 1, limit).await?;
+    let lines = events
+        .into_iter()
+        .map(|event| {
+            format!(
+                "{} {} {}",
+                event.sequence_no, event.event_type, event.payload_json
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(lines.join("\n"))
+}

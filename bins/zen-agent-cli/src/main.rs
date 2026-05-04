@@ -12,6 +12,14 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Status,
+    Transcript {
+        session_id: String,
+    },
+    WatchEvents {
+        session_id: String,
+        #[arg(long, default_value_t = 2)]
+        limit: usize,
+    },
 }
 
 #[tokio::main]
@@ -22,6 +30,18 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => {
             print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+        }
+        Command::Transcript { session_id } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_transcript_command(endpoint, session_id).await?
+            );
+        }
+        Command::WatchEvents { session_id, limit } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_watch_events_command(endpoint, session_id, limit).await?
+            );
         }
     }
 

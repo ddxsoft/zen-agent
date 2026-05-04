@@ -1,6 +1,12 @@
 use anyhow::Result;
+use std::pin::Pin;
 use tokio::net::TcpListener;
-use tokio_stream::wrappers::TcpListenerStream;
+use tokio::sync::mpsc;
+use tokio::time::{sleep, Duration};
+use tokio_stream::{
+    wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
+};
 use tonic::transport::Server;
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url, ServiceShellAppService,
@@ -11,8 +17,10 @@ use zen_agent_proto::control::{
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest, StartSessionReply,
-    StartSessionRequest, SubmitPromptReply, SubmitPromptRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetVersionReply, GetVersionRequest,
+    HealthCheckReply, HealthCheckRequest, StartSessionReply, StartSessionRequest,
+    SubmitPromptReply, SubmitPromptRequest, TranscriptItem, WatchSessionEventsReply,
+    WatchSessionEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -63,6 +71,9 @@ impl RuntimeControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl SessionControl for ControlPlaneGrpc {
+    type WatchSessionEventsStream =
+        Pin<Box<dyn Stream<Item = Result<WatchSessionEventsReply, tonic::Status>> + Send>>;
+
     async fn get_session_shell(
         &self,
         _request: tonic::Request<GetSessionShellRequest>,
@@ -135,6 +146,92 @@ impl SessionControl for ControlPlaneGrpc {
             last_event_type: reply.last_event_type.unwrap_or_default(),
         }))
     }
+
+    async fn get_session_transcript(
+        &self,
+        request: tonic::Request<GetSessionTranscriptRequest>,
+    ) -> Result<tonic::Response<GetSessionTranscriptReply>, tonic::Status> {
+        let snapshot = self
+            .session_runtime
+            .get_session_transcript(request.into_inner().session_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(GetSessionTranscriptReply {
+            session_id: snapshot.session_id,
+            items: snapshot
+                .items
+                .into_iter()
+                .map(|item| TranscriptItem {
+                    sequence_no: item.sequence_no as u64,
+                    role: item.role,
+                    text: item.text,
+                    source_event_type: item.source_event_type,
+                    recorded_at: item.recorded_at,
+                })
+                .collect(),
+            runtime_event_count: snapshot.runtime_event_count as u64,
+            last_event_type: snapshot.last_event_type.unwrap_or_default(),
+        }))
+    }
+
+    async fn watch_session_events(
+        &self,
+        request: tonic::Request<WatchSessionEventsRequest>,
+    ) -> Result<tonic::Response<Self::WatchSessionEventsStream>, tonic::Status> {
+        let request = request.into_inner();
+        let session_id = request.session_id;
+        let after_sequence_no = request.after_sequence_no as i64;
+
+        self.session_runtime
+            .get_session(session_id.clone())
+            .await
+            .map_err(map_session_runtime_error)?
+            .ok_or_else(|| tonic::Status::not_found("session not found"))?;
+
+        let runtime = self.session_runtime.clone();
+        let (tx, rx) = mpsc::channel(16);
+
+        tokio::spawn(async move {
+            let mut last_seen = after_sequence_no;
+
+            loop {
+                match runtime
+                    .list_runtime_events_after(session_id.clone(), last_seen)
+                    .await
+                {
+                    Ok(events) => {
+                        for event in events {
+                            last_seen = event.sequence_no;
+                            if tx
+                                .send(Ok(WatchSessionEventsReply {
+                                    session_id: session_id.clone(),
+                                    sequence_no: event.sequence_no as u64,
+                                    event_type: event.event_kind,
+                                    payload_json: event.payload_json,
+                                    recorded_at: event.recorded_at,
+                                }))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(map_session_runtime_error(error))).await;
+                        return;
+                    }
+                }
+
+                sleep(Duration::from_millis(100)).await;
+            }
+        });
+
+        Ok(tonic::Response::new(
+            Box::pin(ReceiverStream::new(rx)) as Self::WatchSessionEventsStream
+        ))
+    }
 }
 
 pub async fn serve_with_listener_shutdown_and_database_url<F>(
@@ -162,6 +259,14 @@ fn internal_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
+    if error.to_string() == "session not found" {
+        return tonic::Status::not_found("session not found");
+    }
+
+    internal_error(error)
+}
+
+fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {
     if error.to_string() == "session not found" {
         return tonic::Status::not_found("session not found");
     }

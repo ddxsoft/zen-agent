@@ -9,7 +9,10 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ChatModelPort, RuntimeEventStorePort, SessionStorePort};
 
-use crate::{build_bootstrap_workspace, prompt_assembly::assemble_turn_messages};
+use crate::{
+    build_bootstrap_workspace, prompt_assembly::assemble_turn_messages,
+    transcript_projection::project_transcript,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeSnapshot {
@@ -28,6 +31,31 @@ pub struct SubmitPromptResult {
     pub assistant_text: String,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTranscriptItemSnapshot {
+    pub sequence_no: i64,
+    pub role: String,
+    pub text: String,
+    pub source_event_type: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTranscriptSnapshot {
+    pub session_id: String,
+    pub items: Vec<SessionTranscriptItemSnapshot>,
+    pub runtime_event_count: usize,
+    pub last_event_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeEventDeltaSnapshot {
+    pub sequence_no: i64,
+    pub event_kind: String,
+    pub payload_json: String,
+    pub recorded_at: String,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +177,74 @@ where
             runtime_event_count: prior_events.len() + 2,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
         })
+    }
+
+    pub async fn get_session_transcript(
+        &self,
+        session_id: String,
+    ) -> Result<SessionTranscriptSnapshot> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+        let items = project_transcript(&events)?
+            .into_iter()
+            .map(|item| {
+                Ok(SessionTranscriptItemSnapshot {
+                    sequence_no: item.sequence_no,
+                    role: item.role.as_str().to_owned(),
+                    text: item.text,
+                    source_event_type: item.source_event_type,
+                    recorded_at: item
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(SessionTranscriptSnapshot {
+            session_id: session.session_id.0.to_string(),
+            items,
+            runtime_event_count: events.len(),
+            last_event_type: events
+                .last()
+                .map(|event| event.event_kind.as_str().to_owned()),
+        })
+    }
+
+    pub async fn list_runtime_events_after(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let session = self.session_store.get_session(&session_id).await?;
+        if session.is_none() {
+            return Err(anyhow!("session not found"));
+        }
+
+        let events = self
+            .runtime_event_store
+            .list_session_events_after(&session_id, after_sequence_no)
+            .await?;
+
+        events
+            .into_iter()
+            .map(|event| {
+                Ok(RuntimeEventDeltaSnapshot {
+                    sequence_no: event.sequence_no,
+                    event_kind: event.event_kind.as_str().to_owned(),
+                    payload_json: event.payload_json,
+                    recorded_at: event
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
     }
 }
 

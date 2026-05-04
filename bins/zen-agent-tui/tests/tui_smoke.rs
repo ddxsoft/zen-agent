@@ -11,13 +11,15 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p2-m2".to_owned(),
+        phase: "p2-m3".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
+            "GetSessionTranscript".to_owned(),
+            "WatchSessionEvents".to_owned(),
         ],
     };
 
@@ -29,7 +31,9 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("StartSession"));
     assert!(rendered.contains("GetSession"));
     assert!(rendered.contains("SubmitPrompt"));
-    assert!(rendered.contains("p2-m2"));
+    assert!(rendered.contains("GetSessionTranscript"));
+    assert!(rendered.contains("WatchSessionEvents"));
+    assert!(rendered.contains("p2-m3"));
 }
 
 #[tokio::test]
@@ -42,7 +46,9 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("SERVING"));
     assert!(rendered.contains("zenagent.control.v1"));
     assert!(rendered.contains("SubmitPrompt"));
-    assert!(rendered.contains("p2-m2"));
+    assert!(rendered.contains("GetSessionTranscript"));
+    assert!(rendered.contains("WatchSessionEvents"));
+    assert!(rendered.contains("p2-m3"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -66,6 +72,55 @@ async fn tui_disconnect_does_not_stop_service() -> Result<()> {
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[tokio::test]
+async fn tui_transcript_screen_renders_backend_owned_messages() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = seed_single_turn(endpoint.clone()).await?;
+
+    let rendered =
+        zen_agent_tui::run_transcript_once_for_test(endpoint.clone(), session_id, 72, 16).await?;
+
+    assert!(rendered.contains("hello world"));
+    assert!(rendered.contains("stub-echo: hello world"));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn start_session(endpoint: String) -> Result<String> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, StartSessionRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    Ok(started.session_id)
+}
+
+async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, SubmitPromptRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+        })
+        .await?;
+    Ok(())
+}
+
+async fn seed_single_turn(endpoint: String) -> Result<String> {
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint, session_id.clone(), "hello world").await?;
+    Ok(session_id)
 }
 
 async fn spawn_test_server() -> Result<(

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient, GetSessionShellRequest, GetVersionRequest,
-    HealthCheckRequest,
+    session_control_client::SessionControlClient, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,23 @@ pub struct ControlPlaneStatusSnapshot {
     pub phase: String,
     pub session_store_ready: bool,
     pub supported_rpcs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptItemSnapshot {
+    pub sequence_no: u64,
+    pub role: String,
+    pub text: String,
+    pub source_event_type: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTranscriptSnapshot {
+    pub session_id: String,
+    pub items: Vec<TranscriptItemSnapshot>,
+    pub runtime_event_count: u64,
+    pub last_event_type: String,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -39,5 +56,33 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         phase: version.phase,
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
+    })
+}
+
+pub async fn fetch_session_transcript(
+    endpoint: String,
+    session_id: String,
+) -> Result<SessionTranscriptSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .get_session_transcript(GetSessionTranscriptRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionTranscriptSnapshot {
+        session_id: reply.session_id,
+        items: reply
+            .items
+            .into_iter()
+            .map(|item| TranscriptItemSnapshot {
+                sequence_no: item.sequence_no,
+                role: item.role,
+                text: item.text,
+                source_event_type: item.source_event_type,
+                recorded_at: item.recorded_at,
+            })
+            .collect(),
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
     })
 }

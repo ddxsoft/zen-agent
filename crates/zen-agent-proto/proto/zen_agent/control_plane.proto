@@ -63,6 +63,38 @@ message SubmitPromptReply {
   string last_event_type = 6;
 }
 
+message GetSessionTranscriptRequest {
+  string session_id = 1;
+}
+
+message TranscriptItem {
+  uint64 sequence_no = 1;
+  string role = 2;
+  string text = 3;
+  string source_event_type = 4;
+  string recorded_at = 5;
+}
+
+message GetSessionTranscriptReply {
+  string session_id = 1;
+  repeated TranscriptItem items = 2;
+  uint64 runtime_event_count = 3;
+  string last_event_type = 4;
+}
+
+message WatchSessionEventsRequest {
+  string session_id = 1;
+  uint64 after_sequence_no = 2;
+}
+
+message WatchSessionEventsReply {
+  string session_id = 1;
+  uint64 sequence_no = 2;
+  string event_type = 3;
+  string payload_json = 4;
+  string recorded_at = 5;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -76,4 +108,6 @@ service SessionControl {
   rpc StartSession(StartSessionRequest) returns (StartSessionReply);
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
+  rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
+  rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);
 }

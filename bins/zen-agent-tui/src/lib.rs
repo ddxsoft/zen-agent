@@ -12,3 +12,13 @@ pub async fn run_dashboard_once_for_test(
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(ui::render_status_to_string(&snapshot, width, height))
 }
+
+pub async fn run_transcript_once_for_test(
+    endpoint: String,
+    session_id: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_session_transcript(endpoint, session_id).await?;
+    Ok(ui::render_transcript_to_string(&snapshot, width, height))
+}

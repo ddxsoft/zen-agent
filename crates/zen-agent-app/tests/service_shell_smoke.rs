@@ -1,7 +1,7 @@
 use zen_agent_app::ServiceShellAppService;
 
 #[test]
-fn service_shell_reports_phase2_turn_loop_baseline() {
+fn service_shell_reports_phase2_transcript_and_stream_baseline() {
     let service = ServiceShellAppService::for_phase2_ready();
 
     let health = service.health();
@@ -9,11 +9,11 @@ fn service_shell_reports_phase2_turn_loop_baseline() {
     assert_eq!(health.status, "SERVING");
 
     let version = service.version();
-    assert_eq!(version.phase, "p2-m2");
+    assert_eq!(version.phase, "p2-m3");
     assert_eq!(version.protocol_version, "zenagent.control.v1");
 
     let shell = service.session_shell();
-    assert_eq!(shell.phase, "p2-m2");
+    assert_eq!(shell.phase, "p2-m3");
     assert!(shell.session_store_ready);
     assert_eq!(
         shell.supported_rpcs,
@@ -22,6 +22,8 @@ fn service_shell_reports_phase2_turn_loop_baseline() {
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
+            "GetSessionTranscript".to_owned(),
+            "WatchSessionEvents".to_owned(),
         ]
     );
 }

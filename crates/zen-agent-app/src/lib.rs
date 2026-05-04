@@ -1,6 +1,7 @@
 mod prompt_assembly;
 mod service_shell;
 mod session_runtime;
+mod transcript_projection;
 
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::bootstrap_workspace;
@@ -8,6 +9,9 @@ use zen_agent_domain::WorkspaceId;
 
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
+};
+pub use session_runtime::{
+    RuntimeEventDeltaSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub type SqliteSessionRuntimeAppService =

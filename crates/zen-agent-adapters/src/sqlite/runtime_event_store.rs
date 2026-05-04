@@ -51,6 +51,27 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
 
         rows.into_iter().map(map_event_row).collect()
     }
+
+    async fn list_session_events_after(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT event_id, session_id, sequence_no, event_kind, payload_json, recorded_at
+            FROM runtime_events
+            WHERE session_id = ?1 AND sequence_no > ?2
+            ORDER BY sequence_no ASC
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .bind(after_sequence_no)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_event_row).collect()
+    }
 }
 
 fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventRecord> {
