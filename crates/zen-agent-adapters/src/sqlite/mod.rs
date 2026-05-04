@@ -1,0 +1,21 @@
+mod runtime_event_store;
+mod schema;
+mod session_store;
+
+use anyhow::Result;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::str::FromStr;
+
+#[derive(Debug, Clone)]
+pub struct SqliteRuntimeStateStore {
+    pub(crate) pool: sqlx::SqlitePool,
+}
+
+impl SqliteRuntimeStateStore {
+    pub async fn connect(database_url: &str) -> Result<Self> {
+        let options = SqliteConnectOptions::from_str(database_url)?.create_if_missing(true);
+        let pool = SqlitePoolOptions::new().connect_with(options).await?;
+        schema::apply_schema(&pool).await?;
+        Ok(Self { pool })
+    }
+}

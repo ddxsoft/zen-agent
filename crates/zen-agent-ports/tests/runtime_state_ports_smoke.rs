@@ -1,0 +1,63 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
+    SessionRecord,
+};
+use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
+
+struct NoopStore;
+
+#[async_trait]
+impl SessionStorePort for NoopStore {
+    async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord> {
+        Ok(session)
+    }
+
+    async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        Ok(Some(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }))
+    }
+}
+
+#[async_trait]
+impl RuntimeEventStorePort for NoopStore {
+    async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
+        Ok(event)
+    }
+
+    async fn list_session_events(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        Ok(vec![RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::nil()),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::SessionStarted,
+            payload_json: "{}".to_owned(),
+            recorded_at: OffsetDateTime::UNIX_EPOCH,
+        }])
+    }
+}
+
+#[tokio::test]
+async fn runtime_state_ports_smoke() -> Result<()> {
+    let store = NoopStore;
+    let session_id = SessionId(Uuid::nil());
+
+    let session = store
+        .get_session(&session_id)
+        .await?
+        .expect("session snapshot should exist");
+    let events = store.list_session_events(&session_id).await?;
+
+    assert_eq!(session.lifecycle_state, SessionLifecycleState::Idle);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_kind, RuntimeEventKind::SessionStarted);
+    Ok(())
+}

@@ -1,6 +1,8 @@
 use anyhow::Result;
+use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 #[test]
 fn status_screen_renders_control_plane_snapshot() {
@@ -9,9 +11,13 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p1-m2".to_owned(),
-        session_store_ready: false,
-        supported_rpcs: vec!["GetSessionShell".to_owned()],
+        phase: "p2-m1".to_owned(),
+        session_store_ready: true,
+        supported_rpcs: vec![
+            "GetSessionShell".to_owned(),
+            "StartSession".to_owned(),
+            "GetSession".to_owned(),
+        ],
     };
 
     let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 72, 16);
@@ -19,6 +25,9 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
     assert!(rendered.contains("GetSessionShell"));
+    assert!(rendered.contains("StartSession"));
+    assert!(rendered.contains("GetSession"));
+    assert!(rendered.contains("p2-m1"));
 }
 
 #[tokio::test]
@@ -30,6 +39,7 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
     assert!(rendered.contains("zenagent.control.v1"));
+    assert!(rendered.contains("p2-m1"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -66,11 +76,26 @@ async fn spawn_test_server() -> Result<(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
 
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown(listener, async move {
-            let _ = shutdown_rx.await;
-        })
+        zen_agent_service::run_with_listener_shutdown_and_database_url(
+            listener,
+            temp_sqlite_database_url("tui-smoke"),
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
         .await
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

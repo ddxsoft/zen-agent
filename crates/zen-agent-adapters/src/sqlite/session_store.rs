@@ -1,0 +1,70 @@
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use sqlx::Row;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+use uuid::Uuid;
+use zen_agent_domain::{SessionId, SessionLifecycleState, SessionRecord};
+use zen_agent_ports::SessionStorePort;
+
+use super::SqliteRuntimeStateStore;
+
+#[async_trait]
+impl SessionStorePort for SqliteRuntimeStateStore {
+    async fn create_session(&self, session: SessionRecord) -> Result<SessionRecord> {
+        sqlx::query(
+            r#"
+            INSERT INTO sessions (session_id, workspace_id, lifecycle_state, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            "#,
+        )
+        .bind(session.session_id.0.to_string())
+        .bind(session.workspace_id.clone())
+        .bind(session.lifecycle_state.as_str())
+        .bind(format_timestamp(session.created_at)?)
+        .bind(format_timestamp(session.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(session)
+    }
+
+    async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT session_id, workspace_id, lifecycle_state, created_at, updated_at
+            FROM sessions
+            WHERE session_id = ?1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_session_row).transpose()
+    }
+}
+
+fn map_session_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionRecord> {
+    Ok(SessionRecord {
+        session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        workspace_id: row.get("workspace_id"),
+        lifecycle_state: parse_lifecycle_state(row.get::<&str, _>("lifecycle_state"))?,
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn parse_lifecycle_state(value: &str) -> Result<SessionLifecycleState> {
+    match value {
+        "IDLE" => Ok(SessionLifecycleState::Idle),
+        _ => Err(anyhow!("unknown lifecycle_state: {value}")),
+    }
+}
+
+pub(crate) fn format_timestamp(value: OffsetDateTime) -> Result<String> {
+    Ok(value.format(&Rfc3339)?)
+}
+
+pub(crate) fn parse_timestamp(value: &str) -> Result<OffsetDateTime> {
+    Ok(OffsetDateTime::parse(value, &Rfc3339)?)
+}

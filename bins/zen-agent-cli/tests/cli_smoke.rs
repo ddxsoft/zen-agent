@@ -1,6 +1,8 @@
 use anyhow::Result;
+use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
@@ -12,6 +14,9 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("SERVING"));
     assert!(output.contains("zenagent.control.v1"));
     assert!(output.contains("GetSessionShell"));
+    assert!(output.contains("StartSession"));
+    assert!(output.contains("GetSession"));
+    assert!(output.contains("p2-m1"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -48,11 +53,26 @@ async fn spawn_test_server() -> Result<(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
 
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown(listener, async move {
-            let _ = shutdown_rx.await;
-        })
+        zen_agent_service::run_with_listener_shutdown_and_database_url(
+            listener,
+            temp_sqlite_database_url("cli-smoke"),
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
         .await
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

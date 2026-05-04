@@ -14,6 +14,15 @@
 
 ## 当前架构约束
 
+## Phase 2 前置依赖
+
+`Phase 2` 的所有里程碑都建立在 `P1-M4` 已冻结的收口产物之上：
+
+- [2026-05-04-zen-agent-phase-1-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-1-closure.md)
+- [2026-05-04-zen-agent-phase-2-entry-surface.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-2-entry-surface.md)
+
+这意味着 `Phase 2` 应在既有 workspace、binary ownership、`zenagent.control.v1` package 和 thin client 假设上增量扩展，而不是重新设计 `Phase 1` 骨架。
+
 每一个 `Phase 2` 里程碑都必须保持以下约束：
 
 - session 和 runtime event 必须后端持久化
@@ -27,6 +36,11 @@
 
 **目标：** 建立单会话运行所需的后端状态存储基础。
 
+**实施与基线文档：**
+
+- [2026-05-04-p2-m1-session-and-runtime-event-store-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p2-m1-session-and-runtime-event-store-baseline-implementation-plan.md)
+- [2026-05-04-zen-agent-session-runtime-store-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-session-runtime-store-baseline.md)
+
 **成功标志：**
 
 - session store 成立
@@ -38,6 +52,7 @@
 
 - SQLite 或等价本地状态库可端到端工作
 - session/event 集成测试通过
+- `StartSession` / `GetSession` gRPC smoke tests 通过
 
 **不要把 P2-M1 扩展成：**
 

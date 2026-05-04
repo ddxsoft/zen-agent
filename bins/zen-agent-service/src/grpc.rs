@@ -2,18 +2,33 @@ use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
-use zen_agent_app::ServiceShellAppService;
+use zen_agent_app::{
+    build_sqlite_backed_app_service_with_database_url, ServiceShellAppService,
+    SqliteSessionRuntimeAppService,
+};
 use zen_agent_proto::control::{
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
-    GetSessionShellReply, GetSessionShellRequest, GetVersionReply, GetVersionRequest,
-    HealthCheckReply, HealthCheckRequest,
+    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
+    GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest, StartSessionReply,
+    StartSessionRequest,
 };
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
+    session_runtime: SqliteSessionRuntimeAppService,
+}
+
+impl ControlPlaneGrpc {
+    pub async fn new(database_url: &str) -> Result<Self> {
+        Ok(Self {
+            shell: ServiceShellAppService::for_phase2_ready(),
+            session_runtime: build_sqlite_backed_app_service_with_database_url(database_url)
+                .await?,
+        })
+    }
 }
 
 #[tonic::async_trait]
@@ -60,13 +75,56 @@ impl SessionControl for ControlPlaneGrpc {
             supported_rpcs: shell.supported_rpcs,
         }))
     }
+
+    async fn start_session(
+        &self,
+        _request: tonic::Request<StartSessionRequest>,
+    ) -> Result<tonic::Response<StartSessionReply>, tonic::Status> {
+        let snapshot = self
+            .session_runtime
+            .start_session()
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(StartSessionReply {
+            session_id: snapshot.session_id,
+            lifecycle_state: snapshot.lifecycle_state,
+            workspace_id: snapshot.workspace_id,
+            runtime_event_count: snapshot.runtime_event_count as u64,
+            last_event_type: snapshot.last_event_type.unwrap_or_default(),
+        }))
+    }
+
+    async fn get_session(
+        &self,
+        request: tonic::Request<GetSessionRequest>,
+    ) -> Result<tonic::Response<GetSessionReply>, tonic::Status> {
+        let snapshot = self
+            .session_runtime
+            .get_session(request.into_inner().session_id)
+            .await
+            .map_err(internal_error)?;
+        let Some(snapshot) = snapshot else {
+            return Err(tonic::Status::not_found("session not found"));
+        };
+        Ok(tonic::Response::new(GetSessionReply {
+            session_id: snapshot.session_id,
+            lifecycle_state: snapshot.lifecycle_state,
+            workspace_id: snapshot.workspace_id,
+            runtime_event_count: snapshot.runtime_event_count as u64,
+            last_event_type: snapshot.last_event_type.unwrap_or_default(),
+        }))
+    }
 }
 
-pub async fn serve_with_listener_shutdown<F>(listener: TcpListener, shutdown: F) -> Result<()>
+pub async fn serve_with_listener_shutdown_and_database_url<F>(
+    listener: TcpListener,
+    database_url: String,
+    shutdown: F,
+) -> Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let grpc = ControlPlaneGrpc::default();
+    let grpc = ControlPlaneGrpc::new(&database_url).await?;
 
     Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
@@ -76,4 +134,8 @@ where
         .await?;
 
     Ok(())
+}
+
+fn internal_error(error: anyhow::Error) -> tonic::Status {
+    tonic::Status::internal(error.to_string())
 }

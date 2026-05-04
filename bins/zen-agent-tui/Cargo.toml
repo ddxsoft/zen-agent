@@ -14,4 +14,5 @@ tonic.workspace = true
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+uuid.workspace = true
 zen-agent-service = { path = "../zen-agent-service" }

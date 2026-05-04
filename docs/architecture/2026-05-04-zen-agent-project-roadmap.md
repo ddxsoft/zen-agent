@@ -57,6 +57,8 @@ Zen Agent 的规划分为两层：
 **关键里程碑文档：**
 
 - [2026-05-04-zen-agent-phase-1-development-milestones.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-1-development-milestones.md)
+- [2026-05-04-zen-agent-phase-1-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-1-closure.md)
+- [2026-05-04-zen-agent-phase-2-entry-surface.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-2-entry-surface.md)
 
 **退出条件：**
 
@@ -84,6 +86,7 @@ Zen Agent 的规划分为两层：
 **关键里程碑文档：**
 
 - [2026-05-04-zen-agent-phase-2-development-milestones.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-2-development-milestones.md)
+- [2026-05-04-zen-agent-session-runtime-store-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-session-runtime-store-baseline.md)
 
 **退出条件：**
 

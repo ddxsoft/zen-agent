@@ -5,6 +5,15 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+time.workspace = true
+uuid.workspace = true
+zen-agent-adapters = { path = "../zen-agent-adapters" }
 zen-agent-core = { path = "../zen-agent-core" }
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
+
+[dev-dependencies]
+anyhow.workspace = true
+tokio.workspace = true

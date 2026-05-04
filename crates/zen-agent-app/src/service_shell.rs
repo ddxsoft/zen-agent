@@ -24,6 +24,10 @@ pub struct SessionShellSnapshot {
 pub struct ServiceShellAppService;
 
 impl ServiceShellAppService {
+    pub fn for_phase2_ready() -> Self {
+        Self
+    }
+
     pub fn health(&self) -> HealthSnapshot {
         HealthSnapshot {
             service_name: "zen-agent-service".to_owned(),
@@ -36,16 +40,20 @@ impl ServiceShellAppService {
             service_name: "zen-agent-service".to_owned(),
             crate_version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol_version: "zenagent.control.v1".to_owned(),
-            phase: "p1-m2".to_owned(),
+            phase: "p2-m1".to_owned(),
         }
     }
 
     pub fn session_shell(&self) -> SessionShellSnapshot {
         SessionShellSnapshot {
             service_name: "zen-agent-service".to_owned(),
-            phase: "p1-m2".to_owned(),
-            session_store_ready: false,
-            supported_rpcs: vec!["GetSessionShell".to_owned()],
+            phase: "p2-m1".to_owned(),
+            session_store_ready: true,
+            supported_rpcs: vec![
+                "GetSessionShell".to_owned(),
+                "StartSession".to_owned(),
+                "GetSession".to_owned(),
+            ],
         }
     }
 }

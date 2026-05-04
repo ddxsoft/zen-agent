@@ -1,10 +1,12 @@
 use anyhow::Result;
+use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use uuid::Uuid;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient, GetSessionShellRequest, GetVersionRequest,
-    HealthCheckRequest,
+    session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
+    GetVersionRequest, HealthCheckRequest, StartSessionRequest,
 };
 
 #[tokio::test]
@@ -23,7 +25,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p1-m2");
+    assert_eq!(reply.phase, "p2-m1");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -31,15 +33,46 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
 }
 
 #[tokio::test]
-async fn grpc_session_shell_reports_placeholder_capability() -> Result<()> {
+async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
     let reply = client
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert!(!reply.session_store_ready);
-    assert_eq!(reply.supported_rpcs, vec!["GetSessionShell".to_owned()]);
+    assert_eq!(reply.phase, "p2-m1");
+    assert!(reply.session_store_ready);
+    assert_eq!(
+        reply.supported_rpcs,
+        vec![
+            "GetSessionShell".to_owned(),
+            "StartSession".to_owned(),
+            "GetSession".to_owned(),
+        ]
+    );
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_start_session_returns_backend_owned_session() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let fetched = client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(fetched.session_id, started.session_id);
+    assert_eq!(fetched.runtime_event_count, 1);
+    assert_eq!(fetched.last_event_type, "SessionStarted");
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -56,11 +89,26 @@ async fn spawn_test_server() -> Result<(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
 
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown(listener, async move {
-            let _ = shutdown_rx.await;
-        })
+        zen_agent_service::run_with_listener_shutdown_and_database_url(
+            listener,
+            temp_sqlite_database_url("grpc-smoke"),
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
         .await
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }
