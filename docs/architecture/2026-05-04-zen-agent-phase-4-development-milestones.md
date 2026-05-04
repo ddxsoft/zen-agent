@@ -23,6 +23,11 @@
 
 **目标：** 建立个人记忆、会话记忆、工作区记忆的最小 substrate。
 
+**实施计划：**
+
+- [2026-05-05-p4-m1-personal-memory-substrate-and-context-injection-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p4-m1-personal-memory-substrate-and-context-injection-implementation-plan.md)
+- [2026-05-05-zen-agent-personal-memory-substrate-and-context-injection-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-personal-memory-substrate-and-context-injection-baseline.md)
+
 **成功标志：**
 
 - memory object 与 storage 成立
@@ -33,6 +38,7 @@
 
 - memory adapter 测试通过
 - context injection 集成测试通过
+- memory baseline 文档冻结 `USER/WORKSPACE/SESSION` scope 与 deferred items
 
 ### P4-M2：Compression 与恢复硬化
 

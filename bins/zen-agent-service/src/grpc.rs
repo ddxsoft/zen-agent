@@ -39,7 +39,7 @@ pub struct ControlPlaneGrpc {
 impl ControlPlaneGrpc {
     pub async fn new(database_url: &str) -> Result<Self> {
         Ok(Self {
-            shell: ServiceShellAppService::for_phase3_ready(),
+            shell: ServiceShellAppService::for_phase4_ready(),
             session_runtime: build_sqlite_backed_app_service_with_database_url(database_url)
                 .await?,
         })

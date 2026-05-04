@@ -1,6 +1,7 @@
 mod approval;
 mod background_job;
 mod llm;
+mod memory;
 mod runtime_event;
 mod session;
 mod task;
@@ -11,6 +12,7 @@ mod transcript;
 pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
 pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
+pub use memory::{MemoryId, MemoryRecord, MemoryScope};
 pub use runtime_event::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
     BackgroundJobCompletedPayload, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,

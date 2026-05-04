@@ -143,6 +143,32 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS memories (
+            memory_id TEXT PRIMARY KEY,
+            workspace_id TEXT,
+            scope TEXT NOT NULL,
+            session_id TEXT,
+            source_task_id TEXT,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (scope IN ('USER', 'WORKSPACE', 'SESSION')),
+            CHECK (
+                (scope = 'USER' AND workspace_id IS NULL AND session_id IS NULL) OR
+                (scope = 'WORKSPACE' AND workspace_id IS NOT NULL AND session_id IS NULL) OR
+                (scope = 'SESSION' AND workspace_id IS NOT NULL AND session_id IS NOT NULL)
+            ),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            FOREIGN KEY(source_task_id) REFERENCES tasks(task_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_session_created
         ON tasks(session_id, created_at DESC, task_id DESC);
         "#,
@@ -154,6 +180,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_created
         ON tasks(created_at DESC, task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memories_workspace_scope_updated
+        ON memories(workspace_id, scope, updated_at DESC, memory_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memories_session_updated
+        ON memories(session_id, updated_at DESC, memory_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memories_scope_updated
+        ON memories(scope, updated_at DESC, memory_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memories_source_task
+        ON memories(source_task_id);
         "#,
     )
     .execute(pool)

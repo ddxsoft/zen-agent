@@ -7,21 +7,21 @@ use zen_agent_domain::{
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, ChatCompletionRequest,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
+    MemoryRecord, ModelMessage, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, RuntimeEventStorePort,
-    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionRequest,
-    ToolExecutorPort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, MemoryStorePort,
+    RuntimeEventStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionRequest, ToolExecutorPort,
 };
 
 use crate::{
-    build_bootstrap_workspace, prompt_assembly::assemble_turn_messages,
-    transcript_projection::project_transcript,
+    build_bootstrap_workspace, memory_context::CapturedMessagesPort,
+    prompt_assembly::assemble_turn_messages, transcript_projection::project_transcript,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +98,17 @@ pub struct SchedulerTickResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemorySnapshot {
+    pub memory_id: String,
+    pub scope: String,
+    pub workspace_id: Option<String>,
+    pub session_id: Option<String>,
+    pub source_task_id: Option<String>,
+    pub title: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptSessionResult {
     pub session_id: String,
     pub lifecycle_state: String,
@@ -157,7 +168,7 @@ pub struct TaskEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -165,11 +176,12 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M> {
     tool_call_store: TC,
     approval_request_store: AR,
     background_job_store: BJ,
+    memory_store: N,
     tool_executor: X,
     chat_model: M,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M> {
+impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M> {
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -178,6 +190,7 @@ impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR
         tool_call_store: TC,
         approval_request_store: AR,
         background_job_store: BJ,
+        memory_store: N,
         tool_executor: X,
         chat_model: M,
     ) -> Self {
@@ -189,13 +202,14 @@ impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR
             tool_call_store,
             approval_request_store,
             background_job_store,
+            memory_store,
             tool_executor,
             chat_model,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -204,6 +218,7 @@ where
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
     BJ: BackgroundJobStorePort,
+    N: MemoryStorePort,
     X: ToolExecutorPort,
     M: ChatModelPort,
 {
@@ -285,6 +300,10 @@ where
         let prior_events = self
             .runtime_event_store
             .list_session_events(&session_id)
+            .await?;
+        let memories = self
+            .memory_store
+            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
             .await?;
 
         let now = OffsetDateTime::now_utc();
@@ -376,7 +395,12 @@ where
                 .await;
         }
 
-        let messages = assemble_turn_messages(&session.workspace_id, &prior_events, &prompt_text)?;
+        let messages = assemble_turn_messages(
+            &session.workspace_id,
+            &memories,
+            &prior_events,
+            &prompt_text,
+        )?;
         let completion = match self
             .chat_model
             .complete(ChatCompletionRequest { messages })
@@ -433,6 +457,58 @@ where
             background_job_id: None,
             background_job_state: None,
         })
+    }
+
+    pub async fn remember_user_memory(
+        &self,
+        title: String,
+        content: String,
+    ) -> Result<MemorySnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let record = MemoryRecord::new_user(title, content, now);
+        let stored = self.memory_store.create_memory(record).await?;
+        Ok(build_memory_snapshot(stored))
+    }
+
+    pub async fn remember_workspace_memory(
+        &self,
+        workspace_id: String,
+        title: String,
+        content: String,
+    ) -> Result<MemorySnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let record = MemoryRecord::new_workspace(workspace_id, title, content, now);
+        let stored = self.memory_store.create_memory(record).await?;
+        Ok(build_memory_snapshot(stored))
+    }
+
+    pub async fn remember_session_memory(
+        &self,
+        session_id: String,
+        source_task_id: Option<String>,
+        title: String,
+        content: String,
+    ) -> Result<MemorySnapshot> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let source_task_id = source_task_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(TaskId);
+        let now = OffsetDateTime::now_utc();
+        let record = MemoryRecord::new_session(
+            session.workspace_id.clone(),
+            session.session_id,
+            source_task_id,
+            title,
+            content,
+            now,
+        );
+        let stored = self.memory_store.create_memory(record).await?;
+        Ok(build_memory_snapshot(stored))
     }
 
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
@@ -1407,6 +1483,29 @@ where
     }
 }
 
+impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M>
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort,
+    X: ToolExecutorPort,
+    M: ChatModelPort + CapturedMessagesPort,
+{
+    pub async fn submit_prompt_and_capture_messages(
+        &self,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<Vec<ModelMessage>> {
+        self.submit_prompt(session_id, prompt_text).await?;
+        Ok(self.chat_model.captured_messages())
+    }
+}
+
 fn build_session_snapshot(
     session: &SessionRecord,
     events: &[RuntimeEventRecord],
@@ -1433,6 +1532,18 @@ fn build_session_snapshot(
             .map(|background_job| background_job.background_job_id.0.to_string()),
         latest_background_job_state: latest_background_job
             .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
+    }
+}
+
+fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
+    MemorySnapshot {
+        memory_id: memory.memory_id.0.to_string(),
+        scope: memory.scope.as_str().to_owned(),
+        workspace_id: memory.workspace_id,
+        session_id: memory.session_id.map(|id| id.0.to_string()),
+        source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
+        title: memory.title,
+        content: memory.content,
     }
 }
 
