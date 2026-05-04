@@ -3,11 +3,18 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, ChatCompletionRequest, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionId, SessionInterruptedPayload, SessionLifecycleState, SessionRecord,
-    SessionResumedPayload, UserPromptSubmittedPayload,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
+    ApprovalResolvedPayload, AssistantTurnCompletedPayload, ChatCompletionRequest, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
 };
-use zen_agent_ports::{ChatModelPort, RuntimeEventStorePort, SessionStorePort};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, ChatModelPort, RuntimeEventStorePort, SessionStorePort,
+    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutorPort,
+};
 
 use crate::{
     build_bootstrap_workspace, prompt_assembly::assemble_turn_messages,
@@ -21,6 +28,10 @@ pub struct SessionRuntimeSnapshot {
     pub workspace_id: String,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
+    pub latest_task_id: Option<String>,
+    pub latest_task_lifecycle_state: Option<String>,
+    pub latest_approval_request_id: Option<String>,
+    pub latest_approval_request_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +42,37 @@ pub struct SubmitPromptResult {
     pub assistant_text: String,
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub approval_request_id: Option<String>,
+    pub approval_request_state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallSnapshot {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+    pub lifecycle_state: String,
+    pub output_json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRequestSnapshot {
+    pub approval_request_id: String,
+    pub task_id: String,
+    pub approval_state: String,
+    pub requested_action: String,
+    pub reason: String,
+    pub resolution_note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalResponseResult {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,27 +111,70 @@ pub struct RuntimeEventDeltaSnapshot {
     pub recorded_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRuntimeSnapshot {
+    pub task_id: String,
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub input_text: String,
+    pub task_event_count: usize,
+    pub last_event_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEventDeltaSnapshot {
+    pub sequence_no: i64,
+    pub event_kind: String,
+    pub payload_json: String,
+    pub recorded_at: String,
+}
+
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, M> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M> {
     session_store: S,
     runtime_event_store: E,
+    task_store: T,
+    task_event_store: TE,
+    tool_call_store: TC,
+    approval_request_store: AR,
+    tool_executor: X,
     chat_model: M,
 }
 
-impl<S, E, M> SessionRuntimeAppService<S, E, M> {
-    pub fn new(session_store: S, runtime_event_store: E, chat_model: M) -> Self {
+impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M> {
+    pub fn new(
+        session_store: S,
+        runtime_event_store: E,
+        task_store: T,
+        task_event_store: TE,
+        tool_call_store: TC,
+        approval_request_store: AR,
+        tool_executor: X,
+        chat_model: M,
+    ) -> Self {
         Self {
             session_store,
             runtime_event_store,
+            task_store,
+            task_event_store,
+            tool_call_store,
+            approval_request_store,
+            tool_executor,
             chat_model,
         }
     }
 }
 
-impl<S, E, M> SessionRuntimeAppService<S, E, M>
+impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    X: ToolExecutorPort,
     M: ChatModelPort,
 {
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -116,7 +201,7 @@ where
         };
         let event = self.runtime_event_store.append_event(event).await?;
 
-        Ok(build_snapshot(&persisted, &[event]))
+        Ok(build_session_snapshot(&persisted, &[event], None, None))
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
@@ -128,7 +213,20 @@ where
             .runtime_event_store
             .list_session_events(&session_id)
             .await?;
-        Ok(Some(build_snapshot(&session, &events)))
+        let latest_task = self
+            .task_store
+            .get_latest_task_for_session(&session_id)
+            .await?;
+        let latest_approval = self
+            .approval_request_store
+            .get_latest_approval_for_session(&session_id)
+            .await?;
+        Ok(Some(build_session_snapshot(
+            &session,
+            &events,
+            latest_task.as_ref(),
+            latest_approval.as_ref(),
+        )))
     }
 
     pub async fn submit_prompt(
@@ -149,6 +247,49 @@ where
             .await?;
 
         let now = OffsetDateTime::now_utc();
+        let created_task = self
+            .task_store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                workspace_id: session.workspace_id.clone(),
+                input_text: prompt_text.clone(),
+                lifecycle_state: TaskLifecycleState::Queued,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let mut task_events = vec![
+            self.task_event_store
+                .append_task_event(TaskEventRecord {
+                    event_id: TaskEventId(Uuid::new_v4()),
+                    task_id: created_task.task_id.clone(),
+                    sequence_no: 1,
+                    event_kind: TaskEventKind::TaskCreated,
+                    payload_json: serde_json::to_string(&TaskCreatedPayload {
+                        input_text: prompt_text.clone(),
+                    })?,
+                    recorded_at: now,
+                })
+                .await?,
+        ];
+        let planned_task = self
+            .transition_task(
+                created_task,
+                TaskLifecycleState::Planned,
+                "prompt accepted",
+                &mut task_events,
+            )
+            .await?;
+        let executing_task = self
+            .transition_task(
+                planned_task,
+                TaskLifecycleState::Executing,
+                "starting inline execution",
+                &mut task_events,
+            )
+            .await?;
+
         self.runtime_event_store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
@@ -162,11 +303,50 @@ where
             })
             .await?;
 
+        if let Some(echo_text) = parse_tool_echo_prompt(&prompt_text) {
+            return self
+                .execute_tool_prompt(
+                    session,
+                    prior_events,
+                    prompt_text,
+                    executing_task,
+                    task_events,
+                    echo_text,
+                )
+                .await;
+        }
+        if let Some(requested_action) = parse_approval_prompt(&prompt_text) {
+            return self
+                .execute_approval_prompt(
+                    session,
+                    prior_events,
+                    prompt_text,
+                    executing_task,
+                    task_events,
+                    requested_action,
+                )
+                .await;
+        }
+
         let messages = assemble_turn_messages(&session.workspace_id, &prior_events, &prompt_text)?;
-        let completion = self
+        let completion = match self
             .chat_model
             .complete(ChatCompletionRequest { messages })
-            .await?;
+            .await
+        {
+            Ok(completion) => completion,
+            Err(error) => {
+                let _ = self
+                    .transition_task(
+                        executing_task,
+                        TaskLifecycleState::Failed,
+                        "model completion failed",
+                        &mut task_events,
+                    )
+                    .await;
+                return Err(error);
+            }
+        };
 
         let assistant_text = completion.assistant_message.content;
         let assistant_event = self
@@ -182,6 +362,14 @@ where
                 recorded_at: OffsetDateTime::now_utc(),
             })
             .await?;
+        let completed_task = self
+            .transition_task(
+                executing_task,
+                TaskLifecycleState::Completed,
+                "assistant reply persisted",
+                &mut task_events,
+            )
+            .await?;
 
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
@@ -190,6 +378,10 @@ where
             assistant_text,
             runtime_event_count: prior_events.len() + 2,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
+            task_id: completed_task.task_id.0.to_string(),
+            task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
         })
     }
 
@@ -330,11 +522,452 @@ where
             })
             .collect()
     }
+
+    pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let Some(task) = self.task_store.get_task(&task_id).await? else {
+            return Ok(None);
+        };
+        let events = self.task_event_store.list_task_events(&task_id).await?;
+        Ok(Some(build_task_snapshot(&task, &events)))
+    }
+
+    pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let tasks = self.task_store.list_session_tasks(&session_id).await?;
+        let mut snapshots = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let events = self
+                .task_event_store
+                .list_task_events(&task.task_id)
+                .await?;
+            snapshots.push(build_task_snapshot(&task, &events));
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let events = self.task_event_store.list_task_events(&task_id).await?;
+
+        events
+            .into_iter()
+            .map(|event| {
+                Ok(TaskEventDeltaSnapshot {
+                    sequence_no: event.sequence_no,
+                    event_kind: event.event_kind.as_str().to_owned(),
+                    payload_json: event.payload_json,
+                    recorded_at: event
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let tool_calls = self.tool_call_store.list_task_tool_calls(&task_id).await?;
+        Ok(tool_calls
+            .into_iter()
+            .map(build_tool_call_snapshot)
+            .collect())
+    }
+
+    pub async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> Result<Option<ApprovalRequestSnapshot>> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
+        let approval = self
+            .approval_request_store
+            .get_approval_request(&approval_request_id)
+            .await?;
+        Ok(approval.as_ref().map(build_approval_request_snapshot))
+    }
+
+    pub async fn respond_approval(
+        &self,
+        approval_request_id: String,
+        decision: String,
+        note: String,
+    ) -> Result<ApprovalResponseResult> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
+        let Some(mut approval) = self
+            .approval_request_store
+            .get_approval_request(&approval_request_id)
+            .await?
+        else {
+            return Err(anyhow!("approval request not found"));
+        };
+        if approval.approval_state != ApprovalRequestState::Pending {
+            return Err(anyhow!("approval request already resolved"));
+        }
+
+        let Some(task) = self.task_store.get_task(&approval.task_id).await? else {
+            return Err(anyhow!("task not found for approval request"));
+        };
+        let session_id = approval.session_id.clone();
+        let prior_events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+        let mut task_events = self
+            .task_event_store
+            .list_task_events(&task.task_id)
+            .await?;
+        let now = OffsetDateTime::now_utc();
+
+        let normalized_decision = decision.to_ascii_lowercase();
+        approval.approval_state = match normalized_decision.as_str() {
+            "approve" => ApprovalRequestState::Approved,
+            "deny" => ApprovalRequestState::Denied,
+            _ => return Err(anyhow!("unsupported approval decision")),
+        };
+        approval.resolution_note = Some(note.clone());
+        approval.updated_at = now;
+        approval.resolved_at = Some(now);
+        let approval = self
+            .approval_request_store
+            .update_approval_request(approval)
+            .await?;
+
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::ApprovalResolved,
+                payload_json: serde_json::to_string(&ApprovalResolvedPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    decision: approval.approval_state.as_str().to_owned(),
+                    note,
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+
+        let task = match approval.approval_state {
+            ApprovalRequestState::Approved => {
+                let planned = self
+                    .transition_task(
+                        task,
+                        TaskLifecycleState::Planned,
+                        "approval granted",
+                        &mut task_events,
+                    )
+                    .await?;
+                let executing = self
+                    .transition_task(
+                        planned,
+                        TaskLifecycleState::Executing,
+                        "resuming after approval",
+                        &mut task_events,
+                    )
+                    .await?;
+                self.runtime_event_store
+                    .append_event(RuntimeEventRecord {
+                        event_id: RuntimeEventId(Uuid::new_v4()),
+                        session_id: session_id.clone(),
+                        sequence_no: prior_events.len() as i64 + 2,
+                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                            assistant_text: format!(
+                                "stub-approval-approved: {}",
+                                approval.requested_action
+                            ),
+                        })?,
+                        recorded_at: OffsetDateTime::now_utc(),
+                    })
+                    .await?;
+                self.transition_task(
+                    executing,
+                    TaskLifecycleState::Completed,
+                    "approval resolution persisted",
+                    &mut task_events,
+                )
+                .await?
+            }
+            ApprovalRequestState::Denied => {
+                self.transition_task(
+                    task,
+                    TaskLifecycleState::Canceled,
+                    "approval denied",
+                    &mut task_events,
+                )
+                .await?
+            }
+            ApprovalRequestState::Pending => unreachable!(),
+        };
+
+        Ok(ApprovalResponseResult {
+            approval_request_id: approval.approval_request_id.0.to_string(),
+            approval_state: approval.approval_state.as_str().to_owned(),
+            task_id: task.task_id.0.to_string(),
+            task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+        })
+    }
+
+    async fn execute_tool_prompt(
+        &self,
+        session: SessionRecord,
+        prior_events: Vec<RuntimeEventRecord>,
+        _prompt_text: String,
+        executing_task: TaskRecord,
+        mut task_events: Vec<TaskEventRecord>,
+        echo_text: String,
+    ) -> Result<SubmitPromptResult> {
+        let now = OffsetDateTime::now_utc();
+        let mut tool_call = self
+            .tool_call_store
+            .create_tool_call(ToolCallRecord {
+                tool_call_id: ToolCallId(Uuid::new_v4()),
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                tool_name: "echo".to_owned(),
+                input_json: serde_json::json!({ "text": echo_text }).to_string(),
+                lifecycle_state: ToolCallLifecycleState::Requested,
+                output_json: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        let waiting_task = self
+            .transition_task(
+                executing_task,
+                TaskLifecycleState::WaitingTool,
+                "tool requested",
+                &mut task_events,
+            )
+            .await?;
+
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 2,
+                event_kind: RuntimeEventKind::ToolCallRequested,
+                payload_json: serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: tool_call.tool_call_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: tool_call.tool_name.clone(),
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+
+        tool_call.lifecycle_state = ToolCallLifecycleState::Running;
+        tool_call.updated_at = OffsetDateTime::now_utc();
+        tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 3,
+                event_kind: RuntimeEventKind::ToolCallStarted,
+                payload_json: serde_json::to_string(&ToolCallRequestedPayload {
+                    tool_call_id: tool_call.tool_call_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: tool_call.tool_name.clone(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        let execution = match self
+            .tool_executor
+            .execute_tool(ToolExecutionRequest {
+                tool_name: tool_call.tool_name.clone(),
+                input_json: tool_call.input_json.clone(),
+            })
+            .await
+        {
+            Ok(execution) => execution,
+            Err(error) => {
+                tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+                tool_call.updated_at = OffsetDateTime::now_utc();
+                let _ = self.tool_call_store.update_tool_call(tool_call).await;
+                let _ = self
+                    .transition_task(
+                        waiting_task,
+                        TaskLifecycleState::Failed,
+                        "tool execution failed",
+                        &mut task_events,
+                    )
+                    .await;
+                return Err(error);
+            }
+        };
+
+        tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
+        tool_call.output_json = Some(execution.output_json.clone());
+        tool_call.updated_at = OffsetDateTime::now_utc();
+        let tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 4,
+                event_kind: RuntimeEventKind::ToolCallCompleted,
+                payload_json: serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: tool_call.tool_call_id.0.to_string(),
+                    outcome: tool_call.lifecycle_state.as_str().to_owned(),
+                    output_json: execution.output_json.clone(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        let executing_task = self
+            .transition_task(
+                waiting_task,
+                TaskLifecycleState::Executing,
+                "tool execution finished",
+                &mut task_events,
+            )
+            .await?;
+        let assistant_text = format!("stub-tool: echoed {echo_text}");
+        let assistant_event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 5,
+                event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: assistant_text.clone(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        let completed_task = self
+            .transition_task(
+                executing_task,
+                TaskLifecycleState::Completed,
+                "tool result persisted",
+                &mut task_events,
+            )
+            .await?;
+
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text,
+            runtime_event_count: prior_events.len() + 5,
+            last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
+            task_id: completed_task.task_id.0.to_string(),
+            task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+        })
+    }
+
+    async fn execute_approval_prompt(
+        &self,
+        session: SessionRecord,
+        prior_events: Vec<RuntimeEventRecord>,
+        prompt_text: String,
+        executing_task: TaskRecord,
+        mut task_events: Vec<TaskEventRecord>,
+        requested_action: String,
+    ) -> Result<SubmitPromptResult> {
+        let now = OffsetDateTime::now_utc();
+        let approval = self
+            .approval_request_store
+            .create_approval_request(ApprovalRequestRecord {
+                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                requested_action: requested_action.clone(),
+                reason: format!("approval required for prompt: {prompt_text}"),
+                approval_state: ApprovalRequestState::Pending,
+                resolution_note: None,
+                created_at: now,
+                updated_at: now,
+                resolved_at: None,
+            })
+            .await?;
+        let waiting_task = self
+            .transition_task(
+                executing_task,
+                TaskLifecycleState::WaitingApproval,
+                "approval requested",
+                &mut task_events,
+            )
+            .await?;
+        let approval_event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 2,
+                event_kind: RuntimeEventKind::ApprovalRequired,
+                payload_json: serde_json::to_string(&ApprovalRequiredPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    requested_action: approval.requested_action.clone(),
+                    reason: approval.reason.clone(),
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: String::new(),
+            runtime_event_count: prior_events.len() + 2,
+            last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
+            task_id: waiting_task.task_id.0.to_string(),
+            task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: Some(approval.approval_request_id.0.to_string()),
+            approval_request_state: Some(approval.approval_state.as_str().to_owned()),
+        })
+    }
+
+    async fn transition_task(
+        &self,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+    ) -> Result<TaskRecord> {
+        if !task.lifecycle_state.can_transition_to(next.clone()) {
+            return Err(anyhow!("invalid task transition"));
+        }
+
+        let previous = task.lifecycle_state.as_str().to_owned();
+        let mut updated = task;
+        updated.lifecycle_state = next.clone();
+        updated.updated_at = OffsetDateTime::now_utc();
+        let updated = self.task_store.update_task(updated).await?;
+        let event = self
+            .task_event_store
+            .append_task_event(TaskEventRecord {
+                event_id: TaskEventId(Uuid::new_v4()),
+                task_id: updated.task_id.clone(),
+                sequence_no: task_events.len() as i64 + 1,
+                event_kind: TaskEventKind::TaskTransitioned,
+                payload_json: serde_json::to_string(&TaskTransitionedPayload {
+                    from_state: previous,
+                    to_state: next.as_str().to_owned(),
+                    reason: reason.to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        task_events.push(event);
+        Ok(updated)
+    }
 }
 
-fn build_snapshot(
+fn build_session_snapshot(
     session: &SessionRecord,
     events: &[RuntimeEventRecord],
+    latest_task: Option<&TaskRecord>,
+    latest_approval: Option<&ApprovalRequestRecord>,
 ) -> SessionRuntimeSnapshot {
     SessionRuntimeSnapshot {
         session_id: session.session_id.0.to_string(),
@@ -344,6 +977,13 @@ fn build_snapshot(
         last_event_type: events
             .last()
             .map(|event| event.event_kind.as_str().to_owned()),
+        latest_task_id: latest_task.map(|task| task.task_id.0.to_string()),
+        latest_task_lifecycle_state: latest_task
+            .map(|task| task.lifecycle_state.as_str().to_owned()),
+        latest_approval_request_id: latest_approval
+            .map(|approval| approval.approval_request_id.0.to_string()),
+        latest_approval_request_state: latest_approval
+            .map(|approval| approval.approval_state.as_str().to_owned()),
     }
 }
 
@@ -360,4 +1000,55 @@ fn build_interrupt_snapshot(
             .last()
             .map(|event| event.event_kind.as_str().to_owned()),
     }
+}
+
+fn build_task_snapshot(task: &TaskRecord, events: &[TaskEventRecord]) -> TaskRuntimeSnapshot {
+    TaskRuntimeSnapshot {
+        task_id: task.task_id.0.to_string(),
+        session_id: task.session_id.0.to_string(),
+        lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+        workspace_id: task.workspace_id.clone(),
+        input_text: task.input_text.clone(),
+        task_event_count: events.len(),
+        last_event_type: events
+            .last()
+            .map(|event| event.event_kind.as_str().to_owned()),
+    }
+}
+
+fn build_tool_call_snapshot(tool_call: ToolCallRecord) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: tool_call.tool_call_id.0.to_string(),
+        task_id: tool_call.task_id.0.to_string(),
+        tool_name: tool_call.tool_name,
+        lifecycle_state: tool_call.lifecycle_state.as_str().to_owned(),
+        output_json: tool_call.output_json,
+    }
+}
+
+fn build_approval_request_snapshot(approval: &ApprovalRequestRecord) -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: approval.approval_request_id.0.to_string(),
+        task_id: approval.task_id.0.to_string(),
+        approval_state: approval.approval_state.as_str().to_owned(),
+        requested_action: approval.requested_action.clone(),
+        reason: approval.reason.clone(),
+        resolution_note: approval.resolution_note.clone(),
+    }
+}
+
+fn parse_tool_echo_prompt(prompt_text: &str) -> Option<String> {
+    prompt_text
+        .strip_prefix("tool:echo ")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
+    prompt_text
+        .strip_prefix("approval:")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
 }

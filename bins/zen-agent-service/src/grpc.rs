@@ -13,15 +13,16 @@ use zen_agent_app::{
     SqliteSessionRuntimeAppService,
 };
 use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
     GetSessionTranscriptReply, GetSessionTranscriptRequest, GetVersionReply, GetVersionRequest,
     HealthCheckReply, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
-    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
-    SubmitPromptReply, SubmitPromptRequest, TranscriptItem, WatchSessionEventsReply,
-    WatchSessionEventsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    StartSessionReply, StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TranscriptItem,
+    WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -33,7 +34,7 @@ pub struct ControlPlaneGrpc {
 impl ControlPlaneGrpc {
     pub async fn new(database_url: &str) -> Result<Self> {
         Ok(Self {
-            shell: ServiceShellAppService::for_phase2_ready(),
+            shell: ServiceShellAppService::for_phase3_ready(),
             session_runtime: build_sqlite_backed_app_service_with_database_url(database_url)
                 .await?,
         })
@@ -66,6 +67,28 @@ impl RuntimeControl for ControlPlaneGrpc {
             crate_version: version.crate_version,
             protocol_version: version.protocol_version,
             phase: version.phase,
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl ApprovalControl for ControlPlaneGrpc {
+    async fn respond_approval(
+        &self,
+        request: tonic::Request<RespondApprovalRequest>,
+    ) -> Result<tonic::Response<RespondApprovalReply>, tonic::Status> {
+        let request = request.into_inner();
+        let reply = self
+            .session_runtime
+            .respond_approval(request.approval_request_id, request.decision, request.note)
+            .await
+            .map_err(map_approval_error)?;
+
+        Ok(tonic::Response::new(RespondApprovalReply {
+            approval_request_id: reply.approval_request_id,
+            approval_state: reply.approval_state,
+            task_id: reply.task_id,
+            task_lifecycle_state: reply.task_lifecycle_state,
         }))
     }
 }
@@ -124,6 +147,12 @@ impl SessionControl for ControlPlaneGrpc {
             workspace_id: snapshot.workspace_id,
             runtime_event_count: snapshot.runtime_event_count as u64,
             last_event_type: snapshot.last_event_type.unwrap_or_default(),
+            latest_task_id: snapshot.latest_task_id.unwrap_or_default(),
+            latest_task_lifecycle_state: snapshot.latest_task_lifecycle_state.unwrap_or_default(),
+            latest_approval_request_id: snapshot.latest_approval_request_id.unwrap_or_default(),
+            latest_approval_request_state: snapshot
+                .latest_approval_request_state
+                .unwrap_or_default(),
         }))
     }
 
@@ -145,6 +174,10 @@ impl SessionControl for ControlPlaneGrpc {
             assistant_text: reply.assistant_text,
             runtime_event_count: reply.runtime_event_count as u64,
             last_event_type: reply.last_event_type.unwrap_or_default(),
+            task_id: reply.task_id,
+            task_lifecycle_state: reply.task_lifecycle_state,
+            approval_request_id: reply.approval_request_id.unwrap_or_default(),
+            approval_request_state: reply.approval_request_state.unwrap_or_default(),
         }))
     }
 
@@ -286,6 +319,7 @@ where
     Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
+        .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown)
         .await?;
@@ -311,4 +345,17 @@ fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {
     }
 
     internal_error(error)
+}
+
+fn map_approval_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "approval request not found" => tonic::Status::not_found("approval request not found"),
+        "approval request already resolved" => {
+            tonic::Status::failed_precondition("approval request already resolved")
+        }
+        "unsupported approval decision" => {
+            tonic::Status::invalid_argument("unsupported approval decision")
+        }
+        _ => internal_error(error),
+    }
 }

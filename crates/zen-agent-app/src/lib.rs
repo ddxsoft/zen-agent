@@ -3,7 +3,7 @@ mod service_shell;
 mod session_runtime;
 mod transcript_projection;
 
-use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
+use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel, StubToolExecutor};
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
 
@@ -11,12 +11,21 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session_runtime::{
-    InterruptSessionResult, ResumeSessionResult, RuntimeEventDeltaSnapshot,
-    SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    ApprovalRequestSnapshot, ApprovalResponseResult, InterruptSessionResult, ResumeSessionResult,
+    RuntimeEventDeltaSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
-pub type SqliteSessionRuntimeAppService =
-    SessionRuntimeAppService<SqliteRuntimeStateStore, SqliteRuntimeStateStore, StubChatModel>;
+pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StubToolExecutor,
+    StubChatModel,
+>;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let mut path = std::env::temp_dir();
@@ -31,7 +40,12 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     Ok(SessionRuntimeAppService::new(
         store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
         store,
+        StubToolExecutor,
         StubChatModel,
     ))
 }

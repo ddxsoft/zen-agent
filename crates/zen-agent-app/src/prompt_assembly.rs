@@ -18,6 +18,11 @@ pub fn assemble_turn_messages(
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
+            RuntimeEventKind::ToolCallRequested
+            | RuntimeEventKind::ToolCallStarted
+            | RuntimeEventKind::ToolCallCompleted
+            | RuntimeEventKind::ApprovalRequired
+            | RuntimeEventKind::ApprovalResolved => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

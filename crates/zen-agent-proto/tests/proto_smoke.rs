@@ -1,13 +1,14 @@
 use zen_agent_proto::control::{
-    health_control_server::HealthControl, runtime_control_server::RuntimeControl,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionReply,
-    InterruptSessionRequest, ResumeSessionReply, ResumeSessionRequest, StartSessionRequest,
+    approval_control_server::ApprovalControl, health_control_server::HealthControl,
+    runtime_control_server::RuntimeControl, GetSessionReply, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetVersionRequest, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
+    RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest, StartSessionRequest,
     SubmitPromptReply, SubmitPromptRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
 };
 
 #[test]
-fn proto_exposes_phase2_resume_interrupt_contract() {
+fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     let _ = std::any::type_name::<HealthCheckRequest>();
     let _ = std::any::type_name::<GetVersionRequest>();
     let _ = std::any::type_name::<GetSessionShellRequest>();
@@ -25,10 +26,28 @@ fn proto_exposes_phase2_resume_interrupt_contract() {
     let _ = std::any::type_name::<ResumeSessionReply>();
     let _ = std::any::type_name::<dyn HealthControl>();
     let _ = std::any::type_name::<dyn RuntimeControl>();
-    let _ = std::any::type_name::<&'static str>();
+    let _ = std::any::type_name::<dyn ApprovalControl>();
+    let submit = SubmitPromptReply {
+        approval_request_id: "approval-1".to_owned(),
+        approval_request_state: "PENDING".to_owned(),
+        task_lifecycle_state: "WAITING_APPROVAL".to_owned(),
+        ..Default::default()
+    };
+    let approval = RespondApprovalReply {
+        approval_request_id: "approval-1".to_owned(),
+        approval_state: "APPROVED".to_owned(),
+        task_lifecycle_state: "COMPLETED".to_owned(),
+        ..Default::default()
+    };
+    let session = GetSessionReply {
+        latest_approval_request_id: "approval-1".to_owned(),
+        latest_approval_request_state: "PENDING".to_owned(),
+        ..Default::default()
+    };
+
     assert!(!zen_agent_proto::FILE_DESCRIPTOR_SET.is_empty());
-    assert_eq!(
-        zen_agent_proto::PROTO_BOUNDARY_PHASE,
-        "p2-m4-resume-interrupt"
-    );
+    assert_eq!(submit.approval_request_state, "PENDING");
+    assert_eq!(approval.approval_state, "APPROVED");
+    assert_eq!(session.latest_approval_request_state, "PENDING");
+    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p3-m2-tool-approval");
 }

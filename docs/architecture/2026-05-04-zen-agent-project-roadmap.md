@@ -117,6 +117,8 @@ Zen Agent 的规划分为两层：
 **关键里程碑文档：**
 
 - [2026-05-04-zen-agent-phase-3-development-milestones.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-3-development-milestones.md)
+- [2026-05-04-zen-agent-explicit-task-lifecycle-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-explicit-task-lifecycle-baseline.md)
+- [2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md)
 
 **退出条件：**
 

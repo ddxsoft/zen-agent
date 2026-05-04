@@ -21,7 +21,7 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p2-m4"));
+    assert!(output.contains("p3-m2"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

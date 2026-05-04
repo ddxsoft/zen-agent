@@ -92,6 +92,11 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
         "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),
         "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),
+        "ToolCallRequested" => Ok(RuntimeEventKind::ToolCallRequested),
+        "ToolCallStarted" => Ok(RuntimeEventKind::ToolCallStarted),
+        "ToolCallCompleted" => Ok(RuntimeEventKind::ToolCallCompleted),
+        "ApprovalRequired" => Ok(RuntimeEventKind::ApprovalRequired),
+        "ApprovalResolved" => Ok(RuntimeEventKind::ApprovalResolved),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

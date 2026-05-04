@@ -1,12 +1,22 @@
+mod approval_request_store;
 mod chat_model;
 mod runtime_event_store;
 mod session_store;
+mod task_event_store;
+mod task_store;
+mod tool_call_store;
+mod tool_executor;
 
 use zen_agent_domain::WorkspaceId;
 
+pub use approval_request_store::ApprovalRequestStorePort;
 pub use chat_model::ChatModelPort;
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use session_store::SessionStorePort;
+pub use task_event_store::TaskEventStorePort;
+pub use task_store::TaskStorePort;
+pub use tool_call_store::ToolCallStorePort;
+pub use tool_executor::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;

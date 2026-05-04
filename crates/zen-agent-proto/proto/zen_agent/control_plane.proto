@@ -47,6 +47,10 @@ message GetSessionReply {
   string workspace_id = 3;
   uint64 runtime_event_count = 4;
   string last_event_type = 5;
+  string latest_task_id = 6;
+  string latest_task_lifecycle_state = 7;
+  string latest_approval_request_id = 8;
+  string latest_approval_request_state = 9;
 }
 
 message InterruptSessionRequest {
@@ -85,6 +89,23 @@ message SubmitPromptReply {
   string assistant_text = 4;
   uint64 runtime_event_count = 5;
   string last_event_type = 6;
+  string task_id = 7;
+  string task_lifecycle_state = 8;
+  string approval_request_id = 9;
+  string approval_request_state = 10;
+}
+
+message RespondApprovalRequest {
+  string approval_request_id = 1;
+  string decision = 2;
+  string note = 3;
+}
+
+message RespondApprovalReply {
+  string approval_request_id = 1;
+  string approval_state = 2;
+  string task_id = 3;
+  string task_lifecycle_state = 4;
 }
 
 message GetSessionTranscriptRequest {
@@ -136,4 +157,8 @@ service SessionControl {
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
   rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
   rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);
+}
+
+service ApprovalControl {
+  rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
 }

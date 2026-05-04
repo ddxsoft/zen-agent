@@ -1,14 +1,26 @@
+mod approval;
 mod llm;
 mod runtime_event;
 mod session;
+mod task;
+mod task_event;
+mod tool_call;
 mod transcript;
 
+pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
 pub use runtime_event::{
-    AssistantTurnCompletedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SessionInterruptedPayload, SessionResumedPayload, UserPromptSubmittedPayload,
+    ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionInterruptedPayload,
+    SessionResumedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    UserPromptSubmittedPayload,
 };
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
+pub use task::{TaskId, TaskLifecycleState, TaskRecord};
+pub use task_event::{
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
+};
+pub use tool_call::{ToolCallId, ToolCallLifecycleState, ToolCallRecord};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

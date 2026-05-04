@@ -23,6 +23,14 @@
 
 **目标：** 建立个人版任务聚合和状态机。
 
+**实施计划：**
+
+- [2026-05-04-p3-m1-explicit-task-lifecycle-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p3-m1-explicit-task-lifecycle-baseline-implementation-plan.md)
+
+**基线文档：**
+
+- [2026-05-04-zen-agent-explicit-task-lifecycle-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-explicit-task-lifecycle-baseline.md)
+
 **成功标志：**
 
 - `Queued -> Planned -> Executing -> WaitingTool -> WaitingApproval -> Completed/Failed/Canceled` 成立
@@ -37,6 +45,14 @@
 ### P3-M2：工具活动与审批状态机基线
 
 **目标：** 让工具调用、审批等待、拒绝/通过都成为正式运行时状态。
+
+**实施计划：**
+
+- [2026-05-04-p3-m2-tool-activity-and-approval-state-machine-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p3-m2-tool-activity-and-approval-state-machine-baseline-implementation-plan.md)
+
+**基线文档：**
+
+- [2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md)
 
 **成功标志：**
 

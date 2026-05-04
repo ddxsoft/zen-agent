@@ -14,6 +14,11 @@ pub enum RuntimeEventKind {
     AssistantTurnCompleted,
     SessionInterrupted,
     SessionResumed,
+    ToolCallRequested,
+    ToolCallStarted,
+    ToolCallCompleted,
+    ApprovalRequired,
+    ApprovalResolved,
 }
 
 impl RuntimeEventKind {
@@ -24,6 +29,11 @@ impl RuntimeEventKind {
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::SessionInterrupted => "SessionInterrupted",
             Self::SessionResumed => "SessionResumed",
+            Self::ToolCallRequested => "ToolCallRequested",
+            Self::ToolCallStarted => "ToolCallStarted",
+            Self::ToolCallCompleted => "ToolCallCompleted",
+            Self::ApprovalRequired => "ApprovalRequired",
+            Self::ApprovalResolved => "ApprovalResolved",
         }
     }
 }
@@ -46,6 +56,35 @@ pub struct SessionInterruptedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionResumedPayload {
     pub resumed_from: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallRequestedPayload {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallCompletedPayload {
+    pub tool_call_id: String,
+    pub outcome: String,
+    pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRequiredPayload {
+    pub approval_request_id: String,
+    pub task_id: String,
+    pub requested_action: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalResolvedPayload {
+    pub approval_request_id: String,
+    pub decision: String,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

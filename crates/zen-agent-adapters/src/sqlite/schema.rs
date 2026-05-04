@@ -42,5 +42,116 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS tasks (
+            task_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            input_text TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS task_events (
+            event_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            sequence_no INTEGER NOT NULL,
+            event_kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id),
+            UNIQUE(task_id, sequence_no)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS tool_calls (
+            tool_call_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            input_json TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            output_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS approval_requests (
+            approval_request_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            requested_action TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            approval_state TEXT NOT NULL,
+            resolution_note TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            resolved_at TEXT,
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_tasks_session_created
+        ON tasks(session_id, created_at DESC, task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_tool_calls_task_created
+        ON tool_calls(task_id, created_at DESC, tool_call_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_approval_requests_session_created
+        ON approval_requests(session_id, created_at DESC, approval_request_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence
+        ON task_events(task_id, sequence_no);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     Ok(())
 }

@@ -47,3 +47,54 @@ async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()>
     assert_eq!(reply.assistant_text, "stub-echo: hello world");
     Ok(())
 }
+
+#[tokio::test]
+async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
+        .await?;
+
+    let interrupted = service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    assert_eq!(interrupted.lifecycle_state, "INTERRUPTED");
+
+    let resumed = service.resume_session(started.session_id.clone()).await?;
+    assert_eq!(resumed.lifecycle_state, "IDLE");
+
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let approval = service
+        .get_approval_request(
+            waiting
+                .approval_request_id
+                .clone()
+                .expect("approval request should exist"),
+        )
+        .await?
+        .expect("approval should still exist");
+    let resolved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval request id"),
+            "approve".to_owned(),
+            "ship it".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(
+        session.latest_approval_request_state.as_deref(),
+        Some("PENDING")
+    );
+    assert_eq!(approval.approval_state, "PENDING");
+    assert_eq!(resolved.approval_state, "APPROVED");
+    assert_eq!(resolved.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}

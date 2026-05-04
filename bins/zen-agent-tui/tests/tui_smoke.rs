@@ -11,7 +11,7 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p2-m4".to_owned(),
+        phase: "p3-m2".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
@@ -37,7 +37,7 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p2-m4"));
+    assert!(rendered.contains("p3-m2"));
 }
 
 #[tokio::test]
@@ -54,7 +54,7 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p2-m4"));
+    assert!(rendered.contains("p3-m2"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -1,0 +1,155 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId, TaskId, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord,
+};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutionResult,
+    ToolExecutorPort,
+};
+
+struct NoopToolApprovalPorts;
+
+#[async_trait]
+impl ToolCallStorePort for NoopToolApprovalPorts {
+    async fn create_tool_call(&self, tool_call: ToolCallRecord) -> Result<ToolCallRecord> {
+        Ok(tool_call)
+    }
+
+    async fn get_tool_call(&self, tool_call_id: &ToolCallId) -> Result<Option<ToolCallRecord>> {
+        Ok(Some(make_tool_call(tool_call_id.clone())))
+    }
+
+    async fn update_tool_call(&self, tool_call: ToolCallRecord) -> Result<ToolCallRecord> {
+        Ok(tool_call)
+    }
+
+    async fn list_task_tool_calls(&self, task_id: &TaskId) -> Result<Vec<ToolCallRecord>> {
+        Ok(vec![make_tool_call(ToolCallId(Uuid::from_u128(
+            task_id.0.as_u128() + 1,
+        )))])
+    }
+}
+
+#[async_trait]
+impl ApprovalRequestStorePort for NoopToolApprovalPorts {
+    async fn create_approval_request(
+        &self,
+        approval: ApprovalRequestRecord,
+    ) -> Result<ApprovalRequestRecord> {
+        Ok(approval)
+    }
+
+    async fn get_approval_request(
+        &self,
+        approval_request_id: &ApprovalRequestId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        Ok(Some(make_approval_request(approval_request_id.clone())))
+    }
+
+    async fn update_approval_request(
+        &self,
+        approval: ApprovalRequestRecord,
+    ) -> Result<ApprovalRequestRecord> {
+        Ok(approval)
+    }
+
+    async fn get_latest_approval_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        Ok(Some(ApprovalRequestRecord {
+            session_id: session_id.clone(),
+            ..make_approval_request(ApprovalRequestId(Uuid::from_u128(
+                session_id.0.as_u128() + 2,
+            )))
+        }))
+    }
+}
+
+#[async_trait]
+impl ToolExecutorPort for NoopToolApprovalPorts {
+    async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+        Ok(ToolExecutionResult {
+            output_json: format!(
+                r#"{{"tool":"{}","input":{}}}"#,
+                request.tool_name, request.input_json
+            ),
+        })
+    }
+}
+
+#[tokio::test]
+async fn tool_and_approval_ports_smoke() -> Result<()> {
+    let ports = NoopToolApprovalPorts;
+    let task_id = TaskId(Uuid::nil());
+    let tool_call_id = ToolCallId(Uuid::from_u128(11));
+    let approval_request_id = ApprovalRequestId(Uuid::from_u128(13));
+    let session_id = SessionId(Uuid::from_u128(7));
+
+    let tool_call = ports
+        .get_tool_call(&tool_call_id)
+        .await?
+        .expect("tool call should exist");
+    let tool_calls = ports.list_task_tool_calls(&task_id).await?;
+    let approval = ports
+        .get_approval_request(&approval_request_id)
+        .await?
+        .expect("approval should exist");
+    let latest_approval = ports
+        .get_latest_approval_for_session(&session_id)
+        .await?
+        .expect("latest approval should exist");
+    let execution = ports
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "echo".to_owned(),
+            input_json: r#"{"text":"hello"}"#.to_owned(),
+        })
+        .await?;
+
+    assert_eq!(tool_call.tool_call_id, tool_call_id);
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(
+        tool_calls[0].lifecycle_state,
+        ToolCallLifecycleState::Requested
+    );
+    assert_eq!(approval.approval_request_id, approval_request_id);
+    assert_eq!(
+        latest_approval.approval_state,
+        ApprovalRequestState::Pending
+    );
+    assert!(execution.output_json.contains("\"tool\":\"echo\""));
+    Ok(())
+}
+
+fn make_tool_call(tool_call_id: ToolCallId) -> ToolCallRecord {
+    ToolCallRecord {
+        tool_call_id,
+        task_id: TaskId(Uuid::nil()),
+        session_id: SessionId(Uuid::from_u128(7)),
+        tool_name: "echo".to_owned(),
+        input_json: r#"{"text":"hello"}"#.to_owned(),
+        lifecycle_state: ToolCallLifecycleState::Requested,
+        output_json: None,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: OffsetDateTime::UNIX_EPOCH,
+    }
+}
+
+fn make_approval_request(approval_request_id: ApprovalRequestId) -> ApprovalRequestRecord {
+    ApprovalRequestRecord {
+        approval_request_id,
+        task_id: TaskId(Uuid::nil()),
+        session_id: SessionId(Uuid::from_u128(7)),
+        requested_action: "deploy prod".to_owned(),
+        reason: "needs operator approval".to_owned(),
+        approval_state: ApprovalRequestState::Pending,
+        resolution_note: None,
+        created_at: OffsetDateTime::UNIX_EPOCH,
+        updated_at: OffsetDateTime::UNIX_EPOCH,
+        resolved_at: None,
+    }
+}

@@ -1,4 +1,4 @@
-pub const PROTO_BOUNDARY_PHASE: &str = "p2-m4-resume-interrupt";
+pub const PROTO_BOUNDARY_PHASE: &str = "p3-m2-tool-approval";
 
 pub mod control {
     tonic::include_proto!("zenagent.control.v1");
