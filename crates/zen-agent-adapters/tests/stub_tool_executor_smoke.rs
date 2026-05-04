@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::StubToolExecutor;
-use zen_agent_ports::{ToolExecutionRequest, ToolExecutorPort};
+use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
 async fn stub_tool_executor_returns_deterministic_echo_output() -> Result<()> {
@@ -10,6 +10,7 @@ async fn stub_tool_executor_returns_deterministic_echo_output() -> Result<()> {
         .execute_tool(ToolExecutionRequest {
             tool_name: "echo".to_owned(),
             input_json: r#"{"text":"hello world"}"#.to_owned(),
+            context: ToolExecutionContext::test_default(),
         })
         .await?;
 

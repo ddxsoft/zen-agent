@@ -8,6 +8,7 @@ mod session;
 mod task;
 mod task_event;
 mod tool_call;
+mod tool_registry;
 mod transcript;
 
 pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
@@ -28,6 +29,7 @@ pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
 };
 pub use tool_call::{ToolCallId, ToolCallLifecycleState, ToolCallRecord};
+pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

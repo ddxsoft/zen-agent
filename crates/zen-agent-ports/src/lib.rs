@@ -9,6 +9,7 @@ mod task_event_store;
 mod task_store;
 mod tool_call_store;
 mod tool_executor;
+mod tool_registry;
 
 use zen_agent_domain::WorkspaceId;
 
@@ -22,7 +23,10 @@ pub use session_store::SessionStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_store::TaskStorePort;
 pub use tool_call_store::ToolCallStorePort;
-pub use tool_executor::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+pub use tool_executor::{
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+};
+pub use tool_registry::{ToolRegistryPort, ToolSpecQuery};
 
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;
