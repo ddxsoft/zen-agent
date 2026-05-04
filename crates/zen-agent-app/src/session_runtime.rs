@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
@@ -1147,6 +1147,9 @@ where
         echo_text: String,
     ) -> Result<SubmitPromptResult> {
         let now = OffsetDateTime::now_utc();
+        // Arm the job only after the scheduled runtime event is persisted, so the
+        // service scheduler cannot pick it up before the session event log records
+        // that the job was registered.
         let background_job = self
             .background_job_store
             .create_background_job(BackgroundJobRecord {
@@ -1155,7 +1158,7 @@ where
                 session_id: session.session_id.clone(),
                 job_type: "background:echo".to_owned(),
                 payload_json: json!({ "text": echo_text }).to_string(),
-                due_at: now,
+                due_at: now + Duration::milliseconds(1),
                 lifecycle_state: BackgroundJobLifecycleState::Pending,
                 output_json: None,
                 last_error: None,
@@ -1181,6 +1184,13 @@ where
                 recorded_at: now,
             })
             .await?;
+        let mut armed_background_job = background_job.clone();
+        armed_background_job.due_at = now;
+        armed_background_job.updated_at = now;
+        let armed_background_job = self
+            .background_job_store
+            .update_background_job(armed_background_job)
+            .await?;
 
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
@@ -1193,8 +1203,8 @@ where
             task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: None,
             approval_request_state: None,
-            background_job_id: Some(background_job.background_job_id.0.to_string()),
-            background_job_state: Some(background_job.lifecycle_state.as_str().to_owned()),
+            background_job_id: Some(armed_background_job.background_job_id.0.to_string()),
+            background_job_state: Some(armed_background_job.lifecycle_state.as_str().to_owned()),
         })
     }
 

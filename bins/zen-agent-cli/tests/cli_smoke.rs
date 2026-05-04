@@ -2,6 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -21,7 +22,7 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p3-m4"));
+    assert!(output.contains("p3-m5"));
     assert!(output.contains("ListTasks"));
     assert!(output.contains("GetTask"));
     assert!(output.contains("CancelTask"));
@@ -133,6 +134,26 @@ async fn watch_task_command_prints_task_transition_deltas() -> Result<()> {
     let output = zen_agent_cli::run_watch_task_command(endpoint.clone(), submitted, 3).await?;
 
     assert!(output.contains("TaskTransitioned"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_command_recovers_background_completion_after_reconnect() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let task_id =
+        submit_prompt_and_return_task(endpoint.clone(), session_id, "background:echo hello world")
+            .await?;
+
+    sleep(Duration::from_millis(400)).await;
+
+    let output = zen_agent_cli::run_task_command(endpoint.clone(), task_id).await?;
+
+    assert!(output.contains("state: COMPLETED"));
+    assert!(output.contains("latest_background_job_state: SUCCEEDED"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

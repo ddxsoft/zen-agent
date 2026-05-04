@@ -29,7 +29,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p3-m4");
+    assert_eq!(reply.phase, "p3-m5");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -44,7 +44,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p3-m4");
+    assert_eq!(reply.phase, "p3-m5");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -657,6 +657,82 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
     assert_eq!(third.event_type, "TaskTransitioned");
 
     drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() -> Result<()> {
+    use tokio::time::{sleep, timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "background:echo hello world".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let mut stream = tasks
+        .watch_task_events(WatchTaskEventsRequest {
+            task_id: submitted.task_id.clone(),
+            after_sequence_no: 1,
+        })
+        .await?
+        .into_inner();
+    let planned = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let last_seen = planned.sequence_no;
+    drop(stream);
+    drop(tasks);
+    drop(session);
+
+    sleep(Duration::from_millis(400)).await;
+
+    let mut recovered_tasks = TaskControlClient::connect(endpoint.clone()).await?;
+    let fetched = recovered_tasks
+        .get_task(GetTaskRequest {
+            task_id: submitted.task_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("task");
+    assert_eq!(fetched.lifecycle_state, "COMPLETED");
+    assert_eq!(fetched.latest_background_job_state, "SUCCEEDED");
+
+    let mut replay = recovered_tasks
+        .watch_task_events(WatchTaskEventsRequest {
+            task_id: submitted.task_id,
+            after_sequence_no: last_seen,
+        })
+        .await?
+        .into_inner();
+    let first = timeout(Duration::from_secs(2), replay.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), replay.message())
+        .await??
+        .unwrap();
+
+    assert_eq!(first.event_type, "TaskTransitioned");
+    assert_eq!(second.event_type, "TaskTransitioned");
+    assert!(
+        first.payload_json.contains("\"to_state\":\"COMPLETED\"")
+            || second.payload_json.contains("\"to_state\":\"COMPLETED\"")
+    );
+
+    drop(replay);
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

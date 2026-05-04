@@ -115,6 +115,14 @@
 
 **目标：** 把长期后台多任务运行能力冻结为产品级稳定前提。
 
+**实施计划：**
+
+- [2026-05-04-p3-m5-phase-3-closure-and-long-running-runtime-entry-freeze-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p3-m5-phase-3-closure-and-long-running-runtime-entry-freeze-implementation-plan.md)
+
+**收口文档：**
+
+- [2026-05-04-zen-agent-phase-3-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-3-closure.md)
+
 **成功标志：**
 
 - 前端断开后后端继续执行成为明确 contract

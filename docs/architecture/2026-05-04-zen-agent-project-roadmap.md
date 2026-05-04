@@ -121,6 +121,7 @@ Zen Agent 的规划分为两层：
 - [2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-tool-activity-and-approval-state-machine-baseline.md)
 - [2026-05-04-zen-agent-background-job-and-scheduler-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-background-job-and-scheduler-baseline.md)
 - [2026-05-04-zen-agent-multi-task-observability-and-control-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-multi-task-observability-and-control-baseline.md)
+- [2026-05-04-zen-agent-phase-3-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-3-closure.md)
 
 **退出条件：**
 

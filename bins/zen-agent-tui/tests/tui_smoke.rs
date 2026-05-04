@@ -2,6 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -11,7 +12,7 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p3-m4".to_owned(),
+        phase: "p3-m5".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
@@ -41,7 +42,7 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p3-m4"));
+    assert!(rendered.contains("p3-m5"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));
@@ -62,7 +63,7 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p3-m4"));
+    assert!(rendered.contains("p3-m5"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));
@@ -135,6 +136,24 @@ async fn tui_task_board_renders_multi_task_states() -> Result<()> {
 
     assert!(rendered.contains("WAITING_APPROVAL"));
     assert!(rendered.contains("PLANNED") || rendered.contains("COMPLETED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnecting_tui_task_board_reads_background_completion_from_backend() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), session_id, "background:echo hello world").await?;
+
+    sleep(Duration::from_millis(400)).await;
+
+    let rendered = zen_agent_tui::run_tasks_once_for_test(endpoint.clone(), 240, 24).await?;
+
+    assert!(rendered.contains("COMPLETED"));
+    assert!(rendered.contains("SUCCEEDED"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
