@@ -64,6 +64,11 @@
 
 **目标：** 在不阻塞整体迁移的前提下，建立旧工具兼容层与新原生工具路径。
 
+**实施计划：**
+
+- [2026-05-05-p4-m3-tool-compatibility-and-native-tools-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p4-m3-tool-compatibility-and-native-tools-baseline-implementation-plan.md)
+- [2026-05-05-zen-agent-tool-compatibility-and-native-tools-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-tool-compatibility-and-native-tools-baseline.md)
+
 **成功标志：**
 
 - 高频工具路径可用
@@ -74,6 +79,7 @@
 
 - tool adapter 集成测试通过
 - 核心高频工具 smoke tests 通过
+- 未注册工具失败路径回归通过
 
 ### P4-M4：Policy、budget 与 sandbox contract 硬化
 
