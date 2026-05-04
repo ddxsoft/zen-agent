@@ -29,7 +29,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p4-m1");
+    assert_eq!(reply.phase, "p4-m2");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -44,7 +44,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p4-m1");
+    assert_eq!(reply.phase, "p4-m2");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,

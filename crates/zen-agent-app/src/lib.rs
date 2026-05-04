@@ -1,13 +1,20 @@
+mod context_recovery;
 mod memory_context;
 mod prompt_assembly;
 mod service_shell;
 mod session_runtime;
 mod transcript_projection;
 
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
 use memory_context::RecordingChatModel;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel, StubToolExecutor};
+use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
+use zen_agent_ports::RuntimeEventStorePort;
 
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
@@ -19,7 +26,47 @@ pub use session_runtime::{
     TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
+#[derive(Debug, Clone)]
+pub struct ProjectionReadSpyRuntimeEventStore {
+    inner: SqliteRuntimeStateStore,
+    attempted_full_history_read: Arc<AtomicBool>,
+}
+
+impl ProjectionReadSpyRuntimeEventStore {
+    fn new(inner: SqliteRuntimeStateStore) -> Self {
+        Self {
+            inner,
+            attempted_full_history_read: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[async_trait]
+impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
+    async fn append_event(&self, event: RuntimeEventRecord) -> Result<RuntimeEventRecord> {
+        self.inner.append_event(event).await
+    }
+
+    async fn list_session_events(&self, _session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        self.attempted_full_history_read.store(true, Ordering::SeqCst);
+        Err(anyhow!(
+            "full history replay blocked by projection-read test spy"
+        ))
+    }
+
+    async fn list_session_events_after(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner
+            .list_session_events_after(session_id, after_sequence_no)
+            .await
+    }
+}
+
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -33,6 +80,20 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
 >;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StubToolExecutor,
+    RecordingChatModel,
+>;
+pub type ProjectionReadTestAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    ProjectionReadSpyRuntimeEventStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -63,6 +124,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         store,
         StubToolExecutor,
         StubChatModel,
@@ -76,10 +138,38 @@ pub async fn build_memory_aware_test_service() -> anyhow::Result<MemoryAwareTest
         uuid::Uuid::new_v4()
     ));
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    build_memory_aware_test_service_with_database_url(&database_url).await
+}
+
+pub async fn build_memory_aware_test_service_with_database_url(
+    database_url: &str,
+) -> anyhow::Result<MemoryAwareTestAppService> {
+    let store = SqliteRuntimeStateStore::connect(database_url).await?;
 
     Ok(SessionRuntimeAppService::new(
         store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store,
+        StubToolExecutor,
+        RecordingChatModel::default(),
+    ))
+}
+
+pub async fn build_projection_read_test_service_with_database_url(
+    database_url: &str,
+) -> anyhow::Result<ProjectionReadTestAppService> {
+    let store = SqliteRuntimeStateStore::connect(database_url).await?;
+    let runtime_event_store = ProjectionReadSpyRuntimeEventStore::new(store.clone());
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        runtime_event_store,
         store.clone(),
         store.clone(),
         store.clone(),

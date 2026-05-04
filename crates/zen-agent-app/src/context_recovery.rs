@@ -1,0 +1,91 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
+use zen_agent_domain::{
+    RuntimeEventRecord, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+};
+use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
+
+use crate::transcript_projection::project_transcript;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPromptContext {
+    pub compressed_block: Option<String>,
+    pub replay_events: Vec<RuntimeEventRecord>,
+    pub through_sequence_no: Option<i64>,
+    pub latest_sequence_no: i64,
+    pub used_persisted_projection: bool,
+}
+
+pub async fn load_or_rebuild_session_prompt_context<E, P>(
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &E,
+    projection_store: &P,
+    policy: &ContextCompressionPolicy,
+) -> Result<SessionPromptContext>
+where
+    E: RuntimeEventStorePort,
+    P: ContextProjectionStorePort,
+{
+    if let Some(projection) = projection_store
+        .get_latest_session_projection(session_id)
+        .await?
+    {
+        let replay_events = event_store
+            .list_session_events_after(session_id, projection.through_sequence_no)
+            .await?;
+        let latest_sequence_no = replay_events
+            .last()
+            .map(|event| event.sequence_no)
+            .unwrap_or(projection.through_sequence_no);
+
+        return Ok(SessionPromptContext {
+            compressed_block: Some(projection.compressed_transcript),
+            replay_events,
+            through_sequence_no: Some(projection.through_sequence_no),
+            latest_sequence_no,
+            used_persisted_projection: true,
+        });
+    }
+
+    let prior_events = event_store.list_session_events(session_id).await?;
+    let transcript_items = project_transcript(&prior_events)?;
+    let decision = compress_transcript_for_context(&transcript_items, policy);
+    let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+
+    if let (Some(through_sequence_no), Some(compressed_transcript)) = (
+        decision.through_sequence_no,
+        decision.compressed_block.clone(),
+    ) {
+        let now = OffsetDateTime::now_utc();
+        projection_store
+            .upsert_latest_session_projection(SessionContextProjectionRecord {
+                projection_id: SessionContextProjectionId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                workspace_id: workspace_id.to_owned(),
+                through_sequence_no,
+                compressed_transcript,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+    }
+
+    let replay_events = match decision.through_sequence_no {
+        Some(sequence_no) => prior_events
+            .into_iter()
+            .filter(|event| event.sequence_no > sequence_no)
+            .collect(),
+        None => prior_events,
+    };
+
+    Ok(SessionPromptContext {
+        compressed_block: decision.compressed_block,
+        replay_events,
+        through_sequence_no: decision.through_sequence_no,
+        latest_sequence_no,
+        used_persisted_projection: false,
+    })
+}

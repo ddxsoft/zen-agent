@@ -169,6 +169,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS session_context_projections (
+            projection_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL UNIQUE,
+            workspace_id TEXT NOT NULL,
+            through_sequence_no INTEGER NOT NULL,
+            compressed_transcript TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            CHECK (through_sequence_no >= 1)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_session_created
         ON tasks(session_id, created_at DESC, task_id DESC);
         "#,
@@ -180,6 +198,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_created
         ON tasks(created_at DESC, task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_session_context_projections_session_updated
+        ON session_context_projections(session_id, updated_at DESC, projection_id DESC);
         "#,
     )
     .execute(pool)

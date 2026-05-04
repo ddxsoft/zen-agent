@@ -8,18 +8,23 @@ use zen_agent_domain::{
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
-    prior_events: &[RuntimeEventRecord],
+    compressed_context: Option<&str>,
+    replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
 ) -> Result<Vec<ModelMessage>> {
     let mut system = format!("You are zen-agent operating in workspace `{workspace_id}`.");
     system.push_str(&render_memory_context(memories));
+    if let Some(block) = compressed_context {
+        system.push_str("\n\n");
+        system.push_str(block);
+    }
 
     let mut messages = vec![ModelMessage {
         role: ModelMessageRole::System,
         content: system,
     }];
 
-    for event in prior_events {
+    for event in replay_events {
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}

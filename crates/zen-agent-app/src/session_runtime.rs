@@ -2,6 +2,7 @@ use anyhow::{anyhow, Result};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
+use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
@@ -15,12 +16,13 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, MemoryStorePort,
-    RuntimeEventStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionRequest, ToolExecutorPort,
+    ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutorPort,
 };
 
 use crate::{
-    build_bootstrap_workspace, memory_context::CapturedMessagesPort,
+    build_bootstrap_workspace, context_recovery::load_or_rebuild_session_prompt_context,
+    memory_context::CapturedMessagesPort,
     prompt_assembly::assemble_turn_messages, transcript_projection::project_transcript,
 };
 
@@ -168,7 +170,7 @@ pub struct TaskEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -177,11 +179,12 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M> {
     approval_request_store: AR,
     background_job_store: BJ,
     memory_store: N,
+    context_projection_store: P,
     tool_executor: X,
     chat_model: M,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M> {
+impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M> {
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -191,6 +194,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC,
         approval_request_store: AR,
         background_job_store: BJ,
         memory_store: N,
+        context_projection_store: P,
         tool_executor: X,
         chat_model: M,
     ) -> Self {
@@ -203,13 +207,14 @@ impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC,
             approval_request_store,
             background_job_store,
             memory_store,
+            context_projection_store,
             tool_executor,
             chat_model,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -219,6 +224,7 @@ where
     AR: ApprovalRequestStorePort,
     BJ: BackgroundJobStorePort,
     N: MemoryStorePort,
+    P: ContextProjectionStorePort,
     X: ToolExecutorPort,
     M: ChatModelPort,
 {
@@ -297,10 +303,16 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
-        let prior_events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
+        let prompt_context = load_or_rebuild_session_prompt_context(
+            &session.session_id,
+            &session.workspace_id,
+            &self.runtime_event_store,
+            &self.context_projection_store,
+            &ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await?;
+        let prior_runtime_event_count = prompt_context.latest_sequence_no as usize;
+        let user_prompt_sequence_no = prompt_context.latest_sequence_no + 1;
         let memories = self
             .memory_store
             .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
@@ -346,7 +358,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 1,
+                sequence_no: user_prompt_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
                 payload_json: serde_json::to_string(&UserPromptSubmittedPayload {
                     prompt_text: prompt_text.clone(),
@@ -357,7 +369,13 @@ where
 
         if let Some(echo_text) = parse_background_echo_prompt(&prompt_text) {
             return self
-                .register_background_prompt(session, prior_events, planned_task, echo_text)
+                .register_background_prompt(
+                    session,
+                    prior_runtime_event_count,
+                    user_prompt_sequence_no,
+                    planned_task,
+                    echo_text,
+                )
                 .await;
         }
 
@@ -374,7 +392,8 @@ where
             return self
                 .execute_tool_prompt(
                     session,
-                    prior_events,
+                    prior_runtime_event_count,
+                    user_prompt_sequence_no,
                     prompt_text,
                     executing_task,
                     task_events,
@@ -386,7 +405,8 @@ where
             return self
                 .execute_approval_prompt(
                     session,
-                    prior_events,
+                    prior_runtime_event_count,
+                    user_prompt_sequence_no,
                     prompt_text,
                     executing_task,
                     task_events,
@@ -398,7 +418,8 @@ where
         let messages = assemble_turn_messages(
             &session.workspace_id,
             &memories,
-            &prior_events,
+            prompt_context.compressed_block.as_deref(),
+            &prompt_context.replay_events,
             &prompt_text,
         )?;
         let completion = match self
@@ -426,7 +447,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 2,
+                sequence_no: user_prompt_sequence_no + 1,
                 event_kind: RuntimeEventKind::AssistantTurnCompleted,
                 payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
                     assistant_text: assistant_text.clone(),
@@ -448,7 +469,7 @@ where
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text,
-            runtime_event_count: prior_events.len() + 2,
+            runtime_event_count: prior_runtime_event_count + 2,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
             task_id: completed_task.task_id.0.to_string(),
             task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
@@ -995,7 +1016,8 @@ where
     async fn execute_tool_prompt(
         &self,
         session: SessionRecord,
-        prior_events: Vec<RuntimeEventRecord>,
+        prior_runtime_event_count: usize,
+        user_prompt_sequence_no: i64,
         _prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
@@ -1029,7 +1051,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 2,
+                sequence_no: user_prompt_sequence_no + 1,
                 event_kind: RuntimeEventKind::ToolCallRequested,
                 payload_json: serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1047,7 +1069,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 3,
+                sequence_no: user_prompt_sequence_no + 2,
                 event_kind: RuntimeEventKind::ToolCallStarted,
                 payload_json: serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1091,7 +1113,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 4,
+                sequence_no: user_prompt_sequence_no + 3,
                 event_kind: RuntimeEventKind::ToolCallCompleted,
                 payload_json: serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1116,7 +1138,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 5,
+                sequence_no: user_prompt_sequence_no + 4,
                 event_kind: RuntimeEventKind::AssistantTurnCompleted,
                 payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
                     assistant_text: assistant_text.clone(),
@@ -1138,7 +1160,7 @@ where
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text,
-            runtime_event_count: prior_events.len() + 5,
+            runtime_event_count: prior_runtime_event_count + 5,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
             task_id: completed_task.task_id.0.to_string(),
             task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
@@ -1152,7 +1174,8 @@ where
     async fn execute_approval_prompt(
         &self,
         session: SessionRecord,
-        prior_events: Vec<RuntimeEventRecord>,
+        prior_runtime_event_count: usize,
+        user_prompt_sequence_no: i64,
         prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
@@ -1187,7 +1210,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 2,
+                sequence_no: user_prompt_sequence_no + 1,
                 event_kind: RuntimeEventKind::ApprovalRequired,
                 payload_json: serde_json::to_string(&ApprovalRequiredPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
@@ -1204,7 +1227,7 @@ where
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
-            runtime_event_count: prior_events.len() + 2,
+            runtime_event_count: prior_runtime_event_count + 2,
             last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
             task_id: waiting_task.task_id.0.to_string(),
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
@@ -1218,7 +1241,8 @@ where
     async fn register_background_prompt(
         &self,
         session: SessionRecord,
-        prior_events: Vec<RuntimeEventRecord>,
+        prior_runtime_event_count: usize,
+        user_prompt_sequence_no: i64,
         planned_task: TaskRecord,
         echo_text: String,
     ) -> Result<SubmitPromptResult> {
@@ -1249,7 +1273,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 2,
+                sequence_no: user_prompt_sequence_no + 1,
                 event_kind: RuntimeEventKind::BackgroundJobScheduled,
                 payload_json: serde_json::to_string(&BackgroundJobScheduledPayload {
                     background_job_id: background_job.background_job_id.0.to_string(),
@@ -1273,7 +1297,7 @@ where
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
-            runtime_event_count: prior_events.len() + 2,
+            runtime_event_count: prior_runtime_event_count + 2,
             last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
             task_id: planned_task.task_id.0.to_string(),
             task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
@@ -1483,7 +1507,7 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -1493,6 +1517,7 @@ where
     AR: ApprovalRequestStorePort,
     BJ: BackgroundJobStorePort,
     N: MemoryStorePort,
+    P: ContextProjectionStorePort,
     X: ToolExecutorPort,
     M: ChatModelPort + CapturedMessagesPort,
 {

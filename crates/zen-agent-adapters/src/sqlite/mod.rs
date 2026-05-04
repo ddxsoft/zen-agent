@@ -1,5 +1,6 @@
 mod approval_request_store;
 mod background_job_store;
+mod context_projection_store;
 mod memory_store;
 mod runtime_event_store;
 mod schema;

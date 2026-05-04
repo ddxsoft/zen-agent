@@ -6,3 +6,6 @@ license.workspace = true
 
 [dependencies]
 zen-agent-domain = { path = "../zen-agent-domain" }
+
+[dev-dependencies]
+time.workspace = true

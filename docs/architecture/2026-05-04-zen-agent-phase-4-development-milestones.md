@@ -44,6 +44,11 @@
 
 **目标：** 让长会话、长任务、断点恢复具备正式语义。
 
+**实施计划：**
+
+- [2026-05-05-p4-m2-compression-and-recovery-hardening-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p4-m2-compression-and-recovery-hardening-implementation-plan.md)
+- [2026-05-05-zen-agent-compression-and-recovery-hardening-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-compression-and-recovery-hardening-baseline.md)
+
 **成功标志：**
 
 - compression policy 成立

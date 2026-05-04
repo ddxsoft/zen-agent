@@ -1,4 +1,6 @@
 use anyhow::Result;
+use std::path::PathBuf;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() -> Result<()> {
@@ -134,4 +136,40 @@ async fn interrupt_after_background_submission_does_not_cancel_registered_job() 
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].lifecycle_state, "SUCCEEDED");
     Ok(())
+}
+
+#[tokio::test]
+async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -> Result<()> {
+    let db_url = temp_sqlite_database_url("resume-projection");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+    service.interrupt_session(started.session_id.clone()).await?;
+    drop(service);
+
+    let reopened = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    reopened.resume_session(started.session_id.clone()).await?;
+    let captured = reopened
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    assert!(!captured.iter().any(|item| item.content == "turn-0"));
+    Ok(())
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
 }

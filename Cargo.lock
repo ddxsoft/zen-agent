@@ -3124,6 +3124,7 @@ dependencies = [
 name = "zen-agent-core"
 version = "0.1.0"
 dependencies = [
+ "time",
  "zen-agent-domain",
 ]
 

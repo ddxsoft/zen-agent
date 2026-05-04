@@ -1,6 +1,7 @@
 mod approval_request_store;
 mod background_job_store;
 mod chat_model;
+mod context_projection_store;
 mod memory_store;
 mod runtime_event_store;
 mod session_store;
@@ -14,6 +15,7 @@ use zen_agent_domain::WorkspaceId;
 pub use approval_request_store::ApprovalRequestStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use chat_model::ChatModelPort;
+pub use context_projection_store::ContextProjectionStorePort;
 pub use memory_store::MemoryStorePort;
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use session_store::SessionStorePort;

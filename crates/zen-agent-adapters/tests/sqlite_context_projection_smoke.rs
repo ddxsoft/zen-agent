@@ -1,0 +1,73 @@
+use anyhow::Result;
+use std::path::PathBuf;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_domain::{
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId, SessionLifecycleState,
+    SessionRecord,
+};
+use zen_agent_ports::{ContextProjectionStorePort, SessionStorePort};
+
+#[tokio::test]
+async fn sqlite_projection_store_persists_latest_projection_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("context-projection");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+
+    store.create_session(session.clone()).await?;
+    store
+        .upsert_latest_session_projection(make_projection(&session, 8, "Earlier transcript context"))
+        .await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let projection = reopened
+        .get_latest_session_projection(&session.session_id)
+        .await?
+        .expect("projection should exist");
+
+    assert_eq!(projection.through_sequence_no, 8);
+    assert!(projection
+        .compressed_transcript
+        .contains("Earlier transcript context"));
+    Ok(())
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
+}
+
+fn make_idle_session() -> SessionRecord {
+    let now = OffsetDateTime::now_utc();
+    SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn make_projection(
+    session: &SessionRecord,
+    through_sequence_no: i64,
+    compressed_transcript: &str,
+) -> SessionContextProjectionRecord {
+    SessionContextProjectionRecord {
+        projection_id: SessionContextProjectionId(Uuid::new_v4()),
+        session_id: session.session_id.clone(),
+        workspace_id: session.workspace_id.clone(),
+        through_sequence_no,
+        compressed_transcript: compressed_transcript.to_owned(),
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
+    }
+}
