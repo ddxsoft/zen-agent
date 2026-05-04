@@ -10,7 +10,9 @@ use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel, StubToolExecutor};
+use zen_agent_adapters::{
+    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticToolRegistry, StubChatModel,
+};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
@@ -75,7 +77,8 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
-    StubToolExecutor,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
     StubChatModel,
 >;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
@@ -88,7 +91,8 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
-    StubToolExecutor,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
     RecordingChatModel,
 >;
 pub type ProjectionReadTestAppService = SessionRuntimeAppService<
@@ -101,7 +105,8 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
-    StubToolExecutor,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
     RecordingChatModel,
 >;
 
@@ -126,7 +131,8 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
         store.clone(),
         store.clone(),
         store,
-        StubToolExecutor,
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
         StubChatModel,
     ))
 }
@@ -156,7 +162,8 @@ pub async fn build_memory_aware_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store,
-        StubToolExecutor,
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
         RecordingChatModel::default(),
     ))
 }
@@ -177,7 +184,8 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store,
-        StubToolExecutor,
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
         RecordingChatModel::default(),
     ))
 }

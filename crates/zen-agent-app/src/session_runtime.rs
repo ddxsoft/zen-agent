@@ -17,7 +17,8 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, MemoryStorePort,
     ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutorPort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolRegistryPort,
 };
 
 use crate::{
@@ -170,7 +171,7 @@ pub struct TaskEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -180,11 +181,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M> {
     background_job_store: BJ,
     memory_store: N,
     context_projection_store: P,
+    tool_registry: R,
     tool_executor: X,
     chat_model: M,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M> {
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+{
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -195,6 +199,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, 
         background_job_store: BJ,
         memory_store: N,
         context_projection_store: P,
+        tool_registry: R,
         tool_executor: X,
         chat_model: M,
     ) -> Self {
@@ -208,13 +213,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, 
             background_job_store,
             memory_store,
             context_projection_store,
+            tool_registry,
             tool_executor,
             chat_model,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -225,6 +232,7 @@ where
     BJ: BackgroundJobStorePort,
     N: MemoryStorePort,
     P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
     X: ToolExecutorPort,
     M: ChatModelPort,
 {
@@ -388,7 +396,7 @@ where
             )
             .await?;
 
-        if let Some(echo_text) = parse_tool_echo_prompt(&prompt_text) {
+        if let Some(tool_prompt) = parse_tool_prompt(&prompt_text) {
             return self
                 .execute_tool_prompt(
                     session,
@@ -397,7 +405,7 @@ where
                     prompt_text,
                     executing_task,
                     task_events,
-                    echo_text,
+                    tool_prompt,
                 )
                 .await;
         }
@@ -1021,17 +1029,36 @@ where
         _prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
-        echo_text: String,
+        tool_prompt: ParsedToolPrompt,
     ) -> Result<SubmitPromptResult> {
         let now = OffsetDateTime::now_utc();
+        let Some(_tool_spec) = self
+            .tool_registry
+            .get_tool(&tool_prompt.requested_tool_name)
+            .await?
+        else {
+            let _ = self
+                .transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "tool not registered",
+                    &mut task_events,
+                )
+                .await;
+            return Err(anyhow!(
+                "unsupported tool: {}",
+                tool_prompt.requested_tool_name
+            ));
+        };
+
         let mut tool_call = self
             .tool_call_store
             .create_tool_call(ToolCallRecord {
                 tool_call_id: ToolCallId(Uuid::new_v4()),
                 task_id: executing_task.task_id.clone(),
                 session_id: session.session_id.clone(),
-                tool_name: "echo".to_owned(),
-                input_json: serde_json::json!({ "text": echo_text }).to_string(),
+                tool_name: tool_prompt.requested_tool_name,
+                input_json: tool_prompt.input_json,
                 lifecycle_state: ToolCallLifecycleState::Requested,
                 output_json: None,
                 created_at: now,
@@ -1085,6 +1112,11 @@ where
             .execute_tool(ToolExecutionRequest {
                 tool_name: tool_call.tool_name.clone(),
                 input_json: tool_call.input_json.clone(),
+                context: ToolExecutionContext {
+                    workspace_id: session.workspace_id.clone(),
+                    session_id: session.session_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                },
             })
             .await
         {
@@ -1132,7 +1164,7 @@ where
                 &mut task_events,
             )
             .await?;
-        let assistant_text = format!("stub-tool: echoed {echo_text}");
+        let assistant_text = format!("stub-tool: {}", execution.output_json);
         let assistant_event = self
             .runtime_event_store
             .append_event(RuntimeEventRecord {
@@ -1507,7 +1539,8 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -1518,6 +1551,7 @@ where
     BJ: BackgroundJobStorePort,
     N: MemoryStorePort,
     P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
     X: ToolExecutorPort,
     M: ChatModelPort + CapturedMessagesPort,
 {
@@ -1682,12 +1716,47 @@ fn parse_background_echo_prompt(prompt_text: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn parse_tool_echo_prompt(prompt_text: &str) -> Option<String> {
-    prompt_text
-        .strip_prefix("tool:echo ")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedToolPrompt {
+    requested_tool_name: String,
+    input_json: String,
+}
+
+fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
+    let rest = prompt_text.strip_prefix("tool:")?.trim();
+    let (tool_name, raw_input) = rest.split_once(' ').unwrap_or((rest, ""));
+    let tool_name = tool_name.trim();
+    if tool_name.is_empty() {
+        return None;
+    }
+    let input = raw_input.trim();
+
+    let input_json = match tool_name {
+        "echo" | "legacy.echo" => {
+            if input.is_empty() {
+                return None;
+            }
+            if input.starts_with('{') {
+                input.to_owned()
+            } else {
+                serde_json::json!({ "text": input }).to_string()
+            }
+        }
+        _ => {
+            if input.is_empty() {
+                "{}".to_owned()
+            } else if input.starts_with('{') {
+                input.to_owned()
+            } else {
+                return None;
+            }
+        }
+    };
+
+    Some(ParsedToolPrompt {
+        requested_tool_name: tool_name.to_owned(),
+        input_json,
+    })
 }
 
 fn parse_approval_prompt(prompt_text: &str) -> Option<String> {

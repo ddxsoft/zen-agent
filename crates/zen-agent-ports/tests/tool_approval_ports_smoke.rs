@@ -7,8 +7,8 @@ use zen_agent_domain::{
     ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutionResult,
-    ToolExecutorPort,
+    ApprovalRequestStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
+    ToolExecutionResult, ToolExecutorPort,
 };
 
 struct NoopToolApprovalPorts;
@@ -121,6 +121,7 @@ async fn tool_and_approval_ports_smoke() -> Result<()> {
         .execute_tool(ToolExecutionRequest {
             tool_name: "echo".to_owned(),
             input_json: r#"{"text":"hello"}"#.to_owned(),
+            context: ToolExecutionContext::test_default(),
         })
         .await?;
 
