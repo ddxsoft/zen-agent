@@ -49,5 +49,30 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     assert_eq!(submit.approval_request_state, "PENDING");
     assert_eq!(approval.approval_state, "APPROVED");
     assert_eq!(session.latest_approval_request_state, "PENDING");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p3-m2-tool-approval");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p3-m3-background-jobs"
+    );
+}
+
+#[test]
+fn proto_exposes_phase3_background_job_contract() {
+    let submit = SubmitPromptReply {
+        background_job_id: "job-1".to_owned(),
+        background_job_state: "PENDING".to_owned(),
+        task_lifecycle_state: "PLANNED".to_owned(),
+        ..Default::default()
+    };
+    let session = GetSessionReply {
+        latest_background_job_id: "job-1".to_owned(),
+        latest_background_job_state: "SUCCEEDED".to_owned(),
+        ..Default::default()
+    };
+
+    assert_eq!(submit.background_job_state, "PENDING");
+    assert_eq!(session.latest_background_job_state, "SUCCEEDED");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p3-m3-background-jobs"
+    );
 }

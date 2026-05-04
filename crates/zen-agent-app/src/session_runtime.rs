@@ -4,16 +4,19 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalResolvedPayload, AssistantTurnCompletedPayload, ChatCompletionRequest, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
+    ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, ChatCompletionRequest,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
     SessionLifecycleState, SessionRecord, SessionResumedPayload, TaskCreatedPayload, TaskEventId,
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
     ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, ChatModelPort, RuntimeEventStorePort, SessionStorePort,
-    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionRequest, ToolExecutorPort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, RuntimeEventStorePort,
+    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionRequest,
+    ToolExecutorPort,
 };
 
 use crate::{
@@ -32,6 +35,8 @@ pub struct SessionRuntimeSnapshot {
     pub latest_task_lifecycle_state: Option<String>,
     pub latest_approval_request_id: Option<String>,
     pub latest_approval_request_state: Option<String>,
+    pub latest_background_job_id: Option<String>,
+    pub latest_background_job_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +51,8 @@ pub struct SubmitPromptResult {
     pub task_lifecycle_state: String,
     pub approval_request_id: Option<String>,
     pub approval_request_state: Option<String>,
+    pub background_job_id: Option<String>,
+    pub background_job_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,11 +75,26 @@ pub struct ApprovalRequestSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobSnapshot {
+    pub background_job_id: String,
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub job_type: String,
+    pub due_at: String,
+    pub output_json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalResponseResult {
     pub approval_request_id: String,
     pub approval_state: String,
     pub task_id: String,
     pub task_lifecycle_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerTickResult {
+    pub executed_job_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,18 +153,19 @@ pub struct TaskEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
     task_event_store: TE,
     tool_call_store: TC,
     approval_request_store: AR,
+    background_job_store: BJ,
     tool_executor: X,
     chat_model: M,
 }
 
-impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M> {
+impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M> {
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -150,6 +173,7 @@ impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X,
         task_event_store: TE,
         tool_call_store: TC,
         approval_request_store: AR,
+        background_job_store: BJ,
         tool_executor: X,
         chat_model: M,
     ) -> Self {
@@ -160,13 +184,14 @@ impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X,
             task_event_store,
             tool_call_store,
             approval_request_store,
+            background_job_store,
             tool_executor,
             chat_model,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, X, M>
+impl<S, E, T, TE, TC, AR, BJ, X, M> SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, X, M>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -174,6 +199,7 @@ where
     TE: TaskEventStorePort,
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
     X: ToolExecutorPort,
     M: ChatModelPort,
 {
@@ -201,7 +227,13 @@ where
         };
         let event = self.runtime_event_store.append_event(event).await?;
 
-        Ok(build_session_snapshot(&persisted, &[event], None, None))
+        Ok(build_session_snapshot(
+            &persisted,
+            &[event],
+            None,
+            None,
+            None,
+        ))
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
@@ -221,11 +253,16 @@ where
             .approval_request_store
             .get_latest_approval_for_session(&session_id)
             .await?;
+        let latest_background_job = self
+            .background_job_store
+            .get_latest_background_job_for_session(&session_id)
+            .await?;
         Ok(Some(build_session_snapshot(
             &session,
             &events,
             latest_task.as_ref(),
             latest_approval.as_ref(),
+            latest_background_job.as_ref(),
         )))
     }
 
@@ -281,14 +318,6 @@ where
                 &mut task_events,
             )
             .await?;
-        let executing_task = self
-            .transition_task(
-                planned_task,
-                TaskLifecycleState::Executing,
-                "starting inline execution",
-                &mut task_events,
-            )
-            .await?;
 
         self.runtime_event_store
             .append_event(RuntimeEventRecord {
@@ -301,6 +330,21 @@ where
                 })?,
                 recorded_at: now,
             })
+            .await?;
+
+        if let Some(echo_text) = parse_background_echo_prompt(&prompt_text) {
+            return self
+                .register_background_prompt(session, prior_events, planned_task, echo_text)
+                .await;
+        }
+
+        let executing_task = self
+            .transition_task(
+                planned_task,
+                TaskLifecycleState::Executing,
+                "starting inline execution",
+                &mut task_events,
+            )
             .await?;
 
         if let Some(echo_text) = parse_tool_echo_prompt(&prompt_text) {
@@ -382,6 +426,8 @@ where
             task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: None,
             approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
         })
     }
 
@@ -572,6 +618,50 @@ where
             .into_iter()
             .map(build_tool_call_snapshot)
             .collect())
+    }
+
+    pub async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> Result<Option<BackgroundJobSnapshot>> {
+        let background_job_id = BackgroundJobId(Uuid::parse_str(&background_job_id)?);
+        let job = self
+            .background_job_store
+            .get_background_job(&background_job_id)
+            .await?;
+        job.as_ref().map(build_background_job_snapshot).transpose()
+    }
+
+    pub async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<BackgroundJobSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let jobs = self
+            .background_job_store
+            .list_task_background_jobs(&task_id)
+            .await?;
+        jobs.into_iter()
+            .map(|job| build_background_job_snapshot(&job))
+            .collect()
+    }
+
+    pub async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult> {
+        let runnable_jobs = self
+            .background_job_store
+            .list_runnable_background_jobs(now, 100)
+            .await?;
+        let mut executed_job_count = 0;
+
+        for job in runnable_jobs {
+            self.execute_background_job(job).await?;
+            executed_job_count += 1;
+        }
+
+        Ok(SchedulerTickResult { executed_job_count })
     }
 
     pub async fn get_approval_request(
@@ -860,6 +950,8 @@ where
             task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: None,
             approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
         })
     }
 
@@ -924,7 +1016,208 @@ where
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
             approval_request_id: Some(approval.approval_request_id.0.to_string()),
             approval_request_state: Some(approval.approval_state.as_str().to_owned()),
+            background_job_id: None,
+            background_job_state: None,
         })
+    }
+
+    async fn register_background_prompt(
+        &self,
+        session: SessionRecord,
+        prior_events: Vec<RuntimeEventRecord>,
+        planned_task: TaskRecord,
+        echo_text: String,
+    ) -> Result<SubmitPromptResult> {
+        let now = OffsetDateTime::now_utc();
+        let background_job = self
+            .background_job_store
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: planned_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                job_type: "background:echo".to_owned(),
+                payload_json: json!({ "text": echo_text }).to_string(),
+                due_at: now,
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        let scheduled_event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: prior_events.len() as i64 + 2,
+                event_kind: RuntimeEventKind::BackgroundJobScheduled,
+                payload_json: serde_json::to_string(&BackgroundJobScheduledPayload {
+                    background_job_id: background_job.background_job_id.0.to_string(),
+                    task_id: planned_task.task_id.0.to_string(),
+                    job_type: background_job.job_type.clone(),
+                    due_at: format_rfc3339(background_job.due_at)?,
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: String::new(),
+            runtime_event_count: prior_events.len() + 2,
+            last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
+            task_id: planned_task.task_id.0.to_string(),
+            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: Some(background_job.background_job_id.0.to_string()),
+            background_job_state: Some(background_job.lifecycle_state.as_str().to_owned()),
+        })
+    }
+
+    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<()> {
+        let Some(task) = self.task_store.get_task(&job.task_id).await? else {
+            return Err(anyhow!("task not found for background job"));
+        };
+
+        let mut task_events = self
+            .task_event_store
+            .list_task_events(&task.task_id)
+            .await?;
+        let mut session_events = self
+            .runtime_event_store
+            .list_session_events(&job.session_id)
+            .await?;
+
+        let mut running_job = job;
+        running_job.lifecycle_state = BackgroundJobLifecycleState::Running;
+        running_job.updated_at = OffsetDateTime::now_utc();
+        running_job.started_at = Some(running_job.updated_at);
+        let running_job = self
+            .background_job_store
+            .update_background_job(running_job)
+            .await?;
+        let started_event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: running_job.session_id.clone(),
+                sequence_no: session_events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::BackgroundJobStarted,
+                payload_json: serde_json::to_string(&BackgroundJobStartedPayload {
+                    background_job_id: running_job.background_job_id.0.to_string(),
+                    task_id: running_job.task_id.0.to_string(),
+                    job_type: running_job.job_type.clone(),
+                })?,
+                recorded_at: running_job.updated_at,
+            })
+            .await?;
+        session_events.push(started_event);
+
+        let executing_task = self
+            .transition_task(
+                task,
+                TaskLifecycleState::Executing,
+                "background job started",
+                &mut task_events,
+            )
+            .await?;
+
+        match execute_deterministic_background_job(&running_job) {
+            Ok((assistant_text, output_json)) => {
+                let assistant_event = self
+                    .runtime_event_store
+                    .append_event(RuntimeEventRecord {
+                        event_id: RuntimeEventId(Uuid::new_v4()),
+                        session_id: running_job.session_id.clone(),
+                        sequence_no: session_events.len() as i64 + 1,
+                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                            assistant_text,
+                        })?,
+                        recorded_at: OffsetDateTime::now_utc(),
+                    })
+                    .await?;
+                session_events.push(assistant_event);
+
+                self.transition_task(
+                    executing_task,
+                    TaskLifecycleState::Completed,
+                    "background job completed",
+                    &mut task_events,
+                )
+                .await?;
+
+                let mut succeeded_job = running_job;
+                succeeded_job.lifecycle_state = BackgroundJobLifecycleState::Succeeded;
+                succeeded_job.output_json = Some(output_json.clone());
+                succeeded_job.last_error = None;
+                succeeded_job.updated_at = OffsetDateTime::now_utc();
+                succeeded_job.finished_at = Some(succeeded_job.updated_at);
+                let succeeded_job = self
+                    .background_job_store
+                    .update_background_job(succeeded_job)
+                    .await?;
+
+                self.runtime_event_store
+                    .append_event(RuntimeEventRecord {
+                        event_id: RuntimeEventId(Uuid::new_v4()),
+                        session_id: succeeded_job.session_id.clone(),
+                        sequence_no: session_events.len() as i64 + 1,
+                        event_kind: RuntimeEventKind::BackgroundJobCompleted,
+                        payload_json: serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: succeeded_job.background_job_id.0.to_string(),
+                            outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
+                            output_json,
+                        })?,
+                        recorded_at: succeeded_job.updated_at,
+                    })
+                    .await?;
+            }
+            Err(error) => {
+                let error_message = error.to_string();
+                self.transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "background job failed",
+                    &mut task_events,
+                )
+                .await?;
+
+                let mut failed_job = running_job;
+                failed_job.lifecycle_state = BackgroundJobLifecycleState::Failed;
+                failed_job.last_error = Some(error_message.clone());
+                failed_job.output_json = None;
+                failed_job.updated_at = OffsetDateTime::now_utc();
+                failed_job.finished_at = Some(failed_job.updated_at);
+                let failed_job = self
+                    .background_job_store
+                    .update_background_job(failed_job)
+                    .await?;
+
+                self.runtime_event_store
+                    .append_event(RuntimeEventRecord {
+                        event_id: RuntimeEventId(Uuid::new_v4()),
+                        session_id: failed_job.session_id.clone(),
+                        sequence_no: session_events.len() as i64 + 1,
+                        event_kind: RuntimeEventKind::BackgroundJobCompleted,
+                        payload_json: serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: failed_job.background_job_id.0.to_string(),
+                            outcome: failed_job.lifecycle_state.as_str().to_owned(),
+                            output_json: json!({ "error": error_message }).to_string(),
+                        })?,
+                        recorded_at: failed_job.updated_at,
+                    })
+                    .await?;
+            }
+        }
+
+        Ok(())
     }
 
     async fn transition_task(
@@ -968,6 +1261,7 @@ fn build_session_snapshot(
     events: &[RuntimeEventRecord],
     latest_task: Option<&TaskRecord>,
     latest_approval: Option<&ApprovalRequestRecord>,
+    latest_background_job: Option<&BackgroundJobRecord>,
 ) -> SessionRuntimeSnapshot {
     SessionRuntimeSnapshot {
         session_id: session.session_id.0.to_string(),
@@ -984,6 +1278,10 @@ fn build_session_snapshot(
             .map(|approval| approval.approval_request_id.0.to_string()),
         latest_approval_request_state: latest_approval
             .map(|approval| approval.approval_state.as_str().to_owned()),
+        latest_background_job_id: latest_background_job
+            .map(|background_job| background_job.background_job_id.0.to_string()),
+        latest_background_job_state: latest_background_job
+            .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
     }
 }
 
@@ -1035,6 +1333,53 @@ fn build_approval_request_snapshot(approval: &ApprovalRequestRecord) -> Approval
         reason: approval.reason.clone(),
         resolution_note: approval.resolution_note.clone(),
     }
+}
+
+fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<BackgroundJobSnapshot> {
+    Ok(BackgroundJobSnapshot {
+        background_job_id: job.background_job_id.0.to_string(),
+        task_id: job.task_id.0.to_string(),
+        lifecycle_state: job.lifecycle_state.as_str().to_owned(),
+        job_type: job.job_type.clone(),
+        due_at: format_rfc3339(job.due_at)?,
+        output_json: job.output_json.clone(),
+    })
+}
+
+fn format_rfc3339(value: OffsetDateTime) -> Result<String> {
+    Ok(value.format(&time::format_description::well_known::Rfc3339)?)
+}
+
+fn execute_deterministic_background_job(job: &BackgroundJobRecord) -> Result<(String, String)> {
+    match job.job_type.as_str() {
+        "background:echo" => {
+            let text = parse_background_echo_payload(&job.payload_json)?;
+            Ok((
+                format!("stub-background: echoed {text}"),
+                json!({ "text": text }).to_string(),
+            ))
+        }
+        other => Err(anyhow!("unsupported background job type: {other}")),
+    }
+}
+
+fn parse_background_echo_payload(payload_json: &str) -> Result<String> {
+    let payload: serde_json::Value = serde_json::from_str(payload_json)?;
+    let text = payload
+        .get("text")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("background echo payload missing text"))?;
+    Ok(text.to_owned())
+}
+
+fn parse_background_echo_prompt(prompt_text: &str) -> Option<String> {
+    prompt_text
+        .strip_prefix("background:echo ")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 fn parse_tool_echo_prompt(prompt_text: &str) -> Option<String> {

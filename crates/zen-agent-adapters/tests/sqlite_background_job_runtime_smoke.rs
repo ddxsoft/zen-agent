@@ -1,0 +1,93 @@
+use anyhow::Result;
+use std::path::PathBuf;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_domain::{
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, SessionId,
+    SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
+};
+use zen_agent_ports::{BackgroundJobStorePort, SessionStorePort, TaskStorePort};
+
+#[tokio::test]
+async fn sqlite_store_persists_background_jobs_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("background-job-runtime");
+
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_planned_task(session.session_id.clone());
+    let job = make_pending_background_job(&task);
+
+    first.create_session(session.clone()).await?;
+    first.create_task(task.clone()).await?;
+    first.create_background_job(job.clone()).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened.get_background_job(&job.background_job_id).await?;
+    let runnable = reopened
+        .list_runnable_background_jobs(OffsetDateTime::now_utc(), 10)
+        .await?;
+
+    assert!(loaded.is_some());
+    assert_eq!(runnable.len(), 1);
+    assert_eq!(
+        runnable[0].lifecycle_state,
+        BackgroundJobLifecycleState::Pending
+    );
+    Ok(())
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    sqlite_url_from_path(path)
+}
+
+fn sqlite_url_from_path(path: PathBuf) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("sqlite://{normalized}")
+}
+
+fn make_idle_session() -> SessionRecord {
+    let now = OffsetDateTime::now_utc();
+    SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn make_planned_task(session_id: SessionId) -> TaskRecord {
+    let now = OffsetDateTime::now_utc();
+    TaskRecord {
+        task_id: TaskId(Uuid::new_v4()),
+        session_id,
+        workspace_id: "default".to_owned(),
+        input_text: "background:echo hello world".to_owned(),
+        lifecycle_state: TaskLifecycleState::Planned,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn make_pending_background_job(task: &TaskRecord) -> BackgroundJobRecord {
+    let now = OffsetDateTime::now_utc();
+    BackgroundJobRecord {
+        background_job_id: BackgroundJobId(Uuid::new_v4()),
+        task_id: task.task_id.clone(),
+        session_id: task.session_id.clone(),
+        job_type: "background:echo".to_owned(),
+        payload_json: r#"{"text":"hello world"}"#.to_owned(),
+        due_at: now,
+        lifecycle_state: BackgroundJobLifecycleState::Pending,
+        output_json: None,
+        last_error: None,
+        created_at: now,
+        updated_at: now,
+        started_at: None,
+        finished_at: None,
+    }
+}

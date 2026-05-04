@@ -1,4 +1,5 @@
 mod approval;
+mod background_job;
 mod llm;
 mod runtime_event;
 mod session;
@@ -8,9 +9,11 @@ mod tool_call;
 mod transcript;
 
 pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
+pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
 pub use runtime_event::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
+    BackgroundJobCompletedPayload, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionInterruptedPayload,
     SessionResumedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
     UserPromptSubmittedPayload,

@@ -69,6 +69,14 @@
 
 **目标：** 引入 service 侧后台任务、cron/job 或 deferred work 的最小运行时语义。
 
+**实施计划：**
+
+- [2026-05-04-p3-m3-background-job-and-scheduler-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p3-m3-background-job-and-scheduler-baseline-implementation-plan.md)
+
+**基线文档：**
+
+- [2026-05-04-zen-agent-background-job-and-scheduler-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-background-job-and-scheduler-baseline.md)
+
 **成功标志：**
 
 - 后台 job 可以注册和推进

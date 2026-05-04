@@ -15,7 +15,10 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ToolCallStarted
             | RuntimeEventKind::ToolCallCompleted
             | RuntimeEventKind::ApprovalRequired
-            | RuntimeEventKind::ApprovalResolved => {}
+            | RuntimeEventKind::ApprovalResolved
+            | RuntimeEventKind::BackgroundJobScheduled
+            | RuntimeEventKind::BackgroundJobStarted
+            | RuntimeEventKind::BackgroundJobCompleted => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

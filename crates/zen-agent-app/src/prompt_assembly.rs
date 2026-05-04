@@ -22,7 +22,10 @@ pub fn assemble_turn_messages(
             | RuntimeEventKind::ToolCallStarted
             | RuntimeEventKind::ToolCallCompleted
             | RuntimeEventKind::ApprovalRequired
-            | RuntimeEventKind::ApprovalResolved => {}
+            | RuntimeEventKind::ApprovalResolved
+            | RuntimeEventKind::BackgroundJobScheduled
+            | RuntimeEventKind::BackgroundJobStarted
+            | RuntimeEventKind::BackgroundJobCompleted => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

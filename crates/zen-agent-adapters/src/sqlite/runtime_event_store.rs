@@ -97,6 +97,9 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "ToolCallCompleted" => Ok(RuntimeEventKind::ToolCallCompleted),
         "ApprovalRequired" => Ok(RuntimeEventKind::ApprovalRequired),
         "ApprovalResolved" => Ok(RuntimeEventKind::ApprovalResolved),
+        "BackgroundJobScheduled" => Ok(RuntimeEventKind::BackgroundJobScheduled),
+        "BackgroundJobStarted" => Ok(RuntimeEventKind::BackgroundJobStarted),
+        "BackgroundJobCompleted" => Ok(RuntimeEventKind::BackgroundJobCompleted),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

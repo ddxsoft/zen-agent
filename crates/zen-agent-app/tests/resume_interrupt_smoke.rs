@@ -98,3 +98,40 @@ async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
     assert_eq!(resolved.task_lifecycle_state, "COMPLETED");
     Ok(())
 }
+
+#[tokio::test]
+async fn interrupt_after_background_submission_does_not_cancel_registered_job() -> Result<()> {
+    use time::OffsetDateTime;
+
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "background:echo hello world".to_owned(),
+        )
+        .await?;
+
+    let interrupted = service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    assert_eq!(interrupted.lifecycle_state, "INTERRUPTED");
+
+    let ran = service
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    let task = service
+        .get_task(submitted.task_id.clone())
+        .await?
+        .expect("task should exist");
+    let jobs = service
+        .list_task_background_jobs(submitted.task_id.clone())
+        .await?;
+
+    assert_eq!(ran.executed_job_count, 1);
+    assert_eq!(task.lifecycle_state, "COMPLETED");
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].lifecycle_state, "SUCCEEDED");
+    Ok(())
+}

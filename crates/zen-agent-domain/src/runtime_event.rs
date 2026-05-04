@@ -19,6 +19,9 @@ pub enum RuntimeEventKind {
     ToolCallCompleted,
     ApprovalRequired,
     ApprovalResolved,
+    BackgroundJobScheduled,
+    BackgroundJobStarted,
+    BackgroundJobCompleted,
 }
 
 impl RuntimeEventKind {
@@ -34,6 +37,9 @@ impl RuntimeEventKind {
             Self::ToolCallCompleted => "ToolCallCompleted",
             Self::ApprovalRequired => "ApprovalRequired",
             Self::ApprovalResolved => "ApprovalResolved",
+            Self::BackgroundJobScheduled => "BackgroundJobScheduled",
+            Self::BackgroundJobStarted => "BackgroundJobStarted",
+            Self::BackgroundJobCompleted => "BackgroundJobCompleted",
         }
     }
 }
@@ -85,6 +91,28 @@ pub struct ApprovalResolvedPayload {
     pub approval_request_id: String,
     pub decision: String,
     pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundJobScheduledPayload {
+    pub background_job_id: String,
+    pub task_id: String,
+    pub job_type: String,
+    pub due_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundJobStartedPayload {
+    pub background_job_id: String,
+    pub task_id: String,
+    pub job_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundJobCompletedPayload {
+    pub background_job_id: String,
+    pub outcome: String,
+    pub output_json: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

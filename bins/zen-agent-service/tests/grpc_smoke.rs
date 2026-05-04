@@ -27,7 +27,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p3-m2");
+    assert_eq!(reply.phase, "p3-m3");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -42,7 +42,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p3-m2");
+    assert_eq!(reply.phase, "p3-m3");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -394,6 +394,103 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
 
     assert_eq!(resumed.event_type, "SessionResumed");
     drop(reconnect_stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection(
+) -> Result<()> {
+    use tokio::time::{sleep, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "background:echo hello world".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(submitted.task_lifecycle_state, "PLANNED");
+    assert!(!submitted.background_job_id.is_empty());
+
+    drop(client);
+    sleep(Duration::from_millis(400)).await;
+
+    let mut observer = SessionControlClient::connect(endpoint.clone()).await?;
+    let fetched = observer
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(fetched.latest_task_lifecycle_state, "COMPLETED");
+    assert_eq!(fetched.latest_background_job_state, "SUCCEEDED");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_watch_session_events_streams_background_job_progress() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = submitter
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+        })
+        .await?
+        .into_inner();
+
+    submitter
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "background:echo hello world".to_owned(),
+        })
+        .await?;
+
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let third = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let fourth = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let fifth = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+
+    assert_eq!(first.event_type, "UserPromptSubmitted");
+    assert_eq!(second.event_type, "BackgroundJobScheduled");
+    assert_eq!(third.event_type, "BackgroundJobStarted");
+    assert_eq!(fourth.event_type, "AssistantTurnCompleted");
+    assert_eq!(fifth.event_type, "BackgroundJobCompleted");
+
+    drop(stream);
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

@@ -1,7 +1,9 @@
 use anyhow::Result;
 use std::pin::Pin;
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
+use tokio::sync::watch;
 use tokio::time::{sleep, Duration};
 use tokio_stream::{
     wrappers::{ReceiverStream, TcpListenerStream},
@@ -153,6 +155,8 @@ impl SessionControl for ControlPlaneGrpc {
             latest_approval_request_state: snapshot
                 .latest_approval_request_state
                 .unwrap_or_default(),
+            latest_background_job_id: snapshot.latest_background_job_id.unwrap_or_default(),
+            latest_background_job_state: snapshot.latest_background_job_state.unwrap_or_default(),
         }))
     }
 
@@ -178,6 +182,8 @@ impl SessionControl for ControlPlaneGrpc {
             task_lifecycle_state: reply.task_lifecycle_state,
             approval_request_id: reply.approval_request_id.unwrap_or_default(),
             approval_request_state: reply.approval_request_state.unwrap_or_default(),
+            background_job_id: reply.background_job_id.unwrap_or_default(),
+            background_job_state: reply.background_job_state.unwrap_or_default(),
         }))
     }
 
@@ -315,14 +321,43 @@ where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
     let grpc = ControlPlaneGrpc::new(&database_url).await?;
+    let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
+    let scheduler_runtime = grpc.session_runtime.clone();
+    let scheduler_task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                changed = scheduler_stop_rx.changed() => {
+                    if changed.is_err() || *scheduler_stop_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = sleep(Duration::from_millis(100)) => {
+                    if let Err(error) = scheduler_runtime
+                        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+                        .await
+                    {
+                        tracing::warn!(%error, "background scheduler tick failed");
+                    }
+                }
+            }
+        }
+    });
+    let scheduler_stop_for_shutdown = scheduler_stop_tx.clone();
 
-    Server::builder()
+    let server_result = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
-        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), shutdown)
-        .await?;
+        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
+            shutdown.await;
+            let _ = scheduler_stop_for_shutdown.send(true);
+        })
+        .await;
+
+    let _ = scheduler_stop_tx.send(true);
+    let _ = scheduler_task.await;
+    server_result?;
 
     Ok(())
 }

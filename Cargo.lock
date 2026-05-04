@@ -3162,6 +3162,7 @@ name = "zen-agent-service"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "time",
  "tokio",
  "tokio-stream",
  "tonic",

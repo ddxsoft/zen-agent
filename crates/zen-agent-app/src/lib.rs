@@ -11,12 +11,14 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session_runtime::{
-    ApprovalRequestSnapshot, ApprovalResponseResult, InterruptSessionResult, ResumeSessionResult,
-    RuntimeEventDeltaSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
-    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, InterruptSessionResult,
+    ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
+    SessionTranscriptItemSnapshot, SessionTranscriptSnapshot, TaskEventDeltaSnapshot,
+    TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -39,6 +41,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     Ok(SessionRuntimeAppService::new(
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),

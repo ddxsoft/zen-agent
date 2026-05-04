@@ -119,6 +119,30 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS background_jobs (
+            background_job_id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            job_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            due_at TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            output_json TEXT,
+            last_error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT,
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_session_created
         ON tasks(session_id, created_at DESC, task_id DESC);
         "#,
@@ -130,6 +154,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_tool_calls_task_created
         ON tool_calls(task_id, created_at DESC, tool_call_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_background_jobs_due_state
+        ON background_jobs(lifecycle_state, due_at, background_job_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_background_jobs_session_created
+        ON background_jobs(session_id, created_at DESC, background_job_id DESC);
         "#,
     )
     .execute(pool)

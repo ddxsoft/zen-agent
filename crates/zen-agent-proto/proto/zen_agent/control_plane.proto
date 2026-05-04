@@ -51,6 +51,8 @@ message GetSessionReply {
   string latest_task_lifecycle_state = 7;
   string latest_approval_request_id = 8;
   string latest_approval_request_state = 9;
+  string latest_background_job_id = 10;
+  string latest_background_job_state = 11;
 }
 
 message InterruptSessionRequest {
@@ -93,6 +95,8 @@ message SubmitPromptReply {
   string task_lifecycle_state = 8;
   string approval_request_id = 9;
   string approval_request_state = 10;
+  string background_job_id = 11;
+  string background_job_state = 12;
 }
 
 message RespondApprovalRequest {
