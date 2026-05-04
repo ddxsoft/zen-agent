@@ -20,6 +20,8 @@ async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Resul
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(task.lifecycle_state, "COMPLETED");
+    assert_eq!(task.latest_approval_request_id, None);
+    assert_eq!(task.latest_background_job_id, None);
     assert_eq!(
         session.latest_task_id.as_deref(),
         Some(reply.task_id.as_str())
@@ -36,5 +38,45 @@ async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Resul
             "TaskTransitioned"
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_tasks_returns_cross_session_snapshots_in_reverse_created_order() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let first = service.start_session().await?;
+    let second = service.start_session().await?;
+    let older = service
+        .submit_prompt(first.session_id.clone(), "hello from first".to_owned())
+        .await?;
+    let newer = service
+        .submit_prompt(second.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+
+    let tasks = service.list_tasks().await?;
+
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].task_id, newer.task_id);
+    assert_eq!(tasks[0].lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(tasks[1].task_id, older.task_id);
+    assert_eq!(tasks[1].lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id.clone(), "hello world".to_owned())
+        .await?;
+
+    let deltas = service
+        .list_task_events_after(submitted.task_id.clone(), 1)
+        .await?;
+
+    assert_eq!(deltas.len(), 3);
+    assert_eq!(deltas[0].event_kind, "TaskTransitioned");
     Ok(())
 }

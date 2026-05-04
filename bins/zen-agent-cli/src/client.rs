@@ -1,9 +1,10 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
-    ResumeSessionRequest, WatchSessionEventsRequest,
+    session_control_client::SessionControlClient, task_control_client::TaskControlClient,
+    CancelTaskRequest, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
+    GetTaskRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
+    ListTasksRequest, ResumeSessionRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,30 @@ pub struct SessionSnapshot {
     pub workspace_id: String,
     pub runtime_event_count: u64,
     pub last_event_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSnapshot {
+    pub task_id: String,
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub input_text: String,
+    pub task_event_count: u64,
+    pub last_event_type: String,
+    pub latest_approval_request_id: String,
+    pub latest_approval_request_state: String,
+    pub latest_background_job_id: String,
+    pub latest_background_job_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEventSnapshot {
+    pub task_id: String,
+    pub sequence_no: u64,
+    pub event_type: String,
+    pub payload_json: String,
+    pub recorded_at: String,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -187,4 +212,76 @@ pub async fn resume_session(endpoint: String, session_id: String) -> Result<Sess
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
     })
+}
+
+pub async fn list_tasks(endpoint: String) -> Result<Vec<TaskSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks.list_tasks(ListTasksRequest {}).await?.into_inner();
+    Ok(reply.tasks.into_iter().map(map_task_snapshot).collect())
+}
+
+pub async fn get_task(endpoint: String, task_id: String) -> Result<Option<TaskSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .get_task(GetTaskRequest { task_id })
+        .await?
+        .into_inner();
+    Ok(reply.task.map(map_task_snapshot))
+}
+
+pub async fn cancel_task(endpoint: String, task_id: String, note: String) -> Result<TaskSnapshot> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .cancel_task(CancelTaskRequest { task_id, note })
+        .await?
+        .into_inner();
+    Ok(map_task_snapshot(reply.task.expect("task should exist")))
+}
+
+pub async fn watch_task_events_until(
+    endpoint: String,
+    task_id: String,
+    after_sequence_no: u64,
+    limit: usize,
+) -> Result<Vec<TaskEventSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let mut stream = tasks
+        .watch_task_events(WatchTaskEventsRequest {
+            task_id,
+            after_sequence_no,
+        })
+        .await?
+        .into_inner();
+    let mut events = Vec::new();
+
+    while events.len() < limit {
+        let Some(event) = stream.message().await? else {
+            break;
+        };
+        events.push(TaskEventSnapshot {
+            task_id: event.task_id,
+            sequence_no: event.sequence_no,
+            event_type: event.event_type,
+            payload_json: event.payload_json,
+            recorded_at: event.recorded_at,
+        });
+    }
+
+    Ok(events)
+}
+
+fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
+    TaskSnapshot {
+        task_id: task.task_id,
+        session_id: task.session_id,
+        lifecycle_state: task.lifecycle_state,
+        workspace_id: task.workspace_id,
+        input_text: task.input_text,
+        task_event_count: task.task_event_count,
+        last_event_type: task.last_event_type,
+        latest_approval_request_id: task.latest_approval_request_id,
+        latest_approval_request_state: task.latest_approval_request_state,
+        latest_background_job_id: task.latest_background_job_id,
+        latest_background_job_state: task.latest_background_job_state,
+    }
 }

@@ -9,11 +9,11 @@ fn service_shell_reports_phase3_tool_activity_and_approval_baseline() {
     assert_eq!(health.status, "SERVING");
 
     let version = service.version();
-    assert_eq!(version.phase, "p3-m3");
+    assert_eq!(version.phase, "p3-m4");
     assert_eq!(version.protocol_version, "zenagent.control.v1");
 
     let shell = service.session_shell();
-    assert_eq!(shell.phase, "p3-m3");
+    assert_eq!(shell.phase, "p3-m4");
     assert!(shell.session_store_ready);
     assert_eq!(
         shell.supported_rpcs,
@@ -27,6 +27,10 @@ fn service_shell_reports_phase3_tool_activity_and_approval_baseline() {
             "InterruptSession".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
+            "ListTasks".to_owned(),
+            "GetTask".to_owned(),
+            "CancelTask".to_owned(),
+            "WatchTaskEvents".to_owned(),
         ]
     );
 }

@@ -11,7 +11,7 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p3-m3".to_owned(),
+        phase: "p3-m4".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
@@ -22,10 +22,14 @@ fn status_screen_renders_control_plane_snapshot() {
             "WatchSessionEvents".to_owned(),
             "InterruptSession".to_owned(),
             "ResumeSession".to_owned(),
+            "ListTasks".to_owned(),
+            "GetTask".to_owned(),
+            "CancelTask".to_owned(),
+            "WatchTaskEvents".to_owned(),
         ],
     };
 
-    let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 72, 16);
+    let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 120, 24);
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
@@ -37,14 +41,18 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p3-m3"));
+    assert!(rendered.contains("p3-m4"));
+    assert!(rendered.contains("ListTasks"));
+    assert!(rendered.contains("GetTask"));
+    assert!(rendered.contains("CancelTask"));
+    assert!(rendered.contains("WatchTaskEvents"));
 }
 
 #[tokio::test]
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
 
-    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 72, 16).await?;
+    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 120, 24).await?;
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
@@ -54,7 +62,11 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p3-m3"));
+    assert!(rendered.contains("p3-m4"));
+    assert!(rendered.contains("ListTasks"));
+    assert!(rendered.contains("GetTask"));
+    assert!(rendered.contains("CancelTask"));
+    assert!(rendered.contains("WatchTaskEvents"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -106,6 +118,24 @@ async fn reconnecting_tui_session_panel_reads_interrupted_state_from_backend() -
 
     assert!(rendered.contains("INTERRUPTED"));
     assert!(rendered.contains("SessionInterrupted"));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_task_board_renders_multi_task_states() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let first = start_session(endpoint.clone()).await?;
+    let second = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), first, "background:echo queued work").await?;
+    submit_prompt(endpoint.clone(), second, "approval:deploy prod").await?;
+
+    let rendered = zen_agent_tui::run_tasks_once_for_test(endpoint.clone(), 120, 24).await?;
+
+    assert!(rendered.contains("WAITING_APPROVAL"));
+    assert!(rendered.contains("PLANNED") || rendered.contains("COMPLETED"));
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

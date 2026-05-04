@@ -57,6 +57,16 @@ impl ApprovalRequestStorePort for NoopToolApprovalPorts {
         Ok(approval)
     }
 
+    async fn get_latest_approval_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        Ok(Some(ApprovalRequestRecord {
+            task_id: task_id.clone(),
+            ..make_approval_request(ApprovalRequestId(Uuid::from_u128(task_id.0.as_u128() + 3)))
+        }))
+    }
+
     async fn get_latest_approval_for_session(
         &self,
         session_id: &SessionId,
@@ -99,6 +109,10 @@ async fn tool_and_approval_ports_smoke() -> Result<()> {
         .get_approval_request(&approval_request_id)
         .await?
         .expect("approval should exist");
+    let task_approval = ports
+        .get_latest_approval_for_task(&task_id)
+        .await?
+        .expect("task approval should exist");
     let latest_approval = ports
         .get_latest_approval_for_session(&session_id)
         .await?
@@ -117,6 +131,7 @@ async fn tool_and_approval_ports_smoke() -> Result<()> {
         ToolCallLifecycleState::Requested
     );
     assert_eq!(approval.approval_request_id, approval_request_id);
+    assert_eq!(task_approval.task_id, task_id);
     assert_eq!(
         latest_approval.approval_state,
         ApprovalRequestState::Pending

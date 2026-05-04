@@ -2,7 +2,9 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId};
+use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId, TaskId,
+};
 use zen_agent_ports::ApprovalRequestStorePort;
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -92,6 +94,26 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         .await?;
 
         Ok(approval)
+    }
+
+    async fn get_latest_approval_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ApprovalRequestRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, approval_state, resolution_note, created_at, updated_at, resolved_at
+            FROM approval_requests
+            WHERE task_id = ?1
+            ORDER BY created_at DESC, approval_request_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(task_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_approval_request_row).transpose()
     }
 
     async fn get_latest_approval_for_session(

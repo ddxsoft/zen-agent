@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ApprovalRequestId, ApprovalRequestRecord, SessionId};
+use zen_agent_domain::{ApprovalRequestId, ApprovalRequestRecord, SessionId, TaskId};
 
 #[async_trait]
 pub trait ApprovalRequestStorePort: Send + Sync {
@@ -18,6 +18,11 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         &self,
         approval: ApprovalRequestRecord,
     ) -> Result<ApprovalRequestRecord>;
+
+    async fn get_latest_approval_for_task(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Option<ApprovalRequestRecord>>;
 
     async fn get_latest_approval_for_session(
         &self,

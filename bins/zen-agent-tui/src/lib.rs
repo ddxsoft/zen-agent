@@ -38,3 +38,8 @@ pub async fn run_session_once_for_test(
         height,
     ))
 }
+
+pub async fn run_tasks_once_for_test(endpoint: String, width: u16, height: u16) -> Result<String> {
+    let tasks = client::fetch_tasks_snapshot(endpoint).await?;
+    Ok(ui::render_task_board_to_string(&tasks, width, height))
+}

@@ -40,6 +40,10 @@ async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Re
         .get_session(started.session_id.clone())
         .await?
         .expect("session should exist");
+    let task = service
+        .get_task(waiting.task_id.clone())
+        .await?
+        .expect("task should exist");
     let approval = service
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
@@ -50,6 +54,39 @@ async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Re
         session.latest_task_lifecycle_state.as_deref(),
         Some("WAITING_APPROVAL")
     );
+    assert_eq!(
+        session.latest_approval_request_state.as_deref(),
+        Some("PENDING")
+    );
+    assert_eq!(
+        task.latest_approval_request_state.as_deref(),
+        Some("PENDING")
+    );
     assert_eq!(approval.approval_state, "PENDING");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
+        .await?;
+
+    let canceled = service
+        .cancel_task(waiting.task_id.clone(), "operator canceled".to_owned())
+        .await?;
+    let approval = service
+        .get_approval_request(waiting.approval_request_id.expect("approval id"))
+        .await?
+        .expect("approval should exist");
+
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert_eq!(approval.approval_state, "DENIED");
     Ok(())
 }

@@ -142,6 +142,10 @@ pub struct TaskRuntimeSnapshot {
     pub input_text: String,
     pub task_event_count: usize,
     pub last_event_type: Option<String>,
+    pub latest_approval_request_id: Option<String>,
+    pub latest_approval_request_state: Option<String>,
+    pub latest_background_job_id: Option<String>,
+    pub latest_background_job_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,8 +578,16 @@ where
         let Some(task) = self.task_store.get_task(&task_id).await? else {
             return Ok(None);
         };
-        let events = self.task_event_store.list_task_events(&task_id).await?;
-        Ok(Some(build_task_snapshot(&task, &events)))
+        Ok(Some(self.build_task_runtime_snapshot(task).await?))
+    }
+
+    pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
+        let tasks = self.task_store.list_tasks().await?;
+        let mut snapshots = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            snapshots.push(self.build_task_runtime_snapshot(task).await?);
+        }
+        Ok(snapshots)
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
@@ -583,11 +595,7 @@ where
         let tasks = self.task_store.list_session_tasks(&session_id).await?;
         let mut snapshots = Vec::with_capacity(tasks.len());
         for task in tasks {
-            let events = self
-                .task_event_store
-                .list_task_events(&task.task_id)
-                .await?;
-            snapshots.push(build_task_snapshot(&task, &events));
+            snapshots.push(self.build_task_runtime_snapshot(task).await?);
         }
         Ok(snapshots)
     }
@@ -595,6 +603,32 @@ where
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
         let events = self.task_event_store.list_task_events(&task_id).await?;
+
+        events
+            .into_iter()
+            .map(|event| {
+                Ok(TaskEventDeltaSnapshot {
+                    sequence_no: event.sequence_no,
+                    event_kind: event.event_kind.as_str().to_owned(),
+                    payload_json: event.payload_json,
+                    recorded_at: event
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let events = self
+            .task_event_store
+            .list_task_events_after(&task_id, after_sequence_no)
+            .await?;
 
         events
             .into_iter()
@@ -674,6 +708,90 @@ where
             .get_approval_request(&approval_request_id)
             .await?;
         Ok(approval.as_ref().map(build_approval_request_snapshot))
+    }
+
+    pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let Some(task) = self.task_store.get_task(&task_id).await? else {
+            return Err(anyhow!("task not found"));
+        };
+        let mut task_events = self.task_event_store.list_task_events(&task_id).await?;
+
+        match task.lifecycle_state {
+            TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
+            TaskLifecycleState::WaitingApproval => {}
+            TaskLifecycleState::Completed
+            | TaskLifecycleState::Failed
+            | TaskLifecycleState::Canceled => return Err(anyhow!("task already terminal")),
+            TaskLifecycleState::Executing | TaskLifecycleState::WaitingTool => {
+                return Err(anyhow!("task cannot be canceled while executing"));
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::Planned {
+            let jobs = self
+                .background_job_store
+                .list_task_background_jobs(&task.task_id)
+                .await?;
+            for mut job in jobs {
+                if job.lifecycle_state != BackgroundJobLifecycleState::Pending {
+                    continue;
+                }
+                job.lifecycle_state = BackgroundJobLifecycleState::Canceled;
+                job.last_error = Some(note.clone());
+                job.updated_at = OffsetDateTime::now_utc();
+                job.finished_at = Some(job.updated_at);
+                self.background_job_store.update_background_job(job).await?;
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(mut approval) = self
+                .approval_request_store
+                .get_latest_approval_for_task(&task.task_id)
+                .await?
+            {
+                if approval.approval_state == ApprovalRequestState::Pending {
+                    let prior_events = self
+                        .runtime_event_store
+                        .list_session_events(&task.session_id)
+                        .await?;
+                    let now = OffsetDateTime::now_utc();
+                    approval.approval_state = ApprovalRequestState::Denied;
+                    approval.resolution_note = Some(note.clone());
+                    approval.updated_at = now;
+                    approval.resolved_at = Some(now);
+                    let approval = self
+                        .approval_request_store
+                        .update_approval_request(approval)
+                        .await?;
+                    self.runtime_event_store
+                        .append_event(RuntimeEventRecord {
+                            event_id: RuntimeEventId(Uuid::new_v4()),
+                            session_id: task.session_id.clone(),
+                            sequence_no: prior_events.len() as i64 + 1,
+                            event_kind: RuntimeEventKind::ApprovalResolved,
+                            payload_json: serde_json::to_string(&ApprovalResolvedPayload {
+                                approval_request_id: approval.approval_request_id.0.to_string(),
+                                decision: approval.approval_state.as_str().to_owned(),
+                                note: note.clone(),
+                            })?,
+                            recorded_at: now,
+                        })
+                        .await?;
+                }
+            }
+        }
+
+        let canceled = self
+            .transition_task(
+                task,
+                TaskLifecycleState::Canceled,
+                &format!("operator canceled: {note}"),
+                &mut task_events,
+            )
+            .await?;
+        self.build_task_runtime_snapshot(canceled).await
     }
 
     pub async fn respond_approval(
@@ -1220,6 +1338,29 @@ where
         Ok(())
     }
 
+    async fn build_task_runtime_snapshot(&self, task: TaskRecord) -> Result<TaskRuntimeSnapshot> {
+        let events = self
+            .task_event_store
+            .list_task_events(&task.task_id)
+            .await?;
+        let latest_approval = self
+            .approval_request_store
+            .get_latest_approval_for_task(&task.task_id)
+            .await?;
+        let latest_background_job = self
+            .background_job_store
+            .list_task_background_jobs(&task.task_id)
+            .await?
+            .into_iter()
+            .last();
+        Ok(build_task_snapshot(
+            &task,
+            &events,
+            latest_approval.as_ref(),
+            latest_background_job.as_ref(),
+        ))
+    }
+
     async fn transition_task(
         &self,
         task: TaskRecord,
@@ -1300,7 +1441,12 @@ fn build_interrupt_snapshot(
     }
 }
 
-fn build_task_snapshot(task: &TaskRecord, events: &[TaskEventRecord]) -> TaskRuntimeSnapshot {
+fn build_task_snapshot(
+    task: &TaskRecord,
+    events: &[TaskEventRecord],
+    latest_approval: Option<&ApprovalRequestRecord>,
+    latest_background_job: Option<&BackgroundJobRecord>,
+) -> TaskRuntimeSnapshot {
     TaskRuntimeSnapshot {
         task_id: task.task_id.0.to_string(),
         session_id: task.session_id.0.to_string(),
@@ -1311,6 +1457,14 @@ fn build_task_snapshot(task: &TaskRecord, events: &[TaskEventRecord]) -> TaskRun
         last_event_type: events
             .last()
             .map(|event| event.event_kind.as_str().to_owned()),
+        latest_approval_request_id: latest_approval
+            .map(|approval| approval.approval_request_id.0.to_string()),
+        latest_approval_request_state: latest_approval
+            .map(|approval| approval.approval_state.as_str().to_owned()),
+        latest_background_job_id: latest_background_job
+            .map(|job| job.background_job_id.0.to_string()),
+        latest_background_job_state: latest_background_job
+            .map(|job| job.lifecycle_state.as_str().to_owned()),
     }
 }
 

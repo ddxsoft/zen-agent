@@ -23,6 +23,13 @@ impl TaskStorePort for NoopTaskStore {
         Ok(task)
     }
 
+    async fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
+        Ok(vec![
+            make_task_record(TaskId(Uuid::from_u128(9))),
+            make_task_record(TaskId(Uuid::from_u128(8))),
+        ])
+    }
+
     async fn list_session_tasks(&self, session_id: &SessionId) -> Result<Vec<TaskRecord>> {
         Ok(vec![make_task_record(TaskId(Uuid::from_u128(
             session_id.0.as_u128() + 1,
@@ -57,6 +64,19 @@ impl TaskEventStorePort for NoopTaskStore {
             recorded_at: OffsetDateTime::UNIX_EPOCH,
         }])
     }
+
+    async fn list_task_events_after(
+        &self,
+        task_id: &TaskId,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventRecord>> {
+        Ok(self
+            .list_task_events(task_id)
+            .await?
+            .into_iter()
+            .filter(|event| event.sequence_no > after_sequence_no)
+            .collect())
+    }
 }
 
 #[tokio::test]
@@ -69,16 +89,20 @@ async fn task_ports_smoke() -> Result<()> {
         .get_task(&task_id)
         .await?
         .expect("task snapshot should exist");
+    let listed = store.list_tasks().await?;
     let latest = store
         .get_latest_task_for_session(&session_id)
         .await?
         .expect("latest session task should exist");
     let events = store.list_task_events(&task_id).await?;
+    let delta_events = store.list_task_events_after(&task_id, 0).await?;
 
     assert_eq!(task.task_id, task_id);
+    assert_eq!(listed.len(), 2);
     assert_eq!(task.lifecycle_state, TaskLifecycleState::Queued);
     assert_eq!(latest.session_id, session_id);
     assert_eq!(events.len(), 1);
+    assert_eq!(delta_events.len(), 1);
     assert_eq!(events[0].event_kind, TaskEventKind::TaskCreated);
     Ok(())
 }

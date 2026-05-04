@@ -51,6 +51,27 @@ impl TaskEventStorePort for SqliteRuntimeStateStore {
 
         rows.into_iter().map(map_task_event_row).collect()
     }
+
+    async fn list_task_events_after(
+        &self,
+        task_id: &TaskId,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT event_id, task_id, sequence_no, event_kind, payload_json, recorded_at
+            FROM task_events
+            WHERE task_id = ?1 AND sequence_no > ?2
+            ORDER BY sequence_no ASC
+            "#,
+        )
+        .bind(task_id.0.to_string())
+        .bind(after_sequence_no)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_task_event_row).collect()
+    }
 }
 
 fn map_task_event_row(row: sqlx::sqlite::SqliteRow) -> Result<TaskEventRecord> {

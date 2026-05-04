@@ -10,6 +10,8 @@ pub trait TaskStorePort: Send + Sync {
 
     async fn update_task(&self, task: TaskRecord) -> Result<TaskRecord>;
 
+    async fn list_tasks(&self) -> Result<Vec<TaskRecord>>;
+
     async fn list_session_tasks(&self, session_id: &SessionId) -> Result<Vec<TaskRecord>>;
 
     async fn get_latest_task_for_session(

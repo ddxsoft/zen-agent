@@ -75,6 +75,20 @@ impl TaskStorePort for SqliteRuntimeStateStore {
         Ok(task)
     }
 
+    async fn list_tasks(&self) -> Result<Vec<TaskRecord>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT task_id, session_id, workspace_id, input_text, lifecycle_state, created_at, updated_at
+            FROM tasks
+            ORDER BY created_at DESC, task_id DESC
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_task_row).collect()
+    }
+
     async fn list_session_tasks(&self, session_id: &SessionId) -> Result<Vec<TaskRecord>> {
         let rows = sqlx::query(
             r#"

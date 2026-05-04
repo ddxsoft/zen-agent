@@ -19,12 +19,15 @@ use zen_agent_proto::control::{
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
-    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetVersionReply, GetVersionRequest,
-    HealthCheckReply, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
+    task_control_server::{TaskControl, TaskControlServer},
+    CancelTaskReply, CancelTaskRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest, GetTaskReply,
+    GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
+    InterruptSessionReply, InterruptSessionRequest, ListTasksReply, ListTasksRequest,
     RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    StartSessionReply, StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TranscriptItem,
-    WatchSessionEventsReply, WatchSessionEventsRequest,
+    StartSessionReply, StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TaskSnapshot,
+    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -312,6 +315,116 @@ impl SessionControl for ControlPlaneGrpc {
     }
 }
 
+#[tonic::async_trait]
+impl TaskControl for ControlPlaneGrpc {
+    type WatchTaskEventsStream =
+        Pin<Box<dyn Stream<Item = Result<WatchTaskEventsReply, tonic::Status>> + Send>>;
+
+    async fn list_tasks(
+        &self,
+        _request: tonic::Request<ListTasksRequest>,
+    ) -> Result<tonic::Response<ListTasksReply>, tonic::Status> {
+        let tasks = self
+            .session_runtime
+            .list_tasks()
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(ListTasksReply {
+            tasks: tasks.into_iter().map(map_task_snapshot).collect(),
+        }))
+    }
+
+    async fn get_task(
+        &self,
+        request: tonic::Request<GetTaskRequest>,
+    ) -> Result<tonic::Response<GetTaskReply>, tonic::Status> {
+        let task = self
+            .session_runtime
+            .get_task(request.into_inner().task_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(GetTaskReply {
+            task: task.map(map_task_snapshot),
+        }))
+    }
+
+    async fn cancel_task(
+        &self,
+        request: tonic::Request<CancelTaskRequest>,
+    ) -> Result<tonic::Response<CancelTaskReply>, tonic::Status> {
+        let request = request.into_inner();
+        let task = self
+            .session_runtime
+            .cancel_task(request.task_id, request.note)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(CancelTaskReply {
+            task: Some(map_task_snapshot(task)),
+        }))
+    }
+
+    async fn watch_task_events(
+        &self,
+        request: tonic::Request<WatchTaskEventsRequest>,
+    ) -> Result<tonic::Response<Self::WatchTaskEventsStream>, tonic::Status> {
+        let request = request.into_inner();
+        let task_id = request.task_id;
+        let after_sequence_no = request.after_sequence_no as i64;
+
+        self.session_runtime
+            .get_task(task_id.clone())
+            .await
+            .map_err(map_session_runtime_error)?
+            .ok_or_else(|| tonic::Status::not_found("task not found"))?;
+
+        let runtime = self.session_runtime.clone();
+        let (tx, rx) = mpsc::channel(16);
+
+        tokio::spawn(async move {
+            let mut last_seen = after_sequence_no;
+
+            loop {
+                match runtime
+                    .list_task_events_after(task_id.clone(), last_seen)
+                    .await
+                {
+                    Ok(events) => {
+                        for event in events {
+                            last_seen = event.sequence_no;
+                            if tx
+                                .send(Ok(WatchTaskEventsReply {
+                                    task_id: task_id.clone(),
+                                    sequence_no: event.sequence_no as u64,
+                                    event_type: event.event_kind,
+                                    payload_json: event.payload_json,
+                                    recorded_at: event.recorded_at,
+                                }))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(map_task_control_error(error))).await;
+                        return;
+                    }
+                }
+
+                sleep(Duration::from_millis(100)).await;
+            }
+        });
+
+        Ok(tonic::Response::new(
+            Box::pin(ReceiverStream::new(rx)) as Self::WatchTaskEventsStream
+        ))
+    }
+}
+
 pub async fn serve_with_listener_shutdown_and_database_url<F>(
     listener: TcpListener,
     database_url: String,
@@ -348,6 +461,7 @@ where
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
+        .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
@@ -390,6 +504,33 @@ fn map_approval_error(error: anyhow::Error) -> tonic::Status {
         }
         "unsupported approval decision" => {
             tonic::Status::invalid_argument("unsupported approval decision")
+        }
+        _ => internal_error(error),
+    }
+}
+
+fn map_task_snapshot(task: zen_agent_app::TaskRuntimeSnapshot) -> TaskSnapshot {
+    TaskSnapshot {
+        task_id: task.task_id,
+        session_id: task.session_id,
+        lifecycle_state: task.lifecycle_state,
+        workspace_id: task.workspace_id,
+        input_text: task.input_text,
+        task_event_count: task.task_event_count as u64,
+        last_event_type: task.last_event_type.unwrap_or_default(),
+        latest_approval_request_id: task.latest_approval_request_id.unwrap_or_default(),
+        latest_approval_request_state: task.latest_approval_request_state.unwrap_or_default(),
+        latest_background_job_id: task.latest_background_job_id.unwrap_or_default(),
+        latest_background_job_state: task.latest_background_job_state.unwrap_or_default(),
+    }
+}
+
+fn map_task_control_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "task not found" => tonic::Status::not_found("task not found"),
+        "task already terminal" => tonic::Status::failed_precondition("task already terminal"),
+        "task cannot be canceled while executing" => {
+            tonic::Status::failed_precondition("task cannot be canceled while executing")
         }
         _ => internal_error(error),
     }

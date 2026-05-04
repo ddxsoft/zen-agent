@@ -1,4 +1,4 @@
-pub const PROTO_BOUNDARY_PHASE: &str = "p3-m3-background-jobs";
+pub const PROTO_BOUNDARY_PHASE: &str = "p3-m4-task-control";
 
 pub mod control {
     tonic::include_proto!("zenagent.control.v1");

@@ -152,6 +152,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE INDEX IF NOT EXISTS idx_tasks_created
+        ON tasks(created_at DESC, task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE INDEX IF NOT EXISTS idx_tool_calls_task_created
         ON tool_calls(task_id, created_at DESC, tool_call_id DESC);
         "#,
@@ -181,6 +190,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_approval_requests_session_created
         ON approval_requests(session_id, created_at DESC, approval_request_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_approval_requests_task_created
+        ON approval_requests(task_id, created_at DESC, approval_request_id DESC);
         "#,
     )
     .execute(pool)

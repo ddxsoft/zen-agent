@@ -6,9 +6,11 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionRequest, RespondApprovalRequest, ResumeSessionRequest,
-    StartSessionRequest, SubmitPromptRequest, WatchSessionEventsRequest,
+    task_control_client::TaskControlClient, CancelTaskRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskRequest, GetVersionRequest,
+    HealthCheckRequest, InterruptSessionRequest, ListTasksRequest, RespondApprovalRequest,
+    ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest, WatchSessionEventsRequest,
+    WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -27,7 +29,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p3-m3");
+    assert_eq!(reply.phase, "p3-m4");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -42,7 +44,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p3-m3");
+    assert_eq!(reply.phase, "p3-m4");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -56,6 +58,10 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "InterruptSession".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
+            "ListTasks".to_owned(),
+            "GetTask".to_owned(),
+            "CancelTask".to_owned(),
+            "WatchTaskEvents".to_owned(),
         ]
     );
     let _ = shutdown_tx.send(());
@@ -489,6 +495,166 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
     assert_eq!(third.event_type, "BackgroundJobStarted");
     assert_eq!(fourth.event_type, "AssistantTurnCompleted");
     assert_eq!(fifth.event_type, "BackgroundJobCompleted");
+
+    drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let first = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let second = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let older = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: first.session_id.clone(),
+            prompt_text: "hello world".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let newer = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: second.session_id.clone(),
+            prompt_text: "approval:deploy prod".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let listed = tasks.list_tasks(ListTasksRequest {}).await?.into_inner();
+
+    assert_eq!(listed.tasks.len(), 2);
+    assert_eq!(listed.tasks[0].task_id, newer.task_id);
+    assert_eq!(listed.tasks[1].task_id, older.task_id);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "approval:deploy prod".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let fetched = tasks
+        .get_task(GetTaskRequest {
+            task_id: submitted.task_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("task");
+
+    assert_eq!(fetched.task_id, submitted.task_id);
+    assert_eq!(fetched.lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(fetched.latest_approval_request_state, "PENDING");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "background:echo do-not-run".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let canceled = tasks
+        .cancel_task(CancelTaskRequest {
+            task_id: submitted.task_id.clone(),
+            note: "operator canceled".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("task");
+
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert_eq!(canceled.latest_background_job_state, "CANCELED");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "hello world".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let mut stream = tasks
+        .watch_task_events(WatchTaskEventsRequest {
+            task_id: submitted.task_id,
+            after_sequence_no: 1,
+        })
+        .await?
+        .into_inner();
+
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let third = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+
+    assert_eq!(first.event_type, "TaskTransitioned");
+    assert_eq!(second.event_type, "TaskTransitioned");
+    assert_eq!(third.event_type, "TaskTransitioned");
 
     drop(stream);
     let _ = shutdown_tx.send(());

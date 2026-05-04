@@ -12,19 +12,21 @@ use ratatui::{
 };
 use std::io::{stdout, Stdout};
 
-use crate::client::{ControlPlaneStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot};
+use crate::client::{
+    ControlPlaneStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot, TaskSnapshot,
+};
 
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
     let rpc_lines = snapshot
         .supported_rpcs
-        .chunks(2)
+        .chunks(3)
         .map(|chunk| chunk.join(" | "))
         .collect::<Vec<_>>()
         .join("\n");
 
     let areas = Layout::vertical([
         Constraint::Length(4),
-        Constraint::Length(4),
+        Constraint::Length(5),
         Constraint::Min(3),
     ])
     .split(frame.area());
@@ -86,6 +88,60 @@ pub fn render_status_to_string(
     terminal
         .draw(|frame| draw_status_dashboard(frame, snapshot))
         .expect("draw status panel");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_task_board(frame: &mut Frame, tasks: &[TaskSnapshot]) {
+    let body = tasks
+        .iter()
+        .map(|task| {
+            format!(
+                "{} | {} | {} | {} | approval={} | background={}",
+                task.task_id,
+                task.lifecycle_state,
+                task.session_id,
+                task.last_event_type,
+                task.latest_approval_request_state,
+                task.latest_background_job_state
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    frame.render_widget(
+        Paragraph::new(body).block(Block::default().title("Tasks").borders(Borders::ALL)),
+        frame.area(),
+    );
+}
+
+pub fn render_task_board_to_terminal(tasks: &[TaskSnapshot]) -> Result<()> {
+    let mut stdout: Stdout = stdout();
+    enable_raw_mode()?;
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    terminal.draw(|frame| draw_task_board(frame, tasks))?;
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+pub fn render_task_board_to_string(tasks: &[TaskSnapshot], width: u16, height: u16) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_task_board(frame, tasks))
+        .expect("draw task board");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

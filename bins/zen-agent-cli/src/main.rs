@@ -12,6 +12,15 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Status,
+    Tasks,
+    Task {
+        task_id: String,
+    },
+    CancelTask {
+        task_id: String,
+        #[arg(long, default_value = "operator canceled")]
+        note: String,
+    },
     Transcript {
         session_id: String,
     },
@@ -26,6 +35,11 @@ enum Command {
         #[arg(long, default_value_t = 2)]
         limit: usize,
     },
+    WatchTask {
+        task_id: String,
+        #[arg(long, default_value_t = 3)]
+        limit: usize,
+    },
 }
 
 #[tokio::main]
@@ -36,6 +50,21 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => {
             print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+        }
+        Command::Tasks => {
+            print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
+        }
+        Command::Task { task_id } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_task_command(endpoint, task_id).await?
+            );
+        }
+        Command::CancelTask { task_id, note } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_cancel_task_command(endpoint, task_id, note).await?
+            );
         }
         Command::Transcript { session_id } => {
             print!(
@@ -59,6 +88,12 @@ async fn main() -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_watch_events_command(endpoint, session_id, limit).await?
+            );
+        }
+        Command::WatchTask { task_id, limit } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_watch_task_command(endpoint, task_id, limit).await?
             );
         }
     }

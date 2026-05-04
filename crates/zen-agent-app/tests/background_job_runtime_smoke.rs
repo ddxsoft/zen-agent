@@ -59,3 +59,31 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
         .any(|item| item.text == "stub-background: echoed hello world"));
     Ok(())
 }
+
+#[tokio::test]
+async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "background:echo do-not-run".to_owned(),
+        )
+        .await?;
+
+    let canceled = service
+        .cancel_task(submitted.task_id.clone(), "operator canceled".to_owned())
+        .await?;
+    let jobs = service
+        .list_task_background_jobs(submitted.task_id.clone())
+        .await?;
+    let ran = service
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert_eq!(jobs[0].lifecycle_state, "CANCELED");
+    assert_eq!(ran.executed_job_count, 0);
+    Ok(())
+}

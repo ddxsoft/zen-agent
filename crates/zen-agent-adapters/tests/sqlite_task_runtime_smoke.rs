@@ -4,10 +4,13 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    SessionId, SessionLifecycleState, SessionRecord, TaskEventId, TaskEventKind, TaskEventRecord,
-    TaskId, TaskLifecycleState, TaskRecord,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId,
+    SessionLifecycleState, SessionRecord, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord,
 };
-use zen_agent_ports::{SessionStorePort, TaskEventStorePort, TaskStorePort};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort,
+};
 
 #[tokio::test]
 async fn sqlite_store_persists_task_and_task_events_across_reopen() -> Result<()> {
@@ -25,11 +28,41 @@ async fn sqlite_store_persists_task_and_task_events_across_reopen() -> Result<()
 
     let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
     let loaded = reopened.get_task(&task.task_id).await?;
+    let listed = reopened.list_tasks().await?;
     let events = reopened.list_task_events(&task.task_id).await?;
+    let delta_events = reopened.list_task_events_after(&task.task_id, 0).await?;
 
     assert!(loaded.is_some());
+    assert_eq!(listed.len(), 1);
     assert_eq!(events.len(), 1);
+    assert_eq!(delta_events.len(), 1);
     assert_eq!(events[0].event_kind, TaskEventKind::TaskCreated);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_store_returns_latest_approval_for_task() -> Result<()> {
+    let db_url = temp_sqlite_database_url("task-approval-runtime");
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_queued_task(session.session_id.clone());
+    store.create_session(session.clone()).await?;
+    store.create_task(task.clone()).await?;
+    store
+        .create_approval_request(make_pending_approval_request(
+            task.task_id.clone(),
+            session.session_id.clone(),
+        ))
+        .await?;
+
+    let latest = store
+        .get_latest_approval_for_task(&task.task_id)
+        .await?
+        .expect("approval should exist");
+
+    assert_eq!(latest.task_id, task.task_id);
+    assert_eq!(latest.approval_state, ApprovalRequestState::Pending);
     Ok(())
 }
 
@@ -76,5 +109,21 @@ fn make_task_created_event(task: &TaskRecord, sequence_no: i64) -> TaskEventReco
         event_kind: TaskEventKind::TaskCreated,
         payload_json: format!(r#"{{"input_text":"{}"}}"#, task.input_text),
         recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn make_pending_approval_request(task_id: TaskId, session_id: SessionId) -> ApprovalRequestRecord {
+    let now = OffsetDateTime::now_utc();
+    ApprovalRequestRecord {
+        approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+        task_id,
+        session_id,
+        requested_action: "deploy prod".to_owned(),
+        reason: "approval required".to_owned(),
+        approval_state: ApprovalRequestState::Pending,
+        resolution_note: None,
+        created_at: now,
+        updated_at: now,
+        resolved_at: None,
     }
 }

@@ -92,6 +92,14 @@
 
 **目标：** 为个人用户提供最小多任务控制面。
 
+**实施计划：**
+
+- [2026-05-04-p3-m4-multi-task-observability-and-control-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p3-m4-multi-task-observability-and-control-baseline-implementation-plan.md)
+
+**基线文档：**
+
+- [2026-05-04-zen-agent-multi-task-observability-and-control-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-multi-task-observability-and-control-baseline.md)
+
 **成功标志：**
 
 - list tasks / get task / cancel task / watch task events 成立

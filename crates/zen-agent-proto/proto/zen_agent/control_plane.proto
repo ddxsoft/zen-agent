@@ -144,6 +144,56 @@ message WatchSessionEventsReply {
   string recorded_at = 5;
 }
 
+message TaskSnapshot {
+  string task_id = 1;
+  string session_id = 2;
+  string lifecycle_state = 3;
+  string workspace_id = 4;
+  string input_text = 5;
+  uint64 task_event_count = 6;
+  string last_event_type = 7;
+  string latest_approval_request_id = 8;
+  string latest_approval_request_state = 9;
+  string latest_background_job_id = 10;
+  string latest_background_job_state = 11;
+}
+
+message ListTasksRequest {}
+
+message ListTasksReply {
+  repeated TaskSnapshot tasks = 1;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+}
+
+message GetTaskReply {
+  optional TaskSnapshot task = 1;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+  string note = 2;
+}
+
+message CancelTaskReply {
+  optional TaskSnapshot task = 1;
+}
+
+message WatchTaskEventsRequest {
+  string task_id = 1;
+  uint64 after_sequence_no = 2;
+}
+
+message WatchTaskEventsReply {
+  string task_id = 1;
+  uint64 sequence_no = 2;
+  string event_type = 3;
+  string payload_json = 4;
+  string recorded_at = 5;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -165,4 +215,11 @@ service SessionControl {
 
 service ApprovalControl {
   rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
+}
+
+service TaskControl {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksReply);
+  rpc GetTask(GetTaskRequest) returns (GetTaskReply);
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskReply);
+  rpc WatchTaskEvents(WatchTaskEventsRequest) returns (stream WatchTaskEventsReply);
 }

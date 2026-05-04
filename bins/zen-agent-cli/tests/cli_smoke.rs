@@ -21,7 +21,11 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p3-m3"));
+    assert!(output.contains("p3-m4"));
+    assert!(output.contains("ListTasks"));
+    assert!(output.contains("GetTask"));
+    assert!(output.contains("CancelTask"));
+    assert!(output.contains("WatchTaskEvents"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -101,6 +105,40 @@ async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn tasks_command_lists_cross_session_task_states() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let first = start_session(endpoint.clone()).await?;
+    let second = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), first, "hello world").await?;
+    submit_prompt(endpoint.clone(), second, "approval:deploy prod").await?;
+
+    let output = zen_agent_cli::run_tasks_command(endpoint.clone()).await?;
+
+    assert!(output.contains("WAITING_APPROVAL"));
+    assert!(output.contains("COMPLETED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn watch_task_command_prints_task_transition_deltas() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let submitted =
+        submit_prompt_and_return_task(endpoint.clone(), session_id, "hello world").await?;
+
+    let output = zen_agent_cli::run_watch_task_command(endpoint.clone(), submitted, 3).await?;
+
+    assert!(output.contains("TaskTransitioned"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
         session_control_client::SessionControlClient, StartSessionRequest,
@@ -127,6 +165,26 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
         })
         .await?;
     Ok(())
+}
+
+async fn submit_prompt_and_return_task(
+    endpoint: String,
+    session_id: String,
+    prompt_text: &str,
+) -> Result<String> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, SubmitPromptRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let reply = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply.task_id)
 }
 
 async fn seed_single_turn(endpoint: String) -> Result<String> {
