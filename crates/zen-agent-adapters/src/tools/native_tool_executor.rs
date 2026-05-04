@@ -1,0 +1,38 @@
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use serde::Deserialize;
+use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+
+#[derive(Debug, Default, Clone)]
+pub struct NativeToolExecutor;
+
+impl NativeToolExecutor {
+    pub fn for_p4_m3() -> Self {
+        Self
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct EchoInput {
+    text: String,
+}
+
+#[async_trait]
+impl ToolExecutorPort for NativeToolExecutor {
+    async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
+        match request.tool_name.as_str() {
+            "native.echo" => {
+                let input: EchoInput = serde_json::from_str(&request.input_json)?;
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "echoed_text": input.text,
+                        "tool_mode": "native",
+                        "workspace_id": request.context.workspace_id,
+                    })
+                    .to_string(),
+                })
+            }
+            other => Err(anyhow!("unsupported native tool: {other}")),
+        }
+    }
+}
