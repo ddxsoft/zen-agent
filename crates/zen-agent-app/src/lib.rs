@@ -11,7 +11,8 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session_runtime::{
-    RuntimeEventDeltaSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    InterruptSessionResult, ResumeSessionResult, RuntimeEventDeltaSnapshot,
+    SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub type SqliteSessionRuntimeAppService =

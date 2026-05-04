@@ -17,6 +17,7 @@ pub fn assemble_turn_messages(
     for event in prior_events {
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
+            RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

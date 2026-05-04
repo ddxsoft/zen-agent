@@ -28,6 +28,7 @@ fn session_domain_smoke() {
 
     assert_eq!(session.workspace_id, "default");
     assert_eq!(session.lifecycle_state, SessionLifecycleState::Idle);
+    assert_eq!(SessionLifecycleState::Interrupted.as_str(), "INTERRUPTED");
     assert_eq!(event.event_kind, RuntimeEventKind::SessionStarted);
     assert_eq!(event.sequence_no, 1);
 }

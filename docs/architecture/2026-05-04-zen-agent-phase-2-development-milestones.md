@@ -117,6 +117,11 @@
 
 **目标：** 建立单会话的恢复、中断和重连能力。
 
+**实施与基线文档：**
+
+- [2026-05-04-p2-m4-resume-and-interrupt-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p2-m4-resume-and-interrupt-baseline-implementation-plan.md)
+- [2026-05-04-zen-agent-resume-and-interrupt-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-resume-and-interrupt-baseline.md)
+
 **成功标志：**
 
 - session 可恢复

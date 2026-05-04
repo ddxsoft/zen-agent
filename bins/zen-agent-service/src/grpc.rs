@@ -18,7 +18,8 @@ use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
     GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
     GetSessionTranscriptReply, GetSessionTranscriptRequest, GetVersionReply, GetVersionRequest,
-    HealthCheckReply, HealthCheckRequest, StartSessionReply, StartSessionRequest,
+    HealthCheckReply, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
+    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
     SubmitPromptReply, SubmitPromptRequest, TranscriptItem, WatchSessionEventsReply,
     WatchSessionEventsRequest,
 };
@@ -147,6 +148,44 @@ impl SessionControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn interrupt_session(
+        &self,
+        request: tonic::Request<InterruptSessionRequest>,
+    ) -> Result<tonic::Response<InterruptSessionReply>, tonic::Status> {
+        let reply = self
+            .session_runtime
+            .interrupt_session(request.into_inner().session_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(InterruptSessionReply {
+            session_id: reply.session_id,
+            lifecycle_state: reply.lifecycle_state,
+            workspace_id: reply.workspace_id,
+            runtime_event_count: reply.runtime_event_count as u64,
+            last_event_type: reply.last_event_type.unwrap_or_default(),
+        }))
+    }
+
+    async fn resume_session(
+        &self,
+        request: tonic::Request<ResumeSessionRequest>,
+    ) -> Result<tonic::Response<ResumeSessionReply>, tonic::Status> {
+        let reply = self
+            .session_runtime
+            .resume_session(request.into_inner().session_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(ResumeSessionReply {
+            session_id: reply.session_id,
+            lifecycle_state: reply.lifecycle_state,
+            workspace_id: reply.workspace_id,
+            runtime_event_count: reply.runtime_event_count as u64,
+            last_event_type: reply.last_event_type.unwrap_or_default(),
+        }))
+    }
+
     async fn get_session_transcript(
         &self,
         request: tonic::Request<GetSessionTranscriptRequest>,
@@ -259,11 +298,11 @@ fn internal_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
-    if error.to_string() == "session not found" {
-        return tonic::Status::not_found("session not found");
+    match error.to_string().as_str() {
+        "session not found" => tonic::Status::not_found("session not found"),
+        "session interrupted" => tonic::Status::failed_precondition("session interrupted"),
+        _ => internal_error(error),
     }
-
-    internal_error(error)
 }
 
 fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {

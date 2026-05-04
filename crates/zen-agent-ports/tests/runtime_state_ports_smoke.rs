@@ -25,6 +25,10 @@ impl SessionStorePort for NoopStore {
             updated_at: OffsetDateTime::UNIX_EPOCH,
         }))
     }
+
+    async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord> {
+        Ok(session)
+    }
 }
 
 #[async_trait]
@@ -76,8 +80,18 @@ async fn runtime_state_ports_smoke() -> Result<()> {
         .expect("session snapshot should exist");
     let events = store.list_session_events(&session_id).await?;
     let unseen = store.list_session_events_after(&session_id, 1).await?;
+    let updated = store
+        .update_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Interrupted,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .await?;
 
     assert_eq!(session.lifecycle_state, SessionLifecycleState::Idle);
+    assert_eq!(updated.lifecycle_state, SessionLifecycleState::Interrupted);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_kind, RuntimeEventKind::SessionStarted);
     assert_eq!(unseen.len(), 1);

@@ -41,3 +41,21 @@ async fn submit_prompt_rebuilds_history_from_runtime_events() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn submit_prompt_rejects_interrupted_session() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+
+    let err = service
+        .submit_prompt(started.session_id.clone(), "blocked".to_owned())
+        .await
+        .expect_err("submit should fail while interrupted");
+
+    assert!(err.to_string().contains("session interrupted"));
+    Ok(())
+}

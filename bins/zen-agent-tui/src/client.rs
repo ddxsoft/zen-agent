@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient, GetSessionShellRequest,
+    session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest,
 };
 
@@ -29,6 +29,15 @@ pub struct TranscriptItemSnapshot {
 pub struct SessionTranscriptSnapshot {
     pub session_id: String,
     pub items: Vec<TranscriptItemSnapshot>,
+    pub runtime_event_count: u64,
+    pub last_event_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSnapshot {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
     pub runtime_event_count: u64,
     pub last_event_type: String,
 }
@@ -82,6 +91,25 @@ pub async fn fetch_session_transcript(
                 recorded_at: item.recorded_at,
             })
             .collect(),
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn fetch_session_snapshot(
+    endpoint: String,
+    session_id: String,
+) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .get_session(GetSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
         runtime_event_count: reply.runtime_event_count,
         last_event_type: reply.last_event_type,
     })

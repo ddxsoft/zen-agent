@@ -10,6 +10,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
     for event in events {
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
+            RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

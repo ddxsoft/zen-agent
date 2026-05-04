@@ -12,13 +12,15 @@ use ratatui::{
 };
 use std::io::{stdout, Stdout};
 
-use crate::client::{ControlPlaneStatusSnapshot, SessionTranscriptSnapshot};
+use crate::client::{ControlPlaneStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot};
 
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
-    let rpc_lines = match snapshot.supported_rpcs.as_slice() {
-        [a, b, c, d, e, f] => format!("{a} | {b}\n{c} | {d}\n{e}\n{f}"),
-        _ => snapshot.supported_rpcs.join("\n"),
-    };
+    let rpc_lines = snapshot
+        .supported_rpcs
+        .chunks(2)
+        .map(|chunk| chunk.join(" | "))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     let areas = Layout::vertical([
         Constraint::Length(4),
@@ -120,6 +122,58 @@ pub fn render_transcript_to_string(
     terminal
         .draw(|frame| draw_transcript_dashboard(frame, snapshot))
         .expect("draw transcript panel");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_session_dashboard(
+    frame: &mut Frame,
+    session: &SessionSnapshot,
+    transcript: &SessionTranscriptSnapshot,
+) {
+    let areas = Layout::vertical([Constraint::Length(6), Constraint::Min(6)]).split(frame.area());
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "session: {}\nstate: {}\nlast_event: {}",
+            session.session_id, session.lifecycle_state, session.last_event_type
+        ))
+        .block(Block::default().title("Session").borders(Borders::ALL)),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(
+            transcript
+                .items
+                .iter()
+                .map(|item| format!("{}: {}", item.role, item.text))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .block(Block::default().title("Transcript").borders(Borders::ALL)),
+        areas[1],
+    );
+}
+
+pub fn render_session_to_string(
+    session: &SessionSnapshot,
+    transcript: &SessionTranscriptSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_session_dashboard(frame, session, transcript))
+        .expect("draw session panel");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

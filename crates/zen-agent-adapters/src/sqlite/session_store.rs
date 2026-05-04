@@ -42,6 +42,24 @@ impl SessionStorePort for SqliteRuntimeStateStore {
 
         row.map(map_session_row).transpose()
     }
+
+    async fn update_session(&self, session: SessionRecord) -> Result<SessionRecord> {
+        sqlx::query(
+            r#"
+            UPDATE sessions
+            SET workspace_id = ?2, lifecycle_state = ?3, updated_at = ?4
+            WHERE session_id = ?1
+            "#,
+        )
+        .bind(session.session_id.0.to_string())
+        .bind(session.workspace_id.clone())
+        .bind(session.lifecycle_state.as_str())
+        .bind(format_timestamp(session.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(session)
+    }
 }
 
 fn map_session_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionRecord> {
@@ -57,6 +75,7 @@ fn map_session_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionRecord> {
 fn parse_lifecycle_state(value: &str) -> Result<SessionLifecycleState> {
     match value {
         "IDLE" => Ok(SessionLifecycleState::Idle),
+        "INTERRUPTED" => Ok(SessionLifecycleState::Interrupted),
         _ => Err(anyhow!("unknown lifecycle_state: {value}")),
     }
 }

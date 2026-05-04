@@ -1,0 +1,49 @@
+use anyhow::Result;
+
+#[tokio::test]
+async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let interrupted = service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    let fetched = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    assert_eq!(interrupted.lifecycle_state, "INTERRUPTED");
+    assert_eq!(fetched.lifecycle_state, "INTERRUPTED");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_kind, "SessionInterrupted");
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_session_rejects_submit_prompt_until_resumed() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+
+    let err = service
+        .submit_prompt(started.session_id.clone(), "hello world".to_owned())
+        .await
+        .expect_err("submit should be blocked while interrupted");
+    assert!(err.to_string().contains("session interrupted"));
+
+    let resumed = service.resume_session(started.session_id.clone()).await?;
+    assert_eq!(resumed.lifecycle_state, "IDLE");
+
+    let reply = service
+        .submit_prompt(started.session_id.clone(), "hello world".to_owned())
+        .await?;
+    assert_eq!(reply.assistant_text, "stub-echo: hello world");
+    Ok(())
+}

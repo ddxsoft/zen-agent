@@ -89,6 +89,7 @@ Zen Agent 的规划分为两层：
 - [2026-05-04-zen-agent-session-runtime-store-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-session-runtime-store-baseline.md)
 - [2026-05-04-zen-agent-minimal-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-minimal-turn-loop-baseline.md)
 - [2026-05-04-zen-agent-transcript-and-streaming-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-transcript-and-streaming-baseline.md)
+- [2026-05-04-zen-agent-resume-and-interrupt-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-resume-and-interrupt-baseline.md)
 
 **退出条件：**
 

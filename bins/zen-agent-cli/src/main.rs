@@ -15,6 +15,12 @@ enum Command {
     Transcript {
         session_id: String,
     },
+    InterruptSession {
+        session_id: String,
+    },
+    ResumeSession {
+        session_id: String,
+    },
     WatchEvents {
         session_id: String,
         #[arg(long, default_value_t = 2)]
@@ -35,6 +41,18 @@ async fn main() -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_transcript_command(endpoint, session_id).await?
+            );
+        }
+        Command::InterruptSession { session_id } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_interrupt_session_command(endpoint, session_id).await?
+            );
+        }
+        Command::ResumeSession { session_id } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_resume_session_command(endpoint, session_id).await?
             );
         }
         Command::WatchEvents { session_id, limit } => {

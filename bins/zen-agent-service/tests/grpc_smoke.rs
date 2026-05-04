@@ -6,8 +6,8 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, StartSessionRequest,
-    SubmitPromptRequest, WatchSessionEventsRequest,
+    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
+    ResumeSessionRequest, StartSessionRequest, SubmitPromptRequest, WatchSessionEventsRequest,
 };
 
 #[tokio::test]
@@ -26,7 +26,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p2-m3");
+    assert_eq!(reply.phase, "p2-m4");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -41,7 +41,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p2-m3");
+    assert_eq!(reply.phase, "p2-m4");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -52,6 +52,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "SubmitPrompt".to_owned(),
             "GetSessionTranscript".to_owned(),
             "WatchSessionEvents".to_owned(),
+            "InterruptSession".to_owned(),
+            "ResumeSession".to_owned(),
         ]
     );
     let _ = shutdown_tx.send(());
@@ -183,6 +185,103 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
     assert_eq!(first.event_type, "UserPromptSubmitted");
     assert_eq!(second.event_type, "AssistantTurnCompleted");
     drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let interrupted = client
+        .interrupt_session(InterruptSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(interrupted.lifecycle_state, "INTERRUPTED");
+
+    let err = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello world".to_owned(),
+        })
+        .await
+        .expect_err("submit should fail while interrupted");
+    assert_eq!(err.code(), tonic::Code::FailedPrecondition);
+
+    let resumed = client
+        .resume_session(ResumeSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(resumed.lifecycle_state, "IDLE");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence_cursor(
+) -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = operator
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+        })
+        .await?
+        .into_inner();
+
+    operator
+        .interrupt_session(InterruptSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+    let interrupted = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    assert_eq!(interrupted.event_type, "SessionInterrupted");
+    let last_seen = interrupted.sequence_no;
+    drop(stream);
+
+    operator
+        .resume_session(ResumeSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+
+    let mut reconnect_stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: last_seen,
+        })
+        .await?
+        .into_inner();
+    let resumed = timeout(Duration::from_secs(2), reconnect_stream.message())
+        .await??
+        .unwrap();
+
+    assert_eq!(resumed.event_type, "SessionResumed");
+    drop(reconnect_stream);
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

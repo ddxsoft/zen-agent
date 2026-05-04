@@ -11,7 +11,7 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p2-m3".to_owned(),
+        phase: "p2-m4".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
@@ -20,6 +20,8 @@ fn status_screen_renders_control_plane_snapshot() {
             "SubmitPrompt".to_owned(),
             "GetSessionTranscript".to_owned(),
             "WatchSessionEvents".to_owned(),
+            "InterruptSession".to_owned(),
+            "ResumeSession".to_owned(),
         ],
     };
 
@@ -33,7 +35,9 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("SubmitPrompt"));
     assert!(rendered.contains("GetSessionTranscript"));
     assert!(rendered.contains("WatchSessionEvents"));
-    assert!(rendered.contains("p2-m3"));
+    assert!(rendered.contains("InterruptSession"));
+    assert!(rendered.contains("ResumeSession"));
+    assert!(rendered.contains("p2-m4"));
 }
 
 #[tokio::test]
@@ -48,7 +52,9 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("SubmitPrompt"));
     assert!(rendered.contains("GetSessionTranscript"));
     assert!(rendered.contains("WatchSessionEvents"));
-    assert!(rendered.contains("p2-m3"));
+    assert!(rendered.contains("InterruptSession"));
+    assert!(rendered.contains("ResumeSession"));
+    assert!(rendered.contains("p2-m4"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -89,6 +95,22 @@ async fn tui_transcript_screen_renders_backend_owned_messages() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn reconnecting_tui_session_panel_reads_interrupted_state_from_backend() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    interrupt_session(endpoint.clone(), session_id.clone()).await?;
+
+    let rendered =
+        zen_agent_tui::run_session_once_for_test(endpoint.clone(), session_id, 72, 16).await?;
+
+    assert!(rendered.contains("INTERRUPTED"));
+    assert!(rendered.contains("SessionInterrupted"));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
         session_control_client::SessionControlClient, StartSessionRequest,
@@ -113,6 +135,18 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
             session_id,
             prompt_text: prompt_text.to_owned(),
         })
+        .await?;
+    Ok(())
+}
+
+async fn interrupt_session(endpoint: String, session_id: String) -> Result<()> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, InterruptSessionRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    client
+        .interrupt_session(InterruptSessionRequest { session_id })
         .await?;
     Ok(())
 }

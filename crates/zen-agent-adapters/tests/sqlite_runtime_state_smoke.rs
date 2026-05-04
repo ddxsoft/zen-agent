@@ -31,6 +31,28 @@ async fn sqlite_store_persists_session_and_initial_event_across_reopen() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_store_updates_persisted_session_lifecycle_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("runtime_state_update");
+
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut session = make_idle_session();
+    first.create_session(session.clone()).await?;
+    session.lifecycle_state = SessionLifecycleState::Interrupted;
+    session.updated_at = OffsetDateTime::now_utc();
+    first.update_session(session.clone()).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_session(&session.session_id)
+        .await?
+        .expect("session should persist");
+
+    assert_eq!(loaded.lifecycle_state, SessionLifecycleState::Interrupted);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));

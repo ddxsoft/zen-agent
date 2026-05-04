@@ -8,12 +8,14 @@ pub struct SessionId(pub Uuid);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionLifecycleState {
     Idle,
+    Interrupted,
 }
 
 impl SessionLifecycleState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Idle => "IDLE",
+            Self::Interrupted => "INTERRUPTED",
         }
     }
 }

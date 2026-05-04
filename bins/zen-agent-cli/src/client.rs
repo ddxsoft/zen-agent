@@ -1,8 +1,9 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, WatchSessionEventsRequest,
+    session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
+    ResumeSessionRequest, WatchSessionEventsRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,15 @@ pub struct RuntimeEventSnapshot {
     pub event_type: String,
     pub payload_json: String,
     pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSnapshot {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub runtime_event_count: u64,
+    pub last_event_type: String,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -126,4 +136,55 @@ pub async fn watch_session_events_until(
     }
 
     Ok(events)
+}
+
+pub async fn fetch_session_snapshot(
+    endpoint: String,
+    session_id: String,
+) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .get_session(GetSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn interrupt_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .interrupt_session(InterruptSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn resume_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .resume_session(ResumeSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
 }

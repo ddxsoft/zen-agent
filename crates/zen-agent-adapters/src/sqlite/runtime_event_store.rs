@@ -90,6 +90,8 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "SessionStarted" => Ok(RuntimeEventKind::SessionStarted),
         "UserPromptSubmitted" => Ok(RuntimeEventKind::UserPromptSubmitted),
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
+        "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),
+        "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

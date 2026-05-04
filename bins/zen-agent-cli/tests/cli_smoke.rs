@@ -19,7 +19,9 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("SubmitPrompt"));
     assert!(output.contains("GetSessionTranscript"));
     assert!(output.contains("WatchSessionEvents"));
-    assert!(output.contains("p2-m3"));
+    assert!(output.contains("InterruptSession"));
+    assert!(output.contains("ResumeSession"));
+    assert!(output.contains("p2-m4"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -74,6 +76,26 @@ async fn watch_events_command_prints_streamed_runtime_events() -> Result<()> {
 
     assert!(output.contains("UserPromptSubmitted"));
     assert!(output.contains("AssistantTurnCompleted"));
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let interrupted =
+        zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
+    assert!(interrupted.contains("INTERRUPTED"));
+    assert!(interrupted.contains("SessionInterrupted"));
+
+    let resumed =
+        zen_agent_cli::run_resume_session_command(endpoint.clone(), session_id.clone()).await?;
+    assert!(resumed.contains("IDLE"));
+    assert!(resumed.contains("SessionResumed"));
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

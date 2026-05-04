@@ -6,7 +6,7 @@ mod transcript;
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
 pub use runtime_event::{
     AssistantTurnCompletedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    UserPromptSubmittedPayload,
+    SessionInterruptedPayload, SessionResumedPayload, UserPromptSubmittedPayload,
 };
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use transcript::{TranscriptItem, TranscriptItemRole};

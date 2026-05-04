@@ -49,6 +49,30 @@ message GetSessionReply {
   string last_event_type = 5;
 }
 
+message InterruptSessionRequest {
+  string session_id = 1;
+}
+
+message InterruptSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+}
+
+message ResumeSessionRequest {
+  string session_id = 1;
+}
+
+message ResumeSessionReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  uint64 runtime_event_count = 4;
+  string last_event_type = 5;
+}
+
 message SubmitPromptRequest {
   string session_id = 1;
   string prompt_text = 2;
@@ -107,6 +131,8 @@ service SessionControl {
   rpc GetSessionShell(GetSessionShellRequest) returns (GetSessionShellReply);
   rpc StartSession(StartSessionRequest) returns (StartSessionReply);
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
+  rpc InterruptSession(InterruptSessionRequest) returns (InterruptSessionReply);
+  rpc ResumeSession(ResumeSessionRequest) returns (ResumeSessionReply);
   rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
   rpc GetSessionTranscript(GetSessionTranscriptRequest) returns (GetSessionTranscriptReply);
   rpc WatchSessionEvents(WatchSessionEventsRequest) returns (stream WatchSessionEventsReply);

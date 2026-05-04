@@ -4,8 +4,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, ChatCompletionRequest, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
-    UserPromptSubmittedPayload,
+    RuntimeEventRecord, SessionId, SessionInterruptedPayload, SessionLifecycleState, SessionRecord,
+    SessionResumedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ChatModelPort, RuntimeEventStorePort, SessionStorePort};
 
@@ -32,6 +32,17 @@ pub struct SubmitPromptResult {
     pub runtime_event_count: usize,
     pub last_event_type: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterruptSessionResult {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub runtime_event_count: usize,
+    pub last_event_type: Option<String>,
+}
+
+pub type ResumeSessionResult = InterruptSessionResult;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionTranscriptItemSnapshot {
@@ -129,6 +140,9 @@ where
         let Some(session) = self.session_store.get_session(&session_id).await? else {
             return Err(anyhow!("session not found"));
         };
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
         let prior_events = self
             .runtime_event_store
             .list_session_events(&session_id)
@@ -177,6 +191,76 @@ where
             runtime_event_count: prior_events.len() + 2,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
         })
+    }
+
+    pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(mut session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let mut events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Ok(build_interrupt_snapshot(&session, &events));
+        }
+
+        session.lifecycle_state = SessionLifecycleState::Interrupted;
+        session.updated_at = OffsetDateTime::now_utc();
+        let session = self.session_store.update_session(session).await?;
+        let event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::SessionInterrupted,
+                payload_json: serde_json::to_string(&SessionInterruptedPayload {
+                    reason: "operator request".to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        events.push(event);
+
+        Ok(build_interrupt_snapshot(&session, &events))
+    }
+
+    pub async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(mut session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let mut events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+
+        if session.lifecycle_state == SessionLifecycleState::Idle {
+            return Ok(build_interrupt_snapshot(&session, &events));
+        }
+
+        session.lifecycle_state = SessionLifecycleState::Idle;
+        session.updated_at = OffsetDateTime::now_utc();
+        let session = self.session_store.update_session(session).await?;
+        let event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::SessionResumed,
+                payload_json: serde_json::to_string(&SessionResumedPayload {
+                    resumed_from: SessionLifecycleState::Interrupted.as_str().to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        events.push(event);
+
+        Ok(build_interrupt_snapshot(&session, &events))
     }
 
     pub async fn get_session_transcript(
@@ -253,6 +337,21 @@ fn build_snapshot(
     events: &[RuntimeEventRecord],
 ) -> SessionRuntimeSnapshot {
     SessionRuntimeSnapshot {
+        session_id: session.session_id.0.to_string(),
+        lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+        workspace_id: session.workspace_id.clone(),
+        runtime_event_count: events.len(),
+        last_event_type: events
+            .last()
+            .map(|event| event.event_kind.as_str().to_owned()),
+    }
+}
+
+fn build_interrupt_snapshot(
+    session: &SessionRecord,
+    events: &[RuntimeEventRecord],
+) -> InterruptSessionResult {
+    InterruptSessionResult {
         session_id: session.session_id.0.to_string(),
         lifecycle_state: session.lifecycle_state.as_str().to_owned(),
         workspace_id: session.workspace_id.clone(),

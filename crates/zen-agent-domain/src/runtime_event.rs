@@ -12,6 +12,8 @@ pub enum RuntimeEventKind {
     SessionStarted,
     UserPromptSubmitted,
     AssistantTurnCompleted,
+    SessionInterrupted,
+    SessionResumed,
 }
 
 impl RuntimeEventKind {
@@ -20,6 +22,8 @@ impl RuntimeEventKind {
             Self::SessionStarted => "SessionStarted",
             Self::UserPromptSubmitted => "UserPromptSubmitted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
+            Self::SessionInterrupted => "SessionInterrupted",
+            Self::SessionResumed => "SessionResumed",
         }
     }
 }
@@ -32,6 +36,16 @@ pub struct UserPromptSubmittedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantTurnCompletedPayload {
     pub assistant_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInterruptedPayload {
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionResumedPayload {
+    pub resumed_from: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

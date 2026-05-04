@@ -52,3 +52,31 @@ pub async fn run_watch_events_command(
         .collect::<Vec<_>>();
     Ok(lines.join("\n"))
 }
+
+pub async fn run_interrupt_session_command(endpoint: String, session_id: String) -> Result<String> {
+    let snapshot = client::interrupt_session(endpoint, session_id).await?;
+    Ok(format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "lifecycle_state: {lifecycle_state}\n",
+            "last_event_type: {last_event_type}\n"
+        ),
+        session_id = snapshot.session_id,
+        lifecycle_state = snapshot.lifecycle_state,
+        last_event_type = snapshot.last_event_type,
+    ))
+}
+
+pub async fn run_resume_session_command(endpoint: String, session_id: String) -> Result<String> {
+    let snapshot = client::resume_session(endpoint, session_id).await?;
+    Ok(format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "lifecycle_state: {lifecycle_state}\n",
+            "last_event_type: {last_event_type}\n"
+        ),
+        session_id = snapshot.session_id,
+        lifecycle_state = snapshot.lifecycle_state,
+        last_event_type = snapshot.last_event_type,
+    ))
+}
