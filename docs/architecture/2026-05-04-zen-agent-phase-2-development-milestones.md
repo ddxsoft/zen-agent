@@ -64,6 +64,11 @@
 
 **目标：** 建立 service 侧的最小模型调用回合。
 
+**实施与基线文档：**
+
+- [2026-05-04-p2-m2-minimal-llm-turn-loop-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p2-m2-minimal-llm-turn-loop-baseline-implementation-plan.md)
+- [2026-05-04-zen-agent-minimal-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-minimal-turn-loop-baseline.md)
+
 **成功标志：**
 
 - prompt 组装最小路径成立
@@ -74,6 +79,7 @@
 
 - LLM adapter 测试通过
 - 最小 turn loop 集成测试通过
+- `SubmitPrompt` control-plane smoke tests 通过
 
 **不要把 P2-M2 扩展成：**
 

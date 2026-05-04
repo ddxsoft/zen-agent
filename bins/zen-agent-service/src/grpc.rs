@@ -12,7 +12,7 @@ use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
     GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
     GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest, StartSessionReply,
-    StartSessionRequest,
+    StartSessionRequest, SubmitPromptReply, SubmitPromptRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -114,6 +114,27 @@ impl SessionControl for ControlPlaneGrpc {
             last_event_type: snapshot.last_event_type.unwrap_or_default(),
         }))
     }
+
+    async fn submit_prompt(
+        &self,
+        request: tonic::Request<SubmitPromptRequest>,
+    ) -> Result<tonic::Response<SubmitPromptReply>, tonic::Status> {
+        let request = request.into_inner();
+        let reply = self
+            .session_runtime
+            .submit_prompt(request.session_id, request.prompt_text)
+            .await
+            .map_err(map_submit_prompt_error)?;
+
+        Ok(tonic::Response::new(SubmitPromptReply {
+            session_id: reply.session_id,
+            lifecycle_state: reply.lifecycle_state,
+            workspace_id: reply.workspace_id,
+            assistant_text: reply.assistant_text,
+            runtime_event_count: reply.runtime_event_count as u64,
+            last_event_type: reply.last_event_type.unwrap_or_default(),
+        }))
+    }
 }
 
 pub async fn serve_with_listener_shutdown_and_database_url<F>(
@@ -138,4 +159,12 @@ where
 
 fn internal_error(error: anyhow::Error) -> tonic::Status {
     tonic::Status::internal(error.to_string())
+}
+
+fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
+    if error.to_string() == "session not found" {
+        return tonic::Status::not_found("session not found");
+    }
+
+    internal_error(error)
 }

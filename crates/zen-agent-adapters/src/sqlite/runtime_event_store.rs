@@ -67,6 +67,8 @@ fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RuntimeEventRecord> {
 fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
     match value {
         "SessionStarted" => Ok(RuntimeEventKind::SessionStarted),
+        "UserPromptSubmitted" => Ok(RuntimeEventKind::UserPromptSubmitted),
+        "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

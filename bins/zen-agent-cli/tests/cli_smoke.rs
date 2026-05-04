@@ -16,7 +16,8 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("GetSessionShell"));
     assert!(output.contains("StartSession"));
     assert!(output.contains("GetSession"));
-    assert!(output.contains("p2-m1"));
+    assert!(output.contains("SubmitPrompt"));
+    assert!(output.contains("p2-m2"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -49,6 +49,20 @@ message GetSessionReply {
   string last_event_type = 5;
 }
 
+message SubmitPromptRequest {
+  string session_id = 1;
+  string prompt_text = 2;
+}
+
+message SubmitPromptReply {
+  string session_id = 1;
+  string lifecycle_state = 2;
+  string workspace_id = 3;
+  string assistant_text = 4;
+  uint64 runtime_event_count = 5;
+  string last_event_type = 6;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -61,4 +75,5 @@ service SessionControl {
   rpc GetSessionShell(GetSessionShellRequest) returns (GetSessionShellReply);
   rpc StartSession(StartSessionRequest) returns (StartSessionReply);
   rpc GetSession(GetSessionRequest) returns (GetSessionReply);
+  rpc SubmitPrompt(SubmitPromptRequest) returns (SubmitPromptReply);
 }

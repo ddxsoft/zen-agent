@@ -1,16 +1,17 @@
+mod prompt_assembly;
 mod service_shell;
 mod session_runtime;
 
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
 
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
-pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot};
+pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub type SqliteSessionRuntimeAppService =
-    SessionRuntimeAppService<SqliteRuntimeStateStore, SqliteRuntimeStateStore>;
+    SessionRuntimeAppService<SqliteRuntimeStateStore, SqliteRuntimeStateStore, StubChatModel>;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let mut path = std::env::temp_dir();
@@ -23,7 +24,11 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
-    Ok(SessionRuntimeAppService::new(store.clone(), store))
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store,
+        StubChatModel,
+    ))
 }
 
 pub fn build_bootstrap_workspace() -> WorkspaceId {

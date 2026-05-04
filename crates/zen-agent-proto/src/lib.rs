@@ -1,4 +1,4 @@
-pub const PROTO_BOUNDARY_PHASE: &str = "p2-m1-runtime-state";
+pub const PROTO_BOUNDARY_PHASE: &str = "p2-m2-turn-loop";
 
 pub mod control {
     tonic::include_proto!("zenagent.control.v1");

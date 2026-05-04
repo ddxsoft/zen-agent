@@ -11,12 +11,13 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p2-m1".to_owned(),
+        phase: "p2-m2".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
+            "SubmitPrompt".to_owned(),
         ],
     };
 
@@ -27,7 +28,8 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("GetSessionShell"));
     assert!(rendered.contains("StartSession"));
     assert!(rendered.contains("GetSession"));
-    assert!(rendered.contains("p2-m1"));
+    assert!(rendered.contains("SubmitPrompt"));
+    assert!(rendered.contains("p2-m2"));
 }
 
 #[tokio::test]
@@ -39,7 +41,8 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
     assert!(rendered.contains("zenagent.control.v1"));
-    assert!(rendered.contains("p2-m1"));
+    assert!(rendered.contains("SubmitPrompt"));
+    assert!(rendered.contains("p2-m2"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

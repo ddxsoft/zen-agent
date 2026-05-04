@@ -6,7 +6,7 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, GetSessionRequest, GetSessionShellRequest,
-    GetVersionRequest, HealthCheckRequest, StartSessionRequest,
+    GetVersionRequest, HealthCheckRequest, StartSessionRequest, SubmitPromptRequest,
 };
 
 #[tokio::test]
@@ -25,7 +25,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p2-m1");
+    assert_eq!(reply.phase, "p2-m2");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -40,7 +40,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p2-m1");
+    assert_eq!(reply.phase, "p2-m2");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -48,6 +48,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetSessionShell".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
+            "SubmitPrompt".to_owned(),
         ]
     );
     let _ = shutdown_tx.send(());
@@ -73,6 +74,39 @@ async fn grpc_start_session_returns_backend_owned_session() -> Result<()> {
     assert_eq!(fetched.session_id, started.session_id);
     assert_eq!(fetched.runtime_event_count, 1);
     assert_eq!(fetched.last_event_type, "SessionStarted");
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_submit_prompt_runs_single_turn_over_persisted_session() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let reply = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello world".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let fetched = client
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.assistant_text, "stub-echo: hello world");
+    assert_eq!(reply.runtime_event_count, 3);
+    assert_eq!(fetched.runtime_event_count, 3);
+    assert_eq!(fetched.last_event_type, "AssistantTurnCompleted");
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
