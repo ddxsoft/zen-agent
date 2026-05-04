@@ -128,6 +128,9 @@
 - 有正式的阶段收口结论
 - 关键依赖 DAG 已记录
 - 进入 Phase 2 不需要回头返工 Phase 1 的基本骨架
+- 实施计划：[2026-05-04-p1-m4-phase-1-closure-and-phase-2-entry-freeze-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p1-m4-phase-1-closure-and-phase-2-entry-freeze-implementation-plan.md)
+- Phase 1 收口：[2026-05-04-zen-agent-phase-1-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-1-closure.md)
+- Phase 2 入口：[2026-05-04-zen-agent-phase-2-entry-surface.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-2-entry-surface.md)
 
 **不要把 P1-M4 扩展成：**
 
