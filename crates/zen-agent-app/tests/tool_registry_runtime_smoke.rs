@@ -72,6 +72,12 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
         .expect("failed task should persist");
 
     assert_eq!(task.lifecycle_state, "FAILED");
-    assert_eq!(service.list_task_tool_calls(task.task_id.clone()).await?.len(), 0);
+    assert_eq!(
+        service
+            .list_task_tool_calls(task.task_id.clone())
+            .await?
+            .len(),
+        0
+    );
     Ok(())
 }

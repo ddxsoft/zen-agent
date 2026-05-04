@@ -54,6 +54,10 @@ impl ToolRegistryPort for StaticToolRegistry {
                 .cloned());
         }
 
-        Ok(self.tools.iter().find(|tool| tool.name == tool_name).cloned())
+        Ok(self
+            .tools
+            .iter()
+            .find(|tool| tool.name == tool_name)
+            .cloned())
     }
 }

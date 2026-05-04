@@ -8,14 +8,14 @@ mod transcript_projection;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zen_agent_adapters::{
     NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticToolRegistry, StubChatModel,
 };
-use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::WorkspaceId;
+use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::RuntimeEventStorePort;
 
 pub use service_shell::{
@@ -49,8 +49,12 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
         self.inner.append_event(event).await
     }
 
-    async fn list_session_events(&self, _session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
-        self.attempted_full_history_read.store(true, Ordering::SeqCst);
+    async fn list_session_events(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.attempted_full_history_read
+            .store(true, Ordering::SeqCst);
         Err(anyhow!(
             "full history replay blocked by projection-read test spy"
         ))

@@ -53,7 +53,10 @@ where
     let prior_events = event_store.list_session_events(session_id).await?;
     let transcript_items = project_transcript(&prior_events)?;
     let decision = compress_transcript_for_context(&transcript_items, policy);
-    let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+    let latest_sequence_no = prior_events
+        .last()
+        .map(|event| event.sequence_no)
+        .unwrap_or(0);
 
     if let (Some(through_sequence_no), Some(compressed_transcript)) = (
         decision.through_sequence_no,

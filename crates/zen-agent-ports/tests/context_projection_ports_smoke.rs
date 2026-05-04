@@ -3,9 +3,7 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-};
+use zen_agent_domain::{SessionContextProjectionId, SessionContextProjectionRecord, SessionId};
 use zen_agent_ports::ContextProjectionStorePort;
 
 #[derive(Clone, Default)]
@@ -27,7 +25,11 @@ impl ContextProjectionStorePort for InMemoryProjectionStore {
         &self,
         _session_id: &SessionId,
     ) -> Result<Option<SessionContextProjectionRecord>> {
-        Ok(self.projection.lock().expect("projection lock poisoned").clone())
+        Ok(self
+            .projection
+            .lock()
+            .expect("projection lock poisoned")
+            .clone())
     }
 }
 

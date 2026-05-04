@@ -149,10 +149,13 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
             .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
             .await?;
     }
-    service.interrupt_session(started.session_id.clone()).await?;
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
     drop(service);
 
-    let reopened = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let reopened =
+        zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
     reopened.resume_session(started.session_id.clone()).await?;
     let captured = reopened
         .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())

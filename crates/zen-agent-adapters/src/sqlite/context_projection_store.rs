@@ -2,9 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-};
+use zen_agent_domain::{SessionContextProjectionId, SessionContextProjectionRecord, SessionId};
 use zen_agent_ports::ContextProjectionStorePort;
 
 use super::session_store::{format_timestamp, parse_timestamp};

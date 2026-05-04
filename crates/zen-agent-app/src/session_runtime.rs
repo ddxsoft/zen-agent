@@ -15,16 +15,16 @@ use zen_agent_domain::{
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, MemoryStorePort,
-    ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, ContextProjectionStorePort,
+    MemoryStorePort, RuntimeEventStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort,
 };
 
 use crate::{
     build_bootstrap_workspace, context_recovery::load_or_rebuild_session_prompt_context,
-    memory_context::CapturedMessagesPort,
-    prompt_assembly::assemble_turn_messages, transcript_projection::project_transcript,
+    memory_context::CapturedMessagesPort, prompt_assembly::assemble_turn_messages,
+    transcript_projection::project_transcript,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1290,7 +1290,7 @@ where
                 session_id: session.session_id.clone(),
                 job_type: "background:echo".to_owned(),
                 payload_json: json!({ "text": echo_text }).to_string(),
-                due_at: now + Duration::milliseconds(1),
+                due_at: now + Duration::minutes(5),
                 lifecycle_state: BackgroundJobLifecycleState::Pending,
                 output_json: None,
                 last_error: None,

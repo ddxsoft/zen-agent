@@ -1,8 +1,6 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-};
+use zen_agent_domain::{SessionContextProjectionId, SessionContextProjectionRecord, SessionId};
 
 #[test]
 fn session_context_projection_binds_session_workspace_and_sequence() {

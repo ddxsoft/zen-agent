@@ -17,7 +17,11 @@ async fn sqlite_projection_store_persists_latest_projection_across_reopen() -> R
 
     store.create_session(session.clone()).await?;
     store
-        .upsert_latest_session_projection(make_projection(&session, 8, "Earlier transcript context"))
+        .upsert_latest_session_projection(make_projection(
+            &session,
+            8,
+            "Earlier transcript context",
+        ))
         .await?;
     drop(store);
 
