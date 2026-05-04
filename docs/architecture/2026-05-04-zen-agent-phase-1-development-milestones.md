@@ -79,6 +79,8 @@
 - gRPC smoke tests 通过
 - service 进程可被独立启动
 - proto 结构足够支撑 Phase 2 扩展
+- 实施计划：[2026-05-04-p1-m2-grpc-control-plane-service-shell-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p1-m2-grpc-control-plane-service-shell-implementation-plan.md)
+- 控制面基线：[2026-05-04-zen-agent-grpc-control-plane-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-grpc-control-plane-baseline.md)
 
 **不要把 P1-M2 扩展成：**
 

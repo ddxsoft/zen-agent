@@ -1,4 +1,8 @@
-//! P1-M1 only reserves the proto crate boundary.
-//! Real protobuf definitions and tonic codegen land in P1-M2.
+pub const PROTO_BOUNDARY_PHASE: &str = "p1-m2-baseline";
 
-pub const PROTO_BOUNDARY_PHASE: &str = "p1-m1-placeholder";
+pub mod control {
+    tonic::include_proto!("zenagent.control.v1");
+}
+
+pub const FILE_DESCRIPTOR_SET: &[u8] =
+    tonic::include_file_descriptor_set!("zen_agent_control_plane");

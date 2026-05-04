@@ -1,0 +1,51 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthSnapshot {
+    pub service_name: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionSnapshot {
+    pub service_name: String,
+    pub crate_version: String,
+    pub protocol_version: String,
+    pub phase: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionShellSnapshot {
+    pub service_name: String,
+    pub phase: String,
+    pub session_store_ready: bool,
+    pub supported_rpcs: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct ServiceShellAppService;
+
+impl ServiceShellAppService {
+    pub fn health(&self) -> HealthSnapshot {
+        HealthSnapshot {
+            service_name: "zen-agent-service".to_owned(),
+            status: "SERVING".to_owned(),
+        }
+    }
+
+    pub fn version(&self) -> VersionSnapshot {
+        VersionSnapshot {
+            service_name: "zen-agent-service".to_owned(),
+            crate_version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: "zenagent.control.v1".to_owned(),
+            phase: "p1-m2".to_owned(),
+        }
+    }
+
+    pub fn session_shell(&self) -> SessionShellSnapshot {
+        SessionShellSnapshot {
+            service_name: "zen-agent-service".to_owned(),
+            phase: "p1-m2".to_owned(),
+            session_store_ready: false,
+            supported_rpcs: vec!["GetSessionShell".to_owned()],
+        }
+    }
+}

@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package zenagent.control.v1;
+
+message HealthCheckRequest {}
+
+message HealthCheckReply {
+  string service_name = 1;
+  string status = 2;
+}
+
+message GetVersionRequest {}
+
+message GetVersionReply {
+  string service_name = 1;
+  string crate_version = 2;
+  string protocol_version = 3;
+  string phase = 4;
+}
+
+message GetSessionShellRequest {}
+
+message GetSessionShellReply {
+  string service_name = 1;
+  string phase = 2;
+  bool session_store_ready = 3;
+  repeated string supported_rpcs = 4;
+}
+
+service HealthControl {
+  rpc Check(HealthCheckRequest) returns (HealthCheckReply);
+}
+
+service RuntimeControl {
+  rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
+}
+
+service SessionControl {
+  rpc GetSessionShell(GetSessionShellRequest) returns (GetSessionShellReply);
+}
