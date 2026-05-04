@@ -104,6 +104,8 @@
 - CLI/TUI 连接测试通过
 - 断开重连语义清晰
 - 没有把业务逻辑重新塞回前端
+- 实施计划：[2026-05-04-p1-m3-tui-cli-thin-client-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-04-p1-m3-tui-cli-thin-client-baseline-implementation-plan.md)
+- Thin client 基线：[2026-05-04-zen-agent-thin-client-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-thin-client-baseline.md)
 
 **不要把 P1-M3 扩展成：**
 

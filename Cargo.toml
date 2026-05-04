@@ -19,8 +19,11 @@ version = "0.1.0"
 
 [workspace.dependencies]
 anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
 prost = "0.13"
 protoc-bin-vendored = "3"
+ratatui = "0.29"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tokio-stream = { version = "0.1", features = ["net"] }

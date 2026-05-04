@@ -3,3 +3,15 @@ name = "zen-agent-tui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+crossterm.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+zen-agent-proto = { path = "../../crates/zen-agent-proto" }
+
+[dev-dependencies]
+zen-agent-service = { path = "../zen-agent-service" }

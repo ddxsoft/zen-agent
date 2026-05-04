@@ -1,3 +1,17 @@
-fn main() {
-    println!("zen-agent-tui placeholder; grpc client lands in P1-M2/P1-M3");
+use anyhow::Result;
+use clap::Parser;
+
+#[derive(Debug, Parser)]
+struct Cli {
+    #[arg(long)]
+    endpoint: Option<String>,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let endpoint = zen_agent_tui::config::service_endpoint(cli.endpoint);
+    let snapshot = zen_agent_tui::client::fetch_status_snapshot(endpoint).await?;
+    zen_agent_tui::ui::render_status_to_terminal(&snapshot)?;
+    Ok(())
 }
