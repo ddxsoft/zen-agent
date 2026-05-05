@@ -123,6 +123,16 @@ pub struct SessionDiagnosticsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatWorkflowSnapshot {
+    pub session: SessionSnapshot,
+    pub transcript: SessionTranscriptSnapshot,
+    pub latest_task: Option<TaskSnapshot>,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub budget_usage: BudgetUsageSnapshot,
+    pub runtime_events: Vec<RuntimeEventSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskDiagnosticsSnapshot {
     pub task: TaskSnapshot,
     pub latest_approval: Option<ApprovalRequestSnapshot>,
@@ -249,6 +259,23 @@ pub async fn fetch_session_diagnostics(
             .into_iter()
             .map(map_runtime_event_snapshot)
             .collect(),
+    })
+}
+
+pub async fn fetch_chat_workflow_snapshot(
+    endpoint: String,
+    session_id: String,
+) -> Result<ChatWorkflowSnapshot> {
+    let diagnostics = fetch_session_diagnostics(endpoint.clone(), session_id.clone(), 0, 12).await?;
+    let transcript = fetch_session_transcript(endpoint, session_id).await?;
+
+    Ok(ChatWorkflowSnapshot {
+        session: diagnostics.session,
+        transcript,
+        latest_task: diagnostics.latest_task,
+        latest_approval: diagnostics.latest_approval,
+        budget_usage: diagnostics.budget_usage,
+        runtime_events: diagnostics.runtime_events,
     })
 }
 

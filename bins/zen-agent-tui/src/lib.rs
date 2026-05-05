@@ -80,6 +80,27 @@ pub async fn run_task_diagnostics_once_for_test(
     ))
 }
 
+pub async fn run_chat_once_for_test(
+    endpoint: String,
+    session_id: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_chat_workflow_snapshot(endpoint, session_id).await?;
+    Ok(ui::render_chat_workflow_to_string(&snapshot, width, height))
+}
+
+pub async fn run_chat_once_with_profile_for_test(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+    session_id: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_chat_once_for_test(endpoint, session_id, width, height).await
+}
+
 pub async fn run_dashboard_once_with_profile_for_test(
     endpoint: Option<String>,
     profile_dir: Option<PathBuf>,

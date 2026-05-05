@@ -13,7 +13,7 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ControlPlaneStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
     SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
@@ -420,6 +420,111 @@ pub fn render_task_diagnostics_to_string(
     terminal
         .draw(|frame| draw_task_diagnostics_dashboard(frame, snapshot))
         .expect("draw task diagnostics");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
+    let areas = Layout::vertical([
+        Constraint::Length(6),
+        Constraint::Min(10),
+        Constraint::Length(7),
+        Constraint::Length(4),
+    ])
+    .split(frame.area());
+
+    let task = snapshot.latest_task.as_ref();
+    let approval = snapshot.latest_approval.as_ref();
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "session: {}\nstate: {}\nlatest_task: {} {}\napproval: {} {}",
+            snapshot.session.session_id,
+            snapshot.session.lifecycle_state,
+            task.map(|task| task.task_id.as_str()).unwrap_or(""),
+            task.map(|task| task.lifecycle_state.as_str()).unwrap_or(""),
+            approval
+                .map(|approval| approval.approval_request_id.as_str())
+                .unwrap_or(""),
+            approval
+                .map(|approval| approval.approval_state.as_str())
+                .unwrap_or("")
+        ))
+        .block(Block::default().title("Chat").borders(Borders::ALL)),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(
+            snapshot
+                .transcript
+                .items
+                .iter()
+                .map(|item| format!("{}: {}", item.role, item.text))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .block(Block::default().title("Transcript").borders(Borders::ALL)),
+        areas[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "consumed_tool_units: {}\nmax_tool_units: {}\nruntime_events:\n{}",
+            snapshot.budget_usage.consumed_tool_units,
+            snapshot.budget_usage.max_tool_units,
+            snapshot
+                .runtime_events
+                .iter()
+                .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))
+        .block(Block::default().title("Diagnostics").borders(Borders::ALL)),
+        areas[2],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "Use CLI prompt {} <text> to submit a message in M4.",
+            snapshot.session.session_id
+        ))
+        .block(Block::default().title("Composer").borders(Borders::ALL)),
+        areas[3],
+    );
+}
+
+pub fn render_chat_workflow_to_terminal(snapshot: &ChatWorkflowSnapshot) -> Result<()> {
+    let mut stdout: Stdout = stdout();
+    enable_raw_mode()?;
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    terminal.draw(|frame| draw_chat_workflow(frame, snapshot))?;
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+pub fn render_chat_workflow_to_string(
+    snapshot: &ChatWorkflowSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_chat_workflow(frame, snapshot))
+        .expect("draw chat workflow");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

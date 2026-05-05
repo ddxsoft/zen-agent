@@ -59,6 +59,32 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("GetTaskDiagnostics"));
 }
 
+#[test]
+fn chat_screen_renders_transcript_task_and_approval_state() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![("user", "hello"), ("assistant", "stub-echo: hello")],
+        ),
+        latest_task: Some(task_snapshot("task-1", "WAITING_APPROVAL")),
+        latest_approval: Some(approval_snapshot("approval-1", "PENDING")),
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
+
+    assert!(rendered.contains("Chat"));
+    assert!(rendered.contains("session-1"));
+    assert!(rendered.contains("stub-echo: hello"));
+    assert!(rendered.contains("task-1"));
+    assert!(rendered.contains("WAITING_APPROVAL"));
+    assert!(rendered.contains("approval-1"));
+    assert!(rendered.contains("PENDING"));
+    assert!(rendered.contains("Composer"));
+}
+
 #[tokio::test]
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -381,6 +407,76 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: st
         format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
     )?;
     Ok(())
+}
+
+fn session_snapshot(
+    session_id: &str,
+    lifecycle_state: &str,
+    last_event_type: &str,
+) -> zen_agent_tui::client::SessionSnapshot {
+    zen_agent_tui::client::SessionSnapshot {
+        session_id: session_id.to_owned(),
+        lifecycle_state: lifecycle_state.to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        runtime_event_count: 1,
+        last_event_type: last_event_type.to_owned(),
+    }
+}
+
+fn transcript_snapshot(
+    session_id: &str,
+    items: Vec<(&str, &str)>,
+) -> zen_agent_tui::client::SessionTranscriptSnapshot {
+    zen_agent_tui::client::SessionTranscriptSnapshot {
+        session_id: session_id.to_owned(),
+        items: items
+            .into_iter()
+            .enumerate()
+            .map(|(index, (role, text))| zen_agent_tui::client::TranscriptItemSnapshot {
+                sequence_no: index as u64 + 1,
+                role: role.to_owned(),
+                text: text.to_owned(),
+                source_event_type: "TranscriptProjected".to_owned(),
+                recorded_at: "2026-05-06T00:00:00Z".to_owned(),
+            })
+            .collect(),
+        runtime_event_count: 2,
+        last_event_type: "AssistantTurnCompleted".to_owned(),
+    }
+}
+
+fn task_snapshot(task_id: &str, lifecycle_state: &str) -> zen_agent_tui::client::TaskSnapshot {
+    zen_agent_tui::client::TaskSnapshot {
+        task_id: task_id.to_owned(),
+        session_id: "session-1".to_owned(),
+        lifecycle_state: lifecycle_state.to_owned(),
+        input_text: "tool:native.fs.write".to_owned(),
+        last_event_type: "TaskTransitioned".to_owned(),
+        latest_approval_request_state: "PENDING".to_owned(),
+        latest_background_job_state: String::new(),
+    }
+}
+
+fn approval_snapshot(
+    approval_request_id: &str,
+    approval_state: &str,
+) -> zen_agent_tui::client::ApprovalRequestSnapshot {
+    zen_agent_tui::client::ApprovalRequestSnapshot {
+        approval_request_id: approval_request_id.to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: approval_state.to_owned(),
+        requested_action: "native.fs.write".to_owned(),
+        reason: "workspace write requires approval".to_owned(),
+        resolution_note: String::new(),
+    }
+}
+
+fn budget_snapshot(session_id: &str) -> zen_agent_tui::client::BudgetUsageSnapshot {
+    zen_agent_tui::client::BudgetUsageSnapshot {
+        session_id: session_id.to_owned(),
+        consumed_tool_units: 1,
+        max_tool_units: 12,
+    }
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
