@@ -107,3 +107,34 @@ async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
     assert_eq!(approval.approval_state, "DENIED");
     Ok(())
 }
+
+#[tokio::test]
+async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to echo hello".to_owned(),
+        )
+        .await?;
+
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let transcript = service
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.text == "approved-tool-finished: hello"));
+    Ok(())
+}

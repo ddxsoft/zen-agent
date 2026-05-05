@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, MemoryRecord, ModelMessage, ModelMessageRole,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, MemoryRecord,
+    ModelMessage,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -43,9 +44,8 @@ impl ChatModelPort for RecordingChatModel {
             .expect("recording model mutex poisoned") = request.messages.clone();
 
         Ok(ChatCompletionResult {
-            assistant_message: ModelMessage {
-                role: ModelMessageRole::Assistant,
-                content: "captured".to_owned(),
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("captured"),
             },
         })
     }

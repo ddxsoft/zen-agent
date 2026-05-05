@@ -28,7 +28,10 @@ pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
 };
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
-pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
+pub use llm::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, ModelToolCall,
+};
 pub use memory::{MemoryId, MemoryRecord, MemoryScope};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{

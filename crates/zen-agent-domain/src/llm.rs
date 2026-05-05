@@ -5,12 +5,57 @@ pub enum ModelMessageRole {
     System,
     User,
     Assistant,
+    Tool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelMessage {
     pub role: ModelMessageRole,
     pub content: String,
+    pub tool_call_id: Option<String>,
+    pub tool_name: Option<String>,
+}
+
+impl ModelMessage {
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: ModelMessageRole::System,
+            content: content.into(),
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: ModelMessageRole::User,
+            content: content.into(),
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: ModelMessageRole::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_name: None,
+        }
+    }
+
+    pub fn tool(
+        tool_call_id: impl Into<String>,
+        tool_name: Option<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            role: ModelMessageRole::Tool,
+            content: content.into(),
+            tool_call_id: Some(tool_call_id.into()),
+            tool_name,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +64,19 @@ pub struct ChatCompletionRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelToolCall {
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub arguments_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatCompletionOutcome {
+    FinalAssistantMessage { assistant_message: ModelMessage },
+    ToolCalls { tool_calls: Vec<ModelToolCall> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatCompletionResult {
-    pub assistant_message: ModelMessage,
+    pub outcome: ChatCompletionOutcome,
 }

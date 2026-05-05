@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, ModelToolCall,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -11,6 +12,12 @@ pub struct StubChatModel;
 #[async_trait]
 impl ChatModelPort for StubChatModel {
     async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let last_tool = request
+            .messages
+            .iter()
+            .rev()
+            .find(|item| item.role == ModelMessageRole::Tool)
+            .cloned();
         let prompt = request
             .messages
             .iter()
@@ -19,10 +26,111 @@ impl ChatModelPort for StubChatModel {
             .map(|item| item.content.clone())
             .unwrap_or_default();
 
+        if prompt.contains("loop on tools forever") {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: format!("stub-loop-{}", request.messages.len()),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: "{\"text\":\"loop\"}".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        if prompt.contains("request invalid tool call") {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-invalid-tool-call".to_owned(),
+                        tool_name: String::new(),
+                        arguments_json: "{}".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        if prompt.contains("call a failing tool") {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-failing-tool-call".to_owned(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: "{}".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        if prompt.contains("request approval to echo hello") {
+            if let Some(tool_message) = last_tool {
+                let payload: serde_json::Value = serde_json::from_str(&tool_message.content)?;
+                let echoed_text = payload
+                    .get("echoed_text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(format!(
+                            "approved-tool-finished: {echoed_text}"
+                        )),
+                    },
+                });
+            }
+
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-approval-tool-call".to_owned(),
+                        tool_name: "legacy.echo".to_owned(),
+                        arguments_json: "{\"text\":\"hello\"}".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        if prompt.contains("call an unknown tool") {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-unknown-tool-call".to_owned(),
+                        tool_name: "unknown.tool".to_owned(),
+                        arguments_json: "{}".to_owned(),
+                    }],
+                },
+            });
+        }
+
+        if prompt.contains("use a tool to echo hello") {
+            if let Some(tool_message) = last_tool {
+                let payload: serde_json::Value = serde_json::from_str(&tool_message.content)?;
+                let echoed_text = payload
+                    .get("echoed_text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(format!(
+                            "tool-finished: {echoed_text}"
+                        )),
+                    },
+                });
+            }
+
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-tool-call-1".to_owned(),
+                        tool_name: "native.echo".to_owned(),
+                        arguments_json: "{\"text\":\"hello\"}".to_owned(),
+                    }],
+                },
+            });
+        }
+
         Ok(ChatCompletionResult {
-            assistant_message: ModelMessage {
-                role: ModelMessageRole::Assistant,
-                content: format!("stub-echo: {prompt}"),
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(format!("stub-echo: {prompt}")),
             },
         })
     }

@@ -1,0 +1,192 @@
+use anyhow::Result;
+
+#[tokio::test]
+async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please use a tool to echo hello".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    assert_eq!(reply.assistant_text, "tool-finished: hello");
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "native.echo");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "UserPromptSubmitted",
+            "PolicyDecisionRecorded",
+            "SandboxProfileSelected",
+            "ToolCallRequested",
+            "ToolCallStarted",
+            "ToolCallCompleted",
+            "BudgetCharged",
+            "AssistantTurnCompleted",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to echo hello".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(reply.approval_request_state.as_deref(), Some("PENDING"));
+    assert!(service.list_task_tool_calls(reply.task_id.clone()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to echo hello".to_owned(),
+        )
+        .await?;
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("approval id should exist");
+
+    let approved = service
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    let task = service
+        .get_task(approved.task_id.clone())
+        .await?
+        .expect("task should exist");
+    let transcript = service
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(task.lifecycle_state, "COMPLETED");
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.text == "approved-tool-finished: hello"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request invalid tool call".to_owned(),
+        )
+        .await
+        .expect_err("invalid model tool call should fail");
+
+    assert!(err.to_string().contains("missing tool name"));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let task = service
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task should exist");
+    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].lifecycle_state, "FAILED");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("missing tool name"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn failing_model_requested_tool_records_failed_completion() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(started.session_id.clone(), "please call a failing tool".to_owned())
+        .await
+        .expect_err("failing model tool should fail");
+
+    assert!(err.to_string().contains("missing field"));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let task = service
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task should exist");
+    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].lifecycle_state, "FAILED");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("missing field"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please loop on tools forever".to_owned(),
+        )
+        .await
+        .expect_err("loop exhaustion should fail");
+
+    assert!(err.to_string().contains("loop exhausted"));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let task = service
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task should exist");
+    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert_eq!(tool_calls.len(), 4);
+    assert!(tool_calls.iter().all(|call| call.lifecycle_state == "SUCCEEDED"));
+    Ok(())
+}
