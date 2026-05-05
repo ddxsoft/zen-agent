@@ -34,7 +34,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "zen-agent-cli".to_owned(),
                     status: CompatibilityStatus::Replaced,
                     operator_action: "Use profile-aware zen-agent-cli commands against the Rust control-plane.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
                 },
                 CompatibilityEntry {
                     entry_id: "module.ui_tui".to_owned(),
@@ -42,7 +42,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "zen-agent-tui".to_owned(),
                     status: CompatibilityStatus::Replaced,
                     operator_action: "Use the Rust TUI against zen-agent-service rather than the old Node/Ink surface.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
                 },
                 CompatibilityEntry {
                     entry_id: "module.tui_gateway".to_owned(),
@@ -50,7 +50,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "zen-agent-service + gRPC".to_owned(),
                     status: CompatibilityStatus::Replaced,
                     operator_action: "Route TUI traffic through the Rust control-plane only; do not restore a Python bridge.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
                 },
                 CompatibilityEntry {
                     entry_id: "module.hermes_state".to_owned(),
@@ -58,7 +58,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "zen-agent-adapters/sqlite runtime stores".to_owned(),
                     status: CompatibilityStatus::Replaced,
                     operator_action: "Treat the Rust SQLite-backed stores as the source of truth for local runtime state.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md".to_owned(),
                 },
                 CompatibilityEntry {
                     entry_id: "module.gateway".to_owned(),
@@ -66,7 +66,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "gateway.loopback + SubmitGatewayPrompt".to_owned(),
                     status: CompatibilityStatus::SupportedBaseline,
                     operator_action: "External adapters must submit through the published control-plane ingress path.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md".to_owned(),
                 },
                 CompatibilityEntry {
                     entry_id: "module.plugins".to_owned(),
@@ -74,7 +74,7 @@ impl StaticCompatibilityCatalog {
                     replacement_surface: "extension catalog + plugin control-plane consumption".to_owned(),
                     status: CompatibilityStatus::SupportedBaseline,
                     operator_action: "Consume only supported RPCs and keep plugin access inside the control-plane boundary.".to_owned(),
-                    evidence_ref: "docs/architecture/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md".to_owned(),
+                    evidence_ref: "docs/architecture/v0.1/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md".to_owned(),
                 },
             ],
         }

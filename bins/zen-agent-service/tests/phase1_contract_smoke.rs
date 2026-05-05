@@ -17,7 +17,7 @@ fn read_workspace_file(relative: &str) -> String {
 
 #[test]
 fn phase1_closure_doc_freezes_runtime_owner_and_binary_roles() {
-    let doc = read_workspace_file("docs/architecture/2026-05-04-zen-agent-phase-1-closure.md");
+    let doc = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-closure.md");
 
     assert!(doc.contains("`zen-agent-service` 是唯一运行时真相源"));
     assert!(doc.contains("`zen-agent-cli` 与 `zen-agent-tui` 只消费 control-plane"));
@@ -27,7 +27,7 @@ fn phase1_closure_doc_freezes_runtime_owner_and_binary_roles() {
 
 #[test]
 fn phase1_closure_doc_records_phase1_acceptance_evidence() {
-    let doc = read_workspace_file("docs/architecture/2026-05-04-zen-agent-phase-1-closure.md");
+    let doc = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-closure.md");
 
     assert!(doc.contains("`P1-M1`"));
     assert!(doc.contains("`P1-M2`"));
@@ -43,7 +43,7 @@ fn workspace_dependency_dag_matches_phase1_closure_contract() {
     let tui = read_workspace_file("bins/zen-agent-tui/Cargo.toml");
     let app = read_workspace_file("crates/zen-agent-app/Cargo.toml");
     let proto = read_workspace_file("crates/zen-agent-proto/Cargo.toml");
-    let closure = read_workspace_file("docs/architecture/2026-05-04-zen-agent-phase-1-closure.md");
+    let closure = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-closure.md");
 
     assert!(workspace.contains("\"bins/zen-agent-service\""));
     assert!(workspace.contains("\"bins/zen-agent-tui\""));
@@ -72,7 +72,7 @@ fn workspace_dependency_dag_matches_phase1_closure_contract() {
 #[test]
 fn phase2_entry_surface_doc_freezes_additive_extension_path() {
     let doc =
-        read_workspace_file("docs/architecture/2026-05-04-zen-agent-phase-2-entry-surface.md");
+        read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-2-entry-surface.md");
 
     assert!(doc.contains("`zenagent.control.v1`"));
     assert!(doc.contains("`HealthControl.Check`"));
@@ -86,12 +86,12 @@ fn phase2_entry_surface_doc_freezes_additive_extension_path() {
 
 #[test]
 fn roadmap_and_phase_milestones_link_phase1_closure_artifacts() {
-    let roadmap = read_workspace_file("docs/architecture/2026-05-04-zen-agent-project-roadmap.md");
+    let roadmap = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
     let phase1 = read_workspace_file(
-        "docs/architecture/2026-05-04-zen-agent-phase-1-development-milestones.md",
+        "docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-development-milestones.md",
     );
     let phase2 = read_workspace_file(
-        "docs/architecture/2026-05-04-zen-agent-phase-2-development-milestones.md",
+        "docs/architecture/v0.1/2026-05-04-zen-agent-phase-2-development-milestones.md",
     );
 
     assert!(roadmap.contains("2026-05-04-zen-agent-phase-1-closure.md"));

@@ -17,7 +17,7 @@ fn read_workspace_file(relative: &str) -> String {
 
 #[test]
 fn v0_1_release_closure_doc_freezes_supported_capabilities_non_goals_and_rollback() {
-    let doc = read_workspace_file("docs/architecture/2026-05-05-zen-agent-v0.1-release-closure.md");
+    let doc = read_workspace_file("docs/architecture/v0.1/2026-05-05-zen-agent-v0.1-release-closure.md");
 
     assert!(doc.contains("## Supported Capabilities"));
     assert!(doc.contains("## Non-Goals"));
@@ -31,8 +31,8 @@ fn v0_1_release_closure_doc_freezes_supported_capabilities_non_goals_and_rollbac
 
 #[test]
 fn phase5_milestones_and_roadmap_link_v0_1_release_artifacts() {
-    let roadmap = read_workspace_file("docs/architecture/2026-05-04-zen-agent-project-roadmap.md");
-    let phase5 = read_workspace_file("docs/architecture/2026-05-04-zen-agent-phase-5-development-milestones.md");
+    let roadmap = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
+    let phase5 = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-5-development-milestones.md");
 
     assert!(roadmap.contains("2026-05-05-zen-agent-v0.1-release-closure.md"));
     assert!(phase5.contains("2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md"));
