@@ -12,10 +12,12 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p4-m4".to_owned(),
+        phase: "p5-m1".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
+            "ListExtensions".to_owned(),
+            "SubmitGatewayPrompt".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
@@ -42,7 +44,9 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p4-m4"));
+    assert!(rendered.contains("p5-m1"));
+    assert!(rendered.contains("ListExtensions"));
+    assert!(rendered.contains("SubmitGatewayPrompt"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));
@@ -63,7 +67,9 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p4-m4"));
+    assert!(rendered.contains("p5-m1"));
+    assert!(rendered.contains("ListExtensions"));
+    assert!(rendered.contains("SubmitGatewayPrompt"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));

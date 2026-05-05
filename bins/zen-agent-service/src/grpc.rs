@@ -15,6 +15,7 @@ use zen_agent_app::{
     SqliteSessionRuntimeAppService,
 };
 use zen_agent_proto::control::{
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
@@ -23,11 +24,12 @@ use zen_agent_proto::control::{
     CancelTaskReply, CancelTaskRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListTasksReply, ListTasksRequest,
-    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    StartSessionReply, StartSessionRequest, SubmitPromptReply, SubmitPromptRequest, TaskSnapshot,
-    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    WatchTaskEventsRequest,
+    InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
+    ListTasksReply, ListTasksRequest, RespondApprovalReply, RespondApprovalRequest,
+    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
+    TaskSnapshot, TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -72,6 +74,74 @@ impl RuntimeControl for ControlPlaneGrpc {
             crate_version: version.crate_version,
             protocol_version: version.protocol_version,
             phase: version.phase,
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl ExtensionControl for ControlPlaneGrpc {
+    async fn list_extensions(
+        &self,
+        _request: tonic::Request<ListExtensionsRequest>,
+    ) -> Result<tonic::Response<ListExtensionsReply>, tonic::Status> {
+        let snapshot = self
+            .session_runtime
+            .list_extensions()
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(ListExtensionsReply {
+            gateways: snapshot
+                .gateways
+                .into_iter()
+                .map(|gateway| zen_agent_proto::control::GatewayDescriptor {
+                    name: gateway.name,
+                    description: gateway.description,
+                })
+                .collect(),
+            plugins: snapshot
+                .plugins
+                .into_iter()
+                .map(|plugin| zen_agent_proto::control::PluginDescriptor {
+                    name: plugin.name,
+                    description: plugin.description,
+                    allowed_rpcs: plugin.allowed_rpcs,
+                })
+                .collect(),
+            skills: snapshot
+                .skills
+                .into_iter()
+                .map(|skill| zen_agent_proto::control::SkillDescriptor {
+                    name: skill.name,
+                    description: skill.description,
+                    context_titles: skill.context_titles,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn submit_gateway_prompt(
+        &self,
+        request: tonic::Request<SubmitGatewayPromptRequest>,
+    ) -> Result<tonic::Response<SubmitGatewayPromptReply>, tonic::Status> {
+        let request = request.into_inner();
+        let reply = self
+            .session_runtime
+            .submit_gateway_prompt(
+                request.gateway_name,
+                request.external_thread_id,
+                request.prompt_text,
+                request.skill_names,
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(SubmitGatewayPromptReply {
+            session_id: reply.session_id,
+            task_id: reply.task_id,
+            task_lifecycle_state: reply.task_lifecycle_state,
+            created_session: reply.created_session,
+            applied_skills: reply.applied_skills,
         }))
     }
 }
@@ -460,6 +530,7 @@ where
     let server_result = Server::builder()
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
+        .add_service(ExtensionControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))

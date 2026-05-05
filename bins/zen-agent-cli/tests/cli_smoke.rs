@@ -22,11 +22,50 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p4-m4"));
+    assert!(output.contains("p5-m1"));
+    assert!(output.contains("ListExtensions"));
+    assert!(output.contains("SubmitGatewayPrompt"));
     assert!(output.contains("ListTasks"));
     assert!(output.contains("GetTask"));
     assert!(output.contains("CancelTask"));
     assert!(output.contains("WatchTaskEvents"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn extensions_command_lists_gateway_plugin_skill_catalog() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let output = zen_agent_cli::run_extensions_command(endpoint.clone()).await?;
+
+    assert!(output.contains("gateway.loopback"));
+    assert!(output.contains("plugin.control-plane-observer"));
+    assert!(output.contains("skill.safe-execution"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn gateway_send_command_reports_session_and_task_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let output = zen_agent_cli::run_gateway_send_command(
+        endpoint.clone(),
+        "gateway.loopback".to_owned(),
+        "thread-1".to_owned(),
+        "hello from gateway".to_owned(),
+        vec!["skill.safe-execution".to_owned()],
+    )
+    .await?;
+
+    assert!(output.contains("gateway: gateway.loopback"));
+    assert!(output.contains("created_session: true"));
+    assert!(output.contains("task_state: COMPLETED"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -14,6 +14,8 @@ pub enum RuntimeEventKind {
     AssistantTurnCompleted,
     SessionInterrupted,
     SessionResumed,
+    GatewayIngressReceived,
+    SkillContextAttached,
     PolicyDecisionRecorded,
     SandboxProfileSelected,
     ToolCallRequested,
@@ -35,6 +37,8 @@ impl RuntimeEventKind {
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::SessionInterrupted => "SessionInterrupted",
             Self::SessionResumed => "SessionResumed",
+            Self::GatewayIngressReceived => "GatewayIngressReceived",
+            Self::SkillContextAttached => "SkillContextAttached",
             Self::PolicyDecisionRecorded => "PolicyDecisionRecorded",
             Self::SandboxProfileSelected => "SandboxProfileSelected",
             Self::ToolCallRequested => "ToolCallRequested",
@@ -68,6 +72,21 @@ pub struct SessionInterruptedPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionResumedPayload {
     pub resumed_from: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayIngressReceivedPayload {
+    pub gateway_name: String,
+    pub external_thread_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub binding_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillContextAttachedPayload {
+    pub task_id: String,
+    pub skill_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

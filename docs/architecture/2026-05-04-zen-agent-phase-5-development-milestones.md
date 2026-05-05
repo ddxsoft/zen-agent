@@ -23,6 +23,11 @@
 
 **目标：** 为外围能力提供稳定入口，但不破坏核心运行时 ownership。
 
+**实施计划：**
+
+- [2026-05-05-p5-m1-gateway-plugin-skills-ingress-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p5-m1-gateway-plugin-skills-ingress-baseline-implementation-plan.md)
+- [2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md)
+
 **成功标志：**
 
 - gateway 接入路径明确
@@ -33,6 +38,7 @@
 
 - gateway/plugin/skills smoke tests 通过
 - 扩展点 contract 被文档化
+- extension catalog、gateway binding persistence、gateway ingress runtime、gRPC extension surface、CLI extension 命令回归通过
 
 ### P5-M2：运维、观测与诊断产品面
 

@@ -25,6 +25,79 @@ pub async fn run_status_command(endpoint: String) -> Result<String> {
     ))
 }
 
+pub async fn run_extensions_command(endpoint: String) -> Result<String> {
+    let snapshot = client::list_extensions(endpoint).await?;
+    let gateways = snapshot
+        .gateways
+        .into_iter()
+        .map(|gateway| format!("gateway: {}\n  description: {}", gateway.name, gateway.description))
+        .collect::<Vec<_>>();
+    let plugins = snapshot
+        .plugins
+        .into_iter()
+        .map(|plugin| {
+            format!(
+                "plugin: {}\n  allowed_rpcs: {}",
+                plugin.name,
+                plugin.allowed_rpcs.join(",")
+            )
+        })
+        .collect::<Vec<_>>();
+    let skills = snapshot
+        .skills
+        .into_iter()
+        .map(|skill| {
+            format!(
+                "skill: {}\n  context_titles: {}",
+                skill.name,
+                skill.context_titles.join(",")
+            )
+        })
+        .collect::<Vec<_>>();
+
+    Ok([gateways, plugins, skills]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub async fn run_gateway_send_command(
+    endpoint: String,
+    gateway_name: String,
+    external_thread_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<String> {
+    let snapshot = client::submit_gateway_prompt(
+        endpoint,
+        gateway_name.clone(),
+        external_thread_id.clone(),
+        prompt_text,
+        skill_names,
+    )
+    .await?;
+
+    Ok(format!(
+        concat!(
+            "gateway: {gateway}\n",
+            "thread: {thread}\n",
+            "session_id: {session_id}\n",
+            "task_id: {task_id}\n",
+            "created_session: {created_session}\n",
+            "task_state: {task_state}\n",
+            "skills: {skills}\n"
+        ),
+        gateway = gateway_name,
+        thread = external_thread_id,
+        session_id = snapshot.session_id,
+        task_id = snapshot.task_id,
+        created_session = snapshot.created_session,
+        task_state = snapshot.task_lifecycle_state,
+        skills = snapshot.applied_skills.join(","),
+    ))
+}
+
 pub async fn run_transcript_command(endpoint: String, session_id: String) -> Result<String> {
     let snapshot = client::fetch_session_transcript(endpoint, session_id).await?;
     let lines = snapshot

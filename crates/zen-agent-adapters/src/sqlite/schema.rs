@@ -137,6 +137,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS gateway_session_bindings (
+            binding_id TEXT PRIMARY KEY,
+            gateway_name TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            UNIQUE(gateway_name, external_thread_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS background_jobs (
             background_job_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -315,6 +333,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_budget_charges_session_created
         ON budget_charges(session_id, created_at DESC, budget_charge_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_gateway_session_bindings_session_updated
+        ON gateway_session_bindings(session_id, updated_at DESC, binding_id DESC);
         "#,
     )
     .execute(pool)

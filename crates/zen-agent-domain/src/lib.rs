@@ -2,6 +2,8 @@ mod approval;
 mod background_job;
 mod budget;
 mod context_projection;
+mod extensions;
+mod gateway;
 mod llm;
 mod memory;
 mod policy;
@@ -20,16 +22,20 @@ pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
 };
 pub use context_projection::{SessionContextProjectionId, SessionContextProjectionRecord};
+pub use extensions::{
+    ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+};
+pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
 pub use memory::{MemoryId, MemoryRecord, MemoryScope};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
     BackgroundJobCompletedPayload, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
-    BudgetChargedPayload, PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
-    SessionResumedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    UserPromptSubmittedPayload,
+    BudgetChargedPayload, GatewayIngressReceivedPayload, PolicyDecisionRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};

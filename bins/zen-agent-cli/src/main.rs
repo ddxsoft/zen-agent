@@ -12,6 +12,14 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Status,
+    Extensions,
+    GatewaySend {
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        #[arg(long = "skill")]
+        skill_names: Vec<String>,
+    },
     Tasks,
     Task {
         task_id: String,
@@ -50,6 +58,27 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => {
             print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+        }
+        Command::Extensions => {
+            print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
+        }
+        Command::GatewaySend {
+            gateway_name,
+            external_thread_id,
+            prompt_text,
+            skill_names,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_gateway_send_command(
+                    endpoint,
+                    gateway_name,
+                    external_thread_id,
+                    prompt_text,
+                    skill_names,
+                )
+                .await?
+            );
         }
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);

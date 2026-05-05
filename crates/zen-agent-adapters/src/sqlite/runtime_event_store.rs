@@ -92,6 +92,8 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
         "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),
         "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),
+        "GatewayIngressReceived" => Ok(RuntimeEventKind::GatewayIngressReceived),
+        "SkillContextAttached" => Ok(RuntimeEventKind::SkillContextAttached),
         "PolicyDecisionRecorded" => Ok(RuntimeEventKind::PolicyDecisionRecorded),
         "SandboxProfileSelected" => Ok(RuntimeEventKind::SandboxProfileSelected),
         "ToolCallRequested" => Ok(RuntimeEventKind::ToolCallRequested),

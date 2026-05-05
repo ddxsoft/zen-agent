@@ -11,6 +11,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
+            RuntimeEventKind::GatewayIngressReceived | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected
             | RuntimeEventKind::ToolCallRequested

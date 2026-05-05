@@ -9,16 +9,18 @@ fn service_shell_reports_phase4_tool_baseline() {
     assert_eq!(health.status, "SERVING");
 
     let version = service.version();
-    assert_eq!(version.phase, "p4-m4");
+    assert_eq!(version.phase, "p5-m1");
     assert_eq!(version.protocol_version, "zenagent.control.v1");
 
     let shell = service.session_shell();
-    assert_eq!(shell.phase, "p4-m4");
+    assert_eq!(shell.phase, "p5-m1");
     assert!(shell.session_store_ready);
     assert_eq!(
         shell.supported_rpcs,
         vec![
             "GetSessionShell".to_owned(),
+            "ListExtensions".to_owned(),
+            "SubmitGatewayPrompt".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),

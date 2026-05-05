@@ -1,12 +1,14 @@
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    extension_control_client::ExtensionControlClient,
     runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
     CancelTaskReply, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptReply, GetSessionTranscriptRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListTasksReply,
-    RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest, StartSessionRequest,
-    SubmitPromptReply, SubmitPromptRequest, TaskSnapshot, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListTasksReply, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
+    SubmitPromptRequest, TaskSnapshot, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply,
 };
 
 #[test]
@@ -29,6 +31,7 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     let _ = std::any::type_name::<HealthControlClient<tonic::transport::Channel>>();
     let _ = std::any::type_name::<RuntimeControlClient<tonic::transport::Channel>>();
     let _ = std::any::type_name::<ApprovalControlClient<tonic::transport::Channel>>();
+    let _ = std::any::type_name::<ExtensionControlClient<tonic::transport::Channel>>();
     let submit = SubmitPromptReply {
         approval_request_id: "approval-1".to_owned(),
         approval_request_state: "PENDING".to_owned(),
@@ -51,7 +54,7 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     assert_eq!(submit.approval_request_state, "PENDING");
     assert_eq!(approval.approval_state, "APPROVED");
     assert_eq!(session.latest_approval_request_state, "PENDING");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p3-m4-task-control");
+    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
 }
 
 #[test]
@@ -70,7 +73,7 @@ fn proto_exposes_phase3_background_job_contract() {
 
     assert_eq!(submit.background_job_state, "PENDING");
     assert_eq!(session.latest_background_job_state, "SUCCEEDED");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p3-m4-task-control");
+    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
 }
 
 #[test]
@@ -111,5 +114,37 @@ fn proto_exposes_phase3_task_control_contract() {
         "CANCELED"
     );
     assert_eq!(watched.event_type, "TaskTransitioned");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p3-m4-task-control");
+    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+}
+
+#[test]
+fn proto_exposes_phase5_extension_ingress_contract() {
+    let _ = std::any::type_name::<ListExtensionsRequest>();
+    let catalog = ListExtensionsReply {
+        gateways: vec![zen_agent_proto::control::GatewayDescriptor {
+            name: "gateway.loopback".to_owned(),
+            description: "Loopback ingress".to_owned(),
+        }],
+        plugins: vec![zen_agent_proto::control::PluginDescriptor {
+            name: "plugin.control-plane-observer".to_owned(),
+            description: "RPC consumer".to_owned(),
+            allowed_rpcs: vec!["GetSession".to_owned()],
+        }],
+        skills: vec![zen_agent_proto::control::SkillDescriptor {
+            name: "skill.safe-execution".to_owned(),
+            description: "Policy-aware context".to_owned(),
+            context_titles: vec!["skill.safe-execution".to_owned()],
+        }],
+    };
+    let submitted = SubmitGatewayPromptReply {
+        session_id: "session-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        task_lifecycle_state: "COMPLETED".to_owned(),
+        created_session: true,
+        applied_skills: vec!["skill.safe-execution".to_owned()],
+    };
+
+    assert_eq!(catalog.gateways[0].name, "gateway.loopback");
+    assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
+    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
 }

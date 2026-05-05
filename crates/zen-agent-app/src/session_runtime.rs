@@ -12,17 +12,18 @@ use zen_agent_domain::{
     PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventId,
     RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolPolicyRequest,
-    UserPromptSubmittedPayload,
+    SkillContextAttachedPayload, SkillContextBlock, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolPolicyRequest, UserPromptSubmittedPayload,
+    GatewayIngressReceivedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
-    ChatModelPort, ContextProjectionStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolRegistryPort,
+    ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -159,6 +160,42 @@ pub struct BudgetUsageAppSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewaySnapshot {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSnapshot {
+    pub name: String,
+    pub description: String,
+    pub allowed_rpcs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillSnapshot {
+    pub name: String,
+    pub description: String,
+    pub context_titles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionsCatalogSnapshot {
+    pub gateways: Vec<GatewaySnapshot>,
+    pub plugins: Vec<PluginSnapshot>,
+    pub skills: Vec<SkillSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewaySubmitPromptResult {
+    pub session_id: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub created_session: bool,
+    pub applied_skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRuntimeSnapshot {
     pub task_id: String,
     pub session_id: String,
@@ -198,7 +235,13 @@ struct ToolExecutionAppOutcome {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q> {
+struct SkillAttachment {
+    skill_name: String,
+    blocks: Vec<SkillContextBlock>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -214,11 +257,13 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     policy_evaluator: Y,
     budget_ledger: Z,
     sandbox_profile_catalog: Q,
+    extension_catalog: K,
+    gateway_binding_store: G,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
 {
     pub fn new(
         session_store: S,
@@ -236,6 +281,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
         policy_evaluator: Y,
         budget_ledger: Z,
         sandbox_profile_catalog: Q,
+        extension_catalog: K,
+        gateway_binding_store: G,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         Self {
@@ -254,13 +301,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
             policy_evaluator,
             budget_ledger,
             sandbox_profile_catalog,
+            extension_catalog,
+            gateway_binding_store,
             session_tool_budget_limit,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -277,8 +326,22 @@ where
     Y: PolicyEvaluatorPort,
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    G: GatewayBindingStorePort,
 {
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
+        let persisted = self.create_session_record().await?;
+        let events = self
+            .runtime_event_store
+            .list_session_events(&persisted.session_id)
+            .await?;
+
+        Ok(build_session_snapshot(
+            &persisted, &events, None, None, None,
+        ))
+    }
+
+    async fn create_session_record(&self) -> Result<SessionRecord> {
         let now = OffsetDateTime::now_utc();
         let session = SessionRecord {
             session_id: SessionId(Uuid::new_v4()),
@@ -300,15 +363,8 @@ where
             .to_string(),
             recorded_at: now,
         };
-        let event = self.runtime_event_store.append_event(event).await?;
-
-        Ok(build_session_snapshot(
-            &persisted,
-            &[event],
-            None,
-            None,
-            None,
-        ))
+        self.runtime_event_store.append_event(event).await?;
+        Ok(persisted)
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
@@ -353,6 +409,122 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
+        self.submit_prompt_for_session(session, prompt_text, Vec::new(), None)
+            .await
+    }
+
+    pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
+        let gateways = self.extension_catalog.list_gateways().await?;
+        let plugins = self.extension_catalog.list_plugins().await?;
+        let skills = self.extension_catalog.list_skills().await?;
+
+        Ok(ExtensionsCatalogSnapshot {
+            gateways: gateways
+                .into_iter()
+                .map(|gateway| GatewaySnapshot {
+                    name: gateway.name,
+                    description: gateway.description,
+                })
+                .collect(),
+            plugins: plugins
+                .into_iter()
+                .map(|plugin| PluginSnapshot {
+                    name: plugin.name,
+                    description: plugin.description,
+                    allowed_rpcs: plugin.allowed_rpcs,
+                })
+                .collect(),
+            skills: skills
+                .into_iter()
+                .map(|skill| SkillSnapshot {
+                    name: skill.name,
+                    description: skill.description,
+                    context_titles: skill
+                        .context_blocks
+                        .into_iter()
+                        .map(|block| block.title)
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn submit_gateway_prompt(
+        &self,
+        gateway_name: String,
+        external_thread_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<GatewaySubmitPromptResult> {
+        let Some(_gateway) = self.extension_catalog.get_gateway(&gateway_name).await? else {
+            return Err(anyhow!("gateway not found"));
+        };
+
+        let mut attachments = Vec::new();
+        for skill_name in &skill_names {
+            let Some(skill) = self.extension_catalog.get_skill(skill_name).await? else {
+                return Err(anyhow!("skill not found: {skill_name}"));
+            };
+            attachments.push(SkillAttachment {
+                skill_name: skill.name,
+                blocks: skill.context_blocks,
+            });
+        }
+
+        let existing_binding = self
+            .gateway_binding_store
+            .get_binding(&gateway_name, &external_thread_id)
+            .await?;
+        let (session, created_session, binding_state) = if let Some(binding) = existing_binding {
+            let session_id = SessionId(Uuid::parse_str(&binding.session_id)?);
+            let Some(session) = self.session_store.get_session(&session_id).await? else {
+                return Err(anyhow!("gateway binding session not found"));
+            };
+            (session, false, "REUSED".to_owned())
+        } else {
+            let session = self.create_session_record().await?;
+            self.gateway_binding_store
+                .upsert_binding(zen_agent_domain::GatewaySessionBindingRecord::new(
+                    Uuid::new_v4(),
+                    gateway_name.clone(),
+                    external_thread_id.clone(),
+                    session.session_id.0.to_string(),
+                    session.workspace_id.clone(),
+                    OffsetDateTime::now_utc(),
+                ))
+                .await?;
+            (session, true, "CREATED".to_owned())
+        };
+
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
+
+        let result = self
+            .submit_prompt_for_session(
+                session,
+                prompt_text,
+                attachments,
+                Some((gateway_name, external_thread_id, binding_state)),
+            )
+            .await?;
+
+        Ok(GatewaySubmitPromptResult {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session,
+            applied_skills: skill_names,
+        })
+    }
+
+    async fn submit_prompt_for_session(
+        &self,
+        session: SessionRecord,
+        prompt_text: String,
+        skill_attachments: Vec<SkillAttachment>,
+        gateway_ingress: Option<(String, String, String)>,
+    ) -> Result<SubmitPromptResult> {
         let prompt_context = load_or_rebuild_session_prompt_context(
             &session.session_id,
             &session.workspace_id,
@@ -361,8 +533,6 @@ where
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
-        let prior_runtime_event_count = prompt_context.latest_sequence_no as usize;
-        let user_prompt_sequence_no = prompt_context.latest_sequence_no + 1;
         let memories = self
             .memory_store
             .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
@@ -404,11 +574,32 @@ where
             )
             .await?;
 
+        let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
+        if let Some((gateway_name, external_thread_id, binding_state)) = gateway_ingress.clone() {
+            self.runtime_event_store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session.session_id.clone(),
+                    sequence_no: next_sequence_no,
+                    event_kind: RuntimeEventKind::GatewayIngressReceived,
+                    payload_json: serde_json::to_string(&GatewayIngressReceivedPayload {
+                        gateway_name,
+                        external_thread_id,
+                        session_id: session.session_id.0.to_string(),
+                        task_id: planned_task.task_id.0.to_string(),
+                        binding_state,
+                    })?,
+                    recorded_at: now,
+                })
+                .await?;
+            next_sequence_no += 1;
+        }
+
         self.runtime_event_store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no,
+                sequence_no: next_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
                 payload_json: serde_json::to_string(&UserPromptSubmittedPayload {
                     prompt_text: prompt_text.clone(),
@@ -416,15 +607,32 @@ where
                 recorded_at: now,
             })
             .await?;
+        next_sequence_no += 1;
+
+        for attachment in &skill_attachments {
+            self.runtime_event_store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session.session_id.clone(),
+                    sequence_no: next_sequence_no,
+                    event_kind: RuntimeEventKind::SkillContextAttached,
+                    payload_json: serde_json::to_string(&SkillContextAttachedPayload {
+                        task_id: planned_task.task_id.0.to_string(),
+                        skill_name: attachment.skill_name.clone(),
+                    })?,
+                    recorded_at: OffsetDateTime::now_utc(),
+                })
+                .await?;
+            next_sequence_no += 1;
+        }
 
         if let Some(echo_text) = parse_background_echo_prompt(&prompt_text) {
             return self
                 .register_background_prompt(
                     session,
-                    prior_runtime_event_count,
-                    user_prompt_sequence_no,
                     planned_task,
                     echo_text,
+                    next_sequence_no,
                 )
                 .await;
         }
@@ -442,8 +650,7 @@ where
             return self
                 .execute_tool_prompt(
                     session,
-                    prior_runtime_event_count,
-                    user_prompt_sequence_no,
+                    next_sequence_no,
                     prompt_text,
                     executing_task,
                     task_events,
@@ -455,8 +662,7 @@ where
             return self
                 .execute_approval_prompt(
                     session,
-                    prior_runtime_event_count,
-                    user_prompt_sequence_no,
+                    next_sequence_no,
                     prompt_text,
                     executing_task,
                     task_events,
@@ -465,9 +671,14 @@ where
                 .await;
         }
 
+        let skill_blocks: Vec<SkillContextBlock> = skill_attachments
+            .iter()
+            .flat_map(|attachment| attachment.blocks.clone())
+            .collect();
         let messages = assemble_turn_messages(
             &session.workspace_id,
             &memories,
+            &skill_blocks,
             prompt_context.compressed_block.as_deref(),
             &prompt_context.replay_events,
             &prompt_text,
@@ -492,12 +703,13 @@ where
         };
 
         let assistant_text = completion.assistant_message.content;
+        let assistant_sequence_no = next_sequence_no;
         let assistant_event = self
             .runtime_event_store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 1,
+                sequence_no: assistant_sequence_no,
                 event_kind: RuntimeEventKind::AssistantTurnCompleted,
                 payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
                     assistant_text: assistant_text.clone(),
@@ -513,13 +725,12 @@ where
                 &mut task_events,
             )
             .await?;
-
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text,
-            runtime_event_count: prior_runtime_event_count + 2,
+            runtime_event_count: assistant_sequence_no as usize,
             last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
             task_id: completed_task.task_id.0.to_string(),
             task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
@@ -1130,8 +1341,7 @@ where
     async fn execute_tool_prompt(
         &self,
         session: SessionRecord,
-        prior_runtime_event_count: usize,
-        user_prompt_sequence_no: i64,
+        sequence_start: i64,
         _prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
@@ -1151,7 +1361,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 1,
+                sequence_no: sequence_start,
                 event_kind: RuntimeEventKind::PolicyDecisionRecorded,
                 payload_json: serde_json::to_string(&PolicyDecisionRecordedPayload {
                     task_id: executing_task.task_id.0.to_string(),
@@ -1212,7 +1422,7 @@ where
                     &mut task_events,
                     &tool_prompt,
                     &policy_decision,
-                    user_prompt_sequence_no + 2,
+                    sequence_start + 1,
                 )
                 .await?;
             return Ok(SubmitPromptResult {
@@ -1220,7 +1430,7 @@ where
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
                 workspace_id: session.workspace_id,
                 assistant_text: String::new(),
-                runtime_event_count: prior_runtime_event_count + 2,
+                runtime_event_count: (sequence_start + 1) as usize,
                 last_event_type: Some("ApprovalRequired".to_owned()),
                 task_id: approval.task_id,
                 task_lifecycle_state: "WAITING_APPROVAL".to_owned(),
@@ -1238,7 +1448,7 @@ where
                 &mut task_events,
                 tool_prompt,
                 policy_decision,
-                user_prompt_sequence_no + 2,
+                sequence_start + 1,
             )
             .await?;
 
@@ -1545,16 +1755,10 @@ where
                 task_events,
             )
             .await?;
-        let runtime_event_count = self
-            .runtime_event_store
-            .list_session_events(&session.session_id)
-            .await?
-            .len();
-
         Ok(ToolExecutionAppOutcome {
             task: completed_task,
             assistant_text,
-            runtime_event_count,
+            runtime_event_count: (sequence_start + 5) as usize,
             last_event_type: RuntimeEventKind::AssistantTurnCompleted.as_str().to_owned(),
         })
     }
@@ -1562,8 +1766,7 @@ where
     async fn execute_approval_prompt(
         &self,
         session: SessionRecord,
-        prior_runtime_event_count: usize,
-        user_prompt_sequence_no: i64,
+        sequence_start: i64,
         prompt_text: String,
         executing_task: TaskRecord,
         mut task_events: Vec<TaskEventRecord>,
@@ -1598,7 +1801,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 1,
+                sequence_no: sequence_start,
                 event_kind: RuntimeEventKind::ApprovalRequired,
                 payload_json: serde_json::to_string(&ApprovalRequiredPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
@@ -1609,13 +1812,12 @@ where
                 recorded_at: now,
             })
             .await?;
-
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
-            runtime_event_count: prior_runtime_event_count + 2,
+            runtime_event_count: sequence_start as usize,
             last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
             task_id: waiting_task.task_id.0.to_string(),
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
@@ -1629,10 +1831,9 @@ where
     async fn register_background_prompt(
         &self,
         session: SessionRecord,
-        prior_runtime_event_count: usize,
-        user_prompt_sequence_no: i64,
         planned_task: TaskRecord,
         echo_text: String,
+        sequence_start: i64,
     ) -> Result<SubmitPromptResult> {
         let now = OffsetDateTime::now_utc();
         // Arm the job only after the scheduled runtime event is persisted, so the
@@ -1661,7 +1862,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 1,
+                sequence_no: sequence_start,
                 event_kind: RuntimeEventKind::BackgroundJobScheduled,
                 payload_json: serde_json::to_string(&BackgroundJobScheduledPayload {
                     background_job_id: background_job.background_job_id.0.to_string(),
@@ -1679,13 +1880,12 @@ where
             .background_job_store
             .update_background_job(armed_background_job)
             .await?;
-
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
-            runtime_event_count: prior_runtime_event_count + 2,
+            runtime_event_count: sequence_start as usize,
             last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
             task_id: planned_task.task_id.0.to_string(),
             task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
@@ -1895,8 +2095,8 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -1913,6 +2113,8 @@ where
     Y: PolicyEvaluatorPort,
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    G: GatewayBindingStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
         &self,
@@ -1921,6 +2123,10 @@ where
     ) -> Result<Vec<ModelMessage>> {
         self.submit_prompt(session_id, prompt_text).await?;
         Ok(self.chat_model.captured_messages())
+    }
+
+    pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
+        self.chat_model.captured_messages()
     }
 }
 

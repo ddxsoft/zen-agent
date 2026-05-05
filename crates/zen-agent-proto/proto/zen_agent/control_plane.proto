@@ -144,6 +144,46 @@ message WatchSessionEventsReply {
   string recorded_at = 5;
 }
 
+message GatewayDescriptor {
+  string name = 1;
+  string description = 2;
+}
+
+message PluginDescriptor {
+  string name = 1;
+  string description = 2;
+  repeated string allowed_rpcs = 3;
+}
+
+message SkillDescriptor {
+  string name = 1;
+  string description = 2;
+  repeated string context_titles = 3;
+}
+
+message ListExtensionsRequest {}
+
+message ListExtensionsReply {
+  repeated GatewayDescriptor gateways = 1;
+  repeated PluginDescriptor plugins = 2;
+  repeated SkillDescriptor skills = 3;
+}
+
+message SubmitGatewayPromptRequest {
+  string gateway_name = 1;
+  string external_thread_id = 2;
+  string prompt_text = 3;
+  repeated string skill_names = 4;
+}
+
+message SubmitGatewayPromptReply {
+  string session_id = 1;
+  string task_id = 2;
+  string task_lifecycle_state = 3;
+  bool created_session = 4;
+  repeated string applied_skills = 5;
+}
+
 message TaskSnapshot {
   string task_id = 1;
   string session_id = 2;
@@ -200,6 +240,11 @@ service HealthControl {
 
 service RuntimeControl {
   rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
+}
+
+service ExtensionControl {
+  rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsReply);
+  rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
 }
 
 service SessionControl {

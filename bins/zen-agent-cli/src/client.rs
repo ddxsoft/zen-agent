@@ -1,10 +1,12 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
+    extension_control_client::ExtensionControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     CancelTaskRequest, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
-    ListTasksRequest, ResumeSessionRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    ListExtensionsRequest, ListTasksRequest, ResumeSessionRequest, SubmitGatewayPromptRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,42 @@ pub struct TaskEventSnapshot {
     pub recorded_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewaySnapshot {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginSnapshot {
+    pub name: String,
+    pub description: String,
+    pub allowed_rpcs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillSnapshot {
+    pub name: String,
+    pub description: String,
+    pub context_titles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionsCatalogSnapshot {
+    pub gateways: Vec<GatewaySnapshot>,
+    pub plugins: Vec<PluginSnapshot>,
+    pub skills: Vec<SkillSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayPromptSnapshot {
+    pub session_id: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub created_session: bool,
+    pub applied_skills: Vec<String>,
+}
+
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
     let mut health = HealthControlClient::connect(endpoint.clone()).await?;
     let mut version = RuntimeControlClient::connect(endpoint.clone()).await?;
@@ -100,6 +138,70 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         phase: version.phase,
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
+    })
+}
+
+pub async fn list_extensions(endpoint: String) -> Result<ExtensionsCatalogSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_extensions(ListExtensionsRequest {})
+        .await?
+        .into_inner();
+
+    Ok(ExtensionsCatalogSnapshot {
+        gateways: reply
+            .gateways
+            .into_iter()
+            .map(|gateway| GatewaySnapshot {
+                name: gateway.name,
+                description: gateway.description,
+            })
+            .collect(),
+        plugins: reply
+            .plugins
+            .into_iter()
+            .map(|plugin| PluginSnapshot {
+                name: plugin.name,
+                description: plugin.description,
+                allowed_rpcs: plugin.allowed_rpcs,
+            })
+            .collect(),
+        skills: reply
+            .skills
+            .into_iter()
+            .map(|skill| SkillSnapshot {
+                name: skill.name,
+                description: skill.description,
+                context_titles: skill.context_titles,
+            })
+            .collect(),
+    })
+}
+
+pub async fn submit_gateway_prompt(
+    endpoint: String,
+    gateway_name: String,
+    external_thread_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<GatewayPromptSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .submit_gateway_prompt(SubmitGatewayPromptRequest {
+            gateway_name,
+            external_thread_id,
+            prompt_text,
+            skill_names,
+        })
+        .await?
+        .into_inner();
+
+    Ok(GatewayPromptSnapshot {
+        session_id: reply.session_id,
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
+        created_session: reply.created_session,
+        applied_skills: reply.applied_skills,
     })
 }
 
