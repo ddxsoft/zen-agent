@@ -167,7 +167,7 @@ $env:OPENAI_API_KEY = "your-api-key"
 .\target\release\zen-agent-service.exe serve
 ```
 
-当前 `M2` 的真实模型验收口径是 service + gRPC path。CLI/TUI 还没有 direct chat 命令面，因此这里不承诺“CLI 直接普通聊天”。
+当前 `M4` 的本地主路径是 service + CLI/TUI direct chat workflow。CLI/TUI 通过 control-plane gRPC 调用 service，不直接读取 SQLite，也不拥有 session/task/runtime truth。
 
 CLI/TUI 侧优先级：
 
@@ -252,6 +252,25 @@ POSIX shell:
 
 ## 7. Daily CLI Usage
 
+### Direct local chat workflow
+
+```powershell
+.\target\release\zen-agent-cli.exe start-session
+.\target\release\zen-agent-cli.exe prompt <session_id> "hello from cli"
+.\target\release\zen-agent-cli.exe transcript <session_id>
+```
+
+需要审批的工具调用可以先提交 prompt，再通过 session inspection 找到 approval request：
+
+```powershell
+.\target\release\zen-agent-cli.exe prompt <session_id> 'tool:native.fs.write {"path":"note.txt","content":"hello"}'
+.\target\release\zen-agent-cli.exe inspect-session <session_id>
+.\target\release\zen-agent-cli.exe approve <approval_request_id> --note "local write approved"
+.\target\release\zen-agent-cli.exe deny <approval_request_id> --note "not safe"
+```
+
+如果未显式提供 `--endpoint`，CLI 默认读取 `.zen-agent/client.json`。
+
 ### View extension surfaces
 
 ```powershell
@@ -269,6 +288,8 @@ POSIX shell:
 ```powershell
 .\target\release\zen-agent-cli.exe gateway-send gateway.loopback thread-1 "hello from gateway" --skill skill.safe-execution
 ```
+
+Gateway loopback remains available for compatibility and extension testing, but direct CLI/TUI chat is the primary local workflow.
 
 ### Inspect tasks and diagnostics
 
@@ -288,8 +309,6 @@ POSIX shell:
 .\target\release\zen-agent-cli.exe watch-task <task_id>
 ```
 
-如果未显式提供 `--endpoint`，CLI 默认读取 `.zen-agent/client.json`。
-
 ## 8. Daily TUI Usage
 
 TUI 支持以下视图：
@@ -298,6 +317,7 @@ TUI 支持以下视图：
 - `--view tasks`
 - `--view session --session-id <session_id>`
 - `--view task --task-id <task_id>`
+- `--view chat --session-id <session_id>`
 
 示例：
 
@@ -305,6 +325,7 @@ TUI 支持以下视图：
 .\target\release\zen-agent-tui.exe --view tasks
 .\target\release\zen-agent-tui.exe --view session --session-id <session_id>
 .\target\release\zen-agent-tui.exe --view task --task-id <task_id>
+.\target\release\zen-agent-tui.exe --view chat --session-id <session_id>
 ```
 
 其中：
@@ -313,6 +334,7 @@ TUI 支持以下视图：
 - `tasks` 显示任务列表
 - `session` 显示 session diagnostics
 - `task` 显示 task diagnostics
+- `chat` 显示 transcript、latest task、approval state、minimal diagnostics 和 M4 composer placeholder
 
 ## 9. Compatibility Notes
 
@@ -360,7 +382,7 @@ TUI 支持以下视图：
 
 ## 11. Scope Reminder
 
-`v0.2-M2` 当前仍是单用户本地 / self-host 阶段。以下内容不在本阶段支持范围内：
+`v0.2-M4` 当前仍是单用户本地 / self-host 阶段。以下内容不在本阶段支持范围内：
 
 - Docker / Kubernetes / system service packaging
 - plugin marketplace / MCP / WASM / dynamic loading

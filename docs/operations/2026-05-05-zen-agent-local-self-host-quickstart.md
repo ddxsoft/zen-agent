@@ -1,6 +1,6 @@
 # Zen Agent Local Self-Host Quickstart
 
-This quickstart is the supported install/start path for `zen-agent v0.2-M2`.
+This quickstart is the supported install/start path for `zen-agent v0.2-M4`.
 
 See also:
 
@@ -103,6 +103,44 @@ POSIX shell:
 ./target/release/zen-agent-tui --view status
 ```
 
+## 6. Run the direct local chat workflow
+
+The primary M4 path uses CLI/TUI directly against the local control-plane. Gateway loopback commands are no longer required for the main local workflow.
+
+Windows PowerShell:
+
+```powershell
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent start-session
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent prompt <session-id> "hello from cli"
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent transcript <session-id>
+.\target\release\zen-agent-tui.exe --profile-dir .zen-agent --view chat --session-id <session-id>
+```
+
+POSIX shell:
+
+```bash
+./target/release/zen-agent-cli --profile-dir .zen-agent start-session
+./target/release/zen-agent-cli --profile-dir .zen-agent prompt <session-id> "hello from cli"
+./target/release/zen-agent-cli --profile-dir .zen-agent transcript <session-id>
+./target/release/zen-agent-tui --profile-dir .zen-agent --view chat --session-id <session-id>
+```
+
+Approval example:
+
+```powershell
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent prompt <session-id> 'tool:native.fs.write {"path":"note.txt","content":"hello"}'
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent inspect-session <session-id>
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent approve <approval-request-id> --note "local write approved"
+.\target\release\zen-agent-cli.exe --profile-dir .zen-agent transcript <session-id>
+```
+
+```bash
+./target/release/zen-agent-cli --profile-dir .zen-agent prompt <session-id> 'tool:native.fs.write {"path":"note.txt","content":"hello"}'
+./target/release/zen-agent-cli --profile-dir .zen-agent inspect-session <session-id>
+./target/release/zen-agent-cli --profile-dir .zen-agent approve <approval-request-id> --note "local write approved"
+./target/release/zen-agent-cli --profile-dir .zen-agent transcript <session-id>
+```
+
 这些命令都假定你在 workspace 根目录下执行，并共用同一份 workspace-local `.zen-agent/` profile。
 
-当前 quickstart 的“真实模型”验证口径仍然是：先启动 service，再通过现有 CLI/TUI 状态视图或 gRPC/harness 验证 service 正常工作。CLI/TUI 的 direct chat workflow 仍后置到 `V0.2-M4`。
+当前 quickstart 的“真实模型”验证口径是：先启动 service，再通过 CLI `start-session` / `prompt` / `transcript` 或 TUI `--view chat` 验证 service-owned runtime 正常工作。CLI/TUI 只通过 control-plane gRPC 访问 service，不直接读取 SQLite。
