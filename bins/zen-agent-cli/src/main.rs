@@ -19,6 +19,16 @@ pub(crate) enum Command {
         session_id: String,
         prompt_text: String,
     },
+    Approve {
+        approval_request_id: String,
+        #[arg(long, default_value = "approved from cli")]
+        note: String,
+    },
+    Deny {
+        approval_request_id: String,
+        #[arg(long, default_value = "denied from cli")]
+        note: String,
+    },
     Extensions,
     Compatibility,
     GatewaySend {
@@ -93,6 +103,36 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "approve",
+            "approval-1",
+            "--note",
+            "ok",
+        ]);
+        match cli.command {
+            Command::Approve {
+                approval_request_id,
+                note,
+            } => {
+                assert_eq!(approval_request_id, "approval-1");
+                assert_eq!(note, "ok");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "deny", "approval-2", "--note", "no"]);
+        match cli.command {
+            Command::Deny {
+                approval_request_id,
+                note,
+            } => {
+                assert_eq!(approval_request_id, "approval-2");
+                assert_eq!(note, "no");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
 
@@ -118,6 +158,24 @@ async fn main() -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_prompt_command(endpoint, session_id, prompt_text).await?
+            );
+        }
+        Command::Approve {
+            approval_request_id,
+            note,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_approve_command(endpoint, approval_request_id, note).await?
+            );
+        }
+        Command::Deny {
+            approval_request_id,
+            note,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_deny_command(endpoint, approval_request_id, note).await?
             );
         }
         Command::Extensions => {

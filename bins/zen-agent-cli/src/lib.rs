@@ -135,6 +135,44 @@ pub async fn run_prompt_command(
     ))
 }
 
+pub async fn run_approve_command(
+    endpoint: String,
+    approval_request_id: String,
+    note: String,
+) -> Result<String> {
+    run_approval_command(endpoint, approval_request_id, "approve".to_owned(), note).await
+}
+
+pub async fn run_deny_command(
+    endpoint: String,
+    approval_request_id: String,
+    note: String,
+) -> Result<String> {
+    run_approval_command(endpoint, approval_request_id, "deny".to_owned(), note).await
+}
+
+async fn run_approval_command(
+    endpoint: String,
+    approval_request_id: String,
+    decision: String,
+    note: String,
+) -> Result<String> {
+    let snapshot =
+        client::respond_approval(endpoint, approval_request_id, decision, note).await?;
+    Ok(format!(
+        concat!(
+            "approval_request_id: {approval_request_id}\n",
+            "approval_state: {approval_state}\n",
+            "task_id: {task_id}\n",
+            "task_state: {task_state}\n"
+        ),
+        approval_request_id = snapshot.approval_request_id,
+        approval_state = snapshot.approval_state,
+        task_id = snapshot.task_id,
+        task_state = snapshot.task_lifecycle_state,
+    ))
+}
+
 pub async fn run_status_command_with_profile(
     endpoint: Option<String>,
     profile_dir: Option<PathBuf>,

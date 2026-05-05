@@ -125,6 +125,59 @@ async fn prompt_command_submits_user_prompt_and_prints_assistant_reply() -> Resu
 }
 
 #[tokio::test]
+async fn approve_command_resolves_waiting_approval_task() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"updated\"}".to_owned(),
+    )
+    .await?;
+    let approval_id = extract_field(&waiting, "approval_request_id");
+
+    let approved = zen_agent_cli::run_approve_command(
+        endpoint.clone(),
+        approval_id,
+        "approved by cli smoke".to_owned(),
+    )
+    .await?;
+
+    assert!(approved.contains("approval_state: APPROVED"));
+    assert!(approved.contains("task_state: COMPLETED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deny_command_resolves_waiting_approval_task_without_execution() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id,
+        "approval:deploy prod".to_owned(),
+    )
+    .await?;
+    let approval_id = extract_field(&waiting, "approval_request_id");
+
+    let denied =
+        zen_agent_cli::run_deny_command(endpoint.clone(), approval_id, "not safe".to_owned())
+            .await?;
+
+    assert!(denied.contains("approval_state: DENIED"));
+    assert!(denied.contains("task_state:"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
         health_control_client::HealthControlClient, HealthCheckRequest,
@@ -441,6 +494,15 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: st
         format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
     )?;
     Ok(())
+}
+
+fn extract_field(output: &str, field: &str) -> String {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{field}: ")))
+        .expect(field)
+        .trim()
+        .to_owned()
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {
