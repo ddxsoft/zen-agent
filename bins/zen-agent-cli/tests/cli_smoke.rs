@@ -178,6 +178,43 @@ async fn deny_command_resolves_waiting_approval_task_without_execution() -> Resu
 }
 
 #[tokio::test]
+async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+
+    let prompt = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello workflow".to_owned(),
+    )
+    .await?;
+    assert!(prompt.contains("assistant: stub-echo: hello workflow"));
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.fs.write {\"path\":\"workflow.txt\",\"content\":\"ok\"}".to_owned(),
+    )
+    .await?;
+    assert!(waiting.contains("approval_state: PENDING"));
+
+    let approval_id = extract_field(&waiting, "approval_request_id");
+    let approved =
+        zen_agent_cli::run_approve_command(endpoint.clone(), approval_id, "ok".to_owned()).await?;
+    assert!(approved.contains("APPROVED"));
+
+    let transcript = zen_agent_cli::run_transcript_command(endpoint.clone(), session_id).await?;
+    assert!(transcript.contains("hello workflow"));
+    assert!(transcript.contains("assistant:"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
         health_control_client::HealthControlClient, HealthCheckRequest,
