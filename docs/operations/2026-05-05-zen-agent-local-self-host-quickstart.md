@@ -7,6 +7,7 @@ See also:
 - [2026-05-05-zen-agent-v0.1-release-notes.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-release-notes.md)
 - [2026-05-05-zen-agent-v0.1-known-limitations.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-known-limitations.md)
 - [2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md)
+- [2026-05-05-zen-agent-install-configuration-and-usage-guide.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-install-configuration-and-usage-guide.md)
 
 ## 1. Build binaries
 
