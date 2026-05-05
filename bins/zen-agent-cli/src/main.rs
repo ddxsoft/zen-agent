@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
-struct Cli {
+pub(crate) struct Cli {
     #[arg(long)]
     endpoint: Option<String>,
     #[arg(long)]
@@ -12,8 +12,13 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
-enum Command {
+pub(crate) enum Command {
     Status,
+    StartSession,
+    Prompt {
+        session_id: String,
+        prompt_text: String,
+    },
     Extensions,
     Compatibility,
     GatewaySend {
@@ -67,6 +72,30 @@ enum Command {
     },
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn cli_parser_accepts_chat_workflow_commands() {
+        let cli = Cli::parse_from(["zen-agent-cli", "start-session"]);
+        assert!(matches!(cli.command, Command::StartSession));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "prompt", "session-1", "hello"]);
+        match cli.command {
+            Command::Prompt {
+                session_id,
+                prompt_text,
+            } => {
+                assert_eq!(session_id, "session-1");
+                assert_eq!(prompt_text, "hello");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -78,6 +107,18 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Status => {
             print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
+        }
+        Command::StartSession => {
+            print!("{}", zen_agent_cli::run_start_session_command(endpoint).await?);
+        }
+        Command::Prompt {
+            session_id,
+            prompt_text,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_prompt_command(endpoint, session_id, prompt_text).await?
+            );
         }
         Command::Extensions => {
             print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
