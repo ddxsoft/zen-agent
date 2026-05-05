@@ -22,7 +22,7 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p5-m4"));
+    assert!(output.contains("p5-m5"));
     assert!(output.contains("ListExtensions"));
     assert!(output.contains("SubmitGatewayPrompt"));
     assert!(output.contains("ListCompatibility"));

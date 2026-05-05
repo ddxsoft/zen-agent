@@ -97,6 +97,22 @@ pub async fn run_status_command_with_profile(
     run_status_command(endpoint).await
 }
 
+pub async fn run_extensions_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_extensions_command(endpoint).await
+}
+
+pub async fn run_compatibility_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_compatibility_command(endpoint).await
+}
+
 pub async fn run_gateway_send_command(
     endpoint: String,
     gateway_name: String,
@@ -220,6 +236,17 @@ pub async fn run_inspect_session_command(
         max_tool_units = snapshot.budget_usage.max_tool_units,
         runtime_events = runtime_events,
     ))
+}
+
+pub async fn run_inspect_session_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+    session_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_inspect_session_command(endpoint, session_id, after_sequence_no, limit).await
 }
 
 pub async fn run_interrupt_session_command(endpoint: String, session_id: String) -> Result<String> {

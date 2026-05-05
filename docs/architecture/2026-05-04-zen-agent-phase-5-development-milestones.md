@@ -116,6 +116,15 @@
 
 **目标：** 形成可对外定义的首个正式版本。
 
+**实施计划：**
+
+- [2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md)
+- [2026-05-05-zen-agent-v0.1-release-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-v0.1-release-closure.md)
+- [2026-05-05-zen-agent-v0.1-release-notes.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-release-notes.md)
+- [2026-05-05-zen-agent-v0.1-known-limitations.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-known-limitations.md)
+- [2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md)
+- [2026-05-05-zen-agent-local-self-host-quickstart.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-local-self-host-quickstart.md)
+
 **成功标志：**
 
 - 项目边界、产品能力和已知限制清晰
@@ -127,6 +136,8 @@
 - gateway/plugin/skills、diagnostics、packaging/deployment、compatibility retirement 相关发布回归通过
 - v0.1 发布说明、安装文档、兼容矩阵和已知限制清单齐备且可执行
 - 至少一份最终发布收口文档明确列出：支持能力、非目标、旧 Python 路径保留/退休状态、运维入口和回滚策略
+- release docs contract tests 通过
+- profile-backed release closure smoke 通过
 
 ## 后续规划规则
 

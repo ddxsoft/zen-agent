@@ -183,6 +183,7 @@ Zen Agent 的规划分为两层：
 - [2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md)
 - [2026-05-05-zen-agent-packaging-and-single-user-deployment-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-packaging-and-single-user-deployment-baseline.md)
 - [2026-05-05-zen-agent-compatibility-closure-and-python-legacy-retirement-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-compatibility-closure-and-python-legacy-retirement-baseline.md)
+- [2026-05-05-zen-agent-v0.1-release-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-v0.1-release-closure.md)
 
 **退出条件：**
 
