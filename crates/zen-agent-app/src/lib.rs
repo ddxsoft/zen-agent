@@ -1,3 +1,4 @@
+mod compatibility;
 mod context_recovery;
 mod memory_context;
 mod prompt_assembly;
@@ -12,14 +13,18 @@ use memory_context::RecordingChatModel;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
-    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticExtensionCatalog,
-    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
+    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{PersonalBudgetLimit, WorkspaceId};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::RuntimeEventStorePort;
 
+pub use compatibility::{
+    CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
+};
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
@@ -265,4 +270,10 @@ pub async fn build_projection_read_test_service_with_database_url(
 
 pub fn build_bootstrap_workspace() -> WorkspaceId {
     bootstrap_workspace("default")
+}
+
+pub async fn build_compatibility_snapshot_for_p5_m4(
+) -> anyhow::Result<CompatibilityMatrixSnapshot> {
+    let service = CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4());
+    service.list_compatibility().await
 }

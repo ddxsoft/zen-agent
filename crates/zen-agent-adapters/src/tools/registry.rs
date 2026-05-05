@@ -46,14 +46,6 @@ impl ToolRegistryPort for StaticToolRegistry {
     }
 
     async fn get_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
-        if tool_name == "echo" {
-            return Ok(self
-                .tools
-                .iter()
-                .find(|tool| tool.name == "legacy.echo")
-                .cloned());
-        }
-
         Ok(self
             .tools
             .iter()

@@ -22,9 +22,10 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p5-m3"));
+    assert!(output.contains("p5-m4"));
     assert!(output.contains("ListExtensions"));
     assert!(output.contains("SubmitGatewayPrompt"));
+    assert!(output.contains("ListCompatibility"));
     assert!(output.contains("ListTasks"));
     assert!(output.contains("GetTask"));
     assert!(output.contains("CancelTask"));
@@ -46,6 +47,22 @@ async fn extensions_command_lists_gateway_plugin_skill_catalog() -> Result<()> {
     assert!(output.contains("gateway.loopback"));
     assert!(output.contains("plugin.control-plane-observer"));
     assert!(output.contains("skill.safe-execution"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn compatibility_command_renders_retirement_guidance() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let output = zen_agent_cli::run_compatibility_command(endpoint.clone()).await?;
+
+    assert!(output.contains("tool.echo_alias"));
+    assert!(output.contains("RETIRED"));
+    assert!(output.contains("tool:native.echo"));
+    assert!(output.contains("module.tui_gateway"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

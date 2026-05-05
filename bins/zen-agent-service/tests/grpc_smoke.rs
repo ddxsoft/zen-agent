@@ -5,6 +5,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
@@ -40,6 +41,30 @@ async fn grpc_list_extensions_returns_gateway_plugin_and_skill_catalog() -> Resu
     assert_eq!(reply.gateways[0].name, "gateway.loopback");
     assert_eq!(reply.plugins[0].name, "plugin.control-plane-observer");
     assert_eq!(reply.skills[0].name, "skill.safe-execution");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut compatibility = CompatibilityControlClient::connect(endpoint.clone()).await?;
+
+    let reply = compatibility
+        .list_compatibility(zen_agent_proto::control::ListCompatibilityRequest {})
+        .await?
+        .into_inner();
+
+    assert!(reply
+        .entries
+        .iter()
+        .any(|entry| entry.entry_id == "tool.echo_alias" && entry.status == "RETIRED"));
+    assert!(reply
+        .entries
+        .iter()
+        .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -84,7 +109,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p5-m3");
+    assert_eq!(reply.phase, "p5-m4");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -99,7 +124,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p5-m3");
+    assert_eq!(reply.phase, "p5-m4");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -107,6 +132,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetSessionShell".to_owned(),
             "ListExtensions".to_owned(),
             "SubmitGatewayPrompt".to_owned(),
+            "ListCompatibility".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),

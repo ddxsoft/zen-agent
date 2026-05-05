@@ -26,7 +26,7 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
             return self.native.execute_tool(request).await;
         }
 
-        if request.tool_name.starts_with("legacy.") || request.tool_name == "echo" {
+        if request.tool_name.starts_with("legacy.") {
             return self.legacy.execute_tool(request).await;
         }
 

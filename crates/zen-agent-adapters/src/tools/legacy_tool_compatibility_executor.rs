@@ -21,7 +21,7 @@ struct EchoInput {
 impl ToolExecutorPort for LegacyToolCompatibilityExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
         match request.tool_name.as_str() {
-            "legacy.echo" | "echo" => {
+            "legacy.echo" => {
                 let input: EchoInput = serde_json::from_str(&request.input_json)?;
                 Ok(ToolExecutionResult {
                     output_json: serde_json::json!({
@@ -33,6 +33,9 @@ impl ToolExecutorPort for LegacyToolCompatibilityExecutor {
                     .to_string(),
                 })
             }
+            "echo" => Err(anyhow!(
+                "tool alias `echo` retired in p5-m4; use `legacy.echo` or `native.echo`"
+            )),
             other => Err(anyhow!("unsupported legacy tool: {other}")),
         }
     }

@@ -91,6 +91,12 @@
 
 **目标：** 把 Hermes 遗留兼容路径收口为明确迁移策略。
 
+**实施计划：**
+
+- [2026-05-05-p5-m4-compatibility-closure-and-python-legacy-retirement-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p5-m4-compatibility-closure-and-python-legacy-retirement-implementation-plan.md)
+- [2026-05-05-zen-agent-compatibility-closure-and-python-legacy-retirement-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-compatibility-closure-and-python-legacy-retirement-baseline.md)
+- [2026-05-05-zen-agent-hermes-compatibility-matrix.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md)
+
 **成功标志：**
 
 - 兼容层边界明确
@@ -101,6 +107,10 @@
 
 - compatibility matrix 文档化
 - 关键旧路径替换状态可追踪
+- compatibility app snapshot tests 通过
+- proto compatibility contract tests 通过
+- gRPC / CLI compatibility surface tests 通过
+- retired `echo` alias regression tests 通过
 
 ### P5-M5：v0.1 发布收口
 

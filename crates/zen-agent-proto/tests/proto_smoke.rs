@@ -1,5 +1,6 @@
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
@@ -182,4 +183,22 @@ fn proto_exposes_phase5_diagnostics_contract() {
         after_sequence_no: 0,
         limit: 20,
     };
+}
+
+#[test]
+fn proto_exposes_phase5_compatibility_contract() {
+    let _client = std::any::type_name::<CompatibilityControlClient<tonic::transport::Channel>>();
+    let reply = zen_agent_proto::control::ListCompatibilityReply {
+        entries: vec![zen_agent_proto::control::CompatibilityEntry {
+            entry_id: "tool.echo_alias".to_owned(),
+            legacy_surface: "tool:echo".to_owned(),
+            replacement_surface: "tool:native.echo".to_owned(),
+            status: "RETIRED".to_owned(),
+            operator_action: "use tool:native.echo {\"text\":\"...\"}".to_owned(),
+            evidence_ref: "crates/zen-agent-adapters/src/tools/registry.rs".to_owned(),
+        }],
+    };
+
+    assert_eq!(reply.entries[0].status, "RETIRED");
+    let _ = zen_agent_proto::control::ListCompatibilityRequest {};
 }

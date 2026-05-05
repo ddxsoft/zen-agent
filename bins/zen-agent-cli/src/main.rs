@@ -15,6 +15,7 @@ struct Cli {
 enum Command {
     Status,
     Extensions,
+    Compatibility,
     GatewaySend {
         gateway_name: String,
         external_thread_id: String,
@@ -80,6 +81,9 @@ async fn main() -> Result<()> {
         }
         Command::Extensions => {
             print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
+        }
+        Command::Compatibility => {
+            print!("{}", zen_agent_cli::run_compatibility_command(endpoint).await?);
         }
         Command::GatewaySend {
             gateway_name,

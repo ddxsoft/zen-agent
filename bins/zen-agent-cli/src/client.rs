@@ -1,5 +1,6 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
+    compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
@@ -7,6 +8,7 @@ use zen_agent_proto::control::{
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
+    CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest,
@@ -168,6 +170,16 @@ pub struct ExtensionsCatalogSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompatibilityEntrySnapshot {
+    pub entry_id: String,
+    pub legacy_surface: String,
+    pub replacement_surface: String,
+    pub status: String,
+    pub operator_action: String,
+    pub evidence_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayPromptSnapshot {
     pub session_id: String,
     pub task_id: String,
@@ -264,6 +276,20 @@ pub async fn submit_gateway_prompt(
         created_session: reply.created_session,
         applied_skills: reply.applied_skills,
     })
+}
+
+pub async fn list_compatibility(endpoint: String) -> Result<Vec<CompatibilityEntrySnapshot>> {
+    let mut compatibility = CompatibilityControlClient::connect(endpoint).await?;
+    let reply = compatibility
+        .list_compatibility(ListCompatibilityRequest {})
+        .await?
+        .into_inner();
+
+    Ok(reply
+        .entries
+        .into_iter()
+        .map(map_compatibility_entry_snapshot)
+        .collect())
 }
 
 pub async fn fetch_session_transcript(
@@ -583,5 +609,18 @@ fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
         tool_name: call.tool_name,
         lifecycle_state: call.lifecycle_state,
         output_json: call.output_json,
+    }
+}
+
+fn map_compatibility_entry_snapshot(
+    entry: ProtoCompatibilityEntry,
+) -> CompatibilityEntrySnapshot {
+    CompatibilityEntrySnapshot {
+        entry_id: entry.entry_id,
+        legacy_surface: entry.legacy_surface,
+        replacement_surface: entry.replacement_surface,
+        status: entry.status,
+        operator_action: entry.operator_action,
+        evidence_ref: entry.evidence_ref,
     }
 }

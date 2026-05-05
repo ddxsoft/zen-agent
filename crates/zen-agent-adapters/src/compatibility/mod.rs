@@ -1,0 +1,3 @@
+mod static_compatibility_catalog;
+
+pub use static_compatibility_catalog::StaticCompatibilityCatalog;

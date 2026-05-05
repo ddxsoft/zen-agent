@@ -16,15 +16,10 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
 }
 
 #[tokio::test]
-async fn static_registry_resolves_legacy_echo_alias_without_listing_it() -> Result<()> {
+async fn static_registry_no_longer_resolves_retired_echo_alias() -> Result<()> {
     let registry = StaticToolRegistry::for_p4_m3();
-    let alias = registry
-        .get_tool("echo")
-        .await?
-        .expect("legacy alias should resolve");
-    let listed = registry.list_tools(ToolSpecQuery::all()).await?;
+    let alias = registry.get_tool("echo").await?;
 
-    assert_eq!(alias.name, "legacy.echo");
-    assert!(!listed.iter().any(|tool| tool.name == "echo"));
+    assert!(alias.is_none());
     Ok(())
 }

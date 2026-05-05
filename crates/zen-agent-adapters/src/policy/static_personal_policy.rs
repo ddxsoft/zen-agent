@@ -19,9 +19,13 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
-            "legacy.echo" | "echo" => {
+            "legacy.echo" => {
                 PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
             }
+            "echo" => PolicyDecision::deny(
+                &request.tool_name,
+                "tool alias retired in p5-m4; use tool:native.echo or tool:legacy.echo",
+            ),
             _ => PolicyDecision::deny(&request.tool_name, "tool is not allowlisted"),
         };
         Ok(PolicyDecision {

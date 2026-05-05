@@ -309,6 +309,21 @@ message GetTaskDiagnosticsReply {
   repeated TaskEventSnapshot task_events = 5;
 }
 
+message ListCompatibilityRequest {}
+
+message CompatibilityEntry {
+  string entry_id = 1;
+  string legacy_surface = 2;
+  string replacement_surface = 3;
+  string status = 4;
+  string operator_action = 5;
+  string evidence_ref = 6;
+}
+
+message ListCompatibilityReply {
+  repeated CompatibilityEntry entries = 1;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -320,6 +335,10 @@ service RuntimeControl {
 service ExtensionControl {
   rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
+}
+
+service CompatibilityControl {
+  rpc ListCompatibility(ListCompatibilityRequest) returns (ListCompatibilityReply);
 }
 
 service SessionControl {

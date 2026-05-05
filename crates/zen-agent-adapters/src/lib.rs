@@ -1,3 +1,4 @@
+mod compatibility;
 mod extensions;
 mod llm;
 mod policy;
@@ -9,6 +10,7 @@ use zen_agent_ports::WorkspacePort;
 mod sqlite;
 
 pub struct InMemoryWorkspacePort;
+pub use compatibility::StaticCompatibilityCatalog;
 pub use extensions::StaticExtensionCatalog;
 pub use llm::StubChatModel;
 pub use policy::{StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog};

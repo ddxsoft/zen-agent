@@ -11,10 +11,12 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url, ServiceShellAppService,
-    SqliteSessionRuntimeAppService,
+    build_sqlite_backed_app_service_with_database_url, CompatibilityAppService,
+    ServiceShellAppService, SqliteSessionRuntimeAppService,
 };
+use zen_agent_adapters::StaticCompatibilityCatalog;
 use zen_agent_proto::control::{
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -27,19 +29,20 @@ use zen_agent_proto::control::{
     GetSessionRequest, GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
     GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
-    ListTasksReply, ListTasksRequest, RespondApprovalReply, RespondApprovalRequest,
-    ResumeSessionReply, ResumeSessionRequest, RuntimeEventSnapshot, StartSessionReply,
-    StartSessionRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply,
-    SubmitPromptRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem,
-    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    WatchTaskEventsRequest,
+    InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
+    ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListTasksReply,
+    ListTasksRequest, RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply,
+    ResumeSessionRequest, RuntimeEventSnapshot, StartSessionReply, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
+    TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
     session_runtime: SqliteSessionRuntimeAppService,
+    compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
 }
 
 impl ControlPlaneGrpc {
@@ -48,6 +51,7 @@ impl ControlPlaneGrpc {
             shell: ServiceShellAppService::for_phase4_ready(),
             session_runtime: build_sqlite_backed_app_service_with_database_url(database_url)
                 .await?,
+            compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
         })
     }
 }
@@ -146,6 +150,35 @@ impl ExtensionControl for ControlPlaneGrpc {
             task_lifecycle_state: reply.task_lifecycle_state,
             created_session: reply.created_session,
             applied_skills: reply.applied_skills,
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl CompatibilityControl for ControlPlaneGrpc {
+    async fn list_compatibility(
+        &self,
+        _request: tonic::Request<ListCompatibilityRequest>,
+    ) -> Result<tonic::Response<ListCompatibilityReply>, tonic::Status> {
+        let snapshot = self
+            .compatibility
+            .list_compatibility()
+            .await
+            .map_err(internal_error)?;
+
+        Ok(tonic::Response::new(ListCompatibilityReply {
+            entries: snapshot
+                .entries
+                .into_iter()
+                .map(|entry| zen_agent_proto::control::CompatibilityEntry {
+                    entry_id: entry.entry_id,
+                    legacy_surface: entry.legacy_surface,
+                    replacement_surface: entry.replacement_surface,
+                    status: entry.status,
+                    operator_action: entry.operator_action,
+                    evidence_ref: entry.evidence_ref,
+                })
+                .collect(),
         }))
     }
 }
@@ -605,6 +638,7 @@ where
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))
+        .add_service(CompatibilityControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))

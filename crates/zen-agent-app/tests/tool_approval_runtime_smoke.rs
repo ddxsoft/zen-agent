@@ -8,7 +8,7 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
     let reply = service
         .submit_prompt(
             started.session_id.clone(),
-            "tool:echo hello world".to_owned(),
+            "tool:legacy.echo hello world".to_owned(),
         )
         .await?;
     let task = service
@@ -21,6 +21,24 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
     assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(tool_calls.len(), 0);
     assert_eq!(reply.approval_request_state.as_deref(), Some("PENDING"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn retired_echo_alias_returns_migration_error() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:echo hello world".to_owned(),
+        )
+        .await
+        .expect_err("echo alias should be retired");
+
+    assert!(err.to_string().contains("tool:legacy.echo"));
+    assert!(err.to_string().contains("tool:native.echo"));
     Ok(())
 }
 

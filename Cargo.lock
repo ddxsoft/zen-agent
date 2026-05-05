@@ -3180,6 +3180,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zen-agent-adapters",
  "zen-agent-app",
  "zen-agent-cli",
  "zen-agent-core",

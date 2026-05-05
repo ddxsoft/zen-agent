@@ -63,6 +63,32 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
         .join("\n"))
 }
 
+pub async fn run_compatibility_command(endpoint: String) -> Result<String> {
+    let entries = client::list_compatibility(endpoint).await?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            format!(
+                concat!(
+                    "entry_id: {entry_id}\n",
+                    "legacy_surface: {legacy_surface}\n",
+                    "replacement_surface: {replacement_surface}\n",
+                    "status: {status}\n",
+                    "operator_action: {operator_action}\n",
+                    "evidence_ref: {evidence_ref}\n"
+                ),
+                entry_id = entry.entry_id,
+                legacy_surface = entry.legacy_surface,
+                replacement_surface = entry.replacement_surface,
+                status = entry.status,
+                operator_action = entry.operator_action,
+                evidence_ref = entry.evidence_ref,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 pub async fn run_status_command_with_profile(
     endpoint: Option<String>,
     profile_dir: Option<PathBuf>,

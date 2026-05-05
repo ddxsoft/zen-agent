@@ -677,6 +677,19 @@ where
                 )
                 .await;
         }
+        if prompt_text.starts_with("tool:echo ") || prompt_text.trim() == "tool:echo" {
+            let _ = self
+                .transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "retired tool alias",
+                    &mut task_events,
+                )
+                .await;
+            return Err(anyhow!(
+                "tool alias `echo` retired in p5-m4; use `tool:native.echo {{\"text\":\"...\"}}` or `tool:legacy.echo ...`"
+            ));
+        }
         if let Some(requested_action) = parse_approval_prompt(&prompt_text) {
             return self
                 .execute_approval_prompt(
@@ -1477,10 +1490,14 @@ where
                     &mut task_events,
                 )
                 .await;
-            return Err(anyhow!(
-                "policy denied tool: {}",
-                tool_prompt.requested_tool_name
-            ));
+            return if tool_prompt.requested_tool_name == "echo" {
+                Err(anyhow!(policy_decision.reason))
+            } else {
+                Err(anyhow!(
+                    "policy denied tool: {}",
+                    tool_prompt.requested_tool_name
+                ))
+            };
         }
 
         let Some(_tool_spec) = self
@@ -2388,7 +2405,7 @@ fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
     let input = raw_input.trim();
 
     let input_json = match tool_name {
-        "echo" | "legacy.echo" => {
+        "legacy.echo" => {
             if input.is_empty() {
                 return None;
             }

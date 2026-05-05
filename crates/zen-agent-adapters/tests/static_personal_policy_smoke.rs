@@ -22,7 +22,8 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
 
     assert_eq!(native.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(legacy.outcome, PolicyDecisionOutcome::RequireApproval);
-    assert_eq!(alias.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(alias.outcome, PolicyDecisionOutcome::Deny);
+    assert!(alias.reason.contains("retired"));
     assert_eq!(unknown.outcome, PolicyDecisionOutcome::Deny);
     assert_eq!(native.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
     Ok(())
