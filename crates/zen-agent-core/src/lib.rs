@@ -1,7 +1,12 @@
 mod compression;
+mod local_profile;
 
 pub use compression::{
     compress_transcript_for_context, ContextCompressionDecision, ContextCompressionPolicy,
+};
+pub use local_profile::{
+    initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
+    ClientProfileConfig, LocalProfileLayout, ServiceProfileConfig,
 };
 use zen_agent_domain::WorkspaceId;
 

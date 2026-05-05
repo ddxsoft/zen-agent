@@ -1,7 +1,53 @@
 use anyhow::Result;
+use clap::{Parser, Subcommand};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    Serve {
+        #[arg(long)]
+        bind_address: Option<SocketAddr>,
+        #[arg(long)]
+        database_url: Option<String>,
+        #[arg(long)]
+        profile_dir: Option<PathBuf>,
+    },
+    InitProfile {
+        #[arg(long)]
+        root_dir: Option<PathBuf>,
+    },
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
-    zen_agent_service::run(zen_agent_service::config::default_bind_address()).await
+    match Cli::parse().command {
+        Command::Serve {
+            bind_address,
+            database_url,
+            profile_dir,
+        } => {
+            let config = zen_agent_service::config::resolve_service_config(
+                bind_address,
+                database_url,
+                profile_dir,
+            )?;
+            zen_agent_service::run_with_config(config).await
+        }
+        Command::InitProfile { root_dir } => {
+            let layout = zen_agent_service::initialize_profile(root_dir.as_deref())?;
+            println!("profile_dir: {}", layout.profile_dir.display());
+            println!("service_config_path: {}", layout.service_config_path.display());
+            println!("client_config_path: {}", layout.client_config_path.display());
+            println!("state_db_path: {}", layout.state_db_path.display());
+            Ok(())
+        }
+    }
 }

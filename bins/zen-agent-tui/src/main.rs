@@ -13,6 +13,8 @@ enum View {
 struct Cli {
     #[arg(long)]
     endpoint: Option<String>,
+    #[arg(long)]
+    profile_dir: Option<std::path::PathBuf>,
     #[arg(long, value_enum, default_value_t = View::Status)]
     view: View,
     #[arg(long)]
@@ -24,7 +26,10 @@ struct Cli {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let endpoint = zen_agent_tui::config::service_endpoint(cli.endpoint);
+    let endpoint = zen_agent_tui::config::service_endpoint_with_profile(
+        cli.endpoint,
+        cli.profile_dir,
+    )?;
     match cli.view {
         View::Status => {
             let snapshot = zen_agent_tui::client::fetch_status_snapshot(endpoint).await?;

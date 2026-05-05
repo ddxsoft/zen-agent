@@ -3113,9 +3113,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "tempfile",
  "tokio",
  "tonic",
  "uuid",
+ "zen-agent-core",
  "zen-agent-proto",
  "zen-agent-service",
 ]
@@ -3124,6 +3126,10 @@ dependencies = [
 name = "zen-agent-core"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
  "time",
  "zen-agent-domain",
 ]
@@ -3165,6 +3171,8 @@ name = "zen-agent-service"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
+ "tempfile",
  "time",
  "tokio",
  "tokio-stream",
@@ -3173,7 +3181,10 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zen-agent-app",
+ "zen-agent-cli",
+ "zen-agent-core",
  "zen-agent-proto",
+ "zen-agent-tui",
 ]
 
 [[package]]
@@ -3184,9 +3195,11 @@ dependencies = [
  "clap",
  "crossterm",
  "ratatui",
+ "tempfile",
  "tokio",
  "tonic",
  "uuid",
+ "zen-agent-core",
  "zen-agent-proto",
  "zen-agent-service",
 ]

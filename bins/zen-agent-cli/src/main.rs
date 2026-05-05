@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand};
 struct Cli {
     #[arg(long)]
     endpoint: Option<String>,
+    #[arg(long)]
+    profile_dir: Option<std::path::PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -67,7 +69,10 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let endpoint = zen_agent_cli::config::service_endpoint(cli.endpoint);
+    let endpoint = zen_agent_cli::config::service_endpoint_with_profile(
+        cli.endpoint,
+        cli.profile_dir,
+    )?;
 
     match cli.command {
         Command::Status => {

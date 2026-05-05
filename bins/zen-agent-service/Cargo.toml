@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+clap.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
@@ -13,7 +14,11 @@ time.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 zen-agent-app = { path = "../../crates/zen-agent-app" }
+zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+tempfile = "3"
 uuid.workspace = true
+zen-agent-cli = { path = "../zen-agent-cli" }
+zen-agent-tui = { path = "../zen-agent-tui" }

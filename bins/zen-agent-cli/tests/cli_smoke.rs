@@ -22,7 +22,7 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p5-m2"));
+    assert!(output.contains("p5-m3"));
     assert!(output.contains("ListExtensions"));
     assert!(output.contains("SubmitGatewayPrompt"));
     assert!(output.contains("ListTasks"));
@@ -246,6 +246,25 @@ async fn inspect_task_command_renders_tool_calls_and_task_events() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn status_command_can_boot_from_profile_config_without_explicit_endpoint() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let output =
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
+
+    assert!(output.contains("zen-agent-service"));
+    assert!(output.contains("SERVING"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
         session_control_client::SessionControlClient, StartSessionRequest,
@@ -322,6 +341,46 @@ async fn spawn_test_server() -> Result<(
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn spawn_profile_service(
+    profile_dir: &std::path::Path,
+) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let listener = TcpListener::bind(config.bind_address).await?;
+        zen_agent_service::run_with_listener_shutdown_and_database_url(
+            listener,
+            config.database_url,
+            async move {
+                let _ = shutdown_rx.await;
+            },
+        )
+        .await
+    });
+    Ok((shutdown_tx, server_task))
+}
+
+async fn reserve_local_addr() -> Result<std::net::SocketAddr> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    Ok(listener.local_addr()?)
+}
+
+fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: std::net::SocketAddr) -> Result<()> {
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{"bind_address":"{addr}","database_url":"{}"}}"#,
+            layout.database_url()
+        ),
+    )?;
+    std::fs::write(
+        &layout.client_config_path,
+        format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
+    )?;
+    Ok(())
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

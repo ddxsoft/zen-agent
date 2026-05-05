@@ -68,6 +68,12 @@
 
 **目标：** 形成可分发、可安装、可运行的最小发布姿态。
 
+**实施计划：**
+
+- [2026-05-05-p5-m3-packaging-and-single-user-deployment-baseline-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p5-m3-packaging-and-single-user-deployment-baseline-implementation-plan.md)
+- [2026-05-05-zen-agent-packaging-and-single-user-deployment-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-packaging-and-single-user-deployment-baseline.md)
+- [2026-05-05-zen-agent-local-self-host-quickstart.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-05-zen-agent-local-self-host-quickstart.md)
+
 **成功标志：**
 
 - 本地与单用户自托管部署路径成立
@@ -76,8 +82,10 @@
 
 **主要验收证据：**
 
+- local profile contract tests 通过
+- config precedence smoke tests 通过
 - packaging/deployment smoke tests 通过
-- 发布说明与安装文档可执行
+- quickstart / install 文档可执行
 
 ### P5-M4：兼容收口与 Python 旧路径退休计划
 

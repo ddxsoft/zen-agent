@@ -1,0 +1,110 @@
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const PROFILE_DIR_NAME: &str = ".zen-agent";
+const STATE_DB_NAME: &str = "state.sqlite3";
+const SERVICE_CONFIG_NAME: &str = "service.json";
+const CLIENT_CONFIG_NAME: &str = "client.json";
+const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:50051";
+const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalProfileLayout {
+    pub profile_dir: PathBuf,
+    pub state_db_path: PathBuf,
+    pub service_config_path: PathBuf,
+    pub client_config_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceProfileConfig {
+    pub bind_address: String,
+    pub database_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientProfileConfig {
+    pub service_endpoint: String,
+}
+
+impl LocalProfileLayout {
+    pub fn workspace_local(root: impl AsRef<Path>) -> Self {
+        let profile_dir = root.as_ref().join(PROFILE_DIR_NAME);
+        Self::from_profile_dir(profile_dir)
+    }
+
+    pub fn from_profile_dir(profile_dir: impl AsRef<Path>) -> Self {
+        let profile_dir = profile_dir.as_ref().to_path_buf();
+        Self {
+            state_db_path: profile_dir.join(STATE_DB_NAME),
+            service_config_path: profile_dir.join(SERVICE_CONFIG_NAME),
+            client_config_path: profile_dir.join(CLIENT_CONFIG_NAME),
+            profile_dir,
+        }
+    }
+
+    pub fn database_url(&self) -> String {
+        let normalized = self.state_db_path.to_string_lossy().replace('\\', "/");
+        format!("sqlite://{normalized}")
+    }
+}
+
+pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<LocalProfileLayout> {
+    let layout = LocalProfileLayout::workspace_local(root);
+    fs::create_dir_all(&layout.profile_dir)?;
+
+    write_json_if_missing(
+        &layout.service_config_path,
+        &ServiceProfileConfig {
+            bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
+            database_url: None,
+        },
+    )?;
+    write_json_if_missing(
+        &layout.client_config_path,
+        &ClientProfileConfig {
+            service_endpoint: DEFAULT_SERVICE_ENDPOINT.to_owned(),
+        },
+    )?;
+
+    Ok(layout)
+}
+
+pub fn load_service_profile_config(path: &Path) -> Result<Option<ServiceProfileConfig>> {
+    load_optional_json(path)
+}
+
+pub fn load_client_profile_config(path: &Path) -> Result<Option<ClientProfileConfig>> {
+    load_optional_json(path)
+}
+
+fn write_json_if_missing<T>(path: &Path, value: &T) -> Result<()>
+where
+    T: Serialize,
+{
+    if path.exists() {
+        return Ok(());
+    }
+
+    let payload = serde_json::to_vec_pretty(value)?;
+    fs::write(path, payload)?;
+    Ok(())
+}
+
+fn load_optional_json<T>(path: &Path) -> Result<Option<T>>
+where
+    T: for<'de> Deserialize<'de>,
+{
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let raw = fs::read_to_string(path)?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+
+    Ok(Some(serde_json::from_str(&raw)?))
+}

@@ -9,8 +9,10 @@ anyhow.workspace = true
 clap.workspace = true
 tokio.workspace = true
 tonic.workspace = true
+zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+tempfile = "3"
 uuid.workspace = true
 zen-agent-service = { path = "../zen-agent-service" }

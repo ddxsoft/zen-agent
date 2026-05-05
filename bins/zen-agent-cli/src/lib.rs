@@ -2,6 +2,7 @@ pub mod client;
 pub mod config;
 
 use anyhow::Result;
+use std::path::PathBuf;
 
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
@@ -62,6 +63,14 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
         .join("\n"))
 }
 
+pub async fn run_status_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_status_command(endpoint).await
+}
+
 pub async fn run_gateway_send_command(
     endpoint: String,
     gateway_name: String,
@@ -106,6 +115,15 @@ pub async fn run_transcript_command(endpoint: String, session_id: String) -> Res
         .map(|item| format!("{}: {}", item.role, item.text))
         .collect::<Vec<_>>();
     Ok(lines.join("\n"))
+}
+
+pub async fn run_transcript_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+    session_id: String,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_transcript_command(endpoint, session_id).await
 }
 
 pub async fn run_watch_events_command(
