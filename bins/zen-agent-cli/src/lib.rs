@@ -89,6 +89,52 @@ pub async fn run_compatibility_command(endpoint: String) -> Result<String> {
         .join("\n"))
 }
 
+pub async fn run_start_session_command(endpoint: String) -> Result<String> {
+    let snapshot = client::start_session(endpoint).await?;
+    Ok(format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "state: {state}\n",
+            "workspace_id: {workspace_id}\n",
+            "runtime_event_count: {runtime_event_count}\n",
+            "last_event_type: {last_event_type}\n"
+        ),
+        session_id = snapshot.session_id,
+        state = snapshot.lifecycle_state,
+        workspace_id = snapshot.workspace_id,
+        runtime_event_count = snapshot.runtime_event_count,
+        last_event_type = snapshot.last_event_type,
+    ))
+}
+
+pub async fn run_prompt_command(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+) -> Result<String> {
+    let snapshot = client::submit_prompt(endpoint, session_id, prompt_text).await?;
+    Ok(format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "task_id: {task_id}\n",
+            "task_state: {task_state}\n",
+            "approval_request_id: {approval_request_id}\n",
+            "approval_state: {approval_state}\n",
+            "background_job_id: {background_job_id}\n",
+            "background_state: {background_state}\n",
+            "assistant: {assistant}\n"
+        ),
+        session_id = snapshot.session_id,
+        task_id = snapshot.task_id,
+        task_state = snapshot.task_lifecycle_state,
+        approval_request_id = snapshot.approval_request_id,
+        approval_state = snapshot.approval_request_state,
+        background_job_id = snapshot.background_job_id,
+        background_state = snapshot.background_job_state,
+        assistant = snapshot.assistant_text,
+    ))
+}
+
 pub async fn run_status_command_with_profile(
     endpoint: Option<String>,
     profile_dir: Option<PathBuf>,

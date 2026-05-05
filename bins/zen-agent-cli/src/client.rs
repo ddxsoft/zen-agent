@@ -1,5 +1,6 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
@@ -12,9 +13,10 @@ use zen_agent_proto::control::{
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest,
-    ResumeSessionRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    SubmitGatewayPromptRequest, TaskEventSnapshot as ProtoTaskEventSnapshot,
-    ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    RespondApprovalRequest, ResumeSessionRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,30 @@ pub struct SessionSnapshot {
     pub workspace_id: String,
     pub runtime_event_count: u64,
     pub last_event_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitPromptSnapshot {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub assistant_text: String,
+    pub runtime_event_count: u64,
+    pub last_event_type: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub approval_request_id: String,
+    pub approval_request_state: String,
+    pub background_job_id: String,
+    pub background_job_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalResponseSnapshot {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +237,76 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         phase: version.phase,
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
+    })
+}
+
+pub async fn start_session(endpoint: String) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn submit_prompt(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+) -> Result<SubmitPromptSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text,
+        })
+        .await?
+        .into_inner();
+
+    Ok(SubmitPromptSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        assistant_text: reply.assistant_text,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
+        approval_request_id: reply.approval_request_id,
+        approval_request_state: reply.approval_request_state,
+        background_job_id: reply.background_job_id,
+        background_job_state: reply.background_job_state,
+    })
+}
+
+pub async fn respond_approval(
+    endpoint: String,
+    approval_request_id: String,
+    decision: String,
+    note: String,
+) -> Result<ApprovalResponseSnapshot> {
+    let mut approval = ApprovalControlClient::connect(endpoint).await?;
+    let reply = approval
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id,
+            decision,
+            note,
+        })
+        .await?
+        .into_inner();
+
+    Ok(ApprovalResponseSnapshot {
+        approval_request_id: reply.approval_request_id,
+        approval_state: reply.approval_state,
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
     })
 }
 

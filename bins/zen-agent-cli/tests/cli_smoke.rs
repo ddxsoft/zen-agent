@@ -92,6 +92,39 @@ async fn gateway_send_command_reports_session_and_task_state() -> Result<()> {
 }
 
 #[tokio::test]
+async fn start_session_command_reports_created_session() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let output = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+
+    assert!(output.contains("session_id:"));
+    assert!(output.contains("state: IDLE"));
+    assert!(output.contains("last_event_type: SessionStarted"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_command_submits_user_prompt_and_prints_assistant_reply() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let output =
+        zen_agent_cli::run_prompt_command(endpoint.clone(), session_id, "hello cli".to_owned())
+            .await?;
+
+    assert!(output.contains("task_id:"));
+    assert!(output.contains("task_state: COMPLETED"));
+    assert!(output.contains("assistant: stub-echo: hello cli"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
         health_control_client::HealthControlClient, HealthCheckRequest,
