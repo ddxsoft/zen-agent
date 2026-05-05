@@ -246,6 +246,33 @@ async fn tui_task_view_renders_diagnostics_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn tui_chat_view_renders_live_session_workflow() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "hello tui chat").await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.fs.write {\"path\":\"tui.txt\",\"content\":\"ok\"}",
+    )
+    .await?;
+
+    let rendered =
+        zen_agent_tui::run_chat_once_for_test(endpoint.clone(), session_id, 120, 30).await?;
+
+    assert!(rendered.contains("Chat"));
+    assert!(rendered.contains("hello tui chat"));
+    assert!(rendered.contains("stub-echo: hello tui chat"));
+    assert!(rendered.contains("PENDING"));
+    assert!(rendered.contains("approval"));
+    assert!(rendered.contains("Composer"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn dashboard_can_boot_from_profile_config_without_explicit_endpoint() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;

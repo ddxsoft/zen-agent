@@ -7,6 +7,7 @@ enum View {
     Tasks,
     Session,
     Task,
+    Chat,
 }
 
 #[derive(Debug, Parser)]
@@ -55,6 +56,14 @@ async fn main() -> Result<()> {
             let snapshot =
                 zen_agent_tui::client::fetch_task_diagnostics(endpoint, task_id, 0, 12).await?;
             zen_agent_tui::ui::render_task_diagnostics_to_terminal(&snapshot)?;
+        }
+        View::Chat => {
+            let session_id = cli
+                .session_id
+                .ok_or_else(|| anyhow::anyhow!("--session-id is required for --view chat"))?;
+            let snapshot =
+                zen_agent_tui::client::fetch_chat_workflow_snapshot(endpoint, session_id).await?;
+            zen_agent_tui::ui::render_chat_workflow_to_terminal(&snapshot)?;
         }
     }
     Ok(())
