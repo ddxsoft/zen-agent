@@ -1,14 +1,26 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use zen_agent_core::{load_service_profile_config, LocalProfileLayout};
+use zen_agent_core::{load_service_profile_config, ChatModelProfileConfig, LocalProfileLayout};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedServiceConfig {
     pub bind_address: SocketAddr,
     pub database_url: String,
     pub profile_dir: PathBuf,
+    pub chat_model: ResolvedChatModelConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedChatModelConfig {
+    Stub,
+    OpenAiCompatible {
+        base_url: String,
+        model: String,
+        api_key_env: String,
+        timeout_secs: u64,
+    },
 }
 
 pub fn default_bind_address() -> SocketAddr {
@@ -50,12 +62,67 @@ pub fn resolve_service_config(
 
     let database_url = explicit_database_url
         .or_else(|| env::var("ZEN_AGENT_DATABASE_URL").ok())
-        .or_else(|| profile.and_then(|config| config.database_url))
+        .or_else(|| profile.as_ref().and_then(|config| config.database_url.clone()))
         .unwrap_or_else(|| layout.database_url());
+    let chat_model = resolve_chat_model_config(profile.as_ref().map(|config| &config.chat_model))?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
         database_url,
         profile_dir,
+        chat_model,
     })
+}
+
+fn resolve_chat_model_config(profile: Option<&ChatModelProfileConfig>) -> Result<ResolvedChatModelConfig> {
+    let provider = env::var("ZEN_AGENT_MODEL_PROVIDER")
+        .ok()
+        .or_else(|| profile.map(|config| config.provider.clone()))
+        .unwrap_or_else(|| "stub".to_owned());
+
+    match provider.as_str() {
+        "stub" => Ok(ResolvedChatModelConfig::Stub),
+        "openai-compatible" => Ok(ResolvedChatModelConfig::OpenAiCompatible {
+            base_url: required_chat_model_field(
+                "base_url",
+                env::var("ZEN_AGENT_MODEL_BASE_URL").ok(),
+                profile.and_then(|config| config.base_url.clone()),
+            )?,
+            model: required_chat_model_field(
+                "model",
+                env::var("ZEN_AGENT_MODEL_NAME").ok(),
+                profile.and_then(|config| config.model.clone()),
+            )?,
+            api_key_env: required_chat_model_field(
+                "api_key_env",
+                env::var("ZEN_AGENT_MODEL_API_KEY_ENV").ok(),
+                profile.and_then(|config| config.api_key_env.clone()),
+            )?,
+            timeout_secs: env::var("ZEN_AGENT_MODEL_TIMEOUT_SECS")
+                .ok()
+                .map(|raw| {
+                    raw.parse::<u64>()
+                        .context("invalid ZEN_AGENT_MODEL_TIMEOUT_SECS")
+                })
+                .transpose()?
+                .or_else(|| profile.and_then(|config| config.timeout_secs))
+                .unwrap_or(30),
+        }),
+        _ => Err(anyhow!("unsupported chat model provider `{provider}`")),
+    }
+}
+
+fn required_chat_model_field(
+    field_name: &str,
+    env_value: Option<String>,
+    profile_value: Option<String>,
+) -> Result<String> {
+    let value = env_value.or(profile_value).unwrap_or_default();
+    if value.trim().is_empty() {
+        return Err(anyhow!(
+            "openai-compatible chat_model requires non-empty {field_name}"
+        ));
+    }
+
+    Ok(value)
 }

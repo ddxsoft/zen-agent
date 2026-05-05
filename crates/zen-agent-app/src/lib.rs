@@ -20,7 +20,7 @@ use zen_agent_adapters::{
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{PersonalBudgetLimit, WorkspaceId};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
-use zen_agent_ports::RuntimeEventStorePort;
+use zen_agent_ports::{ChatModelPort, RuntimeEventStorePort};
 
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -99,6 +99,25 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
 >;
+pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
+    M,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
+    StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
+>;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -148,6 +167,17 @@ pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRu
 pub async fn build_sqlite_backed_app_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
+    build_sqlite_backed_app_service_with_database_url_and_chat_model(database_url, StubChatModel)
+        .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(
+    database_url: &str,
+    chat_model: M,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
+where
+    M: ChatModelPort + Clone,
+{
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     Ok(SessionRuntimeAppService::new(
         store.clone(),
@@ -161,7 +191,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
         store.clone(),
         StaticToolRegistry::for_p4_m3(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
-        StubChatModel,
+        chat_model,
         StaticPersonalPolicyEvaluator::for_p4_m4(),
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),

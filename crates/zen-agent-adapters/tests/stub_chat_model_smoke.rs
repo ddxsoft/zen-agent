@@ -13,6 +13,7 @@ async fn stub_chat_model_returns_deterministic_assistant_reply() -> Result<()> {
                 ModelMessage::system("system"),
                 ModelMessage::user("hello world"),
             ],
+            tools: vec![],
         })
         .await?;
 
@@ -32,6 +33,7 @@ async fn stub_chat_model_can_request_tool_call() -> Result<()> {
     let reply = model
         .complete(ChatCompletionRequest {
             messages: vec![ModelMessage::user("please use a tool to echo hello")],
+            tools: vec![],
         })
         .await?;
 

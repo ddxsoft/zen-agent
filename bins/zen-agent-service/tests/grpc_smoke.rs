@@ -736,7 +736,7 @@ async fn grpc_task_diagnostics_returns_tool_calls_and_latest_approval() -> Resul
 
 #[tokio::test]
 async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
-    use tokio::time::{sleep, Duration};
+    use tokio::time::{sleep, Duration, Instant};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
@@ -747,17 +747,29 @@ async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() 
     )
     .await?;
 
-    sleep(Duration::from_millis(400)).await;
-
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
-    let reply = diagnostics
-        .get_task_diagnostics(GetTaskDiagnosticsRequest {
-            task_id,
-            after_sequence_no: 0,
-            limit: 8,
-        })
-        .await?
-        .into_inner();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let reply = loop {
+        let reply = diagnostics
+            .get_task_diagnostics(GetTaskDiagnosticsRequest {
+                task_id: task_id.clone(),
+                after_sequence_no: 0,
+                limit: 8,
+            })
+            .await?
+            .into_inner();
+        if reply
+            .background_jobs
+            .iter()
+            .any(|job| job.lifecycle_state == "SUCCEEDED")
+        {
+            break reply;
+        }
+        if Instant::now() >= deadline {
+            break reply;
+        }
+        sleep(Duration::from_millis(100)).await;
+    };
 
     assert!(reply
         .background_jobs

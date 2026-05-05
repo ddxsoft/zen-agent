@@ -11,10 +11,11 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url, CompatibilityAppService,
-    ServiceShellAppService, SqliteSessionRuntimeAppService,
+    build_sqlite_backed_app_service_with_database_url_and_chat_model, CompatibilityAppService,
+    ConfiguredSqliteSessionRuntimeAppService, ServiceShellAppService,
 };
-use zen_agent_adapters::StaticCompatibilityCatalog;
+use zen_agent_adapters::{OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel};
+use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
@@ -37,20 +38,43 @@ use zen_agent_proto::control::{
     TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
 };
+use crate::config::{ResolvedChatModelConfig, ResolvedServiceConfig};
+
+#[derive(Debug, Clone)]
+pub enum ConfiguredChatModel {
+    Stub(StubChatModel),
+    OpenAiCompatible(OpenAiCompatibleChatModel),
+}
+
+#[tonic::async_trait]
+impl ChatModelPort for ConfiguredChatModel {
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        match self {
+            Self::Stub(model) => model.complete(request).await,
+            Self::OpenAiCompatible(model) => model.complete(request).await,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
-    session_runtime: SqliteSessionRuntimeAppService,
+    session_runtime: ConfiguredSqliteSessionRuntimeAppService<ConfiguredChatModel>,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
 }
 
 impl ControlPlaneGrpc {
-    pub async fn new(database_url: &str) -> Result<Self> {
+    pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
-            session_runtime: build_sqlite_backed_app_service_with_database_url(database_url)
-                .await?,
+            session_runtime: build_sqlite_backed_app_service_with_database_url_and_chat_model(
+                &config.database_url,
+                build_chat_model(&config.chat_model)?,
+            )
+            .await?,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
         })
     }
@@ -602,15 +626,15 @@ impl DiagnosticsControl for ControlPlaneGrpc {
     }
 }
 
-pub async fn serve_with_listener_shutdown_and_database_url<F>(
+pub async fn serve_with_listener_shutdown_and_config<F>(
     listener: TcpListener,
-    database_url: String,
+    config: ResolvedServiceConfig,
     shutdown: F,
 ) -> Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    let grpc = ControlPlaneGrpc::new(&database_url).await?;
+    let grpc = ControlPlaneGrpc::new(&config).await?;
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
     let scheduler_runtime = grpc.session_runtime.clone();
     let scheduler_task = tokio::spawn(async move {
@@ -654,6 +678,32 @@ where
     server_result?;
 
     Ok(())
+}
+
+fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {
+    match config {
+        ResolvedChatModelConfig::Stub => Ok(ConfiguredChatModel::Stub(StubChatModel)),
+        ResolvedChatModelConfig::OpenAiCompatible {
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+        } => {
+            let api_key = std::env::var(api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?;
+            Ok(ConfiguredChatModel::OpenAiCompatible(
+                OpenAiCompatibleChatModel::new(
+                    base_url.clone(),
+                    model.clone(),
+                    api_key,
+                    std::time::Duration::from_secs(*timeout_secs),
+                )?,
+            ))
+        }
+    }
 }
 
 fn internal_error(error: anyhow::Error) -> tonic::Status {

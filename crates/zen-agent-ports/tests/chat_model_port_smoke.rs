@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall,
+    ModelMessageRole, ModelToolCall, ToolInputSchema, ToolSpec,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -45,6 +45,11 @@ async fn chat_model_port_smoke() -> Result<()> {
     let reply = model
         .complete(ChatCompletionRequest {
             messages: vec![ModelMessage::user("hello")],
+            tools: vec![ToolSpec::native(
+                "native.echo",
+                "Echoes text",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            )],
         })
         .await?;
 
@@ -64,6 +69,11 @@ async fn chat_model_port_can_return_tool_calls() -> Result<()> {
     let reply = model
         .complete(ChatCompletionRequest {
             messages: vec![ModelMessage::user("please use tool")],
+            tools: vec![ToolSpec::native(
+                "native.echo",
+                "Echoes text",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            )],
         })
         .await?;
 
@@ -74,5 +84,36 @@ async fn chat_model_port_can_return_tool_calls() -> Result<()> {
         }
         _ => panic!("expected tool call reply"),
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_model_port_request_exposes_structured_tool_replay() -> Result<()> {
+    let request = ChatCompletionRequest {
+        messages: vec![
+            ModelMessage::user("hello"),
+            ModelMessage::assistant_tool_calls(vec![ModelToolCall {
+                tool_call_id: "call-1".to_owned(),
+                tool_name: "native.echo".to_owned(),
+                arguments_json: "{\"text\":\"hello\"}".to_owned(),
+            }]),
+            ModelMessage::tool(
+                "call-1",
+                Some("native.echo".to_owned()),
+                "{\"echoed_text\":\"hello\"}",
+            ),
+        ],
+        tools: vec![ToolSpec::native(
+            "native.echo",
+            "Echoes text",
+            ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+        )],
+    };
+
+    assert_eq!(request.tools.len(), 1);
+    assert_eq!(request.messages[1].role, ModelMessageRole::Assistant);
+    assert_eq!(request.messages[1].tool_calls.len(), 1);
+    assert_eq!(request.messages[2].role, ModelMessageRole::Tool);
+    assert_eq!(request.messages[2].tool_call_id.as_deref(), Some("call-1"));
     Ok(())
 }

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ToolSpec;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModelMessageRole {
     System,
@@ -14,6 +16,7 @@ pub struct ModelMessage {
     pub content: String,
     pub tool_call_id: Option<String>,
     pub tool_name: Option<String>,
+    pub tool_calls: Vec<ModelToolCall>,
 }
 
 impl ModelMessage {
@@ -23,6 +26,7 @@ impl ModelMessage {
             content: content.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
         }
     }
 
@@ -32,6 +36,7 @@ impl ModelMessage {
             content: content.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
         }
     }
 
@@ -41,6 +46,17 @@ impl ModelMessage {
             content: content.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn assistant_tool_calls(tool_calls: Vec<ModelToolCall>) -> Self {
+        Self {
+            role: ModelMessageRole::Assistant,
+            content: String::new(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls,
         }
     }
 
@@ -54,6 +70,7 @@ impl ModelMessage {
             content: content.into(),
             tool_call_id: Some(tool_call_id.into()),
             tool_name,
+            tool_calls: Vec::new(),
         }
     }
 }
@@ -61,9 +78,10 @@ impl ModelMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatCompletionRequest {
     pub messages: Vec<ModelMessage>,
+    pub tools: Vec<ToolSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelToolCall {
     pub tool_call_id: String,
     pub tool_name: String,

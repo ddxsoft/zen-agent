@@ -56,7 +56,7 @@
 | Milestone | Status | Implementation Plan | Notes |
 |------|------|------|------|
 | `V0.2-M1` | DONE | [2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md) | 已由 [2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md) 冻结 |
-| `V0.2-M2` | READY | `pending split` | `M1` 已冻结，`M2` 是下一份应拆分的 implementation plan |
+| `V0.2-M2` | ACTIVE | [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md) | 当前已落地 profile/config、tool threading、adapter 和 service wiring，剩余冻结口径以 docs 收口为主 |
 | `V0.2-M3` | QUEUED | `pending split` | 等 `M1-M2` 成立后再拆 |
 | `V0.2-M4` | QUEUED | `pending split` | 等模型与工具主路径成立后再拆 |
 | `V0.2-M5` | QUEUED | `pending split` | 等 CLI/TUI workflow 成立后再拆 |
@@ -64,7 +64,7 @@
 
 ## Current Execution Entry
 
-当前最近完成的里程碑入口是：
+当前最近完成并已冻结的里程碑入口是：
 
 - [2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md)
 
@@ -72,7 +72,19 @@
 
 - [2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md)
 
-下一步应进入 `V0.2-M2` 的独立 implementation plan 拆分与实施。
+当前活跃实施入口是：
+
+- [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md)
+
+`M2` 拆分时已根据现有代码基线补入一个关键隐含任务：把结构化 tool definitions 传进真实 provider request；否则 `M1` 已成立的 tool-call loop 无法在真实 OpenAI-compatible adapter 上稳定复现。
+
+当前 `M2` 的正确验收出口已经冻结为：
+
+- adapter 层 request/response mapping smoke
+- service config/profile contract smoke
+- service + gRPC `StartSession -> SubmitPrompt` real-provider smoke
+
+`M2` 不把 CLI/TUI direct chat 当作完成条件；那部分仍属于 `M4`。
 
 ## Split Policy For Later Milestones
 
@@ -85,7 +97,7 @@
 
 建议后续文件名沿用如下约定：
 
-- `docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-implementation-plan.md`
+- `docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md`
 - `docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md`
 - `docs/plans/v0.2/2026-05-05-v0-2-m4-cli-tui-chat-workflow-implementation-plan.md`
 - `docs/plans/v0.2/2026-05-05-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md`
@@ -122,5 +134,6 @@
 - [2026-05-05-zen-agent-v0.2-design.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-design.md)
 - [2026-05-05-zen-agent-v0.2-development-milestones.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-development-milestones.md)
 - [2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md)
+- [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md)
 - [2026-05-05-zen-agent-v0.1-release-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.1/2026-05-05-zen-agent-v0.1-release-closure.md)
 - [2026-05-04-zen-agent-module-mapping-from-hermes-agent.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md)

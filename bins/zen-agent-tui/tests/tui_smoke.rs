@@ -362,7 +362,17 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: st
     std::fs::write(
         &layout.service_config_path,
         format!(
-            r#"{{"bind_address":"{addr}","database_url":"{}"}}"#,
+            r#"{{
+  "bind_address":"{addr}",
+  "database_url":"{}",
+  "chat_model": {{
+    "provider":"stub",
+    "base_url":null,
+    "model":null,
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30
+  }}
+}}"#,
             layout.database_url()
         ),
     )?;

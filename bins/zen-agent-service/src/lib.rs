@@ -10,25 +10,38 @@ use tokio::net::TcpListener;
 use zen_agent_core::initialize_workspace_local_profile;
 
 use crate::config::ResolvedServiceConfig;
+use crate::config::ResolvedChatModelConfig;
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
         bind_address: addr,
         database_url: config::default_database_url(),
         profile_dir: config::default_profile_dir(),
+        chat_model: ResolvedChatModelConfig::Stub,
     })
     .await
 }
 
 pub async fn run_with_config(config: ResolvedServiceConfig) -> Result<()> {
     let listener = TcpListener::bind(config.bind_address).await?;
+    run_with_listener_config_shutdown(listener, config, pending()).await
+}
+
+pub async fn run_with_listener_config_shutdown<F>(
+    listener: TcpListener,
+    config: ResolvedServiceConfig,
+    shutdown: F,
+) -> Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let local_addr = listener.local_addr()?;
     tracing::info!(
         %local_addr,
         profile_dir = %config.profile_dir.display(),
         "serving zen-agent control-plane"
     );
-    grpc::serve_with_listener_shutdown_and_database_url(listener, config.database_url, pending()).await
+    grpc::serve_with_listener_shutdown_and_config(listener, config, shutdown).await
 }
 
 pub fn initialize_profile(root_dir: Option<&Path>) -> Result<zen_agent_core::LocalProfileLayout> {
@@ -40,8 +53,17 @@ pub async fn run_with_listener_shutdown<F>(listener: TcpListener, shutdown: F) -
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    run_with_listener_shutdown_and_database_url(listener, config::default_database_url(), shutdown)
-        .await
+    run_with_listener_config_shutdown(
+        listener,
+        ResolvedServiceConfig {
+            bind_address: "127.0.0.1:0".parse().expect("valid addr"),
+            database_url: config::default_database_url(),
+            profile_dir: config::default_profile_dir(),
+            chat_model: ResolvedChatModelConfig::Stub,
+        },
+        shutdown,
+    )
+    .await
 }
 
 pub async fn run_with_listener_shutdown_and_database_url<F>(
@@ -52,5 +74,15 @@ pub async fn run_with_listener_shutdown_and_database_url<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    grpc::serve_with_listener_shutdown_and_database_url(listener, database_url, shutdown).await
+    grpc::serve_with_listener_shutdown_and_config(
+        listener,
+        ResolvedServiceConfig {
+            bind_address: "127.0.0.1:0".parse().expect("valid addr"),
+            database_url,
+            profile_dir: config::default_profile_dir(),
+            chat_model: ResolvedChatModelConfig::Stub,
+        },
+        shutdown,
+    )
+    .await
 }

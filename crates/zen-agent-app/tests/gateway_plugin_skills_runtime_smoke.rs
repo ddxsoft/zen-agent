@@ -45,3 +45,33 @@ async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()
     assert!(captured[0].content.contains("skill.safe-execution"));
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please use a tool to echo hello".to_owned(),
+        )
+        .await?;
+    let requests = service.captured_requests_for_test();
+
+    assert_eq!(reply.assistant_text, "tool-finished: hello");
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].tools.iter().any(|tool| tool.name == "native.echo"));
+    assert_eq!(requests[1].messages.len(), requests[0].messages.len() + 2);
+    assert_eq!(
+        requests[1].messages[requests[1].messages.len() - 2].tool_calls.len(),
+        1
+    );
+    assert_eq!(
+        requests[1].messages[requests[1].messages.len() - 1]
+            .tool_call_id
+            .as_deref(),
+        Some("recording-tool-call-1")
+    );
+    Ok(())
+}

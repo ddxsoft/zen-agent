@@ -2,7 +2,7 @@
 
 ## Purpose
 
-本文档提供 `zen-agent v0.1` 的安装、配置和日常使用说明。当前支持的部署方式是 workspace-local 的单用户 self-host。
+本文档提供 `zen-agent v0.2` 当前阶段的安装、配置和日常使用说明。当前支持的部署方式是 workspace-local 的单用户 self-host。
 
 See also:
 
@@ -89,7 +89,14 @@ POSIX shell:
 ```json
 {
   "bind_address": "127.0.0.1:50051",
-  "database_url": null
+  "database_url": null,
+  "chat_model": {
+    "provider": "stub",
+    "base_url": null,
+    "model": null,
+    "api_key_env": "OPENAI_API_KEY",
+    "timeout_secs": 30
+  }
 }
 ```
 
@@ -97,6 +104,9 @@ POSIX shell:
 
 - `bind_address` 是 gRPC service 监听地址
 - `database_url: null` 表示从 profile layout 自动推导 `sqlite://.../.zen-agent/state.sqlite3`
+- `chat_model.provider` 当前支持 `stub` 和 `openai-compatible`
+- `chat_model.base_url` / `model` / `api_key_env` 只在 `openai-compatible` 下必填
+- API key 值本身不写入 `service.json`，只通过环境变量读取
 
 ### `client.json`
 
@@ -126,6 +136,38 @@ Service 侧优先级：
 - `ZEN_AGENT_PROFILE_DIR`
 - `ZEN_AGENT_BIND_ADDRESS`
 - `ZEN_AGENT_DATABASE_URL`
+- `ZEN_AGENT_MODEL_PROVIDER`
+- `ZEN_AGENT_MODEL_BASE_URL`
+- `ZEN_AGENT_MODEL_NAME`
+- `ZEN_AGENT_MODEL_API_KEY_ENV`
+- `ZEN_AGENT_MODEL_TIMEOUT_SECS`
+
+### Optional real model configuration
+
+如果要让 service 走真实 OpenAI-compatible provider，可以把 `.zen-agent/service.json` 改成类似：
+
+```json
+{
+  "bind_address": "127.0.0.1:50051",
+  "database_url": null,
+  "chat_model": {
+    "provider": "openai-compatible",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "gpt-4.1-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "timeout_secs": 30
+  }
+}
+```
+
+然后在启动 service 前设置对应环境变量，例如：
+
+```powershell
+$env:OPENAI_API_KEY = "your-api-key"
+.\target\release\zen-agent-service.exe serve
+```
+
+当前 `M2` 的真实模型验收口径是 service + gRPC path。CLI/TUI 还没有 direct chat 命令面，因此这里不承诺“CLI 直接普通聊天”。
 
 CLI/TUI 侧优先级：
 
@@ -318,7 +360,7 @@ TUI 支持以下视图：
 
 ## 11. Scope Reminder
 
-`v0.1` 当前是单用户本地 / self-host release。以下内容不在支持范围内：
+`v0.2-M2` 当前仍是单用户本地 / self-host 阶段。以下内容不在本阶段支持范围内：
 
 - Docker / Kubernetes / system service packaging
 - plugin marketplace / MCP / WASM / dynamic loading

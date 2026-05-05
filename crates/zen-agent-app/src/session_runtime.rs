@@ -24,6 +24,7 @@ use zen_agent_ports::{
     MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort, SandboxProfileCatalogPort,
     SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
     ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort,
+    ToolSpecQuery,
 };
 
 use crate::{
@@ -245,6 +246,7 @@ struct PolicyToolApprovalAction {
     estimated_tool_units: u32,
     sandbox_profile_name: String,
     completion_mode: String,
+    provider_tool_call_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -762,10 +764,12 @@ where
         mut next_sequence_no: i64,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
+            let tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
             let completion = match self
                 .chat_model
                 .complete(ChatCompletionRequest {
                     messages: messages.clone(),
+                    tools,
                 })
                 .await
             {
@@ -823,6 +827,7 @@ where
                         return Err(anyhow!("model returned empty tool call list"));
                     }
 
+                    messages.push(ModelMessage::assistant_tool_calls(tool_calls.clone()));
                     for tool_call in tool_calls {
                         match self
                             .execute_model_requested_tool_call(
@@ -935,6 +940,7 @@ where
             ParsedToolPrompt {
                 requested_tool_name: tool_call.tool_name,
                 input_json: tool_call.arguments_json,
+                provider_tool_call_id: Some(tool_call.tool_call_id),
             },
             sequence_start,
             "model_turn_loop",
@@ -1606,6 +1612,7 @@ where
                             ParsedToolPrompt {
                                 requested_tool_name: tool_name.clone(),
                                 input_json,
+                                provider_tool_call_id: action.provider_tool_call_id.clone(),
                             },
                             PolicyDecision {
                                 tool_name,
@@ -1929,6 +1936,7 @@ where
                     "estimated_tool_units": policy_decision.estimated_tool_units,
                     "sandbox_profile_name": policy_decision.sandbox_profile_name,
                     "completion_mode": completion_mode,
+                    "provider_tool_call_id": tool_prompt.provider_tool_call_id,
                 })
                 .to_string(),
                 reason: policy_decision.reason.clone(),
@@ -2206,7 +2214,9 @@ where
         Ok(RegisteredToolExecutionOutcome {
             task: executing_task,
             tool_result_message: ModelMessage::tool(
-                tool_call.tool_call_id.0.to_string(),
+                tool_prompt
+                    .provider_tool_call_id
+                    .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
                 Some(tool_call.tool_name.clone()),
                 execution.output_json,
             ),
@@ -2579,6 +2589,10 @@ where
     pub fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
         self.chat_model.captured_messages()
     }
+
+    pub fn captured_requests_for_test(&self) -> Vec<ChatCompletionRequest> {
+        self.chat_model.captured_requests()
+    }
 }
 
 fn build_session_snapshot(
@@ -2736,6 +2750,7 @@ fn parse_background_echo_prompt(prompt_text: &str) -> Option<String> {
 struct ParsedToolPrompt {
     requested_tool_name: String,
     input_json: String,
+    provider_tool_call_id: Option<String>,
 }
 
 fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
@@ -2772,6 +2787,7 @@ fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
     Some(ParsedToolPrompt {
         requested_tool_name: tool_name.to_owned(),
         input_json,
+        provider_tool_call_id: None,
     })
 }
 
@@ -2805,6 +2821,10 @@ fn parse_policy_tool_approval_action(
             .get("completion_mode")
             .and_then(|item| item.as_str())
             .unwrap_or("tool_prompt");
+        let provider_tool_call_id = value
+            .get("provider_tool_call_id")
+            .and_then(|item| item.as_str())
+            .map(ToOwned::to_owned);
 
     Ok(Some(PolicyToolApprovalAction {
         tool_name: tool_name.to_owned(),
@@ -2812,6 +2832,7 @@ fn parse_policy_tool_approval_action(
         estimated_tool_units: estimated_tool_units as u32,
         sandbox_profile_name: sandbox_profile_name.to_owned(),
         completion_mode: completion_mode.to_owned(),
+        provider_tool_call_id,
     }))
 }
 

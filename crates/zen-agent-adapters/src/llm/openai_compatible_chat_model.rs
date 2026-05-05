@@ -1,0 +1,248 @@
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use async_trait::async_trait;
+use reqwest::StatusCode;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, ModelToolCall, ToolInputField, ToolSpec,
+};
+use zen_agent_ports::ChatModelPort;
+
+#[derive(Debug, Clone)]
+pub struct OpenAiCompatibleChatModel {
+    client: reqwest::Client,
+    base_url: String,
+    model: String,
+    api_key: String,
+}
+
+impl OpenAiCompatibleChatModel {
+    pub fn new(
+        base_url: String,
+        model: String,
+        api_key: String,
+        timeout: Duration,
+    ) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .build()
+            .context("failed to build reqwest client")?;
+
+        Ok(Self {
+            client,
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            model,
+            api_key,
+        })
+    }
+
+    fn endpoint(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for OpenAiCompatibleChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let body = json!({
+            "model": self.model,
+            "messages": request
+                .messages
+                .iter()
+                .map(map_message)
+                .collect::<Vec<_>>(),
+            "tools": request.tools.iter().map(map_tool_spec).collect::<Vec<_>>(),
+        });
+
+        let response = self
+            .client
+            .post(self.endpoint())
+            .bearer_auth(&self.api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(classify_transport_error)?;
+
+        let status = response.status();
+        let response_text = response
+            .text()
+            .await
+            .map_err(|error| anyhow!("provider http: failed to read response body: {error}"))?;
+
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(anyhow!("provider auth: http status {}", status.as_u16()));
+        }
+        if !status.is_success() {
+            return Err(anyhow!(
+                "provider http: status {} body {}",
+                status.as_u16(),
+                response_text
+            ));
+        }
+
+        let decoded: OpenAiCompatibleResponse = serde_json::from_str(&response_text)
+            .map_err(|error| anyhow!("provider schema mismatch: {error}"))?;
+        let message = decoded
+            .choices
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("provider schema mismatch: missing first choice"))?
+            .message;
+
+        if let Some(tool_calls) = message.tool_calls {
+            let tool_calls = tool_calls
+                .into_iter()
+                .map(|tool_call| ModelToolCall {
+                    tool_call_id: tool_call.id,
+                    tool_name: tool_call.function.name,
+                    arguments_json: tool_call.function.arguments,
+                })
+                .collect::<Vec<_>>();
+            if !tool_calls.is_empty() {
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+                });
+            }
+        }
+
+        if let Some(content) = message.content {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(content),
+                },
+            });
+        }
+
+        Err(anyhow!(
+            "provider schema mismatch: expected assistant content or tool_calls"
+        ))
+    }
+}
+
+fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
+    if error.is_timeout() {
+        anyhow!("provider timeout: {error}")
+    } else {
+        anyhow!("provider http: {error}")
+    }
+}
+
+fn map_message(message: &ModelMessage) -> Value {
+    match message.role {
+        ModelMessageRole::System => json!({
+            "role": "system",
+            "content": message.content,
+        }),
+        ModelMessageRole::User => json!({
+            "role": "user",
+            "content": message.content,
+        }),
+        ModelMessageRole::Assistant => {
+            let content = if message.tool_calls.is_empty() {
+                Value::String(message.content.clone())
+            } else if message.content.is_empty() {
+                Value::Null
+            } else {
+                Value::String(message.content.clone())
+            };
+            let mut value = json!({
+                "role": "assistant",
+                "content": content,
+            });
+            if !message.tool_calls.is_empty() {
+                value["tool_calls"] = Value::Array(
+                    message
+                        .tool_calls
+                        .iter()
+                        .map(|tool_call| {
+                            json!({
+                                "id": tool_call.tool_call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": tool_call.tool_name,
+                                    "arguments": tool_call.arguments_json,
+                                }
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            value
+        }
+        ModelMessageRole::Tool => json!({
+            "role": "tool",
+            "content": message.content,
+            "tool_call_id": message.tool_call_id,
+        }),
+    }
+}
+
+fn map_tool_spec(tool: &ToolSpec) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": {
+                "type": "object",
+                "properties": tool
+                    .input_schema
+                    .required_fields
+                    .iter()
+                    .map(|field| (field.name.clone(), map_input_field(field)))
+                    .collect::<serde_json::Map<_, _>>(),
+                "required": tool
+                    .input_schema
+                    .required_fields
+                    .iter()
+                    .map(|field| Value::String(field.name.clone()))
+                    .collect::<Vec<_>>(),
+                "additionalProperties": false,
+            }
+        }
+    })
+}
+
+fn map_input_field(field: &ToolInputField) -> Value {
+    let value_type = match field.value_type.as_str() {
+        "string" | "number" | "integer" | "boolean" | "object" | "array" => {
+            field.value_type.clone()
+        }
+        _ => "string".to_owned(),
+    };
+
+    json!({
+        "type": value_type,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleResponse {
+    choices: Vec<OpenAiCompatibleChoice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleChoice {
+    message: OpenAiCompatibleMessage,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleMessage {
+    content: Option<String>,
+    tool_calls: Option<Vec<OpenAiCompatibleToolCall>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleToolCall {
+    id: String,
+    function: OpenAiCompatibleFunctionCall,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenAiCompatibleFunctionCall {
+    name: String,
+    arguments: String,
+}

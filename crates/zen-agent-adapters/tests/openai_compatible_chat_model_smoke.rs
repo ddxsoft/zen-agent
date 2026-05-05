@@ -1,0 +1,412 @@
+use anyhow::Result;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall, ToolInputSchema,
+    ToolSpec,
+};
+use zen_agent_ports::ChatModelPort;
+
+#[tokio::test]
+async fn openai_compatible_chat_model_maps_request_and_decodes_final_text() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"real-echo: hello"}}]}"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+
+    let reply = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::system("system"), ModelMessage::user("hello")],
+            tools: vec![ToolSpec::native(
+                "native.echo",
+                "Echoes text",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            )],
+        })
+        .await?;
+
+    match reply.outcome {
+        ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+            assert_eq!(assistant_message.content, "real-echo: hello");
+        }
+        _ => panic!("expected final assistant message"),
+    }
+
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 1);
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
+    assert_eq!(body["model"], "gpt-4.1-mini");
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert_eq!(body["messages"][1]["role"], "user");
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["tools"][0]["function"]["name"], "native.echo");
+    assert_eq!(
+        body["tools"][0]["function"]["parameters"]["properties"]["text"]["type"],
+        "string"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool_calls() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let server = TestHttpServer::spawn(
+        vec![
+            HttpResponseSpec::json(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"native.echo","arguments":"{\"text\":\"hello\"}"}}]}}]}"#,
+            ),
+            HttpResponseSpec::json(
+                200,
+                r#"{"choices":[{"message":{"role":"assistant","content":"tool-finished: hello"}}]}"#,
+            ),
+        ],
+        captured.clone(),
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let tools = vec![
+        ToolSpec::native(
+            "native.echo",
+            "Echoes text",
+            ToolInputSchema::object(vec![
+                ("text".to_owned(), "string".to_owned()),
+                ("metadata".to_owned(), "object".to_owned()),
+                ("count".to_owned(), "integer".to_owned()),
+                ("ratio".to_owned(), "number".to_owned()),
+                ("enabled".to_owned(), "boolean".to_owned()),
+                ("tags".to_owned(), "array".to_owned()),
+                ("mystery".to_owned(), "mystery".to_owned()),
+            ]),
+        ),
+    ];
+
+    let first = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: tools.clone(),
+        })
+        .await?;
+    match first.outcome {
+        ChatCompletionOutcome::ToolCalls { tool_calls } => {
+            assert_eq!(tool_calls.len(), 1);
+            assert_eq!(tool_calls[0].tool_call_id, "call_1");
+            assert_eq!(tool_calls[0].tool_name, "native.echo");
+        }
+        _ => panic!("expected tool calls"),
+    }
+
+    let second = model
+        .complete(ChatCompletionRequest {
+            messages: vec![
+                ModelMessage::user("hello"),
+                ModelMessage::assistant_tool_calls(vec![ModelToolCall {
+                    tool_call_id: "call_1".to_owned(),
+                    tool_name: "native.echo".to_owned(),
+                    arguments_json: "{\"text\":\"hello\"}".to_owned(),
+                }]),
+                ModelMessage::tool(
+                    "call_1",
+                    Some("native.echo".to_owned()),
+                    "{\"echoed_text\":\"hello\"}",
+                ),
+            ],
+            tools,
+        })
+        .await?;
+    match second.outcome {
+        ChatCompletionOutcome::FinalAssistantMessage { assistant_message } => {
+            assert_eq!(assistant_message.content, "tool-finished: hello");
+        }
+        _ => panic!("expected final reply"),
+    }
+
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 2);
+    let first_body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["metadata"]["type"],
+        "object"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["count"]["type"],
+        "integer"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["ratio"]["type"],
+        "number"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["enabled"]["type"],
+        "boolean"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["tags"]["type"],
+        "array"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["properties"]["mystery"]["type"],
+        "string"
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["required"],
+        serde_json::json!(["text", "metadata", "count", "ratio", "enabled", "tags", "mystery"])
+    );
+    assert_eq!(
+        first_body["tools"][0]["function"]["parameters"]["additionalProperties"],
+        false
+    );
+
+    let second_body: serde_json::Value = serde_json::from_slice(&requests[1].body)?;
+    assert_eq!(second_body["messages"][1]["role"], "assistant");
+    assert_eq!(second_body["messages"][1]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(second_body["messages"][2]["role"], "tool");
+    assert_eq!(second_body["messages"][2]["tool_call_id"], "call_1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let auth_server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(401, r#"{"error":"bad auth"}"#)],
+        captured.clone(),
+    )
+    .await?;
+    let auth_model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        auth_server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let auth_err = auth_model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("401 should fail");
+    assert!(auth_err.to_string().contains("provider auth"));
+
+    let http_server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(502, r#"{"error":"upstream down"}"#)],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let http_model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        http_server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let http_err = http_model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("502 should fail");
+    assert!(http_err.to_string().contains("provider http"));
+
+    let schema_server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(200, r#"{"choices":[{"message":{"role":"assistant"}}]}"#)],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let schema_model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        schema_server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let schema_err = schema_model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("missing content/tool_calls should fail");
+    assert!(schema_err.to_string().contains("provider schema mismatch"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_classifies_timeout() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::delayed_json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"late"}}]}"#,
+            std::time::Duration::from_millis(150),
+        )],
+        captured,
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_millis(25),
+    )?;
+
+    let error = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("timeout should fail");
+
+    assert!(error.to_string().contains("provider timeout"));
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct CapturedRequest {
+    body: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+struct HttpResponseSpec {
+    status_code: u16,
+    body: String,
+    delay: std::time::Duration,
+}
+
+impl HttpResponseSpec {
+    fn json(status_code: u16, body: &str) -> Self {
+        Self {
+            status_code,
+            body: body.to_owned(),
+            delay: std::time::Duration::from_millis(0),
+        }
+    }
+
+    fn delayed_json(status_code: u16, body: &str, delay: std::time::Duration) -> Self {
+        Self {
+            status_code,
+            body: body.to_owned(),
+            delay,
+        }
+    }
+}
+
+struct TestHttpServer {
+    base_url: String,
+}
+
+impl TestHttpServer {
+    async fn spawn(
+        responses: Vec<HttpResponseSpec>,
+        captured: Arc<Mutex<Vec<CapturedRequest>>>,
+    ) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let response_specs = Arc::new(Mutex::new(responses));
+
+        tokio::spawn(async move {
+            loop {
+                let accept = listener.accept().await;
+                let (mut socket, _) = match accept {
+                    Ok(value) => value,
+                    Err(_) => break,
+                };
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end;
+                loop {
+                    let read = match socket.read(&mut chunk).await {
+                        Ok(read) => read,
+                        Err(_) => return,
+                    };
+                    if read == 0 {
+                        return;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                    if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                        header_end = pos + 4;
+                        break;
+                    }
+                }
+
+                let headers = String::from_utf8_lossy(&buffer[..header_end]);
+                let content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                while buffer.len() < header_end + content_length {
+                    let read = match socket.read(&mut chunk).await {
+                        Ok(read) => read,
+                        Err(_) => return,
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                }
+
+                captured.lock().await.push(CapturedRequest {
+                    body: buffer[header_end..header_end + content_length].to_vec(),
+                });
+
+                let spec = {
+                    let mut guard = response_specs.lock().await;
+                    if guard.is_empty() {
+                        return;
+                    }
+                    guard.remove(0)
+                };
+                if !spec.delay.is_zero() {
+                    tokio::time::sleep(spec.delay).await;
+                }
+                let status_text = match spec.status_code {
+                    200 => "OK",
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    502 => "Bad Gateway",
+                    500 => "Internal Server Error",
+                    _ => "Error",
+                };
+                let response = format!(
+                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    spec.status_code,
+                    status_text,
+                    spec.body.len(),
+                    spec.body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        Ok(Self {
+            base_url: format!("http://{addr}/v1"),
+        })
+    }
+
+    fn base_url(&self) -> String {
+        self.base_url.clone()
+    }
+}

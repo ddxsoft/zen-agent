@@ -16,9 +16,12 @@ tracing-subscriber.workspace = true
 zen-agent-adapters = { path = "../../crates/zen-agent-adapters" }
 zen-agent-app = { path = "../../crates/zen-agent-app" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
+zen-agent-domain = { path = "../../crates/zen-agent-domain" }
+zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3"
 uuid.workspace = true
 zen-agent-cli = { path = "../zen-agent-cli" }

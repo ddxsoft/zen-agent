@@ -9,6 +9,9 @@ const SERVICE_CONFIG_NAME: &str = "service.json";
 const CLIENT_CONFIG_NAME: &str = "client.json";
 const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:50051";
 const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
+const DEFAULT_CHAT_MODEL_PROVIDER: &str = "stub";
+const DEFAULT_CHAT_MODEL_API_KEY_ENV: &str = "OPENAI_API_KEY";
+const DEFAULT_CHAT_MODEL_TIMEOUT_SECS: u64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalProfileLayout {
@@ -22,6 +25,16 @@ pub struct LocalProfileLayout {
 pub struct ServiceProfileConfig {
     pub bind_address: String,
     pub database_url: Option<String>,
+    pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatModelProfileConfig {
+    pub provider: String,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub api_key_env: Option<String>,
+    pub timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +73,13 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
         &ServiceProfileConfig {
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
+            chat_model: ChatModelProfileConfig {
+                provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
+                base_url: None,
+                model: None,
+                api_key_env: Some(DEFAULT_CHAT_MODEL_API_KEY_ENV.to_owned()),
+                timeout_secs: Some(DEFAULT_CHAT_MODEL_TIMEOUT_SECS),
+            },
         },
     )?;
     write_json_if_missing(
