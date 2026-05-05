@@ -10,6 +10,7 @@ mod transcript_projection;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
@@ -167,17 +168,38 @@ pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRu
 pub async fn build_sqlite_backed_app_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<SqliteSessionRuntimeAppService> {
-    build_sqlite_backed_app_service_with_database_url_and_chat_model(database_url, StubChatModel)
-        .await
+    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        database_url,
+        unique_temp_workspace_root("zen-agent-app-workspace"),
+        StubChatModel,
+    )
+    .await
 }
 
-pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(
+pub async fn build_sqlite_backed_app_service_with_workspace_root(
+    workspace_root: PathBuf,
+) -> anyhow::Result<SqliteSessionRuntimeAppService> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-app-{}.sqlite3", uuid::Uuid::new_v4()));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &database_url,
+        workspace_root,
+        StubChatModel,
+    )
+    .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model<M>(
     database_url: &str,
+    workspace_root: PathBuf,
     chat_model: M,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
 where
     M: ChatModelPort + Clone,
 {
+    std::fs::create_dir_all(&workspace_root)?;
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     Ok(SessionRuntimeAppService::new(
         store.clone(),
@@ -197,8 +219,24 @@ where
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
+        workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
+}
+
+pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(
+    database_url: &str,
+    chat_model: M,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
+where
+    M: ChatModelPort + Clone,
+{
+    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        database_url,
+        unique_temp_workspace_root("zen-agent-app-workspace"),
+        chat_model,
+    )
+    .await
 }
 
 pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
@@ -211,6 +249,8 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
     ));
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-app-budget-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
     Ok(SessionRuntimeAppService::new(
         store.clone(),
         store.clone(),
@@ -229,6 +269,7 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store,
+        workspace_root,
         PersonalBudgetLimit::session_tool_units(max_tool_units),
     ))
 }
@@ -247,6 +288,8 @@ pub async fn build_memory_aware_test_service_with_database_url(
     database_url: &str,
 ) -> anyhow::Result<MemoryAwareTestAppService> {
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-memory-aware-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
 
     Ok(SessionRuntimeAppService::new(
         store.clone(),
@@ -266,6 +309,7 @@ pub async fn build_memory_aware_test_service_with_database_url(
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
+        workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
 }
@@ -275,6 +319,8 @@ pub async fn build_projection_read_test_service_with_database_url(
 ) -> anyhow::Result<ProjectionReadTestAppService> {
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     let runtime_event_store = ProjectionReadSpyRuntimeEventStore::new(store.clone());
+    let workspace_root = unique_temp_workspace_root("zen-agent-projection-read-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
 
     Ok(SessionRuntimeAppService::new(
         store.clone(),
@@ -294,8 +340,13 @@ pub async fn build_projection_read_test_service_with_database_url(
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
+        workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
+}
+
+fn unique_temp_workspace_root(prefix: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()))
 }
 
 pub fn build_bootstrap_workspace() -> WorkspaceId {

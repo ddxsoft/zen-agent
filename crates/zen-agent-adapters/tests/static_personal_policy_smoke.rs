@@ -10,6 +10,15 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     let native = evaluator
         .evaluate_tool_request(test_request("native.echo"))
         .await?;
+    let fs_read = evaluator
+        .evaluate_tool_request(test_request("native.fs.read"))
+        .await?;
+    let fs_write = evaluator
+        .evaluate_tool_request(test_request("native.fs.write"))
+        .await?;
+    let shell = evaluator
+        .evaluate_tool_request(test_request("native.shell.run"))
+        .await?;
     let legacy = evaluator
         .evaluate_tool_request(test_request("legacy.echo"))
         .await?;
@@ -21,11 +30,17 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
         .await?;
 
     assert_eq!(native.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(fs_read.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(fs_write.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(shell.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(legacy.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(alias.outcome, PolicyDecisionOutcome::Deny);
     assert!(alias.reason.contains("retired"));
     assert_eq!(unknown.outcome, PolicyDecisionOutcome::Deny);
     assert_eq!(native.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
+    assert_eq!(fs_read.sandbox_profile_name, "WORKSPACE_READ");
+    assert_eq!(fs_write.sandbox_profile_name, "WORKSPACE_WRITE");
+    assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
     Ok(())
 }
 

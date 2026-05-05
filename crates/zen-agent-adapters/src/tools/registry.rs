@@ -17,6 +17,24 @@ impl StaticToolRegistry {
                     "Echo text through the native Rust tool path.",
                     ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
                 ),
+                ToolSpec::native(
+                    "native.fs.read",
+                    "Read a UTF-8 workspace file through the native Rust filesystem path.",
+                    ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
+                ),
+                ToolSpec::native(
+                    "native.fs.write",
+                    "Write UTF-8 content to a workspace file through the native Rust filesystem path.",
+                    ToolInputSchema::object(vec![
+                        ("path".to_owned(), "string".to_owned()),
+                        ("content".to_owned(), "string".to_owned()),
+                    ]),
+                ),
+                ToolSpec::native(
+                    "native.shell.run",
+                    "Run a bounded non-interactive shell command from the workspace root.",
+                    ToolInputSchema::object(vec![("command".to_owned(), "string".to_owned())]),
+                ),
                 ToolSpec::legacy_compat(
                     "legacy.echo",
                     "Compatibility adapter for legacy echo-style tool calls.",

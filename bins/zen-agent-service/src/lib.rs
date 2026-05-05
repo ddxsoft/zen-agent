@@ -17,6 +17,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         bind_address: addr,
         database_url: config::default_database_url(),
         profile_dir: config::default_profile_dir(),
+        workspace_root: std::env::current_dir()?,
         chat_model: ResolvedChatModelConfig::Stub,
     })
     .await
@@ -59,6 +60,7 @@ where
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url: config::default_database_url(),
             profile_dir: config::default_profile_dir(),
+            workspace_root: std::env::current_dir()?,
             chat_model: ResolvedChatModelConfig::Stub,
         },
         shutdown,
@@ -80,6 +82,7 @@ where
             bind_address: "127.0.0.1:0".parse().expect("valid addr"),
             database_url,
             profile_dir: config::default_profile_dir(),
+            workspace_root: std::env::current_dir()?,
             chat_model: ResolvedChatModelConfig::Stub,
         },
         shutdown,

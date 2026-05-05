@@ -7,7 +7,7 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall, ToolInputSchema,
     ToolSpec,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelPort, ToolRegistryPort, ToolSpecQuery};
 
 #[tokio::test]
 async fn openai_compatible_chat_model_maps_request_and_decodes_final_text() -> Result<()> {
@@ -57,6 +57,49 @@ async fn openai_compatible_chat_model_maps_request_and_decodes_final_text() -> R
         body["tools"][0]["function"]["parameters"]["properties"]["text"]["type"],
         "string"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_includes_registry_backed_m3_tools_in_request() -> Result<()> {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"real-echo: hello"}}]}"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let tools = zen_agent_adapters::StaticToolRegistry::for_p4_m3()
+        .list_tools(ToolSpecQuery::all())
+        .await?;
+
+    let _reply = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools,
+        })
+        .await?;
+
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 1);
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
+    let tool_names = body["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect::<Vec<_>>();
+    assert!(tool_names.contains(&"native.fs.read"));
+    assert!(tool_names.contains(&"native.fs.write"));
+    assert!(tool_names.contains(&"native.shell.run"));
     Ok(())
 }
 

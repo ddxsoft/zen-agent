@@ -190,3 +190,28 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
     assert!(tool_calls.iter().all(|call| call.lifecycle_state == "SUCCEEDED"));
     Ok(())
 }
+
+#[tokio::test]
+async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> Result<()> {
+    let workspace = unique_workspace("model-fs-read")?;
+    std::fs::write(workspace.join("note.txt"), "from file")?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please read workspace note".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert!(reply.assistant_text.contains("from file"));
+    Ok(())
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
+}

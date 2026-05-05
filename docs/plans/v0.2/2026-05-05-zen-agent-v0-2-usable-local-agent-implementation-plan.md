@@ -56,8 +56,8 @@
 | Milestone | Status | Implementation Plan | Notes |
 |------|------|------|------|
 | `V0.2-M1` | DONE | [2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md) | 已由 [2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md) 冻结 |
-| `V0.2-M2` | ACTIVE | [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md) | 当前已落地 profile/config、tool threading、adapter 和 service wiring，剩余冻结口径以 docs 收口为主 |
-| `V0.2-M3` | QUEUED | `pending split` | 等 `M1-M2` 成立后再拆 |
+| `V0.2-M2` | DONE | [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md) | 已落地 profile/config、tool threading、adapter 和 service wiring |
+| `V0.2-M3` | ACTIVE | [2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md) | 当前默认实施入口：native fs/shell 工具、workspace boundary、policy/sandbox/approval |
 | `V0.2-M4` | QUEUED | `pending split` | 等模型与工具主路径成立后再拆 |
 | `V0.2-M5` | QUEUED | `pending split` | 等 CLI/TUI workflow 成立后再拆 |
 | `V0.2-M6` | QUEUED | `pending split` | 作为收口里程碑最后拆 |
@@ -66,15 +66,15 @@
 
 当前最近完成并已冻结的里程碑入口是：
 
-- [2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m1-real-model-and-tool-turn-loop-implementation-plan.md)
-
-对应冻结基线：
-
-- [2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md)
+- [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md)
 
 当前活跃实施入口是：
 
-- [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md)
+- [2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md)
+
+最近完成并已冻结的基线是：
+
+- [2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-05-zen-agent-v0.2-m1-real-model-and-tool-turn-loop-baseline.md)
 
 `M2` 拆分时已根据现有代码基线补入一个关键隐含任务：把结构化 tool definitions 传进真实 provider request；否则 `M1` 已成立的 tool-call loop 无法在真实 OpenAI-compatible adapter 上稳定复现。
 

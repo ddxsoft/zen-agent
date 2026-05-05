@@ -1,10 +1,18 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::fs;
+use zen_agent_domain::SandboxCapability;
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
 #[derive(Debug, Default, Clone)]
 pub struct NativeToolExecutor;
+
+const MAX_FILE_READ_BYTES: usize = 65_536;
+const MAX_FILE_WRITE_BYTES: usize = 65_536;
+const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
+const MAX_SHELL_EXECUTION_SECS: u64 = 5;
 
 impl NativeToolExecutor {
     pub fn for_p4_m3() -> Self {
@@ -15,6 +23,79 @@ impl NativeToolExecutor {
 #[derive(Debug, Deserialize)]
 struct EchoInput {
     text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FsReadInput {
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FsWriteInput {
+    path: String,
+    content: String,
+    #[serde(default)]
+    create_dirs: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ShellRunInput {
+    command: String,
+}
+
+fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
+    let trimmed = input_path.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("path is required"));
+    }
+
+    let root = root
+        .canonicalize()
+        .map_err(|error| anyhow!("workspace root unavailable: {error}"))?;
+    let candidate = PathBuf::from(trimmed);
+    let combined = if candidate.is_absolute() {
+        candidate
+    } else {
+        root.join(candidate)
+    };
+
+    if for_write {
+        let existing_parent = nearest_existing_parent(&combined)?;
+        let canonical_parent = existing_parent.canonicalize()?;
+        if !canonical_parent.starts_with(&root) {
+            return Err(anyhow!("workspace boundary violation"));
+        }
+        Ok(combined)
+    } else {
+        let existing_parent = nearest_existing_parent(&combined)?;
+        let canonical_parent = existing_parent.canonicalize()?;
+        if !canonical_parent.starts_with(&root) {
+            return Err(anyhow!("workspace boundary violation"));
+        }
+        let canonical = combined.canonicalize()?;
+        Ok(canonical)
+    }
+}
+
+fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
+    let mut current = path.parent().map(Path::to_path_buf);
+    while let Some(candidate) = current {
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+        current = candidate.parent().map(Path::to_path_buf);
+    }
+    Err(anyhow!("workspace boundary violation"))
+}
+
+fn truncate_output(bytes: &[u8]) -> (String, bool) {
+    let truncated = bytes.len() > MAX_SHELL_OUTPUT_BYTES;
+    let bounded = if truncated {
+        &bytes[..MAX_SHELL_OUTPUT_BYTES]
+    } else {
+        bytes
+    };
+    (String::from_utf8_lossy(bounded).to_string(), truncated)
 }
 
 #[async_trait]
@@ -29,6 +110,120 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "tool_mode": "native",
                         "workspace_id": request.context.workspace_id,
                         "sandbox_profile": request.context.sandbox_profile.name,
+                    })
+                    .to_string(),
+                })
+            }
+            "native.fs.read" => {
+                if !request
+                    .context
+                    .sandbox_profile
+                    .allows(SandboxCapability::FilesystemRead)
+                {
+                    return Err(anyhow!("sandbox missing FilesystemRead"));
+                }
+                let input: FsReadInput = serde_json::from_str(&request.input_json)?;
+                let path = resolve_workspace_path(&request.context.workspace_root, &input.path, false)?;
+                let metadata = fs::metadata(&path)?;
+                if metadata.is_dir() {
+                    return Err(anyhow!("path is a directory"));
+                }
+
+                let bytes = fs::read(&path)?;
+                let file_bytes = bytes.len();
+                let truncated = file_bytes > MAX_FILE_READ_BYTES;
+                let bounded = if truncated {
+                    &bytes[..MAX_FILE_READ_BYTES]
+                } else {
+                    &bytes[..]
+                };
+                let content = String::from_utf8(bounded.to_vec())?;
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "path": input.path,
+                        "content": content,
+                        "bytes": file_bytes,
+                        "truncated": truncated,
+                    })
+                    .to_string(),
+                })
+            }
+            "native.fs.write" => {
+                if !request
+                    .context
+                    .sandbox_profile
+                    .allows(SandboxCapability::FilesystemWrite)
+                {
+                    return Err(anyhow!("sandbox missing FilesystemWrite"));
+                }
+                let input: FsWriteInput = serde_json::from_str(&request.input_json)?;
+                if input.content.len() > MAX_FILE_WRITE_BYTES {
+                    return Err(anyhow!("write exceeds byte limit"));
+                }
+
+                let path = resolve_workspace_path(&request.context.workspace_root, &input.path, true)?;
+                if path.exists() && fs::metadata(&path)?.is_dir() {
+                    return Err(anyhow!("path is a directory"));
+                }
+                if let Some(parent) = path.parent() {
+                    if !parent.exists() {
+                        if input.create_dirs {
+                            fs::create_dir_all(parent)?;
+                        } else {
+                            return Err(anyhow!("parent directory does not exist"));
+                        }
+                    }
+                }
+                fs::write(&path, input.content.as_bytes())?;
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "path": input.path,
+                        "bytes_written": input.content.len(),
+                    })
+                    .to_string(),
+                })
+            }
+            "native.shell.run" => {
+                if !request.context.sandbox_profile.allows(SandboxCapability::Shell) {
+                    return Err(anyhow!("sandbox missing Shell"));
+                }
+                let input: ShellRunInput = serde_json::from_str(&request.input_json)?;
+                let command_text = input.command.trim();
+                if command_text.is_empty() {
+                    return Err(anyhow!("command is required"));
+                }
+
+                let mut command = if cfg!(windows) {
+                    let mut command = tokio::process::Command::new("powershell");
+                    command.args(["-NoProfile", "-NonInteractive", "-Command", command_text]);
+                    command
+                } else {
+                    let mut command = tokio::process::Command::new("/bin/sh");
+                    command.args(["-c", command_text]);
+                    command
+                };
+                command.current_dir(&request.context.workspace_root);
+                command.kill_on_drop(true);
+
+                let output = tokio::time::timeout(
+                    std::time::Duration::from_secs(MAX_SHELL_EXECUTION_SECS),
+                    command.output(),
+                )
+                .await
+                .map_err(|_| anyhow!("native.shell.run timed out"))??;
+
+                let (stdout, stdout_truncated) = truncate_output(&output.stdout);
+                let (stderr, stderr_truncated) = truncate_output(&output.stderr);
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "exit_code": output.status.code().unwrap_or(-1),
+                        "stdout": stdout,
+                        "stderr": stderr,
+                        "stdout_truncated": stdout_truncated,
+                        "stderr_truncated": stderr_truncated,
                     })
                     .to_string(),
                 })

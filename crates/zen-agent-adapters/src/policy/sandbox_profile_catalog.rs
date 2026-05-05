@@ -17,6 +17,9 @@ impl SandboxProfileCatalogPort for StaticSandboxProfileCatalog {
     async fn get_sandbox_profile(&self, name: &str) -> Result<SandboxProfile> {
         match name {
             "NO_EXTERNAL_ACCESS" => Ok(SandboxProfile::no_external_access()),
+            "WORKSPACE_READ" => Ok(SandboxProfile::filesystem_read()),
+            "WORKSPACE_WRITE" => Ok(SandboxProfile::filesystem_write()),
+            "WORKSPACE_SHELL" => Ok(SandboxProfile::workspace_shell()),
             other => Err(anyhow!("unknown sandbox profile: {other}")),
         }
     }

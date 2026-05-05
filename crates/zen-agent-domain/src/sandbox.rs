@@ -22,6 +22,34 @@ impl SandboxProfile {
         }
     }
 
+    pub fn filesystem_read() -> Self {
+        Self {
+            name: "WORKSPACE_READ".to_owned(),
+            capabilities: vec![SandboxCapability::FilesystemRead],
+        }
+    }
+
+    pub fn filesystem_write() -> Self {
+        Self {
+            name: "WORKSPACE_WRITE".to_owned(),
+            capabilities: vec![
+                SandboxCapability::FilesystemRead,
+                SandboxCapability::FilesystemWrite,
+            ],
+        }
+    }
+
+    pub fn workspace_shell() -> Self {
+        Self {
+            name: "WORKSPACE_SHELL".to_owned(),
+            capabilities: vec![
+                SandboxCapability::FilesystemRead,
+                SandboxCapability::FilesystemWrite,
+                SandboxCapability::Shell,
+            ],
+        }
+    }
+
     pub fn allows(&self, capability: SandboxCapability) -> bool {
         self.capabilities.contains(&capability)
     }

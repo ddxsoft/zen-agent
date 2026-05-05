@@ -25,6 +25,7 @@ pub struct LocalProfileLayout {
 pub struct ServiceProfileConfig {
     pub bind_address: String,
     pub database_url: Option<String>,
+    pub workspace_root: Option<String>,
     pub chat_model: ChatModelProfileConfig,
 }
 
@@ -73,6 +74,7 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
         &ServiceProfileConfig {
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
+            workspace_root: None,
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

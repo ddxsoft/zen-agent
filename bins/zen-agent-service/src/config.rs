@@ -9,6 +9,7 @@ pub struct ResolvedServiceConfig {
     pub bind_address: SocketAddr,
     pub database_url: String,
     pub profile_dir: PathBuf,
+    pub workspace_root: PathBuf,
     pub chat_model: ResolvedChatModelConfig,
 }
 
@@ -64,12 +65,26 @@ pub fn resolve_service_config(
         .or_else(|| env::var("ZEN_AGENT_DATABASE_URL").ok())
         .or_else(|| profile.as_ref().and_then(|config| config.database_url.clone()))
         .unwrap_or_else(|| layout.database_url());
+    let workspace_root = match env::var_os("ZEN_AGENT_WORKSPACE_ROOT")
+        .map(PathBuf::from)
+        .or_else(|| {
+            profile
+                .as_ref()
+                .and_then(|config| config.workspace_root.as_deref())
+                .map(PathBuf::from)
+        })
+        .or_else(|| layout.profile_dir.parent().map(|path| path.to_path_buf()))
+    {
+        Some(path) => path,
+        None => std::env::current_dir()?,
+    };
     let chat_model = resolve_chat_model_config(profile.as_ref().map(|config| &config.chat_model))?;
 
     Ok(ResolvedServiceConfig {
         bind_address,
         database_url,
         profile_dir,
+        workspace_root,
         chat_model,
     })
 }

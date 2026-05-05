@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
+use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
@@ -297,6 +298,7 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     sandbox_profile_catalog: Q,
     extension_catalog: K,
     gateway_binding_store: G,
+    workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
@@ -321,6 +323,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
         sandbox_profile_catalog: Q,
         extension_catalog: K,
         gateway_binding_store: G,
+        workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         Self {
@@ -341,6 +344,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
             sandbox_profile_catalog,
             extension_catalog,
             gateway_binding_store,
+            workspace_root,
             session_tool_budget_limit,
         }
     }
@@ -2106,6 +2110,7 @@ where
                     workspace_id: session.workspace_id.clone(),
                     session_id: session.session_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    workspace_root: self.workspace_root.clone(),
                     sandbox_profile,
                 },
             })

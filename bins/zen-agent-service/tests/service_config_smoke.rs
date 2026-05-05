@@ -1,6 +1,26 @@
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_service::config::ResolvedChatModelConfig;
+
+fn env_lock() -> MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock")
+}
+
+fn clear_service_env() {
+    for key in [
+        "ZEN_AGENT_BIND_ADDRESS",
+        "ZEN_AGENT_MODEL_PROVIDER",
+        "ZEN_AGENT_MODEL_BASE_URL",
+        "ZEN_AGENT_MODEL_NAME",
+        "ZEN_AGENT_MODEL_API_KEY_ENV",
+        "ZEN_AGENT_MODEL_TIMEOUT_SECS",
+        "ZEN_AGENT_WORKSPACE_ROOT",
+    ] {
+        std::env::remove_var(key);
+    }
+}
 
 #[test]
 fn default_bind_address_uses_localhost_grpc_port() {
@@ -29,6 +49,8 @@ fn default_profile_dir_uses_workspace_local_profile_path() {
 #[test]
 fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default() -> anyhow::Result<()>
 {
+    let _guard = env_lock();
+    clear_service_env();
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
 
@@ -37,6 +59,7 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
         r#"{
   "bind_address":"127.0.0.1:50111",
   "database_url":"sqlite://./.zen-agent/custom.sqlite3",
+  "workspace_root":"./explicit-workspace",
   "chat_model": {
     "provider":"openai-compatible",
     "base_url":"http://127.0.0.1:11434/v1",
@@ -54,6 +77,7 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
         profile_only.database_url,
         "sqlite://./.zen-agent/custom.sqlite3"
     );
+    assert_eq!(profile_only.workspace_root, PathBuf::from("./explicit-workspace"));
     assert_eq!(
         profile_only.chat_model,
         ResolvedChatModelConfig::OpenAiCompatible {
@@ -70,9 +94,11 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
     std::env::set_var("ZEN_AGENT_MODEL_NAME", "env-model");
     std::env::set_var("ZEN_AGENT_MODEL_API_KEY_ENV", "ENV_API_KEY");
     std::env::set_var("ZEN_AGENT_MODEL_TIMEOUT_SECS", "52");
+    std::env::set_var("ZEN_AGENT_WORKSPACE_ROOT", "env-workspace-root");
     let env_override =
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
     assert_eq!(env_override.bind_address, "127.0.0.1:50112".parse()?);
+    assert_eq!(env_override.workspace_root, PathBuf::from("env-workspace-root"));
     assert_eq!(
         env_override.chat_model,
         ResolvedChatModelConfig::OpenAiCompatible {
@@ -82,12 +108,7 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
             timeout_secs: 52,
         }
     );
-    std::env::remove_var("ZEN_AGENT_BIND_ADDRESS");
-    std::env::remove_var("ZEN_AGENT_MODEL_PROVIDER");
-    std::env::remove_var("ZEN_AGENT_MODEL_BASE_URL");
-    std::env::remove_var("ZEN_AGENT_MODEL_NAME");
-    std::env::remove_var("ZEN_AGENT_MODEL_API_KEY_ENV");
-    std::env::remove_var("ZEN_AGENT_MODEL_TIMEOUT_SECS");
+    clear_service_env();
 
     let explicit = zen_agent_service::config::resolve_service_config(
         Some("127.0.0.1:50113".parse()?),
@@ -96,11 +117,14 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
     )?;
     assert_eq!(explicit.bind_address, "127.0.0.1:50113".parse()?);
     assert_eq!(explicit.database_url, "sqlite:///tmp/explicit.sqlite3");
+    assert_eq!(explicit.workspace_root, PathBuf::from("./explicit-workspace"));
     Ok(())
 }
 
 #[test]
 fn resolved_service_config_defaults_to_stub_model() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
 
@@ -108,11 +132,47 @@ fn resolved_service_config_defaults_to_stub_model() -> anyhow::Result<()> {
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
 
     assert_eq!(config.chat_model, ResolvedChatModelConfig::Stub);
+    assert_eq!(config.workspace_root, temp.path().to_path_buf());
+    Ok(())
+}
+
+#[test]
+fn resolved_service_config_falls_back_to_profile_parent_for_workspace_root() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join("nested").join(".zen-agent");
+    std::fs::create_dir_all(&profile_dir)?;
+    let layout = zen_agent_core::LocalProfileLayout::from_profile_dir(&profile_dir);
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "chat_model": {
+    "provider":"stub",
+    "base_url":null,
+    "model":null,
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30
+  }
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+
+    assert_eq!(
+        config.workspace_root,
+        profile_dir.parent().expect("profile parent").to_path_buf()
+    );
     Ok(())
 }
 
 #[test]
 fn resolved_service_config_rejects_incomplete_openai_compatible_profile() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
 

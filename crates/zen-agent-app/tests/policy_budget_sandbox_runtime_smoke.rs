@@ -47,6 +47,68 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
 }
 
 #[tokio::test]
+async fn native_fs_read_executes_without_approval_and_persists_file_content() -> Result<()> {
+    let workspace = unique_workspace("runtime-fs-read")?;
+    std::fs::write(workspace.join("note.txt"), "hello runtime")?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.read {\"path\":\"note.txt\"}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "native.fs.read");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap()
+        .contains("\"content\":\"hello runtime\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful_tool_output() -> Result<()> {
+    let workspace = unique_workspace("runtime-fs-boundary")?;
+    let outside = workspace
+        .parent()
+        .expect("temp parent")
+        .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
+    std::fs::write(&outside, "outside")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+    let started = service.start_session().await?;
+
+    let error = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.read {\"path\":\"../outside.txt\"}".to_owned(),
+        )
+        .await
+        .expect_err("boundary escape should fail");
+
+    assert!(error.to_string().contains("workspace boundary"));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task = service
+        .get_task(session.latest_task_id.expect("task id"))
+        .await?
+        .expect("task");
+    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert!(tool_calls.iter().all(|call| call.lifecycle_state != "COMPLETED"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -166,4 +228,10 @@ async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
 
     assert!(err.to_string().contains("budget exceeded"));
     Ok(())
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
 }

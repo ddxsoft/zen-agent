@@ -77,4 +77,20 @@ impl PolicyDecision {
             estimated_tool_units: 1,
         }
     }
+
+    pub fn allow_with_sandbox(tool_name: &str, reason: &str, sandbox_profile_name: &str) -> Self {
+        let mut decision = Self::allow(tool_name, reason);
+        decision.sandbox_profile_name = sandbox_profile_name.to_owned();
+        decision
+    }
+
+    pub fn require_approval_with_sandbox(
+        tool_name: &str,
+        reason: &str,
+        sandbox_profile_name: &str,
+    ) -> Self {
+        let mut decision = Self::require_approval(tool_name, reason);
+        decision.sandbox_profile_name = sandbox_profile_name.to_owned();
+        decision
+    }
 }

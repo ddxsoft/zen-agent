@@ -65,6 +65,18 @@ async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
         .entries
         .iter()
         .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT"));
+    assert!(reply
+        .entries
+        .iter()
+        .any(|entry| entry.entry_id == "tool.native.fs.read" && entry.status == "SUPPORTED_BASELINE"));
+    assert!(reply
+        .entries
+        .iter()
+        .any(|entry| entry.entry_id == "tool.native.fs.write" && entry.status == "SUPPORTED_BASELINE"));
+    assert!(reply
+        .entries
+        .iter()
+        .any(|entry| entry.entry_id == "tool.native.shell.run" && entry.status == "SUPPORTED_BASELINE"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

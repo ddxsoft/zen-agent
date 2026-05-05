@@ -11,7 +11,8 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_and_chat_model, CompatibilityAppService,
+    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
+    CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppService, ServiceShellAppService,
 };
 use zen_agent_adapters::{OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel};
@@ -70,8 +71,9 @@ impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
-            session_runtime: build_sqlite_backed_app_service_with_database_url_and_chat_model(
+            session_runtime: build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
                 &config.database_url,
+                config.workspace_root.clone(),
                 build_chat_model(&config.chat_model)?,
             )
             .await?,

@@ -16,12 +16,23 @@ impl StaticPersonalPolicyEvaluator {
 impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
     async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
         let decision = match request.tool_name.as_str() {
-            "native.echo" => {
-                PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
-            }
-            "legacy.echo" => {
-                PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
-            }
+            "native.echo" => PolicyDecision::allow(&request.tool_name, "native high-frequency tool"),
+            "native.fs.read" => PolicyDecision::allow_with_sandbox(
+                &request.tool_name,
+                "workspace file read",
+                "WORKSPACE_READ",
+            ),
+            "native.fs.write" => PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "workspace file write",
+                "WORKSPACE_WRITE",
+            ),
+            "native.shell.run" => PolicyDecision::require_approval_with_sandbox(
+                &request.tool_name,
+                "workspace shell command",
+                "WORKSPACE_SHELL",
+            ),
+            "legacy.echo" => PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool"),
             "echo" => PolicyDecision::deny(
                 &request.tool_name,
                 "tool alias retired in p5-m4; use tool:native.echo or tool:legacy.echo",

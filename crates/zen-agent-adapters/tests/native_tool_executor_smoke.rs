@@ -1,5 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::NativeToolExecutor;
+use zen_agent_domain::SandboxProfile;
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
@@ -17,4 +18,215 @@ async fn native_echo_tool_returns_structured_json_output() -> Result<()> {
     assert_eq!(output["echoed_text"], "hello");
     assert_eq!(output["tool_mode"], "native");
     Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_read_reads_workspace_relative_file() -> Result<()> {
+    let workspace = unique_workspace("fs-read")?;
+    std::fs::write(workspace.join("note.txt"), "hello")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.read".to_owned(),
+            input_json: serde_json::json!({ "path": "note.txt" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["path"], "note.txt");
+    assert_eq!(output["content"], "hello");
+    assert_eq!(output["bytes"], 5);
+    assert_eq!(output["truncated"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
+    let workspace = unique_workspace("fs-write")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.write".to_owned(),
+            input_json: serde_json::json!({
+                "path": "note.txt",
+                "content": "updated"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["path"], "note.txt");
+    assert_eq!(output["bytes_written"], 7);
+    assert_eq!(std::fs::read_to_string(workspace.join("note.txt"))?, "updated");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
+    let workspace = unique_workspace("fs-boundary")?;
+    let read_error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.read".to_owned(),
+            input_json: serde_json::json!({ "path": "../outside.txt" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+        })
+        .await
+        .expect_err("escape should fail");
+    assert!(read_error.to_string().contains("workspace boundary"));
+
+    let outside = workspace
+        .parent()
+        .expect("temp parent")
+        .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
+    let write_error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.write".to_owned(),
+            input_json: serde_json::json!({
+                "path": outside.to_string_lossy(),
+                "content": "nope"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+        })
+        .await
+        .expect_err("absolute outside path should fail");
+    assert!(write_error.to_string().contains("workspace boundary"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_read_truncates_large_file() -> Result<()> {
+    let workspace = unique_workspace("fs-truncate")?;
+    let content = "a".repeat(70_000);
+    std::fs::write(workspace.join("large.txt"), content)?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.read".to_owned(),
+            input_json: serde_json::json!({ "path": "large.txt" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["bytes"], 70_000);
+    assert_eq!(output["truncated"], true);
+    assert_eq!(
+        output["content"].as_str().expect("content").len(),
+        65_536
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
+    let workspace = unique_workspace("shell-root")?;
+    let command = if cfg!(windows) {
+        "Get-Location | Select-Object -ExpandProperty Path"
+    } else {
+        "pwd"
+    };
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["exit_code"], 0);
+    assert!(
+        output["stdout"]
+            .as_str()
+            .expect("stdout")
+            .trim()
+            .contains(&workspace.to_string_lossy().to_string())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_run_captures_stdout_stderr_and_non_zero_exit() -> Result<()> {
+    let workspace = unique_workspace("shell-output")?;
+    let command = if cfg!(windows) {
+        "[Console]::Out.WriteLine('hello'); [Console]::Error.WriteLine('warn'); exit 7"
+    } else {
+        "printf 'hello\\n'; printf 'warn\\n' >&2; exit 7"
+    };
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["exit_code"], 7);
+    assert!(output["stdout"].as_str().expect("stdout").contains("hello"));
+    assert!(output["stderr"].as_str().expect("stderr").contains("warn"));
+    assert_eq!(output["stdout_truncated"], false);
+    assert_eq!(output["stderr_truncated"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_run_times_out_with_bounded_error() -> Result<()> {
+    let workspace = unique_workspace("shell-timeout")?;
+    let command = if cfg!(windows) {
+        "Start-Sleep -Seconds 6"
+    } else {
+        "sleep 6"
+    };
+
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+        })
+        .await
+        .expect_err("timeout should fail");
+
+    assert!(error.to_string().contains("timed out"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_run_rejects_missing_shell_capability() -> Result<()> {
+    let workspace = unique_workspace("shell-cap")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": "echo hello" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+        })
+        .await
+        .expect_err("missing shell capability should fail");
+
+    assert!(error.to_string().contains("missing Shell"));
+    Ok(())
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
+}
+
+fn test_context_with_root(
+    workspace_root: &std::path::Path,
+    sandbox_profile: SandboxProfile,
+) -> ToolExecutionContext {
+    ToolExecutionContext {
+        workspace_root: workspace_root.to_path_buf(),
+        sandbox_profile,
+        ..ToolExecutionContext::test_default()
+    }
 }

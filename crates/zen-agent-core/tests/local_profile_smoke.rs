@@ -31,6 +31,7 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
     assert!(layout.state_db_path.parent().expect("state dir").exists());
     assert_eq!(service_config.bind_address, "127.0.0.1:50051");
     assert_eq!(service_config.database_url, None);
+    assert_eq!(service_config.workspace_root, None);
     assert_eq!(service_config.chat_model.provider, "stub");
     assert_eq!(service_config.chat_model.base_url, None);
     assert_eq!(service_config.chat_model.model, None);
@@ -47,6 +48,7 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
         bind_address: "127.0.0.1:50061".to_owned(),
         database_url: Some("sqlite:///tmp/zen-agent.sqlite3".to_owned()),
+        workspace_root: Some("/tmp/zen-agent-workspace".to_owned()),
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),

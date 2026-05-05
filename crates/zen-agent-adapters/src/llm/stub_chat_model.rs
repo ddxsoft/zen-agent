@@ -89,6 +89,33 @@ impl ChatModelPort for StubChatModel {
             });
         }
 
+        if prompt.contains("read workspace note") {
+            if let Some(tool_message) = last_tool {
+                let payload: serde_json::Value = serde_json::from_str(&tool_message.content)?;
+                let content = payload
+                    .get("content")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("unknown");
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(format!(
+                            "file-read-finished: {content}"
+                        )),
+                    },
+                });
+            }
+
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-fs-read-tool-call".to_owned(),
+                        tool_name: "native.fs.read".to_owned(),
+                        arguments_json: "{\"path\":\"note.txt\"}".to_owned(),
+                    }],
+                },
+            });
+        }
+
         if prompt.contains("call an unknown tool") {
             return Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::ToolCalls {

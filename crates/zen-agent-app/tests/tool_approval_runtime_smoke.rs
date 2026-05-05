@@ -138,3 +138,82 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
         .any(|item| item.text == "approved-tool-finished: hello"));
     Ok(())
 }
+
+#[tokio::test]
+async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-write")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"updated\"}".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(std::fs::read_to_string(workspace.join("note.txt"))?, "updated");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap()
+        .contains("\"bytes_written\":7"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_run_requires_approval_then_returns_structured_output() -> Result<()> {
+    let workspace = unique_workspace("approval-shell")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+    let started = service.start_session().await?;
+    let command = if cfg!(windows) {
+        "Get-Location | Select-Object -ExpandProperty Path"
+    } else {
+        "pwd"
+    };
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
+        )
+        .await?;
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert!(output["stdout"]
+        .as_str()
+        .expect("stdout")
+        .contains(&workspace.to_string_lossy().to_string()));
+    Ok(())
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
+}
