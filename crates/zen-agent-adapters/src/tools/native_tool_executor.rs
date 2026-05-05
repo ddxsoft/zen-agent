@@ -28,6 +28,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "echoed_text": input.text,
                         "tool_mode": "native",
                         "workspace_id": request.context.workspace_id,
+                        "sandbox_profile": request.context.sandbox_profile.name,
                     })
                     .to_string(),
                 })

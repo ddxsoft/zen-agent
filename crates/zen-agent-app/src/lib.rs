@@ -11,10 +11,11 @@ use memory_context::RecordingChatModel;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
-    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticToolRegistry, StubChatModel,
+    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticPersonalPolicyEvaluator,
+    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
-use zen_agent_domain::WorkspaceId;
+use zen_agent_domain::{PersonalBudgetLimit, WorkspaceId};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::RuntimeEventStorePort;
 
@@ -22,10 +23,10 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session_runtime::{
-    ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, InterruptSessionResult,
-    MemorySnapshot, ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
-    SessionTranscriptItemSnapshot, SessionTranscriptSnapshot, TaskEventDeltaSnapshot,
-    TaskRuntimeSnapshot, ToolCallSnapshot,
+    ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
+    InterruptSessionResult, MemorySnapshot, ResumeSessionResult, RuntimeEventDeltaSnapshot,
+    SchedulerTickResult, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 #[derive(Debug, Clone)]
@@ -84,6 +85,9 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     StaticToolRegistry,
     NativeAndLegacyToolExecutor,
     StubChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
 >;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -98,6 +102,9 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     StaticToolRegistry,
     NativeAndLegacyToolExecutor,
     RecordingChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
 >;
 pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -112,6 +119,9 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     StaticToolRegistry,
     NativeAndLegacyToolExecutor,
     RecordingChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
 >;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
@@ -134,10 +144,44 @@ pub async fn build_sqlite_backed_app_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
-        store,
+        store.clone(),
         StaticToolRegistry::for_p4_m3(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
         StubChatModel,
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
+    max_tool_units: u32,
+) -> anyhow::Result<SqliteSessionRuntimeAppService> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-app-budget-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        StubChatModel,
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store,
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        PersonalBudgetLimit::session_tool_units(max_tool_units),
     ))
 }
 
@@ -165,10 +209,14 @@ pub async fn build_memory_aware_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
-        store,
+        store.clone(),
         StaticToolRegistry::for_p4_m3(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
         RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        PersonalBudgetLimit::session_tool_units(16),
     ))
 }
 
@@ -187,10 +235,14 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
-        store,
+        store.clone(),
         StaticToolRegistry::for_p4_m3(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
         RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        PersonalBudgetLimit::session_tool_units(16),
     ))
 }
 

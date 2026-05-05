@@ -1,0 +1,169 @@
+use anyhow::Result;
+
+#[tokio::test]
+async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"hello\"}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    let budget = service
+        .get_session_budget_usage(started.session_id.clone())
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "native.echo");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap()
+        .contains("\"sandbox_profile\":\"NO_EXTERNAL_ACCESS\""));
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "UserPromptSubmitted",
+            "PolicyDecisionRecorded",
+            "SandboxProfileSelected",
+            "ToolCallRequested",
+            "ToolCallStarted",
+            "ToolCallCompleted",
+            "BudgetCharged",
+            "AssistantTurnCompleted",
+        ]
+    );
+    assert_eq!(budget.consumed_tool_units, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:legacy.echo hello".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(submitted.approval_request_state.as_deref(), Some("PENDING"));
+    assert_eq!(
+        service
+            .list_task_tool_calls(submitted.task_id.clone())
+            .await?
+            .len(),
+        0
+    );
+    let pre_approval_events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    assert_eq!(
+        pre_approval_events
+            .iter()
+            .map(|event| event.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "UserPromptSubmitted",
+            "PolicyDecisionRecorded",
+            "ApprovalRequired",
+        ]
+    );
+
+    let approval_id = submitted.approval_request_id.expect("approval request id");
+    let approved = service
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let post_approval_events = service
+        .list_runtime_events_after(started.session_id.clone(), 4)
+        .await?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "legacy.echo");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap()
+        .contains("\"compatibility_adapter\":\"p4-m3\""));
+    assert_eq!(
+        post_approval_events
+            .iter()
+            .map(|event| event.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "ApprovalResolved",
+            "SandboxProfileSelected",
+            "ToolCallRequested",
+            "ToolCallStarted",
+            "ToolCallCompleted",
+            "BudgetCharged",
+            "AssistantTurnCompleted",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:unknown.tool {}".to_owned(),
+        )
+        .await
+        .expect_err("unknown tool should be denied by policy");
+
+    assert!(err.to_string().contains("policy denied tool: unknown.tool"));
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .unwrap();
+    let task_id = session.latest_task_id.expect("failed task id");
+    let task = service.get_task(task_id.clone()).await?.unwrap();
+
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert_eq!(service.list_task_tool_calls(task_id).await?.len(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(1).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"first\"}".to_owned(),
+        )
+        .await?;
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"second\"}".to_owned(),
+        )
+        .await
+        .expect_err("second tool call should exceed budget");
+
+    assert!(err.to_string().contains("budget exceeded"));
+    Ok(())
+}

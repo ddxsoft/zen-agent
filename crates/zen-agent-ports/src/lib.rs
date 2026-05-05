@@ -1,9 +1,12 @@
 mod approval_request_store;
 mod background_job_store;
+mod budget;
 mod chat_model;
 mod context_projection_store;
 mod memory_store;
+mod policy;
 mod runtime_event_store;
+mod sandbox_profile;
 mod session_store;
 mod task_event_store;
 mod task_store;
@@ -15,10 +18,13 @@ use zen_agent_domain::WorkspaceId;
 
 pub use approval_request_store::ApprovalRequestStorePort;
 pub use background_job_store::BackgroundJobStorePort;
+pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use chat_model::ChatModelPort;
 pub use context_projection_store::ContextProjectionStorePort;
 pub use memory_store::MemoryStorePort;
+pub use policy::PolicyEvaluatorPort;
 pub use runtime_event_store::RuntimeEventStorePort;
+pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::SessionStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_store::TaskStorePort;

@@ -119,6 +119,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS budget_charges (
+            budget_charge_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            tool_units INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS background_jobs (
             background_job_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -288,6 +306,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_approval_requests_task_created
         ON approval_requests(task_id, created_at DESC, approval_request_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_budget_charges_session_created
+        ON budget_charges(session_id, created_at DESC, budget_charge_id DESC);
         "#,
     )
     .execute(pool)

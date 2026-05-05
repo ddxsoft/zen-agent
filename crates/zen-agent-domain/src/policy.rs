@@ -1,0 +1,80 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PolicyDecisionOutcome {
+    Allow,
+    RequireApproval,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolPolicyRequest {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+    pub estimated_tool_units: u32,
+}
+
+impl ToolPolicyRequest {
+    pub fn for_tool(
+        workspace_id: impl Into<String>,
+        session_id: impl Into<String>,
+        task_id: impl Into<String>,
+        tool_name: impl Into<String>,
+        estimated_tool_units: u32,
+    ) -> Self {
+        Self {
+            workspace_id: workspace_id.into(),
+            session_id: session_id.into(),
+            task_id: task_id.into(),
+            tool_name: tool_name.into(),
+            estimated_tool_units,
+        }
+    }
+
+    pub fn test_tool(tool_name: &str) -> Self {
+        Self::for_tool("workspace-1", "session-1", "task-1", tool_name, 1)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyDecision {
+    pub tool_name: String,
+    pub outcome: PolicyDecisionOutcome,
+    pub reason: String,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+}
+
+impl PolicyDecision {
+    pub fn allow(tool_name: &str, reason: &str) -> Self {
+        Self {
+            tool_name: tool_name.to_owned(),
+            outcome: PolicyDecisionOutcome::Allow,
+            reason: reason.to_owned(),
+            sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
+            estimated_tool_units: 1,
+        }
+    }
+
+    pub fn require_approval(tool_name: &str, reason: &str) -> Self {
+        Self {
+            tool_name: tool_name.to_owned(),
+            outcome: PolicyDecisionOutcome::RequireApproval,
+            reason: reason.to_owned(),
+            sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
+            estimated_tool_units: 1,
+        }
+    }
+
+    pub fn deny(tool_name: &str, reason: &str) -> Self {
+        Self {
+            tool_name: tool_name.to_owned(),
+            outcome: PolicyDecisionOutcome::Deny,
+            reason: reason.to_owned(),
+            sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
+            estimated_tool_units: 1,
+        }
+    }
+}

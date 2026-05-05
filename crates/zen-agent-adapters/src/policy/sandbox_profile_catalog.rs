@@ -1,0 +1,23 @@
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use zen_agent_domain::SandboxProfile;
+use zen_agent_ports::SandboxProfileCatalogPort;
+
+#[derive(Debug, Default, Clone)]
+pub struct StaticSandboxProfileCatalog;
+
+impl StaticSandboxProfileCatalog {
+    pub fn for_p4_m4() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl SandboxProfileCatalogPort for StaticSandboxProfileCatalog {
+    async fn get_sandbox_profile(&self, name: &str) -> Result<SandboxProfile> {
+        match name {
+            "NO_EXTERNAL_ACCESS" => Ok(SandboxProfile::no_external_access()),
+            other => Err(anyhow!("unknown sandbox profile: {other}")),
+        }
+    }
+}

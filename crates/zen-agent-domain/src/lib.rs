@@ -1,9 +1,12 @@
 mod approval;
 mod background_job;
+mod budget;
 mod context_projection;
 mod llm;
 mod memory;
+mod policy;
 mod runtime_event;
+mod sandbox;
 mod session;
 mod task;
 mod task_event;
@@ -13,16 +16,22 @@ mod transcript;
 
 pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
 pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
+pub use budget::{
+    BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
+};
 pub use context_projection::{SessionContextProjectionId, SessionContextProjectionRecord};
 pub use llm::{ChatCompletionRequest, ChatCompletionResult, ModelMessage, ModelMessageRole};
 pub use memory::{MemoryId, MemoryRecord, MemoryScope};
+pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
     BackgroundJobCompletedPayload, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionInterruptedPayload,
+    BudgetChargedPayload, PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
     SessionResumedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
     UserPromptSubmittedPayload,
 };
+pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{

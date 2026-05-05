@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 #[tokio::test]
-async fn tool_prompt_persists_tool_activity_and_completes_inline_task() -> Result<()> {
+async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
     let started = service.start_session().await?;
@@ -17,11 +17,10 @@ async fn tool_prompt_persists_tool_activity_and_completes_inline_task() -> Resul
         .expect("task should exist");
     let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
 
-    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert_eq!(task.lifecycle_state, "COMPLETED");
-    assert_eq!(tool_calls.len(), 1);
-    assert_eq!(tool_calls[0].tool_name, "echo");
-    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(tool_calls.len(), 0);
+    assert_eq!(reply.approval_request_state.as_deref(), Some("PENDING"));
     Ok(())
 }
 

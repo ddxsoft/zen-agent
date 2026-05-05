@@ -29,7 +29,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p4-m3");
+    assert_eq!(reply.phase, "p4-m4");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -44,7 +44,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p4-m3");
+    assert_eq!(reply.phase, "p4-m4");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -276,7 +276,7 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
     submitter
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
-            prompt_text: "tool:echo hello world".to_owned(),
+            prompt_text: "tool:native.echo {\"text\":\"hello world\"}".to_owned(),
         })
         .await?;
 
@@ -295,14 +295,63 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
     let fifth = timeout(Duration::from_secs(2), stream.message())
         .await??
         .unwrap();
+    let sixth = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let seventh = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let eighth = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
 
     assert_eq!(first.event_type, "UserPromptSubmitted");
-    assert_eq!(second.event_type, "ToolCallRequested");
-    assert_eq!(third.event_type, "ToolCallStarted");
-    assert_eq!(fourth.event_type, "ToolCallCompleted");
-    assert_eq!(fifth.event_type, "AssistantTurnCompleted");
+    assert_eq!(second.event_type, "PolicyDecisionRecorded");
+    assert_eq!(third.event_type, "SandboxProfileSelected");
+    assert_eq!(fourth.event_type, "ToolCallRequested");
+    assert_eq!(fifth.event_type, "ToolCallStarted");
+    assert_eq!(sixth.event_type, "ToolCallCompleted");
+    assert_eq!(seventh.event_type, "BudgetCharged");
+    assert_eq!(eighth.event_type, "AssistantTurnCompleted");
 
     drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let submitted = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "tool:legacy.echo hello".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(submitted.approval_request_state, "PENDING");
+
+    let approved = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: submitted.approval_request_id,
+            decision: "approve".to_owned(),
+            note: "ok".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

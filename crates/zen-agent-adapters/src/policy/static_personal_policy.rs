@@ -1,0 +1,32 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{PolicyDecision, ToolPolicyRequest};
+use zen_agent_ports::PolicyEvaluatorPort;
+
+#[derive(Debug, Default, Clone)]
+pub struct StaticPersonalPolicyEvaluator;
+
+impl StaticPersonalPolicyEvaluator {
+    pub fn for_p4_m4() -> Self {
+        Self
+    }
+}
+
+#[async_trait]
+impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
+    async fn evaluate_tool_request(&self, request: ToolPolicyRequest) -> Result<PolicyDecision> {
+        let decision = match request.tool_name.as_str() {
+            "native.echo" => {
+                PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
+            }
+            "legacy.echo" | "echo" => {
+                PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
+            }
+            _ => PolicyDecision::deny(&request.tool_name, "tool is not allowlisted"),
+        };
+        Ok(PolicyDecision {
+            estimated_tool_units: request.estimated_tool_units,
+            ..decision
+        })
+    }
+}

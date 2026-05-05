@@ -28,6 +28,7 @@ impl ToolExecutorPort for LegacyToolCompatibilityExecutor {
                         "echoed_text": input.text,
                         "tool_mode": "legacy_compat",
                         "compatibility_adapter": "p4-m3",
+                        "sandbox_profile": request.context.sandbox_profile.name,
                     })
                     .to_string(),
                 })

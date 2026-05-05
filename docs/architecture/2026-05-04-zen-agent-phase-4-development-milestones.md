@@ -85,6 +85,11 @@
 
 **目标：** 把个人级策略约束正式化。
 
+**实施计划：**
+
+- [2026-05-05-p4-m4-policy-budget-and-sandbox-contract-hardening-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p4-m4-policy-budget-and-sandbox-contract-hardening-implementation-plan.md)
+- [2026-05-05-zen-agent-policy-budget-and-sandbox-contract-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-policy-budget-and-sandbox-contract-baseline.md)
+
 **成功标志：**
 
 - budget policy 成立
@@ -95,6 +100,7 @@
 
 - policy / budget / sandbox 测试通过
 - 审批与限制路径回归通过
+- policy/budget/sandbox runtime smoke、tool approval/runtime 回归、gRPC tool event stream 回归通过
 
 ### P4-M5：Phase 4 收口与产品稳定性入口冻结
 

@@ -1,4 +1,5 @@
 mod llm;
+mod policy;
 mod tools;
 
 use zen_agent_domain::WorkspaceId;
@@ -8,6 +9,7 @@ mod sqlite;
 
 pub struct InMemoryWorkspacePort;
 pub use llm::StubChatModel;
+pub use policy::{StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog};
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
     LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor,

@@ -28,9 +28,12 @@ pub fn assemble_turn_messages(
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
-            RuntimeEventKind::ToolCallRequested
+            RuntimeEventKind::PolicyDecisionRecorded
+            | RuntimeEventKind::SandboxProfileSelected
+            | RuntimeEventKind::ToolCallRequested
             | RuntimeEventKind::ToolCallStarted
             | RuntimeEventKind::ToolCallCompleted
+            | RuntimeEventKind::BudgetCharged
             | RuntimeEventKind::ApprovalRequired
             | RuntimeEventKind::ApprovalResolved
             | RuntimeEventKind::BackgroundJobScheduled

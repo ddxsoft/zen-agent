@@ -14,9 +14,12 @@ pub enum RuntimeEventKind {
     AssistantTurnCompleted,
     SessionInterrupted,
     SessionResumed,
+    PolicyDecisionRecorded,
+    SandboxProfileSelected,
     ToolCallRequested,
     ToolCallStarted,
     ToolCallCompleted,
+    BudgetCharged,
     ApprovalRequired,
     ApprovalResolved,
     BackgroundJobScheduled,
@@ -32,9 +35,12 @@ impl RuntimeEventKind {
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::SessionInterrupted => "SessionInterrupted",
             Self::SessionResumed => "SessionResumed",
+            Self::PolicyDecisionRecorded => "PolicyDecisionRecorded",
+            Self::SandboxProfileSelected => "SandboxProfileSelected",
             Self::ToolCallRequested => "ToolCallRequested",
             Self::ToolCallStarted => "ToolCallStarted",
             Self::ToolCallCompleted => "ToolCallCompleted",
+            Self::BudgetCharged => "BudgetCharged",
             Self::ApprovalRequired => "ApprovalRequired",
             Self::ApprovalResolved => "ApprovalResolved",
             Self::BackgroundJobScheduled => "BackgroundJobScheduled",
@@ -65,6 +71,21 @@ pub struct SessionResumedPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PolicyDecisionRecordedPayload {
+    pub task_id: String,
+    pub tool_name: String,
+    pub outcome: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxProfileSelectedPayload {
+    pub task_id: String,
+    pub tool_name: String,
+    pub sandbox_profile_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallRequestedPayload {
     pub tool_call_id: String,
     pub task_id: String,
@@ -76,6 +97,14 @@ pub struct ToolCallCompletedPayload {
     pub tool_call_id: String,
     pub outcome: String,
     pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetChargedPayload {
+    pub task_id: String,
+    pub tool_name: String,
+    pub tool_units: u32,
+    pub consumed_tool_units: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

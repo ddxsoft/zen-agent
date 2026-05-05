@@ -25,17 +25,35 @@ async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding()
 }
 
 #[tokio::test]
-async fn submit_prompt_routes_legacy_tool_through_compatibility_adapter() -> Result<()> {
+async fn submit_prompt_routes_legacy_tool_through_policy_approval_before_execution() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
 
-    let reply = service
+    let submitted = service
         .submit_prompt(
             started.session_id.clone(),
             "tool:legacy.echo {\"text\":\"hello\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(
+        service
+            .list_task_tool_calls(submitted.task_id.clone())
+            .await?
+            .len(),
+        0
+    );
+
+    let approved = service
+        .respond_approval(
+            submitted.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
 
     assert_eq!(tool_calls[0].tool_name, "legacy.echo");
     assert!(tool_calls[0]
@@ -59,7 +77,7 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
         .await
         .expect_err("unknown tool should fail");
 
-    assert!(err.to_string().contains("unsupported tool: unknown.tool"));
+    assert!(err.to_string().contains("policy denied tool: unknown.tool"));
 
     let session = service
         .get_session(started.session_id.clone())

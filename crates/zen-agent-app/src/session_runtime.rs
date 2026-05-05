@@ -7,17 +7,21 @@ use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
     BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, ChatCompletionRequest,
-    MemoryRecord, ModelMessage, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord,
+    BudgetChargedPayload, ChatCompletionRequest, MemoryRecord, ModelMessage, PersonalBudgetLimit,
+    PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
     TaskRecord, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, UserPromptSubmittedPayload,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolPolicyRequest,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, ChatModelPort, ContextProjectionStorePort,
-    MemoryStorePort, RuntimeEventStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
+    ChatModelPort, ContextProjectionStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort,
 };
 
@@ -148,6 +152,13 @@ pub struct RuntimeEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetUsageAppSnapshot {
+    pub session_id: String,
+    pub consumed_tool_units: u32,
+    pub max_tool_units: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRuntimeSnapshot {
     pub task_id: String,
     pub session_id: String,
@@ -171,7 +182,23 @@ pub struct TaskEventDeltaSnapshot {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M> {
+struct PolicyToolApprovalAction {
+    tool_name: String,
+    input_json: String,
+    estimated_tool_units: u32,
+    sandbox_profile_name: String,
+}
+
+#[derive(Debug, Clone)]
+struct ToolExecutionAppOutcome {
+    task: TaskRecord,
+    assistant_text: String,
+    runtime_event_count: usize,
+    last_event_type: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -184,10 +211,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M> {
     tool_registry: R,
     tool_executor: X,
     chat_model: M,
+    policy_evaluator: Y,
+    budget_ledger: Z,
+    sandbox_profile_catalog: Q,
+    session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
 {
     pub fn new(
         session_store: S,
@@ -202,6 +233,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
         tool_registry: R,
         tool_executor: X,
         chat_model: M,
+        policy_evaluator: Y,
+        budget_ledger: Z,
+        sandbox_profile_catalog: Q,
+        session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
         Self {
             session_store,
@@ -216,12 +251,16 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
             tool_registry,
             tool_executor,
             chat_model,
+            policy_evaluator,
+            budget_ledger,
+            sandbox_profile_catalog,
+            session_tool_budget_limit,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -235,6 +274,9 @@ where
     R: ToolRegistryPort,
     X: ToolExecutorPort,
     M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
 {
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
         let now = OffsetDateTime::now_utc();
@@ -678,6 +720,25 @@ where
             .collect()
     }
 
+    pub async fn get_session_budget_usage(
+        &self,
+        session_id: String,
+    ) -> Result<BudgetUsageAppSnapshot> {
+        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(_session) = self.session_store.get_session(&session_id_value).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let usage = self
+            .budget_ledger
+            .get_budget_usage(BudgetUsageQuery::session(&session_id))
+            .await?;
+        Ok(BudgetUsageAppSnapshot {
+            session_id,
+            consumed_tool_units: usage.consumed_tool_units,
+            max_tool_units: self.session_tool_budget_limit.max_tool_units,
+        })
+    }
+
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
         let Some(task) = self.task_store.get_task(&task_id).await? else {
@@ -962,44 +1023,89 @@ where
 
         let task = match approval.approval_state {
             ApprovalRequestState::Approved => {
-                let planned = self
-                    .transition_task(
-                        task,
-                        TaskLifecycleState::Planned,
-                        "approval granted",
+                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)?
+                {
+                    let tool_name = action.tool_name.clone();
+                    let input_json = action.input_json.clone();
+                    let planned = self
+                        .transition_task(
+                            task,
+                            TaskLifecycleState::Planned,
+                            "approval granted",
+                            &mut task_events,
+                        )
+                        .await?;
+                    let executing = self
+                        .transition_task(
+                            planned,
+                            TaskLifecycleState::Executing,
+                            "resuming after approval",
+                            &mut task_events,
+                        )
+                        .await?;
+                    let Some(session) = self.session_store.get_session(&session_id).await? else {
+                        return Err(anyhow!("session not found"));
+                    };
+                    let outcome = self
+                        .execute_allowed_tool_request(
+                            session,
+                            executing,
+                            &mut task_events,
+                            ParsedToolPrompt {
+                                requested_tool_name: tool_name.clone(),
+                                input_json,
+                            },
+                            PolicyDecision {
+                                tool_name,
+                                outcome: PolicyDecisionOutcome::Allow,
+                                reason: "approval granted".to_owned(),
+                                sandbox_profile_name: action.sandbox_profile_name,
+                                estimated_tool_units: action.estimated_tool_units,
+                            },
+                            prior_events.len() as i64 + 2,
+                        )
+                        .await?;
+                    outcome.task
+                } else {
+                    let planned = self
+                        .transition_task(
+                            task,
+                            TaskLifecycleState::Planned,
+                            "approval granted",
+                            &mut task_events,
+                        )
+                        .await?;
+                    let executing = self
+                        .transition_task(
+                            planned,
+                            TaskLifecycleState::Executing,
+                            "resuming after approval",
+                            &mut task_events,
+                        )
+                        .await?;
+                    self.runtime_event_store
+                        .append_event(RuntimeEventRecord {
+                            event_id: RuntimeEventId(Uuid::new_v4()),
+                            session_id: session_id.clone(),
+                            sequence_no: prior_events.len() as i64 + 2,
+                            event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                            payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                                assistant_text: format!(
+                                    "stub-approval-approved: {}",
+                                    approval.requested_action
+                                ),
+                            })?,
+                            recorded_at: OffsetDateTime::now_utc(),
+                        })
+                        .await?;
+                    self.transition_task(
+                        executing,
+                        TaskLifecycleState::Completed,
+                        "approval resolution persisted",
                         &mut task_events,
                     )
-                    .await?;
-                let executing = self
-                    .transition_task(
-                        planned,
-                        TaskLifecycleState::Executing,
-                        "resuming after approval",
-                        &mut task_events,
-                    )
-                    .await?;
-                self.runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: session_id.clone(),
-                        sequence_no: prior_events.len() as i64 + 2,
-                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
-                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
-                            assistant_text: format!(
-                                "stub-approval-approved: {}",
-                                approval.requested_action
-                            ),
-                        })?,
-                        recorded_at: OffsetDateTime::now_utc(),
-                    })
-                    .await?;
-                self.transition_task(
-                    executing,
-                    TaskLifecycleState::Completed,
-                    "approval resolution persisted",
-                    &mut task_events,
-                )
-                .await?
+                    .await?
+                }
             }
             ApprovalRequestState::Denied => {
                 self.transition_task(
@@ -1031,7 +1137,51 @@ where
         mut task_events: Vec<TaskEventRecord>,
         tool_prompt: ParsedToolPrompt,
     ) -> Result<SubmitPromptResult> {
-        let now = OffsetDateTime::now_utc();
+        let policy_decision = self
+            .policy_evaluator
+            .evaluate_tool_request(ToolPolicyRequest::for_tool(
+                session.workspace_id.clone(),
+                session.session_id.0.to_string(),
+                executing_task.task_id.0.to_string(),
+                tool_prompt.requested_tool_name.clone(),
+                1,
+            ))
+            .await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: user_prompt_sequence_no + 1,
+                event_kind: RuntimeEventKind::PolicyDecisionRecorded,
+                payload_json: serde_json::to_string(&PolicyDecisionRecordedPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    tool_name: tool_prompt.requested_tool_name.clone(),
+                    outcome: match policy_decision.outcome {
+                        PolicyDecisionOutcome::Allow => "ALLOW".to_owned(),
+                        PolicyDecisionOutcome::RequireApproval => "REQUIRE_APPROVAL".to_owned(),
+                        PolicyDecisionOutcome::Deny => "DENY".to_owned(),
+                    },
+                    reason: policy_decision.reason.clone(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        if matches!(policy_decision.outcome, PolicyDecisionOutcome::Deny) {
+            let _ = self
+                .transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "policy denied tool",
+                    &mut task_events,
+                )
+                .await;
+            return Err(anyhow!(
+                "policy denied tool: {}",
+                tool_prompt.requested_tool_name
+            ));
+        }
+
         let Some(_tool_spec) = self
             .tool_registry
             .get_tool(&tool_prompt.requested_tool_name)
@@ -1041,16 +1191,200 @@ where
                 .transition_task(
                     executing_task,
                     TaskLifecycleState::Failed,
-                    "tool not registered",
+                    "policy allowed missing tool registration",
                     &mut task_events,
                 )
                 .await;
             return Err(anyhow!(
-                "unsupported tool: {}",
+                "registered policy allowed unsupported tool: {}",
                 tool_prompt.requested_tool_name
             ));
         };
 
+        if matches!(
+            policy_decision.outcome,
+            PolicyDecisionOutcome::RequireApproval
+        ) {
+            let approval = self
+                .create_policy_tool_approval(
+                    &session,
+                    executing_task,
+                    &mut task_events,
+                    &tool_prompt,
+                    &policy_decision,
+                    user_prompt_sequence_no + 2,
+                )
+                .await?;
+            return Ok(SubmitPromptResult {
+                session_id: session.session_id.0.to_string(),
+                lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+                workspace_id: session.workspace_id,
+                assistant_text: String::new(),
+                runtime_event_count: prior_runtime_event_count + 2,
+                last_event_type: Some("ApprovalRequired".to_owned()),
+                task_id: approval.task_id,
+                task_lifecycle_state: "WAITING_APPROVAL".to_owned(),
+                approval_request_id: Some(approval.approval_request_id),
+                approval_request_state: Some(approval.approval_state),
+                background_job_id: None,
+                background_job_state: None,
+            });
+        }
+
+        let outcome = self
+            .execute_allowed_tool_request(
+                session.clone(),
+                executing_task,
+                &mut task_events,
+                tool_prompt,
+                policy_decision,
+                user_prompt_sequence_no + 2,
+            )
+            .await?;
+
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: outcome.assistant_text,
+            runtime_event_count: outcome.runtime_event_count,
+            last_event_type: Some(outcome.last_event_type),
+            task_id: outcome.task.task_id.0.to_string(),
+            task_lifecycle_state: outcome.task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: None,
+            background_job_state: None,
+        })
+    }
+
+    async fn create_policy_tool_approval(
+        &self,
+        session: &SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        tool_prompt: &ParsedToolPrompt,
+        policy_decision: &PolicyDecision,
+        approval_sequence_no: i64,
+    ) -> Result<ApprovalRequestSnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let approval = self
+            .approval_request_store
+            .create_approval_request(ApprovalRequestRecord {
+                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
+                task_id: executing_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                requested_action: serde_json::json!({
+                    "kind": "policy_tool_approval",
+                    "tool_name": tool_prompt.requested_tool_name,
+                    "input_json": tool_prompt.input_json,
+                    "estimated_tool_units": policy_decision.estimated_tool_units,
+                    "sandbox_profile_name": policy_decision.sandbox_profile_name,
+                })
+                .to_string(),
+                reason: policy_decision.reason.clone(),
+                approval_state: ApprovalRequestState::Pending,
+                resolution_note: None,
+                created_at: now,
+                updated_at: now,
+                resolved_at: None,
+            })
+            .await?;
+        let waiting_task = self
+            .transition_task(
+                executing_task,
+                TaskLifecycleState::WaitingApproval,
+                "approval requested by policy",
+                task_events,
+            )
+            .await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: approval_sequence_no,
+                event_kind: RuntimeEventKind::ApprovalRequired,
+                payload_json: serde_json::to_string(&ApprovalRequiredPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    requested_action: approval.requested_action.clone(),
+                    reason: approval.reason.clone(),
+                })?,
+                recorded_at: now,
+            })
+            .await?;
+
+        Ok(build_approval_request_snapshot(&approval))
+    }
+
+    async fn execute_allowed_tool_request(
+        &self,
+        session: SessionRecord,
+        executing_task: TaskRecord,
+        task_events: &mut Vec<TaskEventRecord>,
+        tool_prompt: ParsedToolPrompt,
+        policy_decision: PolicyDecision,
+        sequence_start: i64,
+    ) -> Result<ToolExecutionAppOutcome> {
+        let consumed_before = self
+            .budget_ledger
+            .get_budget_usage(BudgetUsageQuery::session(&session.session_id.0.to_string()))
+            .await?
+            .consumed_tool_units;
+        if !self
+            .session_tool_budget_limit
+            .allows(consumed_before, policy_decision.estimated_tool_units)
+        {
+            let _ = self
+                .transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "tool budget exceeded",
+                    task_events,
+                )
+                .await;
+            return Err(anyhow!("budget exceeded for session"));
+        }
+
+        let Some(_tool_spec) = self
+            .tool_registry
+            .get_tool(&tool_prompt.requested_tool_name)
+            .await?
+        else {
+            let _ = self
+                .transition_task(
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "policy allowed missing tool registration",
+                    task_events,
+                )
+                .await;
+            return Err(anyhow!(
+                "registered policy allowed unsupported tool: {}",
+                tool_prompt.requested_tool_name
+            ));
+        };
+
+        let sandbox_profile = self
+            .sandbox_profile_catalog
+            .get_sandbox_profile(&policy_decision.sandbox_profile_name)
+            .await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: sequence_start,
+                event_kind: RuntimeEventKind::SandboxProfileSelected,
+                payload_json: serde_json::to_string(&SandboxProfileSelectedPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    tool_name: tool_prompt.requested_tool_name.clone(),
+                    sandbox_profile_name: sandbox_profile.name.clone(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
+        let now = OffsetDateTime::now_utc();
         let mut tool_call = self
             .tool_call_store
             .create_tool_call(ToolCallRecord {
@@ -1070,15 +1404,14 @@ where
                 executing_task,
                 TaskLifecycleState::WaitingTool,
                 "tool requested",
-                &mut task_events,
+                task_events,
             )
             .await?;
-
         self.runtime_event_store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 1,
+                sequence_no: sequence_start + 1,
                 event_kind: RuntimeEventKind::ToolCallRequested,
                 payload_json: serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1096,7 +1429,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 2,
+                sequence_no: sequence_start + 2,
                 event_kind: RuntimeEventKind::ToolCallStarted,
                 payload_json: serde_json::to_string(&ToolCallRequestedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1116,6 +1449,7 @@ where
                     workspace_id: session.workspace_id.clone(),
                     session_id: session.session_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
+                    sandbox_profile,
                 },
             })
             .await
@@ -1130,7 +1464,7 @@ where
                         waiting_task,
                         TaskLifecycleState::Failed,
                         "tool execution failed",
-                        &mut task_events,
+                        task_events,
                     )
                     .await;
                 return Err(error);
@@ -1145,7 +1479,7 @@ where
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 3,
+                sequence_no: sequence_start + 3,
                 event_kind: RuntimeEventKind::ToolCallCompleted,
                 payload_json: serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -1156,21 +1490,46 @@ where
             })
             .await?;
 
+        let charge = BudgetChargeRecord {
+            budget_charge_id: BudgetChargeId(Uuid::new_v4()),
+            workspace_id: session.workspace_id.clone(),
+            session_id: session.session_id.0.to_string(),
+            task_id: waiting_task.task_id.0.to_string(),
+            tool_name: tool_call.tool_name.clone(),
+            tool_units: policy_decision.estimated_tool_units,
+            created_at: OffsetDateTime::now_utc(),
+        };
+        self.budget_ledger.record_budget_charge(charge).await?;
+        self.runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: sequence_start + 4,
+                event_kind: RuntimeEventKind::BudgetCharged,
+                payload_json: serde_json::to_string(&BudgetChargedPayload {
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: tool_call.tool_name.clone(),
+                    tool_units: policy_decision.estimated_tool_units,
+                    consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+
         let executing_task = self
             .transition_task(
                 waiting_task,
                 TaskLifecycleState::Executing,
                 "tool execution finished",
-                &mut task_events,
+                task_events,
             )
             .await?;
         let assistant_text = format!("stub-tool: {}", execution.output_json);
-        let assistant_event = self
-            .runtime_event_store
+        self.runtime_event_store
             .append_event(RuntimeEventRecord {
                 event_id: RuntimeEventId(Uuid::new_v4()),
                 session_id: session.session_id.clone(),
-                sequence_no: user_prompt_sequence_no + 4,
+                sequence_no: sequence_start + 5,
                 event_kind: RuntimeEventKind::AssistantTurnCompleted,
                 payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
                     assistant_text: assistant_text.clone(),
@@ -1183,23 +1542,20 @@ where
                 executing_task,
                 TaskLifecycleState::Completed,
                 "tool result persisted",
-                &mut task_events,
+                task_events,
             )
             .await?;
+        let runtime_event_count = self
+            .runtime_event_store
+            .list_session_events(&session.session_id)
+            .await?
+            .len();
 
-        Ok(SubmitPromptResult {
-            session_id: session.session_id.0.to_string(),
-            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-            workspace_id: session.workspace_id,
+        Ok(ToolExecutionAppOutcome {
+            task: completed_task,
             assistant_text,
-            runtime_event_count: prior_runtime_event_count + 5,
-            last_event_type: Some(assistant_event.event_kind.as_str().to_owned()),
-            task_id: completed_task.task_id.0.to_string(),
-            task_lifecycle_state: completed_task.lifecycle_state.as_str().to_owned(),
-            approval_request_id: None,
-            approval_request_state: None,
-            background_job_id: None,
-            background_job_state: None,
+            runtime_event_count,
+            last_event_type: RuntimeEventKind::AssistantTurnCompleted.as_str().to_owned(),
         })
     }
 
@@ -1539,8 +1895,8 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -1554,6 +1910,9 @@ where
     R: ToolRegistryPort,
     X: ToolExecutorPort,
     M: ChatModelPort + CapturedMessagesPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
 {
     pub async fn submit_prompt_and_capture_messages(
         &self,
@@ -1757,6 +2116,41 @@ fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
         requested_tool_name: tool_name.to_owned(),
         input_json,
     })
+}
+
+fn parse_policy_tool_approval_action(
+    requested_action: &str,
+) -> Result<Option<PolicyToolApprovalAction>> {
+    let value: serde_json::Value = match serde_json::from_str(requested_action) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    if value.get("kind").and_then(|kind| kind.as_str()) != Some("policy_tool_approval") {
+        return Ok(None);
+    }
+    let tool_name = value
+        .get("tool_name")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing tool_name"))?;
+    let input_json = value
+        .get("input_json")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing input_json"))?;
+    let estimated_tool_units = value
+        .get("estimated_tool_units")
+        .and_then(|item| item.as_u64())
+        .ok_or_else(|| anyhow!("policy tool approval missing estimated_tool_units"))?;
+    let sandbox_profile_name = value
+        .get("sandbox_profile_name")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing sandbox_profile_name"))?;
+
+    Ok(Some(PolicyToolApprovalAction {
+        tool_name: tool_name.to_owned(),
+        input_json: input_json.to_owned(),
+        estimated_tool_units: estimated_tool_units as u32,
+        sandbox_profile_name: sandbox_profile_name.to_owned(),
+    }))
 }
 
 fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
