@@ -1,14 +1,16 @@
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
-    CancelTaskReply, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListTasksReply, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
-    SubmitPromptRequest, TaskSnapshot, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply,
+    CancelTaskReply, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
+    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
+    GetVersionRequest, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
+    ListExtensionsReply, ListExtensionsRequest, ListTasksReply, RespondApprovalReply,
+    ResumeSessionReply, ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, TaskSnapshot, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -147,4 +149,37 @@ fn proto_exposes_phase5_extension_ingress_contract() {
     assert_eq!(catalog.gateways[0].name, "gateway.loopback");
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
     assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+}
+
+#[test]
+fn proto_exposes_phase5_diagnostics_contract() {
+    let _client = std::any::type_name::<DiagnosticsControlClient<tonic::transport::Channel>>();
+    let session = GetSessionDiagnosticsReply {
+        session: None,
+        latest_task: None,
+        latest_approval: None,
+        latest_background_job: None,
+        budget_usage: None,
+        runtime_events: vec![],
+    };
+    let task = GetTaskDiagnosticsReply {
+        task: None,
+        latest_approval: None,
+        background_jobs: vec![],
+        tool_calls: vec![],
+        task_events: vec![],
+    };
+
+    assert!(session.runtime_events.is_empty());
+    assert!(task.tool_calls.is_empty());
+    let _ = GetSessionDiagnosticsRequest {
+        session_id: "session-1".to_owned(),
+        after_sequence_no: 0,
+        limit: 20,
+    };
+    let _ = GetTaskDiagnosticsRequest {
+        task_id: "task-1".to_owned(),
+        after_sequence_no: 0,
+        limit: 20,
+    };
 }

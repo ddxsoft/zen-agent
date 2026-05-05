@@ -126,6 +126,58 @@ pub async fn run_watch_events_command(
     Ok(lines.join("\n"))
 }
 
+pub async fn run_inspect_session_command(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<String> {
+    let snapshot =
+        client::get_session_diagnostics(endpoint, session_id, after_sequence_no, limit).await?;
+    let latest_task_id = snapshot
+        .latest_task
+        .as_ref()
+        .map(|task| task.task_id.as_str())
+        .unwrap_or("");
+    let latest_approval_state = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.approval_state.as_str())
+        .unwrap_or("");
+    let latest_background_state = snapshot
+        .latest_background_job
+        .as_ref()
+        .map(|job| job.lifecycle_state.as_str())
+        .unwrap_or("");
+    let runtime_events = snapshot
+        .runtime_events
+        .into_iter()
+        .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "state: {state}\n",
+            "latest_task_id: {latest_task_id}\n",
+            "latest_approval_state: {latest_approval_state}\n",
+            "latest_background_job_state: {latest_background_state}\n",
+            "consumed_tool_units: {consumed_tool_units}\n",
+            "max_tool_units: {max_tool_units}\n",
+            "runtime_events:\n{runtime_events}\n"
+        ),
+        session_id = snapshot.session.session_id,
+        state = snapshot.session.lifecycle_state,
+        latest_task_id = latest_task_id,
+        latest_approval_state = latest_approval_state,
+        latest_background_state = latest_background_state,
+        consumed_tool_units = snapshot.budget_usage.consumed_tool_units,
+        max_tool_units = snapshot.budget_usage.max_tool_units,
+        runtime_events = runtime_events,
+    ))
+}
+
 pub async fn run_interrupt_session_command(endpoint: String, session_id: String) -> Result<String> {
     let snapshot = client::interrupt_session(endpoint, session_id).await?;
     Ok(format!(
@@ -194,6 +246,57 @@ pub async fn run_task_command(endpoint: String, task_id: String) -> Result<Strin
         last_event_type = task.last_event_type,
         approval_state = task.latest_approval_request_state,
         background_state = task.latest_background_job_state,
+    ))
+}
+
+pub async fn run_inspect_task_command(
+    endpoint: String,
+    task_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<String> {
+    let snapshot = client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
+    let latest_approval_state = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.approval_state.as_str())
+        .unwrap_or("");
+    let background_jobs = snapshot
+        .background_jobs
+        .into_iter()
+        .map(|job| format!("- {} {}", job.job_type, job.lifecycle_state))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tool_calls = snapshot
+        .tool_calls
+        .into_iter()
+        .map(|call| format!("- {} {}", call.tool_name, call.lifecycle_state))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let task_events = snapshot
+        .task_events
+        .into_iter()
+        .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    Ok(format!(
+        concat!(
+            "task_id: {task_id}\n",
+            "session_id: {session_id}\n",
+            "state: {state}\n",
+            "latest_approval_state: {latest_approval_state}\n",
+            "background_jobs:\n{background_jobs}\n",
+            "tool_calls:\n{tool_calls}\n",
+            "task_events:\n{task_events}\n"
+        ),
+        task_id = snapshot.task.task_id,
+        session_id = snapshot.task.session_id,
+        state = snapshot.task.lifecycle_state,
+        latest_approval_state = latest_approval_state,
+        background_jobs = background_jobs,
+        tool_calls = tool_calls,
+        task_events = task_events,
     ))
 }
 

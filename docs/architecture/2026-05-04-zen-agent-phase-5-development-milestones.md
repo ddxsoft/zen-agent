@@ -44,6 +44,11 @@
 
 **目标：** 为用户和运维提供正式的状态、日志、指标和诊断入口。
 
+**实施计划：**
+
+- [2026-05-05-p5-m2-operations-observability-diagnostics-surface-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/2026-05-05-p5-m2-operations-observability-diagnostics-surface-implementation-plan.md)
+- [2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md)
+
 **成功标志：**
 
 - health / inspect / diagnostics surfaces 成立
@@ -54,6 +59,10 @@
 
 - inspect/diagnostics RPC 测试通过
 - 关键日志与状态路径可回归
+- app diagnostics smoke tests 通过
+- proto diagnostics contract tests 通过
+- gRPC diagnostics smoke tests 通过
+- CLI/TUI diagnostics smoke tests 通过
 
 ### P5-M3：打包与部署姿态基线
 

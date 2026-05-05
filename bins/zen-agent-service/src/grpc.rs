@@ -15,21 +15,25 @@ use zen_agent_app::{
     SqliteSessionRuntimeAppService,
 };
 use zen_agent_proto::control::{
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     task_control_server::{TaskControl, TaskControlServer},
-    CancelTaskReply, CancelTaskRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest, GetTaskReply,
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, BudgetUsageSnapshot, CancelTaskReply,
+    CancelTaskRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
+    GetSessionRequest, GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
     ListTasksReply, ListTasksRequest, RespondApprovalReply, RespondApprovalRequest,
-    ResumeSessionReply, ResumeSessionRequest, StartSessionReply, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
-    TaskSnapshot, TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply, WatchTaskEventsRequest,
+    ResumeSessionReply, ResumeSessionRequest, RuntimeEventSnapshot, StartSessionReply,
+    StartSessionRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply,
+    SubmitPromptRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -495,6 +499,76 @@ impl TaskControl for ControlPlaneGrpc {
     }
 }
 
+#[tonic::async_trait]
+impl DiagnosticsControl for ControlPlaneGrpc {
+    async fn get_session_diagnostics(
+        &self,
+        request: tonic::Request<GetSessionDiagnosticsRequest>,
+    ) -> Result<tonic::Response<GetSessionDiagnosticsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let snapshot = self
+            .session_runtime
+            .inspect_session(
+                request.session_id,
+                request.after_sequence_no as i64,
+                request.limit as usize,
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(GetSessionDiagnosticsReply {
+            session: Some(map_session_snapshot(snapshot.session)),
+            latest_task: snapshot.latest_task.map(map_task_snapshot),
+            latest_approval: snapshot.latest_approval.map(map_approval_snapshot),
+            latest_background_job: snapshot
+                .latest_background_job
+                .map(map_background_job_snapshot),
+            budget_usage: Some(map_budget_usage_snapshot(snapshot.budget_usage)),
+            runtime_events: snapshot
+                .runtime_events
+                .into_iter()
+                .map(map_runtime_event_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn get_task_diagnostics(
+        &self,
+        request: tonic::Request<GetTaskDiagnosticsRequest>,
+    ) -> Result<tonic::Response<GetTaskDiagnosticsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let snapshot = self
+            .session_runtime
+            .inspect_task(
+                request.task_id,
+                request.after_sequence_no as i64,
+                request.limit as usize,
+            )
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(GetTaskDiagnosticsReply {
+            task: Some(map_task_snapshot(snapshot.task)),
+            latest_approval: snapshot.latest_approval.map(map_approval_snapshot),
+            background_jobs: snapshot
+                .background_jobs
+                .into_iter()
+                .map(map_background_job_snapshot)
+                .collect(),
+            tool_calls: snapshot
+                .tool_calls
+                .into_iter()
+                .map(map_tool_call_snapshot)
+                .collect(),
+            task_events: snapshot
+                .task_events
+                .into_iter()
+                .map(map_task_event_snapshot)
+                .collect(),
+        }))
+    }
+}
+
 pub async fn serve_with_listener_shutdown_and_database_url<F>(
     listener: TcpListener,
     database_url: String,
@@ -533,6 +607,7 @@ where
         .add_service(ExtensionControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
+        .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async move {
             shutdown.await;
@@ -593,6 +668,88 @@ fn map_task_snapshot(task: zen_agent_app::TaskRuntimeSnapshot) -> TaskSnapshot {
         latest_approval_request_state: task.latest_approval_request_state.unwrap_or_default(),
         latest_background_job_id: task.latest_background_job_id.unwrap_or_default(),
         latest_background_job_state: task.latest_background_job_state.unwrap_or_default(),
+    }
+}
+
+fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapshot) -> GetSessionReply {
+    GetSessionReply {
+        session_id: session.session_id,
+        lifecycle_state: session.lifecycle_state,
+        workspace_id: session.workspace_id,
+        runtime_event_count: session.runtime_event_count as u64,
+        last_event_type: session.last_event_type.unwrap_or_default(),
+        latest_task_id: session.latest_task_id.unwrap_or_default(),
+        latest_task_lifecycle_state: session.latest_task_lifecycle_state.unwrap_or_default(),
+        latest_approval_request_id: session.latest_approval_request_id.unwrap_or_default(),
+        latest_approval_request_state: session.latest_approval_request_state.unwrap_or_default(),
+        latest_background_job_id: session.latest_background_job_id.unwrap_or_default(),
+        latest_background_job_state: session.latest_background_job_state.unwrap_or_default(),
+    }
+}
+
+fn map_budget_usage_snapshot(
+    budget: zen_agent_app::BudgetUsageAppSnapshot,
+) -> BudgetUsageSnapshot {
+    BudgetUsageSnapshot {
+        session_id: budget.session_id,
+        consumed_tool_units: budget.consumed_tool_units,
+        max_tool_units: budget.max_tool_units,
+    }
+}
+
+fn map_approval_snapshot(
+    approval: zen_agent_app::ApprovalRequestSnapshot,
+) -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: approval.approval_request_id,
+        task_id: approval.task_id,
+        approval_state: approval.approval_state,
+        requested_action: approval.requested_action,
+        reason: approval.reason,
+        resolution_note: approval.resolution_note.unwrap_or_default(),
+    }
+}
+
+fn map_background_job_snapshot(
+    job: zen_agent_app::BackgroundJobSnapshot,
+) -> BackgroundJobSnapshot {
+    BackgroundJobSnapshot {
+        background_job_id: job.background_job_id,
+        task_id: job.task_id,
+        lifecycle_state: job.lifecycle_state,
+        job_type: job.job_type,
+        due_at: job.due_at,
+        output_json: job.output_json.unwrap_or_default(),
+    }
+}
+
+fn map_tool_call_snapshot(call: zen_agent_app::ToolCallSnapshot) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: call.tool_call_id,
+        task_id: call.task_id,
+        tool_name: call.tool_name,
+        lifecycle_state: call.lifecycle_state,
+        output_json: call.output_json.unwrap_or_default(),
+    }
+}
+
+fn map_runtime_event_snapshot(
+    event: zen_agent_app::RuntimeEventDeltaSnapshot,
+) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        sequence_no: event.sequence_no as u64,
+        event_type: event.event_kind,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+    }
+}
+
+fn map_task_event_snapshot(event: zen_agent_app::TaskEventDeltaSnapshot) -> TaskEventSnapshot {
+    TaskEventSnapshot {
+        sequence_no: event.sequence_no as u64,
+        event_type: event.event_kind,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
     }
 }
 

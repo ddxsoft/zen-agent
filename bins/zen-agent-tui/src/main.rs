@@ -5,6 +5,8 @@ use clap::{Parser, ValueEnum};
 enum View {
     Status,
     Tasks,
+    Session,
+    Task,
 }
 
 #[derive(Debug, Parser)]
@@ -13,6 +15,10 @@ struct Cli {
     endpoint: Option<String>,
     #[arg(long, value_enum, default_value_t = View::Status)]
     view: View,
+    #[arg(long)]
+    session_id: Option<String>,
+    #[arg(long)]
+    task_id: Option<String>,
 }
 
 #[tokio::main]
@@ -27,6 +33,23 @@ async fn main() -> Result<()> {
         View::Tasks => {
             let tasks = zen_agent_tui::client::fetch_tasks_snapshot(endpoint).await?;
             zen_agent_tui::ui::render_task_board_to_terminal(&tasks)?;
+        }
+        View::Session => {
+            let session_id = cli
+                .session_id
+                .ok_or_else(|| anyhow::anyhow!("--session-id is required for --view session"))?;
+            let snapshot =
+                zen_agent_tui::client::fetch_session_diagnostics(endpoint, session_id, 0, 12)
+                    .await?;
+            zen_agent_tui::ui::render_session_diagnostics_to_terminal(&snapshot)?;
+        }
+        View::Task => {
+            let task_id = cli
+                .task_id
+                .ok_or_else(|| anyhow::anyhow!("--task-id is required for --view task"))?;
+            let snapshot =
+                zen_agent_tui::client::fetch_task_diagnostics(endpoint, task_id, 0, 12).await?;
+            zen_agent_tui::ui::render_task_diagnostics_to_terminal(&snapshot)?;
         }
     }
     Ok(())

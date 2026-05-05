@@ -21,8 +21,22 @@ enum Command {
         skill_names: Vec<String>,
     },
     Tasks,
+    InspectSession {
+        session_id: String,
+        #[arg(long, default_value_t = 0)]
+        after_sequence_no: u64,
+        #[arg(long, default_value_t = 12)]
+        limit: u32,
+    },
     Task {
         task_id: String,
+    },
+    InspectTask {
+        task_id: String,
+        #[arg(long, default_value_t = 0)]
+        after_sequence_no: u64,
+        #[arg(long, default_value_t = 12)]
+        limit: u32,
     },
     CancelTask {
         task_id: String,
@@ -83,10 +97,37 @@ async fn main() -> Result<()> {
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
         }
+        Command::InspectSession {
+            session_id,
+            after_sequence_no,
+            limit,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_inspect_session_command(
+                    endpoint,
+                    session_id,
+                    after_sequence_no,
+                    limit,
+                )
+                .await?
+            );
+        }
         Command::Task { task_id } => {
             print!(
                 "{}",
                 zen_agent_cli::run_task_command(endpoint, task_id).await?
+            );
+        }
+        Command::InspectTask {
+            task_id,
+            after_sequence_no,
+            limit,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_inspect_task_command(endpoint, task_id, after_sequence_no, limit)
+                    .await?
             );
         }
         Command::CancelTask { task_id, note } => {

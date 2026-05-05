@@ -12,7 +12,7 @@ fn status_screen_renders_control_plane_snapshot() {
         status: "SERVING".to_owned(),
         crate_version: "0.1.0".to_owned(),
         protocol_version: "zenagent.control.v1".to_owned(),
-        phase: "p5-m1".to_owned(),
+        phase: "p5-m2".to_owned(),
         session_store_ready: true,
         supported_rpcs: vec![
             "GetSessionShell".to_owned(),
@@ -29,6 +29,8 @@ fn status_screen_renders_control_plane_snapshot() {
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
             "WatchTaskEvents".to_owned(),
+            "GetSessionDiagnostics".to_owned(),
+            "GetTaskDiagnostics".to_owned(),
         ],
     };
 
@@ -44,13 +46,15 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p5-m1"));
+    assert!(rendered.contains("p5-m2"));
     assert!(rendered.contains("ListExtensions"));
     assert!(rendered.contains("SubmitGatewayPrompt"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));
     assert!(rendered.contains("WatchTaskEvents"));
+    assert!(rendered.contains("GetSessionDiagnostics"));
+    assert!(rendered.contains("GetTaskDiagnostics"));
 }
 
 #[tokio::test]
@@ -67,7 +71,7 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));
     assert!(rendered.contains("ResumeSession"));
-    assert!(rendered.contains("p5-m1"));
+    assert!(rendered.contains("p5-m2"));
     assert!(rendered.contains("ListExtensions"));
     assert!(rendered.contains("SubmitGatewayPrompt"));
     assert!(rendered.contains("ListTasks"));
@@ -166,6 +170,52 @@ async fn reconnecting_tui_task_board_reads_background_completion_from_backend() 
     Ok(())
 }
 
+#[tokio::test]
+async fn tui_session_view_renders_diagnostics_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.echo {\"text\":\"hello diagnostics\"}",
+    )
+    .await?;
+
+    let rendered =
+        zen_agent_tui::run_session_diagnostics_once_for_test(endpoint.clone(), session_id, 120, 30)
+            .await?;
+
+    assert!(rendered.contains("ToolCallCompleted"));
+    assert!(rendered.contains("consumed_tool_units"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_task_view_renders_diagnostics_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let task_id = submit_prompt_and_return_task(
+        endpoint.clone(),
+        session_id,
+        "tool:native.echo {\"text\":\"hello diagnostics\"}",
+    )
+    .await?;
+
+    let rendered =
+        zen_agent_tui::run_task_diagnostics_once_for_test(endpoint.clone(), task_id, 120, 30)
+            .await?;
+
+    assert!(rendered.contains("native.echo"));
+    assert!(rendered.contains("TaskTransitioned"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
         session_control_client::SessionControlClient, StartSessionRequest,
@@ -210,6 +260,26 @@ async fn seed_single_turn(endpoint: String) -> Result<String> {
     let session_id = start_session(endpoint.clone()).await?;
     submit_prompt(endpoint, session_id.clone(), "hello world").await?;
     Ok(session_id)
+}
+
+async fn submit_prompt_and_return_task(
+    endpoint: String,
+    session_id: String,
+    prompt_text: &str,
+) -> Result<String> {
+    use zen_agent_proto::control::{
+        session_control_client::SessionControlClient, SubmitPromptRequest,
+    };
+
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let reply = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply.task_id)
 }
 
 async fn spawn_test_server() -> Result<(

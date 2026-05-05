@@ -43,3 +43,27 @@ pub async fn run_tasks_once_for_test(endpoint: String, width: u16, height: u16) 
     let tasks = client::fetch_tasks_snapshot(endpoint).await?;
     Ok(ui::render_task_board_to_string(&tasks, width, height))
 }
+
+pub async fn run_session_diagnostics_once_for_test(
+    endpoint: String,
+    session_id: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_session_diagnostics(endpoint, session_id, 0, 12).await?;
+    Ok(ui::render_session_diagnostics_to_string(
+        &snapshot, width, height,
+    ))
+}
+
+pub async fn run_task_diagnostics_once_for_test(
+    endpoint: String,
+    task_id: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_task_diagnostics(endpoint, task_id, 0, 12).await?;
+    Ok(ui::render_task_diagnostics_to_string(
+        &snapshot, width, height,
+    ))
+}

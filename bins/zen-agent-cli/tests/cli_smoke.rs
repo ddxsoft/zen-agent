@@ -22,13 +22,15 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("WatchSessionEvents"));
     assert!(output.contains("InterruptSession"));
     assert!(output.contains("ResumeSession"));
-    assert!(output.contains("p5-m1"));
+    assert!(output.contains("p5-m2"));
     assert!(output.contains("ListExtensions"));
     assert!(output.contains("SubmitGatewayPrompt"));
     assert!(output.contains("ListTasks"));
     assert!(output.contains("GetTask"));
     assert!(output.contains("CancelTask"));
     assert!(output.contains("WatchTaskEvents"));
+    assert!(output.contains("GetSessionDiagnostics"));
+    assert!(output.contains("GetTaskDiagnostics"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -193,6 +195,51 @@ async fn task_command_recovers_background_completion_after_reconnect() -> Result
 
     assert!(output.contains("state: COMPLETED"));
     assert!(output.contains("latest_background_job_state: SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_session_command_renders_budget_and_recent_events() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.echo {\"text\":\"hello diagnostics\"}",
+    )
+    .await?;
+
+    let output = zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 1, 8)
+        .await?;
+
+    assert!(output.contains("consumed_tool_units"));
+    assert!(output.contains("ToolCallCompleted"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_task_command_renders_tool_calls_and_task_events() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let task_id = submit_prompt_and_return_task(
+        endpoint.clone(),
+        session_id,
+        "tool:native.echo {\"text\":\"hello diagnostics\"}",
+    )
+    .await?;
+
+    let output = zen_agent_cli::run_inspect_task_command(endpoint.clone(), task_id, 0, 8).await?;
+
+    assert!(output.contains("tool_calls"));
+    assert!(output.contains("native.echo"));
+    assert!(output.contains("task_events"));
+    assert!(output.contains("TaskTransitioned"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

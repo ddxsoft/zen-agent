@@ -1,9 +1,15 @@
 use anyhow::Result;
 use zen_agent_proto::control::{
+    diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest, GetVersionRequest,
-    HealthCheckRequest, ListTasksRequest,
+    ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, GetSessionDiagnosticsRequest,
+    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
+    GetTaskDiagnosticsRequest, GetVersionRequest, HealthCheckRequest, ListTasksRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +58,77 @@ pub struct TaskSnapshot {
     pub last_event_type: String,
     pub latest_approval_request_state: String,
     pub latest_background_job_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetUsageSnapshot {
+    pub session_id: String,
+    pub consumed_tool_units: u32,
+    pub max_tool_units: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallSnapshot {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+    pub lifecycle_state: String,
+    pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRequestSnapshot {
+    pub approval_request_id: String,
+    pub task_id: String,
+    pub approval_state: String,
+    pub requested_action: String,
+    pub reason: String,
+    pub resolution_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobSnapshot {
+    pub background_job_id: String,
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub job_type: String,
+    pub due_at: String,
+    pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeEventSnapshot {
+    pub sequence_no: u64,
+    pub event_type: String,
+    pub payload_json: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEventSnapshot {
+    pub sequence_no: u64,
+    pub event_type: String,
+    pub payload_json: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDiagnosticsSnapshot {
+    pub session: SessionSnapshot,
+    pub latest_task: Option<TaskSnapshot>,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub latest_background_job: Option<BackgroundJobSnapshot>,
+    pub budget_usage: BudgetUsageSnapshot,
+    pub runtime_events: Vec<RuntimeEventSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskDiagnosticsSnapshot {
+    pub task: TaskSnapshot,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub background_jobs: Vec<BackgroundJobSnapshot>,
+    pub tool_calls: Vec<ToolCallSnapshot>,
+    pub task_events: Vec<TaskEventSnapshot>,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -143,4 +220,151 @@ pub async fn fetch_tasks_snapshot(endpoint: String) -> Result<Vec<TaskSnapshot>>
             latest_background_job_state: task.latest_background_job_state,
         })
         .collect())
+}
+
+pub async fn fetch_session_diagnostics(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<SessionDiagnosticsSnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no,
+            limit,
+        })
+        .await?
+        .into_inner();
+
+    Ok(SessionDiagnosticsSnapshot {
+        session: map_session_snapshot(reply.session.expect("session should exist")),
+        latest_task: reply.latest_task.map(map_task_snapshot),
+        latest_approval: reply.latest_approval.map(map_approval_snapshot),
+        latest_background_job: reply.latest_background_job.map(map_background_job_snapshot),
+        budget_usage: map_budget_usage_snapshot(reply.budget_usage.expect("budget should exist")),
+        runtime_events: reply
+            .runtime_events
+            .into_iter()
+            .map(map_runtime_event_snapshot)
+            .collect(),
+    })
+}
+
+pub async fn fetch_task_diagnostics(
+    endpoint: String,
+    task_id: String,
+    after_sequence_no: u64,
+    limit: u32,
+) -> Result<TaskDiagnosticsSnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_task_diagnostics(GetTaskDiagnosticsRequest {
+            task_id,
+            after_sequence_no,
+            limit,
+        })
+        .await?
+        .into_inner();
+
+    Ok(TaskDiagnosticsSnapshot {
+        task: map_task_snapshot(reply.task.expect("task should exist")),
+        latest_approval: reply.latest_approval.map(map_approval_snapshot),
+        background_jobs: reply
+            .background_jobs
+            .into_iter()
+            .map(map_background_job_snapshot)
+            .collect(),
+        tool_calls: reply
+            .tool_calls
+            .into_iter()
+            .map(map_tool_call_snapshot)
+            .collect(),
+        task_events: reply
+            .task_events
+            .into_iter()
+            .map(map_task_event_snapshot)
+            .collect(),
+    })
+}
+
+fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
+    SessionSnapshot {
+        session_id: session.session_id,
+        lifecycle_state: session.lifecycle_state,
+        workspace_id: session.workspace_id,
+        runtime_event_count: session.runtime_event_count,
+        last_event_type: session.last_event_type,
+    }
+}
+
+fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapshot {
+    TaskSnapshot {
+        task_id: task.task_id,
+        session_id: task.session_id,
+        lifecycle_state: task.lifecycle_state,
+        input_text: task.input_text,
+        last_event_type: task.last_event_type,
+        latest_approval_request_state: task.latest_approval_request_state,
+        latest_background_job_state: task.latest_background_job_state,
+    }
+}
+
+fn map_budget_usage_snapshot(budget: ProtoBudgetUsageSnapshot) -> BudgetUsageSnapshot {
+    BudgetUsageSnapshot {
+        session_id: budget.session_id,
+        consumed_tool_units: budget.consumed_tool_units,
+        max_tool_units: budget.max_tool_units,
+    }
+}
+
+fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: approval.approval_request_id,
+        task_id: approval.task_id,
+        approval_state: approval.approval_state,
+        requested_action: approval.requested_action,
+        reason: approval.reason,
+        resolution_note: approval.resolution_note,
+    }
+}
+
+fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJobSnapshot {
+    BackgroundJobSnapshot {
+        background_job_id: job.background_job_id,
+        task_id: job.task_id,
+        lifecycle_state: job.lifecycle_state,
+        job_type: job.job_type,
+        due_at: job.due_at,
+        output_json: job.output_json,
+    }
+}
+
+fn map_runtime_event_snapshot(event: ProtoRuntimeEventSnapshot) -> RuntimeEventSnapshot {
+    RuntimeEventSnapshot {
+        sequence_no: event.sequence_no,
+        event_type: event.event_type,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+    }
+}
+
+fn map_task_event_snapshot(event: ProtoTaskEventSnapshot) -> TaskEventSnapshot {
+    TaskEventSnapshot {
+        sequence_no: event.sequence_no,
+        event_type: event.event_type,
+        payload_json: event.payload_json,
+        recorded_at: event.recorded_at,
+    }
+}
+
+fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: call.tool_call_id,
+        task_id: call.task_id,
+        tool_name: call.tool_name,
+        lifecycle_state: call.lifecycle_state,
+        output_json: call.output_json,
+    }
 }

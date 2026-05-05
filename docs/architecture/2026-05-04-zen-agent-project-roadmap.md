@@ -180,6 +180,7 @@ Zen Agent 的规划分为两层：
 
 - [2026-05-04-zen-agent-phase-5-development-milestones.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-04-zen-agent-phase-5-development-milestones.md)
 - [2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-gateway-plugin-skills-ingress-baseline.md)
+- [2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md](/e:/taiyi-soft/zen-agent/docs/architecture/2026-05-05-zen-agent-operations-observability-diagnostics-baseline.md)
 
 **退出条件：**
 

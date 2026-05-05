@@ -9,11 +9,11 @@ fn service_shell_reports_phase4_tool_baseline() {
     assert_eq!(health.status, "SERVING");
 
     let version = service.version();
-    assert_eq!(version.phase, "p5-m1");
+    assert_eq!(version.phase, "p5-m2");
     assert_eq!(version.protocol_version, "zenagent.control.v1");
 
     let shell = service.session_shell();
-    assert_eq!(shell.phase, "p5-m1");
+    assert_eq!(shell.phase, "p5-m2");
     assert!(shell.session_store_ready);
     assert_eq!(
         shell.supported_rpcs,
@@ -33,6 +33,8 @@ fn service_shell_reports_phase4_tool_baseline() {
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
             "WatchTaskEvents".to_owned(),
+            "GetSessionDiagnostics".to_owned(),
+            "GetTaskDiagnostics".to_owned(),
         ]
     );
 }

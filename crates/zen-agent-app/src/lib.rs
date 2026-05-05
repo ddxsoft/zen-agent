@@ -27,8 +27,9 @@ pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
     ExtensionsCatalogSnapshot, GatewaySubmitPromptResult, GatewaySnapshot, PluginSnapshot,
     InterruptSessionResult, MemorySnapshot, ResumeSessionResult, RuntimeEventDeltaSnapshot,
-    SchedulerTickResult, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot, SkillSnapshot,
-    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    SchedulerTickResult, SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot,
+    SessionTranscriptSnapshot, SkillSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
+    TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 #[derive(Debug, Clone)]

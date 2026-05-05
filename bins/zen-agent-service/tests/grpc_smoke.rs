@@ -5,14 +5,15 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    task_control_client::TaskControlClient, CancelTaskRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest,
-    RespondApprovalRequest, ResumeSessionRequest, StartSessionRequest,
-    SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest,
+    task_control_client::TaskControlClient, CancelTaskRequest, GetSessionDiagnosticsRequest,
+    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
+    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest, RespondApprovalRequest,
+    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptRequest,
+    SubmitPromptRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -83,7 +84,7 @@ async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
     let reply = client.get_version(GetVersionRequest {}).await?.into_inner();
-    assert_eq!(reply.phase, "p5-m1");
+    assert_eq!(reply.phase, "p5-m2");
     assert_eq!(reply.protocol_version, "zenagent.control.v1");
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -98,7 +99,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
-    assert_eq!(reply.phase, "p5-m1");
+    assert_eq!(reply.phase, "p5-m2");
     assert!(reply.session_store_ready);
     assert_eq!(
         reply.supported_rpcs,
@@ -118,6 +119,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
             "WatchTaskEvents".to_owned(),
+            "GetSessionDiagnostics".to_owned(),
+            "GetTaskDiagnostics".to_owned(),
         ]
     );
     let _ = shutdown_tx.send(());
@@ -648,6 +651,100 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.echo {\"text\":\"hello diagnostics\"}",
+    )
+    .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 1,
+            limit: 8,
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply.budget_usage.is_some());
+    assert!(reply
+        .runtime_events
+        .iter()
+        .any(|event| event.event_type == "ToolCallCompleted"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_task_diagnostics_returns_tool_calls_and_latest_approval() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let submitted =
+        submit_prompt_and_return_task(endpoint.clone(), session_id, "tool:legacy.echo hello")
+            .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_task_diagnostics(GetTaskDiagnosticsRequest {
+            task_id: submitted,
+            after_sequence_no: 0,
+            limit: 8,
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply.latest_approval.is_some());
+    assert!(reply.task_events.len() >= 2);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
+    use tokio::time::{sleep, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let task_id = submit_prompt_and_return_task(
+        endpoint.clone(),
+        session_id,
+        "background:echo hello diagnostics",
+    )
+    .await?;
+
+    sleep(Duration::from_millis(400)).await;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_task_diagnostics(GetTaskDiagnosticsRequest {
+            task_id,
+            after_sequence_no: 0,
+            limit: 8,
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply
+        .background_jobs
+        .iter()
+        .any(|job| job.lifecycle_state == "SUCCEEDED"));
+    assert!(reply.task_events.len() >= 3);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -865,6 +962,42 @@ async fn spawn_test_server() -> Result<(
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn start_session(endpoint: String) -> Result<String> {
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    Ok(started.session_id)
+}
+
+async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+        })
+        .await?;
+    Ok(())
+}
+
+async fn submit_prompt_and_return_task(
+    endpoint: String,
+    session_id: String,
+    prompt_text: &str,
+) -> Result<String> {
+    let mut client = SessionControlClient::connect(endpoint).await?;
+    let reply = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text: prompt_text.to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply.task_id)
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

@@ -234,6 +234,81 @@ message WatchTaskEventsReply {
   string recorded_at = 5;
 }
 
+message BudgetUsageSnapshot {
+  string session_id = 1;
+  uint32 consumed_tool_units = 2;
+  uint32 max_tool_units = 3;
+}
+
+message ToolCallSnapshot {
+  string tool_call_id = 1;
+  string task_id = 2;
+  string tool_name = 3;
+  string lifecycle_state = 4;
+  string output_json = 5;
+}
+
+message ApprovalRequestSnapshot {
+  string approval_request_id = 1;
+  string task_id = 2;
+  string approval_state = 3;
+  string requested_action = 4;
+  string reason = 5;
+  string resolution_note = 6;
+}
+
+message BackgroundJobSnapshot {
+  string background_job_id = 1;
+  string task_id = 2;
+  string lifecycle_state = 3;
+  string job_type = 4;
+  string due_at = 5;
+  string output_json = 6;
+}
+
+message RuntimeEventSnapshot {
+  uint64 sequence_no = 1;
+  string event_type = 2;
+  string payload_json = 3;
+  string recorded_at = 4;
+}
+
+message TaskEventSnapshot {
+  uint64 sequence_no = 1;
+  string event_type = 2;
+  string payload_json = 3;
+  string recorded_at = 4;
+}
+
+message GetSessionDiagnosticsRequest {
+  string session_id = 1;
+  uint64 after_sequence_no = 2;
+  uint32 limit = 3;
+}
+
+message GetSessionDiagnosticsReply {
+  optional GetSessionReply session = 1;
+  optional TaskSnapshot latest_task = 2;
+  optional ApprovalRequestSnapshot latest_approval = 3;
+  optional BackgroundJobSnapshot latest_background_job = 4;
+  optional BudgetUsageSnapshot budget_usage = 5;
+  repeated RuntimeEventSnapshot runtime_events = 6;
+}
+
+message GetTaskDiagnosticsRequest {
+  string task_id = 1;
+  uint64 after_sequence_no = 2;
+  uint32 limit = 3;
+}
+
+message GetTaskDiagnosticsReply {
+  optional TaskSnapshot task = 1;
+  optional ApprovalRequestSnapshot latest_approval = 2;
+  repeated BackgroundJobSnapshot background_jobs = 3;
+  repeated ToolCallSnapshot tool_calls = 4;
+  repeated TaskEventSnapshot task_events = 5;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -267,4 +342,9 @@ service TaskControl {
   rpc GetTask(GetTaskRequest) returns (GetTaskReply);
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskReply);
   rpc WatchTaskEvents(WatchTaskEventsRequest) returns (stream WatchTaskEventsReply);
+}
+
+service DiagnosticsControl {
+  rpc GetSessionDiagnostics(GetSessionDiagnosticsRequest) returns (GetSessionDiagnosticsReply);
+  rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
 }

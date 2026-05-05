@@ -13,7 +13,8 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ControlPlaneStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot, TaskSnapshot,
+    ControlPlaneStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
@@ -230,6 +231,195 @@ pub fn render_session_to_string(
     terminal
         .draw(|frame| draw_session_dashboard(frame, session, transcript))
         .expect("draw session panel");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_session_diagnostics_dashboard(
+    frame: &mut Frame,
+    snapshot: &SessionDiagnosticsSnapshot,
+) {
+    let areas = Layout::vertical([
+        Constraint::Length(6),
+        Constraint::Length(6),
+        Constraint::Min(8),
+    ])
+    .split(frame.area());
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "session: {}\nstate: {}\nlast_event: {}\nlatest_task: {}",
+            snapshot.session.session_id,
+            snapshot.session.lifecycle_state,
+            snapshot.session.last_event_type,
+            snapshot
+                .latest_task
+                .as_ref()
+                .map(|task| task.task_id.as_str())
+                .unwrap_or("")
+        ))
+        .block(Block::default().title("Session").borders(Borders::ALL)),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "consumed_tool_units: {}\nmax_tool_units: {}\nlatest_approval: {}\nlatest_background: {}",
+            snapshot.budget_usage.consumed_tool_units,
+            snapshot.budget_usage.max_tool_units,
+            snapshot
+                .latest_approval
+                .as_ref()
+                .map(|approval| approval.approval_state.as_str())
+                .unwrap_or(""),
+            snapshot
+                .latest_background_job
+                .as_ref()
+                .map(|job| job.lifecycle_state.as_str())
+                .unwrap_or("")
+        ))
+        .block(Block::default().title("Diagnostics").borders(Borders::ALL)),
+        areas[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(
+            snapshot
+                .runtime_events
+                .iter()
+                .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .block(Block::default().title("Runtime Events").borders(Borders::ALL)),
+        areas[2],
+    );
+}
+
+pub fn render_session_diagnostics_to_terminal(
+    snapshot: &SessionDiagnosticsSnapshot,
+) -> Result<()> {
+    let mut stdout: Stdout = stdout();
+    enable_raw_mode()?;
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    terminal.draw(|frame| draw_session_diagnostics_dashboard(frame, snapshot))?;
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+pub fn render_session_diagnostics_to_string(
+    snapshot: &SessionDiagnosticsSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_session_diagnostics_dashboard(frame, snapshot))
+        .expect("draw session diagnostics");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnosticsSnapshot) {
+    let areas = Layout::vertical([
+        Constraint::Length(5),
+        Constraint::Length(6),
+        Constraint::Min(8),
+    ])
+    .split(frame.area());
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "task: {}\nstate: {}\nsession: {}",
+            snapshot.task.task_id, snapshot.task.lifecycle_state, snapshot.task.session_id
+        ))
+        .block(Block::default().title("Task").borders(Borders::ALL)),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "latest_approval: {}\nbackground_jobs: {}\ntool_calls: {}",
+            snapshot
+                .latest_approval
+                .as_ref()
+                .map(|approval| approval.approval_state.as_str())
+                .unwrap_or(""),
+            snapshot
+                .background_jobs
+                .iter()
+                .map(|job| format!("{} {}", job.job_type, job.lifecycle_state))
+                .collect::<Vec<_>>()
+                .join(", "),
+            snapshot
+                .tool_calls
+                .iter()
+                .map(|call| format!("{} {}", call.tool_name, call.lifecycle_state))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+        .block(Block::default().title("Diagnostics").borders(Borders::ALL)),
+        areas[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(
+            snapshot
+                .task_events
+                .iter()
+                .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .block(Block::default().title("Task Events").borders(Borders::ALL)),
+        areas[2],
+    );
+}
+
+pub fn render_task_diagnostics_to_terminal(snapshot: &TaskDiagnosticsSnapshot) -> Result<()> {
+    let mut stdout: Stdout = stdout();
+    enable_raw_mode()?;
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    terminal.draw(|frame| draw_task_diagnostics_dashboard(frame, snapshot))?;
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+pub fn render_task_diagnostics_to_string(
+    snapshot: &TaskDiagnosticsSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_task_diagnostics_dashboard(frame, snapshot))
+        .expect("draw task diagnostics");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

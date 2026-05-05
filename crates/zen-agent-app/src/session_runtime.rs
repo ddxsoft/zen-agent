@@ -160,6 +160,16 @@ pub struct BudgetUsageAppSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDiagnosticsSnapshot {
+    pub session: SessionRuntimeSnapshot,
+    pub latest_task: Option<TaskRuntimeSnapshot>,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub latest_background_job: Option<BackgroundJobSnapshot>,
+    pub budget_usage: BudgetUsageAppSnapshot,
+    pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewaySnapshot {
     pub name: String,
     pub description: String,
@@ -216,6 +226,15 @@ pub struct TaskEventDeltaSnapshot {
     pub event_kind: String,
     pub payload_json: String,
     pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskDiagnosticsSnapshot {
+    pub task: TaskRuntimeSnapshot,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub background_jobs: Vec<BackgroundJobSnapshot>,
+    pub tool_calls: Vec<ToolCallSnapshot>,
+    pub task_events: Vec<TaskEventDeltaSnapshot>,
 }
 
 #[derive(Debug, Clone)]
@@ -950,6 +969,46 @@ where
         })
     }
 
+    pub async fn inspect_session(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<SessionDiagnosticsSnapshot> {
+        let session = self
+            .get_session(session_id.clone())
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        let latest_task = match session.latest_task_id.clone() {
+            Some(task_id) => self.get_task(task_id).await?,
+            None => None,
+        };
+        let latest_approval = match session.latest_approval_request_id.clone() {
+            Some(approval_id) => self.get_approval_request(approval_id).await?,
+            None => None,
+        };
+        let latest_background_job = match session.latest_background_job_id.clone() {
+            Some(background_job_id) => self.get_background_job(background_job_id).await?,
+            None => None,
+        };
+        let budget_usage = self.get_session_budget_usage(session_id.clone()).await?;
+        let runtime_events = self
+            .list_runtime_events_after(session_id, after_sequence_no)
+            .await?
+            .into_iter()
+            .take(limit)
+            .collect();
+
+        Ok(SessionDiagnosticsSnapshot {
+            session,
+            latest_task,
+            latest_approval,
+            latest_background_job,
+            budget_usage,
+            runtime_events,
+        })
+    }
+
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
         let Some(task) = self.task_store.get_task(&task_id).await? else {
@@ -1020,6 +1079,38 @@ where
                 })
             })
             .collect()
+    }
+
+    pub async fn inspect_task(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<TaskDiagnosticsSnapshot> {
+        let task = self
+            .get_task(task_id.clone())
+            .await?
+            .ok_or_else(|| anyhow!("task not found"))?;
+        let latest_approval = match task.latest_approval_request_id.clone() {
+            Some(approval_id) => self.get_approval_request(approval_id).await?,
+            None => None,
+        };
+        let background_jobs = self.list_task_background_jobs(task_id.clone()).await?;
+        let tool_calls = self.list_task_tool_calls(task_id.clone()).await?;
+        let task_events = self
+            .list_task_events_after(task_id, after_sequence_no)
+            .await?
+            .into_iter()
+            .take(limit)
+            .collect();
+
+        Ok(TaskDiagnosticsSnapshot {
+            task,
+            latest_approval,
+            background_jobs,
+            tool_calls,
+            task_events,
+        })
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
