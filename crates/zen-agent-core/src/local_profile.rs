@@ -72,11 +72,16 @@ impl LocalProfileLayout {
         let normalized = self.state_db_path.to_string_lossy().replace('\\', "/");
         format!("sqlite://{normalized}")
     }
+
+    pub fn skills_dir(&self) -> PathBuf {
+        self.profile_dir.join("skills")
+    }
 }
 
 pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<LocalProfileLayout> {
     let layout = LocalProfileLayout::workspace_local(root);
     fs::create_dir_all(&layout.profile_dir)?;
+    fs::create_dir_all(layout.skills_dir())?;
 
     write_json_if_missing(
         &layout.service_config_path,

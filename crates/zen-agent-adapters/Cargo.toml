@@ -18,3 +18,4 @@ zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
 
 [dev-dependencies]
+tempfile = "3"

@@ -11,7 +11,7 @@ mod sqlite;
 
 pub struct InMemoryWorkspacePort;
 pub use compatibility::StaticCompatibilityCatalog;
-pub use extensions::StaticExtensionCatalog;
+pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use policy::{StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog};
 pub use sqlite::SqliteRuntimeStateStore;

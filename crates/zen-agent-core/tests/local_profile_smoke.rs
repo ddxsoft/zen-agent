@@ -61,6 +61,15 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
 }
 
 #[test]
+fn workspace_local_profile_bootstrap_creates_skills_dir() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+
+    assert!(layout.profile_dir.join("skills").exists());
+    Ok(())
+}
+
+#[test]
 fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
     let config = zen_agent_core::ServiceProfileConfig {
         bind_address: "127.0.0.1:50061".to_owned(),
