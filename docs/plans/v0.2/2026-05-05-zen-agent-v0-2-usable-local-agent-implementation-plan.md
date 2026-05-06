@@ -59,26 +59,26 @@
 | `V0.2-M2` | DONE | [2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m2-openai-compatible-model-adapter-and-local-profile-config-implementation-plan.md) | 已落地 profile/config、tool threading、adapter 和 service wiring |
 | `V0.2-M3` | DONE | [2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md) | 已落地 native fs/shell 工具、workspace boundary、policy/sandbox/approval 和兼容矩阵回链 |
 | `V0.2-M4` | DONE | [2026-05-06-v0-2-m4-cli-tui-local-chat-workflow-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m4-cli-tui-local-chat-workflow-implementation-plan.md) | 已落地 CLI/TUI local chat workflow |
-| `V0.2-M5` | ACTIVE | [2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md) | 当前默认实施入口：approval/resume/background scheduler operational hardening；不新增 native tool capability |
-| `V0.2-M6` | QUEUED | `pending split` | 作为收口里程碑最后拆 |
+| `V0.2-M5` | DONE | [2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md) | 代码侧 approval/resume/background scheduler operational hardening 已落地；不新增 native tool capability |
+| `V0.2-M6` | ACTIVE | [2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md) | 当前默认实施入口：filesystem-backed local skills 与 release closure |
 
 ## Current Execution Entry
 
 当前最近完成并已冻结的里程碑入口是：
 
-- [2026-05-06-v0-2-m4-cli-tui-local-chat-workflow-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m4-cli-tui-local-chat-workflow-implementation-plan.md)
+- [2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md)
 
 当前活跃实施入口是：
 
-- [2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md)
+- [2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md)
 
 最近完成并已冻结的基线是：
 
 - [2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md)
 
-`M4` 已冻结 CLI/TUI direct local chat workflow。`M5` 的当前执行范围是 approval/resume/background scheduler 的 operational hardening，不新增工具能力，也不改变 service-owned runtime ownership。
+`M4` 已冻结 CLI/TUI direct local chat workflow。`M5` 的 approval/resume/background scheduler operational hardening 已按当前代码状态落地完成，不新增工具能力，也不改变 service-owned runtime ownership。
 
-`M5` 的收尾验证重点是：approval approve/deny/cancel diagnostics、interrupt/resume prompt gate、background scheduler config/disable、failed background job isolation、CLI/TUI operational surfaces，以及 M4 direct chat workflow 回归。
+`M6` 的当前执行范围是 filesystem-backed local skills、direct CLI prompt skill injection，以及 `v0.2` operator/release contract 收口；它不扩张 marketplace、dynamic loading、MCP、plugin runtime 或新的 client ownership。
 
 `M2` 拆分时已根据现有代码基线补入一个关键隐含任务：把结构化 tool definitions 传进真实 provider request；否则 `M1` 已成立的 tool-call loop 无法在真实 OpenAI-compatible adapter 上稳定复现。
 
@@ -105,7 +105,7 @@
 - `docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md`
 - `docs/plans/v0.2/2026-05-06-v0-2-m4-cli-tui-local-chat-workflow-implementation-plan.md`
 - `docs/plans/v0.2/2026-05-06-v0-2-m5-operational-approval-resume-scheduler-implementation-plan.md`
-- `docs/plans/v0.2/2026-05-05-v0-2-m6-local-skills-and-release-closure-implementation-plan.md`
+- `docs/plans/v0.2/2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md`
 
 ## Cross-Milestone Constraints
 
