@@ -2,15 +2,23 @@
 
 ## 目的
 
-为 `v0.2` 提供一份面向 operator/release 的兼容矩阵，明确 Hermes 旧入口在当前 Rust surface 中的保留、替代和退休状态。
+为 `v0.3` 提供一份面向 operator/release 的兼容矩阵，明确 Hermes 旧入口在当前 Rust surface 中的保留、替代、局部替代和退休状态。
 
-| Legacy Surface | Rust Replacement | v0.2 Status | Operator Action | Evidence |
+`zen-agent v0.3` intentionally does not claim Hermes v0.3 parity. The release keeps only the personal local runtime subset: streaming, interactive local control, context recovery, minimal provider switching, and approval safety.
+
+| Legacy Surface | Rust Replacement | v0.3 Status | Operator Action | Evidence |
 |------|------|------|------|------|
 | `tool:echo` | `tool:native.echo` / `tool:legacy.echo` | Retired | 更新 prompts/tests，不再依赖隐式 alias | `crates/zen-agent-adapters/src/tools/registry.rs` |
 | `tool:legacy.echo` | explicit compatibility bridge | Retained compat | 仅在 native path 不适用时使用，且要求 approval | `crates/zen-agent-adapters/src/tools/legacy_tool_compatibility_executor.rs` |
 | workspace file read | `native.fs.read` | Supported baseline | Approval-free read-only workspace access; boundary checked | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
 | workspace file write | `native.fs.write` | Supported baseline | Approval required; workspace boundary checked | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
 | terminal command | `native.shell.run` | Supported baseline | Approval required; bounded non-interactive shell from workspace root | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
+| unified streaming | service-owned `WatchSessionEvents` + `AssistantDelta` runtime events | Narrow replacement | Clients consume gRPC event stream with cursor; no direct provider subscription | `crates/zen-agent-domain/src/runtime_event.rs` |
+| interactive CLI/TUI | `zen-agent-cli` streaming/watch/model/approval commands + `zen-agent-tui` chat control surface | Narrow replacement | Use thin control-plane clients; service owns runtime truth | `bins/zen-agent-cli/tests/cli_smoke.rs` |
+| provider router | minimal `ProviderControl` profile/model switching | Narrow replacement | Use `models`, `provider-status`, `switch-model`; no full router/fallback matrix | `bins/zen-agent-service/tests/provider_profile_smoke.rs` |
+| memory improvements | local context pressure, memory, compression, recovery diagnostics | Narrow replacement | Inspect session diagnostics; no external memory provider | `crates/zen-agent-app/tests/compression_recovery_smoke.rs` |
+| smart approvals | local approval safety context + remembered approvals | Narrow replacement | Inspect approval safety, approve/deny, optionally remember/revoke local pattern | `crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs` |
+| persistent shell | local non-interactive `native.shell.run` with approval and env redaction | Partial local replacement | No persistent shell backend, SSH, Docker, Modal, or Daytona | `crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs` |
 | local skills hub / dynamic skill registry | `.zen-agent/skills` + `<workspace>/skills` prompt-context descriptors | Narrow replacement | 只支持 filesystem-backed discovery 和 `prompt --skill` 注入；不支持 marketplace/sync | `crates/zen-agent-adapters/src/extensions/filesystem_skill_catalog.rs` |
 | `cli.py` | `zen-agent-cli` | Replaced | 使用 profile-aware CLI commands | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
 | `ui-tui/` | `zen-agent-tui` | Replaced | 使用 Rust TUI 连接 gRPC service | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
@@ -25,4 +33,5 @@
 - 临时兼容桥：`tool:legacy.echo ...`
 - 已退休入口：`tool:echo`
 - local skills 不是 Hermes marketplace parity，只是本地 prompt-context descriptor contract
-- 允许进入 `v0.2` 发布回归的兼容项仅限显式、可审计、已文档化的条目
+- `v0.3` 只声明 personal local runtime subset，不声明 Hermes v0.3 parity
+- 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目
