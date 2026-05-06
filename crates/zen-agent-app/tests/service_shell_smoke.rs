@@ -33,6 +33,8 @@ fn service_shell_reports_phase4_tool_baseline() {
             "InterruptSession".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
+            "ListRememberedApprovals".to_owned(),
+            "RevokeRememberedApproval".to_owned(),
             "ListTasks".to_owned(),
             "GetTask".to_owned(),
             "CancelTask".to_owned(),

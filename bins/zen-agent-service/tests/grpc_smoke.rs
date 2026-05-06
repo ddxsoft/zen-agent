@@ -193,6 +193,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "InterruptSession".to_owned(),
             "ResumeSession".to_owned(),
             "RespondApproval".to_owned(),
+            "ListRememberedApprovals".to_owned(),
+            "RevokeRememberedApproval".to_owned(),
             "ListTasks".to_owned(),
             "GetTask".to_owned(),
             "CancelTask".to_owned(),

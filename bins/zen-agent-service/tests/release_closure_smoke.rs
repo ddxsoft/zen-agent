@@ -110,6 +110,86 @@ async fn local_profile_release_validation_covers_filesystem_skills_and_direct_pr
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety()
+-> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_v0_3_profile(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let status =
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
+    assert!(status.contains("WatchSessionEvents"));
+    assert!(status.contains("GetProviderStatus"));
+    assert!(status.contains("SwitchModel"));
+    assert!(status.contains("ListRememberedApprovals"));
+
+    let session_id = start_session(endpoint.clone()).await?;
+    let streaming = zen_agent_cli::run_streaming_prompt_command_with_skills(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello v0.3 streaming".to_owned(),
+        vec!["skill.safe-execution".to_owned()],
+        16,
+    )
+    .await?;
+    assert!(streaming.contains("AssistantDelta"));
+    assert!(streaming.contains("ModelCallStarted"));
+    assert!(streaming.contains("AssistantTurnCompleted"));
+    assert!(streaming.contains("assistant:"));
+
+    let diagnostics = zen_agent_cli::run_inspect_session_command_with_profile(
+        None,
+        Some(layout.profile_dir.clone()),
+        session_id.clone(),
+        0,
+        64,
+    )
+    .await?;
+    assert!(diagnostics.contains("context:"));
+    assert!(diagnostics.contains("memory recall"));
+    assert!(diagnostics.contains("recovery"));
+    assert!(diagnostics.contains("SkillContextAttached"));
+
+    let models = zen_agent_cli::run_models_command(endpoint.clone()).await?;
+    assert!(models.contains("model: stub"));
+    let switched =
+        zen_agent_cli::run_switch_model_command(endpoint.clone(), "stub-alt".to_owned()).await?;
+    assert!(switched.contains("active_model: stub-alt"));
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
+    )
+    .await?;
+    let approval_id = extract_field(&waiting, "approval_request_id");
+    let inspected =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
+    assert!(inspected.contains("sandbox_profile: WORKSPACE_SHELL"));
+    assert!(inspected.contains("risk_reason:"));
+    assert!(inspected.contains("pattern_key:"));
+
+    let approved = zen_agent_cli::run_approve_command_with_remember(
+        endpoint.clone(),
+        approval_id,
+        "release validation".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(approved.contains("approval_state: APPROVED"));
+    let remembered = zen_agent_cli::run_remembered_approvals_command(endpoint).await?;
+    assert!(remembered.contains("native.shell.run"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
@@ -181,6 +261,53 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: So
     Ok(())
 }
 
+fn write_v0_3_profile(layout: &zen_agent_core::LocalProfileLayout, addr: SocketAddr) -> Result<()> {
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{
+  "bind_address":"{addr}",
+  "database_url":"{}",
+  "chat_model": {{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities": {{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":null
+    }},
+    "models":[
+      {{
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true
+      }},
+      {{
+        "model":"stub-alt",
+        "display_name":"Stub Alt",
+        "max_context_units":4000,
+        "supports_tools":false,
+        "supports_streaming":true
+      }}
+    ]
+  }}
+}}"#,
+            layout.database_url()
+        ),
+    )?;
+    std::fs::write(
+        &layout.client_config_path,
+        format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
+    )?;
+    Ok(())
+}
+
 fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
     std::fs::write(
         layout.profile_dir.join("skills").join("safe-execution.json"),
@@ -193,4 +320,13 @@ fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -
 }"#,
     )?;
     Ok(())
+}
+
+fn extract_field(output: &str, field: &str) -> String {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("{field}: ")))
+        .expect(field)
+        .trim()
+        .to_owned()
 }
