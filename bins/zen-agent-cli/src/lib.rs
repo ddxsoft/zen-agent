@@ -308,6 +308,11 @@ pub async fn run_inspect_session_command(
         .as_ref()
         .map(|job| job.lifecycle_state.as_str())
         .unwrap_or("");
+    let latest_background_job_id = snapshot
+        .latest_background_job
+        .as_ref()
+        .map(|job| job.background_job_id.as_str())
+        .unwrap_or("");
     let runtime_events = snapshot
         .runtime_events
         .into_iter()
@@ -324,6 +329,7 @@ pub async fn run_inspect_session_command(
             "latest_approval_id: {latest_approval_id}\n",
             "latest_approval_state: {latest_approval_state}\n",
             "latest_approval_note: {latest_approval_note}\n",
+            "latest_background_job_id: {latest_background_job_id}\n",
             "latest_background_job_state: {latest_background_state}\n",
             "consumed_tool_units: {consumed_tool_units}\n",
             "max_tool_units: {max_tool_units}\n",
@@ -336,6 +342,7 @@ pub async fn run_inspect_session_command(
         latest_approval_id = latest_approval_id,
         latest_approval_state = latest_approval_state,
         latest_approval_note = latest_approval_note,
+        latest_background_job_id = latest_background_job_id,
         latest_background_state = latest_background_state,
         consumed_tool_units = snapshot.budget_usage.consumed_tool_units,
         max_tool_units = snapshot.budget_usage.max_tool_units,
@@ -359,6 +366,7 @@ pub async fn run_interrupt_session_command(endpoint: String, session_id: String)
     Ok(format!(
         concat!(
             "session_id: {session_id}\n",
+            "state: {lifecycle_state}\n",
             "lifecycle_state: {lifecycle_state}\n",
             "last_event_type: {last_event_type}\n"
         ),
@@ -373,6 +381,7 @@ pub async fn run_resume_session_command(endpoint: String, session_id: String) ->
     Ok(format!(
         concat!(
             "session_id: {session_id}\n",
+            "state: {lifecycle_state}\n",
             "lifecycle_state: {lifecycle_state}\n",
             "last_event_type: {last_event_type}\n"
         ),
@@ -412,7 +421,9 @@ pub async fn run_task_command(endpoint: String, task_id: String) -> Result<Strin
             "state: {state}\n",
             "input: {input}\n",
             "last_event_type: {last_event_type}\n",
+            "latest_approval_request_id: {approval_id}\n",
             "latest_approval_request_state: {approval_state}\n",
+            "latest_background_job_id: {background_job_id}\n",
             "latest_background_job_state: {background_state}\n"
         ),
         task_id = task.task_id,
@@ -420,7 +431,9 @@ pub async fn run_task_command(endpoint: String, task_id: String) -> Result<Strin
         state = task.lifecycle_state,
         input = task.input_text,
         last_event_type = task.last_event_type,
+        approval_id = task.latest_approval_request_id,
         approval_state = task.latest_approval_request_state,
+        background_job_id = task.latest_background_job_id,
         background_state = task.latest_background_job_state,
     ))
 }

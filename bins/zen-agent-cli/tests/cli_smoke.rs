@@ -342,6 +342,41 @@ async fn task_command_recovers_background_completion_after_reconnect() -> Result
 }
 
 #[tokio::test]
+async fn cli_operational_workflow_surfaces_resume_and_background_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let interrupted =
+        zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
+    assert!(interrupted.contains("state: INTERRUPTED"));
+
+    let resumed =
+        zen_agent_cli::run_resume_session_command(endpoint.clone(), session_id.clone()).await?;
+    assert!(resumed.contains("state: IDLE"));
+
+    let task_id = submit_prompt_and_return_task(
+        endpoint.clone(),
+        session_id.clone(),
+        "background:echo operational",
+    )
+    .await?;
+    sleep(Duration::from_millis(400)).await;
+
+    let task_output = zen_agent_cli::run_task_command(endpoint.clone(), task_id).await?;
+    assert!(task_output.contains("background_job_id:"));
+    assert!(task_output.contains("latest_background_job_state: SUCCEEDED"));
+
+    let session_output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 12).await?;
+    assert!(session_output.contains("latest_background_job_id:"));
+    assert!(session_output.contains("latest_background_job_state: SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn inspect_session_command_renders_budget_and_recent_events() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
