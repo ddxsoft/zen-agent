@@ -1725,6 +1725,21 @@ where
                 }
             }
             ApprovalRequestState::Denied => {
+                self.runtime_event_store
+                    .append_event(RuntimeEventRecord {
+                        event_id: RuntimeEventId(Uuid::new_v4()),
+                        session_id: session_id.clone(),
+                        sequence_no: prior_events.len() as i64 + 2,
+                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
+                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
+                            assistant_text: format!(
+                                "stub-approval-denied: {}",
+                                approval.requested_action
+                            ),
+                        })?,
+                        recorded_at: OffsetDateTime::now_utc(),
+                    })
+                    .await?;
                 self.transition_task(
                     task,
                     TaskLifecycleState::Canceled,

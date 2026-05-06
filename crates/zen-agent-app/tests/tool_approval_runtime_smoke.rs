@@ -109,6 +109,67 @@ async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
 }
 
 #[tokio::test]
+async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+
+    let denied = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+    let transcript = service.get_session_transcript(started.session_id).await?;
+
+    assert_eq!(denied.approval_state, "DENIED");
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.role == "assistant"
+            && item.text == "stub-approval-denied: deploy prod"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome() -> Result<()> {
+    let workspace = unique_workspace("deny-fs-write")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"blocked\"}".to_owned(),
+        )
+        .await?;
+
+    let denied = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+    let transcript = service.get_session_transcript(started.session_id).await?;
+
+    assert_eq!(denied.approval_state, "DENIED");
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+    assert!(!workspace.join("note.txt").exists());
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.text.contains("stub-approval-denied:")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
