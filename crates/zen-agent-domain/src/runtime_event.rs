@@ -29,6 +29,8 @@ pub enum RuntimeEventKind {
     BudgetCharged,
     ApprovalRequired,
     ApprovalResolved,
+    ApprovalRememberedDecisionApplied,
+    ApprovalRememberedDecisionRejected,
     BackgroundJobScheduled,
     BackgroundJobStarted,
     BackgroundJobCompleted,
@@ -58,6 +60,8 @@ impl RuntimeEventKind {
             Self::BudgetCharged => "BudgetCharged",
             Self::ApprovalRequired => "ApprovalRequired",
             Self::ApprovalResolved => "ApprovalResolved",
+            Self::ApprovalRememberedDecisionApplied => "ApprovalRememberedDecisionApplied",
+            Self::ApprovalRememberedDecisionRejected => "ApprovalRememberedDecisionRejected",
             Self::BackgroundJobScheduled => "BackgroundJobScheduled",
             Self::BackgroundJobStarted => "BackgroundJobStarted",
             Self::BackgroundJobCompleted => "BackgroundJobCompleted",
@@ -192,6 +196,14 @@ pub struct ApprovalRequiredPayload {
     pub task_id: String,
     pub requested_action: String,
     pub reason: String,
+    pub command: Option<String>,
+    pub path: Option<String>,
+    pub workspace_root: Option<String>,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+    pub risk_reason: String,
+    pub pattern_key: String,
+    pub operator_explanation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +212,20 @@ pub struct ApprovalResolvedPayload {
     pub task_id: String,
     pub decision: String,
     pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRememberedDecisionAppliedPayload {
+    pub task_id: String,
+    pub pattern_key: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalRememberedDecisionRejectedPayload {
+    pub task_id: String,
+    pub pattern_key: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

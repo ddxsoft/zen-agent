@@ -4,6 +4,7 @@ use time::OffsetDateTime;
 pub enum TranscriptItemRole {
     User,
     Assistant,
+    Tool,
 }
 
 impl TranscriptItemRole {
@@ -11,6 +12,7 @@ impl TranscriptItemRole {
         match self {
             Self::User => "user",
             Self::Assistant => "assistant",
+            Self::Tool => "tool",
         }
     }
 }

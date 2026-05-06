@@ -5,6 +5,7 @@ use zen_agent_domain::{TranscriptItem, TranscriptItemRole};
 fn transcript_item_role_exposes_wire_strings() {
     assert_eq!(TranscriptItemRole::User.as_str(), "user");
     assert_eq!(TranscriptItemRole::Assistant.as_str(), "assistant");
+    assert_eq!(TranscriptItemRole::Tool.as_str(), "tool");
 }
 
 #[test]

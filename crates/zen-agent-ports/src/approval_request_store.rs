@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ApprovalRequestId, ApprovalRequestRecord, SessionId, TaskId};
+use zen_agent_domain::{
+    ApprovalRequestId, ApprovalRequestRecord, RememberedApprovalDecision, SessionId, TaskId,
+};
 
 #[async_trait]
 pub trait ApprovalRequestStorePort: Send + Sync {
@@ -28,4 +30,26 @@ pub trait ApprovalRequestStorePort: Send + Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<ApprovalRequestRecord>>;
+
+    async fn remember_approval_decision(
+        &self,
+        decision: RememberedApprovalDecision,
+    ) -> Result<RememberedApprovalDecision>;
+
+    async fn find_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        pattern_key: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>>;
+
+    async fn list_remembered_approval_decisions(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>>;
+
+    async fn revoke_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        remembered_approval_id: &str,
+    ) -> Result<bool>;
 }

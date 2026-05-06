@@ -33,7 +33,8 @@ pub use service_shell::{
 pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
     ExtensionsCatalogSnapshot, GatewaySubmitPromptResult, GatewaySnapshot, PluginSnapshot,
-    InterruptSessionResult, MemorySnapshot, ResumeSessionResult, RuntimeEventDeltaSnapshot,
+    InterruptSessionResult, MemorySnapshot, RememberedApprovalDecisionSnapshot,
+    RespondApprovalOptions, ResumeSessionResult, RuntimeEventDeltaSnapshot,
     SchedulerTickResult, SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot,
     SessionTranscriptSnapshot, SkillSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
     TaskRuntimeSnapshot, ToolCallSnapshot,

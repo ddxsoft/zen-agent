@@ -41,13 +41,15 @@ use zen_agent_proto::control::{
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
     ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
-    ListModelsRequest, ModelDescriptor, ProviderStatusSnapshot, ListTasksReply, ListTasksRequest,
-    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    RuntimeEventSnapshot, StartSessionReply, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem,
-    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    WatchTaskEventsRequest,
+    ListModelsRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListTasksReply, ListTasksRequest, ModelDescriptor, ProviderStatusSnapshot,
+    RememberedApprovalDecisionSnapshot, RespondApprovalReply, RespondApprovalRequest,
+    ResumeSessionReply, ResumeSessionRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest, RuntimeEventSnapshot, StartSessionReply,
+    StartSessionRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply,
+    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot,
+    ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply, WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -357,7 +359,14 @@ impl ApprovalControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let reply = self
             .session_runtime
-            .respond_approval(request.approval_request_id, request.decision, request.note)
+            .respond_approval_with_options(
+                request.approval_request_id,
+                request.decision,
+                request.note,
+                zen_agent_app::RespondApprovalOptions {
+                    remember_for_profile: request.remember_for_profile,
+                },
+            )
             .await
             .map_err(map_approval_error)?;
 
@@ -367,6 +376,42 @@ impl ApprovalControl for ControlPlaneGrpc {
             task_id: reply.task_id,
             task_lifecycle_state: reply.task_lifecycle_state,
         }))
+    }
+
+    async fn list_remembered_approvals(
+        &self,
+        _request: tonic::Request<ListRememberedApprovalsRequest>,
+    ) -> Result<tonic::Response<ListRememberedApprovalsReply>, tonic::Status> {
+        let decisions = self
+            .session_runtime
+            .list_remembered_approvals()
+            .await
+            .map_err(map_approval_error)?;
+        Ok(tonic::Response::new(ListRememberedApprovalsReply {
+            decisions: decisions
+                .into_iter()
+                .map(|decision| RememberedApprovalDecisionSnapshot {
+                    remembered_approval_id: decision.remembered_approval_id,
+                    profile_id: decision.profile_id,
+                    pattern_key: decision.pattern_key,
+                    decision: decision.decision,
+                    note: decision.note,
+                    created_at: decision.created_at,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn revoke_remembered_approval(
+        &self,
+        request: tonic::Request<RevokeRememberedApprovalRequest>,
+    ) -> Result<tonic::Response<RevokeRememberedApprovalReply>, tonic::Status> {
+        let revoked = self
+            .session_runtime
+            .revoke_remembered_approval(request.into_inner().remembered_approval_id)
+            .await
+            .map_err(map_approval_error)?;
+        Ok(tonic::Response::new(RevokeRememberedApprovalReply { revoked }))
     }
 }
 
@@ -1061,6 +1106,36 @@ fn map_approval_snapshot(
         requested_action: approval.requested_action,
         reason: approval.reason,
         resolution_note: approval.resolution_note.unwrap_or_default(),
+        command: approval
+            .safety_context
+            .as_ref()
+            .and_then(|context| context.command.clone()),
+        path: approval
+            .safety_context
+            .as_ref()
+            .and_then(|context| context.path.clone()),
+        workspace_root: approval
+            .safety_context
+            .as_ref()
+            .and_then(|context| context.workspace_root.clone()),
+        sandbox_profile_name: approval
+            .safety_context
+            .as_ref()
+            .map(|context| context.sandbox_profile_name.clone())
+            .unwrap_or_default(),
+        estimated_tool_units: approval
+            .safety_context
+            .as_ref()
+            .map(|context| context.estimated_tool_units)
+            .unwrap_or_default(),
+        risk_reason: approval
+            .safety_context
+            .as_ref()
+            .map(|context| context.risk_reason.clone())
+            .unwrap_or_default(),
+        pattern_key: approval.approval_pattern_key.unwrap_or_default(),
+        operator_explanation: approval.operator_explanation.unwrap_or_default(),
+        remembered_decision_state: approval.remembered_decision_state,
     }
 }
 

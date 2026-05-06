@@ -4,9 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId,
-    SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, SessionStorePort, TaskStorePort, ToolCallStorePort,
@@ -40,6 +40,60 @@ async fn sqlite_store_persists_tool_calls_and_approval_requests_across_reopen() 
         loaded_approval.unwrap().approval_state,
         ApprovalRequestState::Pending
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_store_persists_approval_safety_context_and_remembered_decision() -> Result<()> {
+    let db_url = temp_sqlite_database_url("approval-safety");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_waiting_approval_task(session.session_id.clone());
+    let mut approval = make_pending_approval_request(&task);
+    approval.safety_context = Some(ApprovalSafetyContext {
+        command: Some("cargo test -q".to_owned()),
+        path: None,
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+        estimated_tool_units: 3,
+        risk_reason: "shell command can read workspace state".to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
+                .to_owned(),
+        operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
+    });
+    approval.approval_pattern_key = approval
+        .safety_context
+        .as_ref()
+        .map(|context| context.pattern_key.clone());
+    approval.operator_explanation = approval
+        .safety_context
+        .as_ref()
+        .map(|context| context.operator_explanation.clone());
+
+    store.create_session(session).await?;
+    store.create_task(task).await?;
+    let created = store.create_approval_request(approval).await?;
+    let reloaded = store
+        .get_approval_request(&created.approval_request_id)
+        .await?
+        .expect("approval");
+    assert_eq!(reloaded.safety_context.as_ref().unwrap().estimated_tool_units, 3);
+
+    store
+        .remember_approval_decision(zen_agent_domain::RememberedApprovalDecision {
+            remembered_approval_id: uuid::Uuid::new_v4().to_string(),
+            profile_id: "local".to_owned(),
+            pattern_key: reloaded.approval_pattern_key.clone().expect("pattern"),
+            decision: "APPROVED".to_owned(),
+            note: "approved for local test".to_owned(),
+            created_at: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let remembered = store.list_remembered_approval_decisions("local").await?;
+    assert_eq!(remembered.len(), 1);
+    assert_eq!(remembered[0].decision, "APPROVED");
     Ok(())
 }
 
@@ -101,6 +155,9 @@ fn make_pending_approval_request(task: &TaskRecord) -> ApprovalRequestRecord {
         session_id: task.session_id.clone(),
         requested_action: "deploy prod".to_owned(),
         reason: "needs operator approval".to_owned(),
+        safety_context: None,
+        approval_pattern_key: None,
+        operator_explanation: None,
         approval_state: ApprovalRequestState::Pending,
         resolution_note: None,
         created_at: now,

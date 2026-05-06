@@ -98,6 +98,17 @@ fn truncate_output(bytes: &[u8]) -> (String, bool) {
     (String::from_utf8_lossy(bounded).to_string(), truncated)
 }
 
+fn should_redact_env_var(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("API_KEY")
+        || upper.contains("ACCESS_TOKEN")
+        || upper.ends_with("_TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PRIVATE_KEY")
+        || upper.contains("AUTHORIZATION")
+        || upper.contains("BEARER")
+}
+
 #[async_trait]
 impl ToolExecutorPort for NativeToolExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
@@ -206,6 +217,13 @@ impl ToolExecutorPort for NativeToolExecutor {
                 };
                 command.current_dir(&request.context.workspace_root);
                 command.kill_on_drop(true);
+                let mut redacted_env_count = 0_u32;
+                for (name, _) in std::env::vars() {
+                    if should_redact_env_var(&name) {
+                        command.env_remove(name);
+                        redacted_env_count += 1;
+                    }
+                }
 
                 let output = tokio::time::timeout(
                     std::time::Duration::from_secs(MAX_SHELL_EXECUTION_SECS),
@@ -224,6 +242,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "stderr": stderr,
                         "stdout_truncated": stdout_truncated,
                         "stderr_truncated": stderr_truncated,
+                        "redacted_env_count": redacted_env_count,
                     })
                     .to_string(),
                 })

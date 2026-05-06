@@ -13,8 +13,9 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot,
-    ProviderStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ApprovalRequestSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
+    SessionDiagnosticsSnapshot, ProviderStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
+    TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,12 @@ pub struct InteractiveChatState {
     pub latest_task_state: Option<String>,
     pub latest_approval_request_id: Option<String>,
     pub latest_approval_state: Option<String>,
+    pub latest_approval_target: Option<String>,
+    pub latest_approval_workspace_root: Option<String>,
+    pub latest_approval_sandbox_profile: Option<String>,
+    pub latest_approval_risk_reason: Option<String>,
+    pub latest_approval_remembered_state: Option<String>,
+    pub latest_approval_estimated_tool_units: u32,
     pub latest_tool_activity: Vec<String>,
     pub latest_context_signal: Option<String>,
     pub latest_memory_signal: Option<String>,
@@ -49,6 +56,12 @@ impl InteractiveChatState {
             latest_task_state: None,
             latest_approval_request_id: None,
             latest_approval_state: None,
+            latest_approval_target: None,
+            latest_approval_workspace_root: None,
+            latest_approval_sandbox_profile: None,
+            latest_approval_risk_reason: None,
+            latest_approval_remembered_state: None,
+            latest_approval_estimated_tool_units: 0,
             latest_tool_activity: Vec::new(),
             latest_context_signal: None,
             latest_memory_signal: None,
@@ -114,6 +127,38 @@ impl InteractiveChatState {
                     .and_then(|text| text.as_str())
                     .map(str::to_owned);
                 self.latest_approval_state = Some("PENDING".to_owned());
+                self.latest_approval_target = value
+                    .get("command")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        value
+                            .get("path")
+                            .and_then(|text| text.as_str())
+                            .map(str::to_owned)
+                    })
+                    .or_else(|| {
+                        value
+                            .get("requested_action")
+                            .and_then(|text| text.as_str())
+                            .map(str::to_owned)
+                    });
+                self.latest_approval_workspace_root = value
+                    .get("workspace_root")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_approval_sandbox_profile = value
+                    .get("sandbox_profile_name")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_approval_risk_reason = value
+                    .get("risk_reason")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_approval_estimated_tool_units = value
+                    .get("estimated_tool_units")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0) as u32;
             }
             "ApprovalResolved" => {
                 self.latest_approval_request_id = value
@@ -182,6 +227,38 @@ impl InteractiveChatState {
             .latest_approval
             .as_ref()
             .map(|approval| approval.approval_state.clone());
+        self.latest_approval_target = snapshot.latest_approval.as_ref().map(approval_target);
+        self.latest_approval_workspace_root = snapshot
+            .latest_approval
+            .as_ref()
+            .and_then(|approval| approval.workspace_root.clone());
+        self.latest_approval_sandbox_profile = snapshot.latest_approval.as_ref().and_then(|approval| {
+            if approval.sandbox_profile_name.is_empty() {
+                None
+            } else {
+                Some(approval.sandbox_profile_name.clone())
+            }
+        });
+        self.latest_approval_risk_reason = snapshot.latest_approval.as_ref().and_then(|approval| {
+            if approval.risk_reason.is_empty() {
+                None
+            } else {
+                Some(approval.risk_reason.clone())
+            }
+        });
+        self.latest_approval_remembered_state =
+            snapshot.latest_approval.as_ref().and_then(|approval| {
+                if approval.remembered_decision_state.is_empty() {
+                    None
+                } else {
+                    Some(approval.remembered_decision_state.clone())
+                }
+            });
+        self.latest_approval_estimated_tool_units = snapshot
+            .latest_approval
+            .as_ref()
+            .map(|approval| approval.estimated_tool_units)
+            .unwrap_or(0);
         self.consumed_tool_units = snapshot.budget_usage.consumed_tool_units;
         self.max_tool_units = snapshot.budget_usage.max_tool_units;
         self.latest_context_signal = match (
@@ -475,7 +552,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{}\nprovider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -515,6 +592,11 @@ pub fn draw_session_diagnostics_dashboard(
                 .as_ref()
                 .map(|approval| approval.approval_state.as_str())
                 .unwrap_or(""),
+            snapshot
+                .latest_approval
+                .as_ref()
+                .map(format_approval_safety_summary)
+                .unwrap_or_default(),
             snapshot
                 .latest_background_job
                 .as_ref()
@@ -595,12 +677,17 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
 
     frame.render_widget(
         Paragraph::new(format!(
-            "latest_approval: {}\nbackground_jobs: {}\ntool_calls: {}",
+            "latest_approval: {}\napproval_safety: {}\nbackground_jobs: {}\ntool_calls: {}",
             snapshot
                 .latest_approval
                 .as_ref()
                 .map(|approval| approval.approval_state.as_str())
                 .unwrap_or(""),
+            snapshot
+                .latest_approval
+                .as_ref()
+                .map(format_approval_safety_summary)
+                .unwrap_or_default(),
             snapshot
                 .background_jobs
                 .iter()
@@ -681,7 +768,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {}\nstate: {}\nlast_event: {}\nlatest_task: {} {}\napproval: {} {}\napproval_note: {}\nbackground: {}",
+            "session: {} | state: {}\nlast_event: {} | latest_task: {} {}\napproval: {} {}\napproval_safety: {}\n{}\n{}\napproval_note: {} | background: {}",
             snapshot.session.session_id,
             snapshot.session.lifecycle_state,
             snapshot.session.last_event_type,
@@ -693,6 +780,15 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
             approval
                 .map(|approval| approval.approval_state.as_str())
                 .unwrap_or(""),
+            approval
+                .map(format_approval_safety_line1)
+                .unwrap_or_default(),
+            approval
+                .map(format_approval_safety_line2)
+                .unwrap_or_default(),
+            approval
+                .map(format_approval_safety_line3)
+                .unwrap_or_default(),
             approval
                 .map(|approval| approval.resolution_note.as_str())
                 .unwrap_or(""),
@@ -804,13 +900,14 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {}\nlatest_sequence: {}\ntask: {} {}\napproval: {} {}\ncontext: {}\nmemory: {}\nrecovery: {}\nbudget: {}/{}",
+            "session: {} | latest_sequence: {}\ntask: {} {}\napproval: {} {}\napproval_safety: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nbudget: {}/{}",
             state.session_id,
             state.latest_sequence_no,
             state.latest_task_id.as_deref().unwrap_or(""),
             state.latest_task_state.as_deref().unwrap_or(""),
             state.latest_approval_request_id.as_deref().unwrap_or(""),
             state.latest_approval_state.as_deref().unwrap_or(""),
+            format_interactive_approval_safety_summary(state),
             state.latest_context_signal.as_deref().unwrap_or(""),
             state.latest_memory_signal.as_deref().unwrap_or(""),
             state.latest_recovery_signal.as_deref().unwrap_or(""),
@@ -912,6 +1009,102 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+fn approval_target(approval: &ApprovalRequestSnapshot) -> String {
+    approval
+        .command
+        .clone()
+        .or_else(|| approval.path.clone())
+        .unwrap_or_else(|| approval.requested_action.clone())
+}
+
+fn format_approval_safety_summary(approval: &ApprovalRequestSnapshot) -> String {
+    let mut parts = Vec::new();
+    parts.push(format!("action={}", approval.requested_action));
+    parts.push(format!(
+        "remembered={}",
+        if approval.remembered_decision_state.is_empty() {
+            "NONE"
+        } else {
+            approval.remembered_decision_state.as_str()
+        }
+    ));
+    parts.push(format!("target={}", approval_target(approval)));
+    if let Some(workspace_root) = approval.workspace_root.as_deref() {
+        parts.push(format!("workspace={workspace_root}"));
+    }
+    if !approval.sandbox_profile_name.is_empty() {
+        parts.push(format!("sandbox={}", approval.sandbox_profile_name));
+    }
+    if approval.estimated_tool_units > 0 {
+        parts.push(format!("tool_units={}", approval.estimated_tool_units));
+    }
+    if !approval.risk_reason.is_empty() {
+        parts.push(format!("risk={}", approval.risk_reason));
+    }
+    parts.join(" | ")
+}
+
+fn format_approval_safety_line1(approval: &ApprovalRequestSnapshot) -> String {
+    format!(
+        "action={} | remembered={} | target={}",
+        approval.requested_action,
+        if approval.remembered_decision_state.is_empty() {
+            "NONE"
+        } else {
+            approval.remembered_decision_state.as_str()
+        },
+        approval_target(approval)
+    )
+}
+
+fn format_approval_safety_line2(approval: &ApprovalRequestSnapshot) -> String {
+    let mut parts = Vec::new();
+    if let Some(workspace_root) = approval.workspace_root.as_deref() {
+        parts.push(format!("workspace={workspace_root}"));
+    }
+    if !approval.sandbox_profile_name.is_empty() {
+        parts.push(format!("sandbox={}", approval.sandbox_profile_name));
+    }
+    if approval.estimated_tool_units > 0 {
+        parts.push(format!("tool_units={}", approval.estimated_tool_units));
+    }
+    parts.join(" | ")
+}
+
+fn format_approval_safety_line3(approval: &ApprovalRequestSnapshot) -> String {
+    if approval.risk_reason.is_empty() {
+        String::new()
+    } else {
+        format!("risk={}", approval.risk_reason)
+    }
+}
+
+fn format_interactive_approval_safety_summary(state: &InteractiveChatState) -> String {
+    let mut parts = Vec::new();
+    if let Some(target) = state.latest_approval_target.as_deref() {
+        parts.push(format!("target={target}"));
+    }
+    if let Some(workspace_root) = state.latest_approval_workspace_root.as_deref() {
+        parts.push(format!("workspace={workspace_root}"));
+    }
+    if let Some(sandbox) = state.latest_approval_sandbox_profile.as_deref() {
+        parts.push(format!("sandbox={sandbox}"));
+    }
+    if state.latest_approval_estimated_tool_units > 0 {
+        parts.push(format!(
+            "tool_units={}",
+            state.latest_approval_estimated_tool_units
+        ));
+    }
+    if let Some(risk) = state.latest_approval_risk_reason.as_deref() {
+        parts.push(format!("risk={risk}"));
+    }
+    if let Some(remembered) = state.latest_approval_remembered_state.as_deref() {
+        parts.push(format!("remembered={remembered}"));
+    }
+    parts.join(" | ")
 }
 
 pub fn render_interactive_chat_to_string(

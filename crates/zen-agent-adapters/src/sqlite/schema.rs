@@ -19,6 +19,21 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS remembered_approval_decisions (
+            remembered_approval_id TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL,
+            pattern_key TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            note TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS runtime_events (
             event_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
@@ -117,6 +132,10 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    ensure_column(pool, "approval_requests", "safety_context_json", "TEXT").await?;
+    ensure_column(pool, "approval_requests", "approval_pattern_key", "TEXT").await?;
+    ensure_column(pool, "approval_requests", "operator_explanation", "TEXT").await?;
 
     sqlx::query(
         r#"
@@ -354,6 +373,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_approval_requests_task_created
         ON approval_requests(task_id, created_at DESC, approval_request_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_remembered_approval_profile_pattern
+        ON remembered_approval_decisions(profile_id, pattern_key, remembered_approval_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_remembered_approval_profile_created
+        ON remembered_approval_decisions(profile_id, created_at DESC, remembered_approval_id DESC);
         "#,
     )
     .execute(pool)

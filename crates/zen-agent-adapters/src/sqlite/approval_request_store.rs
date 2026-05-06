@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId, TaskId,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    RememberedApprovalDecision, SessionId, TaskId,
 };
 use zen_agent_ports::ApprovalRequestStorePort;
 
@@ -24,13 +25,16 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
                 session_id,
                 requested_action,
                 reason,
+                safety_context_json,
+                approval_pattern_key,
+                operator_explanation,
                 approval_state,
                 resolution_note,
                 created_at,
                 updated_at,
                 resolved_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
             "#,
         )
         .bind(approval.approval_request_id.0.to_string())
@@ -38,6 +42,15 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
         .bind(approval.session_id.0.to_string())
         .bind(approval.requested_action.clone())
         .bind(approval.reason.clone())
+        .bind(
+            approval
+                .safety_context
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+        )
+        .bind(approval.approval_pattern_key.clone())
+        .bind(approval.operator_explanation.clone())
         .bind(approval.approval_state.as_str())
         .bind(approval.resolution_note.clone())
         .bind(format_timestamp(approval.created_at)?)
@@ -55,7 +68,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
             FROM approval_requests
             WHERE approval_request_id = ?1
             "#,
@@ -76,16 +89,28 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
             UPDATE approval_requests
             SET requested_action = ?2,
                 reason = ?3,
-                approval_state = ?4,
-                resolution_note = ?5,
-                updated_at = ?6,
-                resolved_at = ?7
+                safety_context_json = ?4,
+                approval_pattern_key = ?5,
+                operator_explanation = ?6,
+                approval_state = ?7,
+                resolution_note = ?8,
+                updated_at = ?9,
+                resolved_at = ?10
             WHERE approval_request_id = ?1
             "#,
         )
         .bind(approval.approval_request_id.0.to_string())
         .bind(approval.requested_action.clone())
         .bind(approval.reason.clone())
+        .bind(
+            approval
+                .safety_context
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
+        )
+        .bind(approval.approval_pattern_key.clone())
+        .bind(approval.operator_explanation.clone())
         .bind(approval.approval_state.as_str())
         .bind(approval.resolution_note.clone())
         .bind(format_timestamp(approval.updated_at)?)
@@ -102,7 +127,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
             FROM approval_requests
             WHERE task_id = ?1
             ORDER BY created_at DESC, approval_request_id DESC
@@ -122,7 +147,7 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<ApprovalRequestRecord>> {
         let row = sqlx::query(
             r#"
-            SELECT approval_request_id, task_id, session_id, requested_action, reason, approval_state, resolution_note, created_at, updated_at, resolved_at
+            SELECT approval_request_id, task_id, session_id, requested_action, reason, safety_context_json, approval_pattern_key, operator_explanation, approval_state, resolution_note, created_at, updated_at, resolved_at
             FROM approval_requests
             WHERE session_id = ?1
             ORDER BY created_at DESC, approval_request_id DESC
@@ -135,6 +160,94 @@ impl ApprovalRequestStorePort for SqliteRuntimeStateStore {
 
         row.map(map_approval_request_row).transpose()
     }
+
+    async fn remember_approval_decision(
+        &self,
+        decision: RememberedApprovalDecision,
+    ) -> Result<RememberedApprovalDecision> {
+        sqlx::query(
+            r#"
+            INSERT INTO remembered_approval_decisions (
+                remembered_approval_id,
+                profile_id,
+                pattern_key,
+                decision,
+                note,
+                created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "#,
+        )
+        .bind(decision.remembered_approval_id.clone())
+        .bind(decision.profile_id.clone())
+        .bind(decision.pattern_key.clone())
+        .bind(decision.decision.clone())
+        .bind(decision.note.clone())
+        .bind(format_timestamp(decision.created_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(decision)
+    }
+
+    async fn find_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        pattern_key: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at
+            FROM remembered_approval_decisions
+            WHERE profile_id = ?1 AND pattern_key = ?2
+            ORDER BY created_at DESC, remembered_approval_id DESC
+            "#,
+        )
+        .bind(profile_id)
+        .bind(pattern_key)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_remembered_approval_row).collect()
+    }
+
+    async fn list_remembered_approval_decisions(
+        &self,
+        profile_id: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT remembered_approval_id, profile_id, pattern_key, decision, note, created_at
+            FROM remembered_approval_decisions
+            WHERE profile_id = ?1
+            ORDER BY created_at DESC, remembered_approval_id DESC
+            "#,
+        )
+        .bind(profile_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(map_remembered_approval_row).collect()
+    }
+
+    async fn revoke_remembered_approval_decision(
+        &self,
+        profile_id: &str,
+        remembered_approval_id: &str,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            r#"
+            DELETE FROM remembered_approval_decisions
+            WHERE profile_id = ?1 AND remembered_approval_id = ?2
+            "#,
+        )
+        .bind(profile_id)
+        .bind(remembered_approval_id)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 fn map_approval_request_row(row: sqlx::sqlite::SqliteRow) -> Result<ApprovalRequestRecord> {
@@ -146,6 +259,12 @@ fn map_approval_request_row(row: sqlx::sqlite::SqliteRow) -> Result<ApprovalRequ
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
         requested_action: row.get("requested_action"),
         reason: row.get("reason"),
+        safety_context: row
+            .get::<Option<String>, _>("safety_context_json")
+            .map(|json| serde_json::from_str::<ApprovalSafetyContext>(&json))
+            .transpose()?,
+        approval_pattern_key: row.get("approval_pattern_key"),
+        operator_explanation: row.get("operator_explanation"),
         approval_state: parse_approval_request_state(row.get::<&str, _>("approval_state"))?,
         resolution_note: row.get("resolution_note"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
@@ -155,6 +274,17 @@ fn map_approval_request_row(row: sqlx::sqlite::SqliteRow) -> Result<ApprovalRequ
             .as_deref()
             .map(parse_timestamp)
             .transpose()?,
+    })
+}
+
+fn map_remembered_approval_row(row: sqlx::sqlite::SqliteRow) -> Result<RememberedApprovalDecision> {
+    Ok(RememberedApprovalDecision {
+        remembered_approval_id: row.get("remembered_approval_id"),
+        profile_id: row.get("profile_id"),
+        pattern_key: row.get("pattern_key"),
+        decision: row.get("decision"),
+        note: row.get("note"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
 }
 

@@ -278,6 +278,43 @@ async fn watch_events_command_prints_streamed_runtime_events() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cli_approval_safety_smoke() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
+    )
+    .await?;
+    let approval_id = extract_field(&waiting, "approval_request_id");
+
+    let inspected =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
+    assert!(inspected.contains("sandbox_profile: WORKSPACE_SHELL"));
+    assert!(inspected.contains("risk_reason:"));
+    assert!(inspected.contains("pattern_key:"));
+
+    let approved = zen_agent_cli::run_approve_command_with_remember(
+        endpoint.clone(),
+        approval_id,
+        "ok".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(approved.contains("approval_state: APPROVED"));
+
+    let remembered = zen_agent_cli::run_remembered_approvals_command(endpoint.clone()).await?;
+    assert!(remembered.contains("native.shell.run"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cli_model_switch_smoke() -> Result<()> {
     let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-model-switch-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;

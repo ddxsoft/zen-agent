@@ -29,6 +29,8 @@ pub(crate) enum Command {
         approval_request_id: String,
         #[arg(long, default_value = "approved from cli")]
         note: String,
+        #[arg(long)]
+        remember: bool,
     },
     Deny {
         approval_request_id: String,
@@ -80,6 +82,10 @@ pub(crate) enum Command {
     },
     ResumeSession {
         session_id: String,
+    },
+    RememberedApprovals,
+    RevokeRememberedApproval {
+        remembered_approval_id: String,
     },
     WatchEvents {
         session_id: String,
@@ -221,9 +227,32 @@ mod tests {
             Command::Approve {
                 approval_request_id,
                 note,
+                remember,
             } => {
                 assert_eq!(approval_request_id, "approval-1");
                 assert_eq!(note, "ok");
+                assert!(!remember);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "approve",
+            "approval-1",
+            "--note",
+            "ok",
+            "--remember",
+        ]);
+        match cli.command {
+            Command::Approve {
+                approval_request_id,
+                note,
+                remember,
+            } => {
+                assert_eq!(approval_request_id, "approval-1");
+                assert_eq!(note, "ok");
+                assert!(remember);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -236,6 +265,23 @@ mod tests {
             } => {
                 assert_eq!(approval_request_id, "approval-2");
                 assert_eq!(note, "no");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "remembered-approvals"]);
+        assert!(matches!(cli.command, Command::RememberedApprovals));
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "revoke-remembered-approval",
+            "remembered-1",
+        ]);
+        match cli.command {
+            Command::RevokeRememberedApproval {
+                remembered_approval_id,
+            } => {
+                assert_eq!(remembered_approval_id, "remembered-1");
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -295,10 +341,17 @@ async fn run_cli(cli: Cli) -> Result<()> {
         Command::Approve {
             approval_request_id,
             note,
+            remember,
         } => {
             print!(
                 "{}",
-                zen_agent_cli::run_approve_command(endpoint, approval_request_id, note).await?
+                zen_agent_cli::run_approve_command_with_remember(
+                    endpoint,
+                    approval_request_id,
+                    note,
+                    remember,
+                )
+                .await?
             );
         }
         Command::Deny {
@@ -401,6 +454,24 @@ async fn run_cli(cli: Cli) -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_resume_session_command(endpoint, session_id).await?
+            );
+        }
+        Command::RememberedApprovals => {
+            print!(
+                "{}",
+                zen_agent_cli::run_remembered_approvals_command(endpoint).await?
+            );
+        }
+        Command::RevokeRememberedApproval {
+            remembered_approval_id,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_revoke_remembered_approval_command(
+                    endpoint,
+                    remembered_approval_id,
+                )
+                .await?
             );
         }
         Command::WatchEvents {

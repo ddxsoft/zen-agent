@@ -89,6 +89,15 @@ pub struct ApprovalRequestSnapshot {
     pub requested_action: String,
     pub reason: String,
     pub resolution_note: String,
+    pub command: Option<String>,
+    pub path: Option<String>,
+    pub workspace_root: Option<String>,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+    pub risk_reason: String,
+    pub pattern_key: String,
+    pub operator_explanation: String,
+    pub remembered_decision_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +346,7 @@ pub async fn respond_approval(
             approval_request_id,
             decision,
             note,
+            remember_for_profile: false,
         })
         .await?
         .into_inner();
@@ -590,6 +600,15 @@ fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequ
         requested_action: approval.requested_action,
         reason: approval.reason,
         resolution_note: approval.resolution_note,
+        command: approval.command.filter(|value| !value.is_empty()),
+        path: approval.path.filter(|value| !value.is_empty()),
+        workspace_root: approval.workspace_root.filter(|value| !value.is_empty()),
+        sandbox_profile_name: approval.sandbox_profile_name,
+        estimated_tool_units: approval.estimated_tool_units,
+        risk_reason: approval.risk_reason,
+        pattern_key: approval.pattern_key,
+        operator_explanation: approval.operator_explanation,
+        remembered_decision_state: approval.remembered_decision_state,
     }
 }
 

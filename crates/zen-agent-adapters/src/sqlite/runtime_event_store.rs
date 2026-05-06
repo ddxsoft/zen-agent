@@ -119,6 +119,12 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "BudgetCharged" => Ok(RuntimeEventKind::BudgetCharged),
         "ApprovalRequired" => Ok(RuntimeEventKind::ApprovalRequired),
         "ApprovalResolved" => Ok(RuntimeEventKind::ApprovalResolved),
+        "ApprovalRememberedDecisionApplied" => {
+            Ok(RuntimeEventKind::ApprovalRememberedDecisionApplied)
+        }
+        "ApprovalRememberedDecisionRejected" => {
+            Ok(RuntimeEventKind::ApprovalRememberedDecisionRejected)
+        }
         "BackgroundJobScheduled" => Ok(RuntimeEventKind::BackgroundJobScheduled),
         "BackgroundJobStarted" => Ok(RuntimeEventKind::BackgroundJobStarted),
         "BackgroundJobCompleted" => Ok(RuntimeEventKind::BackgroundJobCompleted),

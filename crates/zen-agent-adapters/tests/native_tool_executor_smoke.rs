@@ -214,6 +214,42 @@ async fn native_shell_run_rejects_missing_shell_capability() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn native_shell_run_redacts_provider_and_api_secret_environment() -> Result<()> {
+    unsafe {
+        std::env::set_var("OPENAI_API_KEY", "should-not-leak");
+        std::env::set_var("ZEN_AGENT_TEST_TOKEN", "should-not-leak");
+        std::env::set_var("ZEN_AGENT_TEST_SAFE_VALUE", "visible");
+    }
+    let workspace = unique_workspace("shell-redaction")?;
+    let command = if cfg!(windows) {
+        "[Console]::Out.WriteLine($env:OPENAI_API_KEY); [Console]::Out.WriteLine($env:ZEN_AGENT_TEST_TOKEN); [Console]::Out.WriteLine($env:ZEN_AGENT_TEST_SAFE_VALUE)"
+    } else {
+        "printf '%s\\n' \"$OPENAI_API_KEY\" \"$ZEN_AGENT_TEST_TOKEN\" \"$ZEN_AGENT_TEST_SAFE_VALUE\""
+    };
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.shell.run".to_owned(),
+            input_json: serde_json::json!({ "command": command }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    let stdout = output["stdout"].as_str().expect("stdout");
+    assert!(!stdout.contains("should-not-leak"));
+    assert!(stdout.contains("visible"));
+    assert!(output["redacted_env_count"].as_u64().unwrap_or(0) >= 2);
+
+    unsafe {
+        std::env::remove_var("OPENAI_API_KEY");
+        std::env::remove_var("ZEN_AGENT_TEST_TOKEN");
+        std::env::remove_var("ZEN_AGENT_TEST_SAFE_VALUE");
+    }
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

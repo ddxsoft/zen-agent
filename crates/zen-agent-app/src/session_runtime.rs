@@ -5,16 +5,18 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
+    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalResolvedPayload, AssistantDeltaPayload, AssistantTurnCompletedPayload,
+    ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
+    AssistantTurnCompletedPayload,
     BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
     BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
     BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ChatCompletionOutcome,
     ChatCompletionRequest, ContextSignalEmittedPayload, GatewayIngressReceivedPayload,
     MemoryRecord, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
     ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ProviderErrorClassifiedPayload, SandboxProfileSelectedPayload, SessionId,
+    PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
     SkillContextAttachedPayload, SkillContextBlock, TaskCreatedPayload, TaskEventId,
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
@@ -89,6 +91,10 @@ pub struct ApprovalRequestSnapshot {
     pub requested_action: String,
     pub reason: String,
     pub resolution_note: Option<String>,
+    pub safety_context: Option<ApprovalSafetyContext>,
+    pub approval_pattern_key: Option<String>,
+    pub operator_explanation: Option<String>,
+    pub remembered_decision_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +115,11 @@ pub struct ApprovalResponseResult {
     pub task_lifecycle_state: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RespondApprovalOptions {
+    pub remember_for_profile: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulerTickResult {
     pub executed_job_count: usize,
@@ -124,6 +135,16 @@ pub struct MemorySnapshot {
     pub source_task_id: Option<String>,
     pub title: String,
     pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedApprovalDecisionSnapshot {
+    pub remembered_approval_id: String,
+    pub profile_id: String,
+    pub pattern_key: String,
+    pub decision: String,
+    pub note: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,6 +291,8 @@ struct PolicyToolApprovalAction {
     completion_mode: String,
     provider_tool_call_id: Option<String>,
 }
+
+const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
 
 #[derive(Debug, Clone)]
 struct ToolExecutionAppOutcome {
@@ -1872,6 +1895,58 @@ where
         Ok(approval.as_ref().map(build_approval_request_snapshot))
     }
 
+    pub async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> Result<()> {
+        self.approval_request_store
+            .remember_approval_decision(RememberedApprovalDecision {
+                remembered_approval_id: Uuid::new_v4().to_string(),
+                profile_id: LOCAL_APPROVAL_PROFILE_ID.to_owned(),
+                pattern_key,
+                decision: "APPROVED".to_owned(),
+                note,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn list_remembered_approvals(
+        &self,
+    ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
+        let decisions = self
+            .approval_request_store
+            .list_remembered_approval_decisions(LOCAL_APPROVAL_PROFILE_ID)
+            .await?;
+        decisions
+            .into_iter()
+            .map(|decision| {
+                Ok(RememberedApprovalDecisionSnapshot {
+                    remembered_approval_id: decision.remembered_approval_id,
+                    profile_id: decision.profile_id,
+                    pattern_key: decision.pattern_key,
+                    decision: decision.decision,
+                    note: decision.note,
+                    created_at: format_rfc3339(decision.created_at)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn revoke_remembered_approval(
+        &self,
+        remembered_approval_id: String,
+    ) -> Result<bool> {
+        self.approval_request_store
+            .revoke_remembered_approval_decision(
+                LOCAL_APPROVAL_PROFILE_ID,
+                &remembered_approval_id,
+            )
+            .await
+    }
+
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
         let Some(task) = self.task_store.get_task(&task_id).await? else {
@@ -1965,6 +2040,22 @@ where
         decision: String,
         note: String,
     ) -> Result<ApprovalResponseResult> {
+        self.respond_approval_with_options(
+            approval_request_id,
+            decision,
+            note,
+            RespondApprovalOptions::default(),
+        )
+        .await
+    }
+
+    pub async fn respond_approval_with_options(
+        &self,
+        approval_request_id: String,
+        decision: String,
+        note: String,
+        options: RespondApprovalOptions,
+    ) -> Result<ApprovalResponseResult> {
         let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
         let Some(mut approval) = self
             .approval_request_store
@@ -2005,6 +2096,23 @@ where
             .approval_request_store
             .update_approval_request(approval)
             .await?;
+
+        if matches!(approval.approval_state, ApprovalRequestState::Approved)
+            && options.remember_for_profile
+        {
+            if let Some(pattern_key) = approval.approval_pattern_key.clone() {
+                self.approval_request_store
+                    .remember_approval_decision(RememberedApprovalDecision {
+                        remembered_approval_id: Uuid::new_v4().to_string(),
+                        profile_id: LOCAL_APPROVAL_PROFILE_ID.to_owned(),
+                        pattern_key,
+                        decision: "APPROVED".to_owned(),
+                        note: approval.resolution_note.clone().unwrap_or_default(),
+                        created_at: now,
+                    })
+                    .await?;
+            }
+        }
 
         self.append_runtime_event(
             &session_id,
@@ -2064,6 +2172,8 @@ where
                                 reason: "approval granted".to_owned(),
                                 sandbox_profile_name: action.sandbox_profile_name,
                                 estimated_tool_units: action.estimated_tool_units,
+                                risk_reason: None,
+                                approval_pattern_key: None,
                             },
                             next_sequence_no,
                         )
@@ -2199,6 +2309,27 @@ where
                 }
             }
             ApprovalRequestState::Denied => {
+                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)? {
+                    self.append_runtime_event(
+                        &session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ToolCallCompleted,
+                        serde_json::to_string(&ToolCallCompletedPayload {
+                            tool_call_id: format!("denied-{}", approval.approval_request_id.0),
+                            task_id: task.task_id.0.to_string(),
+                            tool_name: action.tool_name,
+                            outcome: "DENIED".to_owned(),
+                            output_json: json!({
+                                "error": "approval denied",
+                                "not_executed": true,
+                                "message": "approval denied; tool not executed",
+                                "reason": approval.resolution_note.clone().unwrap_or_default(),
+                            })
+                            .to_string(),
+                        })?,
+                    )
+                    .await?;
+                }
                 self.append_runtime_event(
                     &session_id,
                     &mut next_sequence_no,
@@ -2313,6 +2444,75 @@ where
             policy_decision.outcome,
             PolicyDecisionOutcome::RequireApproval
         ) {
+            let pattern_key = build_approval_pattern_key(
+                LOCAL_APPROVAL_PROFILE_ID,
+                &tool_prompt.requested_tool_name,
+                &policy_decision.sandbox_profile_name,
+                &tool_prompt.input_json,
+            );
+            let remembered = self
+                .approval_request_store
+                .find_remembered_approval_decision(LOCAL_APPROVAL_PROFILE_ID, &pattern_key)
+                .await?;
+            if remembered.len() == 1 && remembered[0].decision == "APPROVED" {
+                let mut next_sequence_no = sequence_start + 1;
+                self.append_runtime_event(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ApprovalRememberedDecisionApplied,
+                    serde_json::to_string(&ApprovalRememberedDecisionAppliedPayload {
+                        task_id: executing_task.task_id.0.to_string(),
+                        pattern_key,
+                        reason: "reused exact remembered approval".to_owned(),
+                    })?,
+                )
+                .await?;
+                let outcome = self
+                    .execute_allowed_tool_request(
+                        session,
+                        executing_task,
+                        task_events,
+                        tool_prompt,
+                        PolicyDecision {
+                            outcome: PolicyDecisionOutcome::Allow,
+                            ..policy_decision
+                        },
+                        next_sequence_no,
+                    )
+                    .await?;
+                return Ok(RegisteredToolCallAppOutcome::Executed(outcome));
+            }
+            if !remembered.is_empty() {
+                let mut next_sequence_no = sequence_start + 1;
+                let reason = if remembered.len() > 1 {
+                    "collision"
+                } else {
+                    "remembered decision not approved"
+                };
+                self.append_runtime_event(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ApprovalRememberedDecisionRejected,
+                    serde_json::to_string(&ApprovalRememberedDecisionRejectedPayload {
+                        task_id: executing_task.task_id.0.to_string(),
+                        pattern_key: pattern_key.clone(),
+                        reason: reason.to_owned(),
+                    })?,
+                )
+                .await?;
+                let approval = self
+                    .create_policy_tool_approval(
+                        &session,
+                        executing_task,
+                        task_events,
+                        &tool_prompt,
+                        &policy_decision,
+                        next_sequence_no,
+                        completion_mode,
+                    )
+                    .await?;
+                return Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval));
+            }
             let approval = self
                 .create_policy_tool_approval(
                     &session,
@@ -2433,6 +2633,22 @@ where
                 })
                 .to_string(),
                 reason: policy_decision.reason.clone(),
+                safety_context: Some(build_policy_approval_safety_context(
+                    &self.workspace_root,
+                    &tool_prompt.requested_tool_name,
+                    &tool_prompt.input_json,
+                    policy_decision,
+                )),
+                approval_pattern_key: Some(build_approval_pattern_key(
+                    LOCAL_APPROVAL_PROFILE_ID,
+                    &tool_prompt.requested_tool_name,
+                    &policy_decision.sandbox_profile_name,
+                    &tool_prompt.input_json,
+                )),
+                operator_explanation: Some(build_operator_explanation(
+                    &tool_prompt.requested_tool_name,
+                    &policy_decision.sandbox_profile_name,
+                )),
                 approval_state: ApprovalRequestState::Pending,
                 resolution_note: None,
                 created_at: now,
@@ -2460,6 +2676,43 @@ where
                 task_id: waiting_task.task_id.0.to_string(),
                 requested_action: approval.requested_action.clone(),
                 reason: approval.reason.clone(),
+                command: approval
+                    .safety_context
+                    .as_ref()
+                    .and_then(|context| context.command.clone()),
+                path: approval
+                    .safety_context
+                    .as_ref()
+                    .and_then(|context| context.path.clone()),
+                workspace_root: approval
+                    .safety_context
+                    .as_ref()
+                    .and_then(|context| context.workspace_root.clone()),
+                sandbox_profile_name: approval
+                    .safety_context
+                    .as_ref()
+                    .map(|context| context.sandbox_profile_name.clone())
+                    .unwrap_or_default(),
+                estimated_tool_units: approval
+                    .safety_context
+                    .as_ref()
+                    .map(|context| context.estimated_tool_units)
+                    .unwrap_or_default(),
+                risk_reason: approval
+                    .safety_context
+                    .as_ref()
+                    .map(|context| context.risk_reason.clone())
+                    .unwrap_or_else(|| approval.reason.clone()),
+                pattern_key: approval
+                    .safety_context
+                    .as_ref()
+                    .map(|context| context.pattern_key.clone())
+                    .unwrap_or_default(),
+                operator_explanation: approval
+                    .safety_context
+                    .as_ref()
+                    .map(|context| context.operator_explanation.clone())
+                    .unwrap_or_default(),
             })?,
         )
         .await?;
@@ -2736,6 +2989,9 @@ where
                 session_id: session.session_id.clone(),
                 requested_action: requested_action.clone(),
                 reason: format!("approval required for prompt: {prompt_text}"),
+                safety_context: None,
+                approval_pattern_key: None,
+                operator_explanation: None,
                 approval_state: ApprovalRequestState::Pending,
                 resolution_note: None,
                 created_at: now,
@@ -2763,6 +3019,14 @@ where
                     task_id: waiting_task.task_id.0.to_string(),
                     requested_action: approval.requested_action.clone(),
                     reason: approval.reason.clone(),
+                    command: None,
+                    path: None,
+                    workspace_root: None,
+                    sandbox_profile_name: String::new(),
+                    estimated_tool_units: 0,
+                    risk_reason: approval.reason.clone(),
+                    pattern_key: String::new(),
+                    operator_explanation: String::new(),
                 })?,
             )
             .await?;
@@ -3184,6 +3448,10 @@ fn build_approval_request_snapshot(approval: &ApprovalRequestRecord) -> Approval
         requested_action: approval.requested_action.clone(),
         reason: approval.reason.clone(),
         resolution_note: approval.resolution_note.clone(),
+        safety_context: approval.safety_context.clone(),
+        approval_pattern_key: approval.approval_pattern_key.clone(),
+        operator_explanation: approval.operator_explanation.clone(),
+        remembered_decision_state: "NONE".to_owned(),
     }
 }
 
@@ -3330,6 +3598,69 @@ fn parse_policy_tool_approval_action(
         completion_mode: completion_mode.to_owned(),
         provider_tool_call_id,
     }))
+}
+
+fn build_approval_pattern_key(
+    profile_id: &str,
+    tool_name: &str,
+    sandbox_profile_name: &str,
+    input_json: &str,
+) -> String {
+    let value = serde_json::from_str::<serde_json::Value>(input_json)
+        .unwrap_or(serde_json::Value::Null);
+    let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    format!(
+        "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}"
+    )
+}
+
+fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(input_json)
+        .ok()
+        .and_then(|value| value.get(field_name).and_then(|item| item.as_str()).map(ToOwned::to_owned))
+}
+
+fn build_operator_explanation(tool_name: &str, sandbox_profile_name: &str) -> String {
+    match tool_name {
+        "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
+        "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),
+        "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
+        _ => format!(
+            "Runs {tool_name} inside sandbox profile {sandbox_profile_name}."
+        ),
+    }
+}
+
+fn build_policy_approval_safety_context(
+    workspace_root: &std::path::Path,
+    tool_name: &str,
+    input_json: &str,
+    policy_decision: &PolicyDecision,
+) -> ApprovalSafetyContext {
+    let command = parse_approval_input_field(input_json, "command");
+    let path = parse_approval_input_field(input_json, "path");
+    let operator_explanation =
+        build_operator_explanation(tool_name, &policy_decision.sandbox_profile_name);
+    let pattern_key = build_approval_pattern_key(
+        LOCAL_APPROVAL_PROFILE_ID,
+        tool_name,
+        &policy_decision.sandbox_profile_name,
+        input_json,
+    );
+    ApprovalSafetyContext {
+        command,
+        path,
+        workspace_root: Some(workspace_root.to_string_lossy().to_string()),
+        sandbox_profile_name: policy_decision.sandbox_profile_name.clone(),
+        estimated_tool_units: policy_decision.estimated_tool_units,
+        risk_reason: policy_decision
+            .risk_reason
+            .clone()
+            .unwrap_or_else(|| policy_decision.reason.clone()),
+        pattern_key,
+        operator_explanation,
+    }
 }
 
 fn parse_approval_prompt(prompt_text: &str) -> Option<String> {

@@ -141,6 +141,55 @@ fn chat_screen_renders_denied_approval_note() {
 }
 
 #[test]
+fn tui_approval_safety_smoke() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "ApprovalRequired"),
+        transcript: transcript_snapshot("session-1", vec![("user", "run shell")]),
+        latest_task: Some(task_snapshot("task-1", "WAITING_APPROVAL")),
+        latest_approval: Some(zen_agent_tui::client::ApprovalRequestSnapshot {
+            approval_request_id: "approval-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            approval_state: "PENDING".to_owned(),
+            requested_action: "native.shell.run".to_owned(),
+            reason: "workspace shell command".to_owned(),
+            resolution_note: String::new(),
+            command: Some("cargo test -q".to_owned()),
+            path: None,
+            workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+            sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+            estimated_tool_units: 3,
+            risk_reason: "shell command can read workspace state".to_owned(),
+            pattern_key: "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
+                .to_owned(),
+            operator_explanation: "Runs a shell command inside the configured workspace."
+                .to_owned(),
+            remembered_decision_state: "NONE".to_owned(),
+        }),
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        active_provider: None,
+        active_model: None,
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("WORKSPACE_SHELL"));
+    assert!(rendered.contains("cargo test -q"));
+    assert!(rendered.contains("risk="));
+    assert!(rendered.contains("remembered=NONE"));
+}
+
+#[test]
 fn chat_screen_renders_background_job_identity_and_state() {
     let mut task = task_snapshot("task-1", "COMPLETED");
     task.latest_background_job_state = "SUCCEEDED".to_owned();
@@ -872,6 +921,16 @@ fn approval_snapshot(
         requested_action: "native.fs.write".to_owned(),
         reason: "workspace write requires approval".to_owned(),
         resolution_note: String::new(),
+        command: None,
+        path: Some("tui.txt".to_owned()),
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_WRITE".to_owned(),
+        estimated_tool_units: 1,
+        risk_reason: "workspace write mutates repository state".to_owned(),
+        pattern_key: "profile:local|tool:native.fs.write|sandbox:WORKSPACE_WRITE|path:tui.txt"
+            .to_owned(),
+        operator_explanation: "Writes a file inside the configured workspace.".to_owned(),
+        remembered_decision_state: "NONE".to_owned(),
     }
 }
 
@@ -886,6 +945,16 @@ fn denied_approval_snapshot(
         requested_action: "deploy prod".to_owned(),
         reason: "approval required for prompt".to_owned(),
         resolution_note: resolution_note.to_owned(),
+        command: Some("deploy prod".to_owned()),
+        path: None,
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+        estimated_tool_units: 3,
+        risk_reason: "shell command can mutate deployment target".to_owned(),
+        pattern_key: "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:deploy prod"
+            .to_owned(),
+        operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
+        remembered_decision_state: "NONE".to_owned(),
     }
 }
 

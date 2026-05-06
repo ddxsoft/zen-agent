@@ -11,8 +11,9 @@ use zen_agent_proto::control::{
     task_control_client::TaskControlClient, CancelTaskRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest, RespondApprovalRequest,
-    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListRememberedApprovalsRequest,
+    ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
+    RevokeRememberedApprovalRequest, StartSessionRequest, SubmitGatewayPromptRequest,
     SubmitPromptRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
@@ -347,6 +348,7 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
             approval_request_id: waiting.approval_request_id.clone(),
             decision: "approve".to_owned(),
             note: "ship it".to_owned(),
+            remember_for_profile: false,
         })
         .await?
         .into_inner();
@@ -523,6 +525,7 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
             approval_request_id: submitted.approval_request_id,
             decision: "approve".to_owned(),
             note: "ok".to_owned(),
+            remember_for_profile: false,
         })
         .await?
         .into_inner();
@@ -797,6 +800,73 @@ async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> 
         .runtime_events
         .iter()
         .any(|event| event.event_type == "ToolCallCompleted"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let waiting = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+    let latest_approval = diagnostics.latest_approval.expect("latest approval");
+    assert_eq!(latest_approval.sandbox_profile_name, "WORKSPACE_SHELL");
+    assert_eq!(latest_approval.command.as_deref(), Some("echo hello"));
+    assert!(!latest_approval.workspace_root.as_deref().unwrap_or("").is_empty());
+    assert!(latest_approval.risk_reason.contains("shell"));
+    assert!(latest_approval.pattern_key.contains("native.shell.run"));
+    assert_eq!(latest_approval.remembered_decision_state, "NONE");
+
+    let approved = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id,
+            decision: "approve".to_owned(),
+            note: "remember".to_owned(),
+            remember_for_profile: true,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(approved.approval_state, "APPROVED");
+
+    let remembered = approval_client
+        .list_remembered_approvals(ListRememberedApprovalsRequest {})
+        .await?
+        .into_inner();
+    assert_eq!(remembered.decisions.len(), 1);
+    assert!(remembered.decisions[0].pattern_key.contains("native.shell.run"));
+
+    let revoked = approval_client
+        .revoke_remembered_approval(RevokeRememberedApprovalRequest {
+            remembered_approval_id: remembered.decisions[0].remembered_approval_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert!(revoked.revoked);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

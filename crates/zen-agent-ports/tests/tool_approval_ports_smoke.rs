@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId, TaskId, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, RememberedApprovalDecision,
+    SessionId, TaskId, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest,
@@ -77,6 +77,36 @@ impl ApprovalRequestStorePort for NoopToolApprovalPorts {
                 session_id.0.as_u128() + 2,
             )))
         }))
+    }
+
+    async fn remember_approval_decision(
+        &self,
+        decision: RememberedApprovalDecision,
+    ) -> Result<RememberedApprovalDecision> {
+        Ok(decision)
+    }
+
+    async fn find_remembered_approval_decision(
+        &self,
+        _profile_id: &str,
+        _pattern_key: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>> {
+        Ok(Vec::new())
+    }
+
+    async fn list_remembered_approval_decisions(
+        &self,
+        _profile_id: &str,
+    ) -> Result<Vec<RememberedApprovalDecision>> {
+        Ok(Vec::new())
+    }
+
+    async fn revoke_remembered_approval_decision(
+        &self,
+        _profile_id: &str,
+        _remembered_approval_id: &str,
+    ) -> Result<bool> {
+        Ok(false)
     }
 }
 
@@ -162,6 +192,9 @@ fn make_approval_request(approval_request_id: ApprovalRequestId) -> ApprovalRequ
         session_id: SessionId(Uuid::from_u128(7)),
         requested_action: "deploy prod".to_owned(),
         reason: "needs operator approval".to_owned(),
+        safety_context: None,
+        approval_pattern_key: None,
+        operator_explanation: None,
         approval_state: ApprovalRequestState::Pending,
         resolution_note: None,
         created_at: OffsetDateTime::UNIX_EPOCH,

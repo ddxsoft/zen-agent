@@ -166,6 +166,41 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
         .items
         .iter()
         .any(|item| item.text.contains("stub-approval-denied:")));
+    assert!(transcript.items.iter().any(|item| {
+        item.role == "tool"
+            && item.text.contains("approval denied")
+            && item.text.contains("not executed")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_shell_approval_contains_safety_context() -> Result<()> {
+    let workspace = unique_workspace("approval-shell-safety")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.shell.run {\"command\":\"cargo test -q\"}".to_owned(),
+        )
+        .await?;
+
+    let approval = service
+        .get_approval_request(waiting.approval_request_id.expect("approval id"))
+        .await?
+        .expect("approval");
+    let safety = approval.safety_context.expect("safety context");
+
+    assert_eq!(safety.command.as_deref(), Some("cargo test -q"));
+    assert_eq!(safety.sandbox_profile_name, "WORKSPACE_SHELL");
+    assert_eq!(
+        safety.workspace_root.as_deref(),
+        Some(workspace.to_string_lossy().as_ref())
+    );
+    assert!(safety.risk_reason.contains("shell"));
+    assert!(safety.pattern_key.contains("native.shell.run"));
     Ok(())
 }
 
@@ -301,6 +336,68 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
         .find(|event| event.event_kind == "ApprovalResolved")
         .expect("approval resolved");
     assert!(approval_resolved.payload_json.contains(&waiting.task_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remembered_approval_reuses_exact_pattern_without_prompting() -> Result<()> {
+    let workspace = unique_workspace("remembered-approval")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+    let prompt = "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned();
+
+    let waiting = service
+        .submit_prompt(started.session_id.clone(), prompt.clone())
+        .await?;
+    let approval_id = waiting.approval_request_id.expect("approval id");
+    let approved = service
+        .respond_approval_with_options(
+            approval_id,
+            "approve".to_owned(),
+            "remember this exact shell command".to_owned(),
+            zen_agent_app::RespondApprovalOptions {
+                remember_for_profile: true,
+            },
+        )
+        .await?;
+    assert_eq!(approved.approval_state, "APPROVED");
+
+    let reused = service.submit_prompt(started.session_id, prompt).await?;
+    assert_eq!(reused.approval_request_state.as_deref(), None);
+    assert_eq!(reused.task_lifecycle_state, "COMPLETED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result<()> {
+    let workspace = unique_workspace("remembered-collision")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let pattern_key =
+        "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
+            .to_owned();
+    service
+        .remember_approval_decision_for_test(pattern_key.clone(), "approved-1".to_owned())
+        .await?;
+    service
+        .remember_approval_decision_for_test(pattern_key, "approved-2".to_owned())
+        .await?;
+
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id,
+            "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
+    let events = service.list_runtime_events_after(waiting.session_id, 0).await?;
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ApprovalRememberedDecisionRejected"
+            && event.payload_json.contains("collision")
+    }));
     Ok(())
 }
 

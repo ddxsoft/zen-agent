@@ -440,7 +440,23 @@ pub async fn run_approve_command(
     approval_request_id: String,
     note: String,
 ) -> Result<String> {
-    run_approval_command(endpoint, approval_request_id, "approve".to_owned(), note).await
+    run_approve_command_with_remember(endpoint, approval_request_id, note, false).await
+}
+
+pub async fn run_approve_command_with_remember(
+    endpoint: String,
+    approval_request_id: String,
+    note: String,
+    remember: bool,
+) -> Result<String> {
+    run_approval_command(
+        endpoint,
+        approval_request_id,
+        "approve".to_owned(),
+        note,
+        remember,
+    )
+    .await
 }
 
 pub async fn run_deny_command(
@@ -448,7 +464,14 @@ pub async fn run_deny_command(
     approval_request_id: String,
     note: String,
 ) -> Result<String> {
-    run_approval_command(endpoint, approval_request_id, "deny".to_owned(), note).await
+    run_approval_command(
+        endpoint,
+        approval_request_id,
+        "deny".to_owned(),
+        note,
+        false,
+    )
+    .await
 }
 
 async fn run_approval_command(
@@ -456,9 +479,16 @@ async fn run_approval_command(
     approval_request_id: String,
     decision: String,
     note: String,
+    remember_for_profile: bool,
 ) -> Result<String> {
-    let snapshot =
-        client::respond_approval(endpoint, approval_request_id, decision, note).await?;
+    let snapshot = client::respond_approval(
+        endpoint,
+        approval_request_id,
+        decision,
+        note,
+        remember_for_profile,
+    )
+    .await?;
     Ok(format!(
         concat!(
             "approval_request_id: {approval_request_id}\n",
@@ -599,6 +629,51 @@ pub async fn run_inspect_session_command(
         .as_ref()
         .map(|approval| approval.approval_state.as_str())
         .unwrap_or("");
+    let latest_approval_command = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.command.as_deref())
+        .unwrap_or("");
+    let latest_approval_path = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.path.as_deref())
+        .unwrap_or("");
+    let latest_approval_workspace_root = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.workspace_root.as_deref())
+        .unwrap_or("");
+    let latest_approval_sandbox_profile = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.sandbox_profile_name.as_str())
+        .unwrap_or("");
+    let latest_approval_estimated_tool_units = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.estimated_tool_units)
+        .unwrap_or_default();
+    let latest_approval_risk_reason = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.risk_reason.as_str())
+        .unwrap_or("");
+    let latest_approval_pattern_key = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.pattern_key.as_str())
+        .unwrap_or("");
+    let latest_approval_operator_explanation = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.operator_explanation.as_str())
+        .unwrap_or("");
+    let latest_approval_remembered_decision_state = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.remembered_decision_state.as_str())
+        .unwrap_or("");
     let latest_approval_note = snapshot
         .latest_approval
         .as_ref()
@@ -631,6 +706,15 @@ pub async fn run_inspect_session_command(
             "latest_approval_id: {latest_approval_id}\n",
             "latest_approval_state: {latest_approval_state}\n",
             "latest_approval_note: {latest_approval_note}\n",
+            "command: {latest_approval_command}\n",
+            "path: {latest_approval_path}\n",
+            "workspace_root: {latest_approval_workspace_root}\n",
+            "sandbox_profile: {latest_approval_sandbox_profile}\n",
+            "estimated_tool_units: {latest_approval_estimated_tool_units}\n",
+            "risk_reason: {latest_approval_risk_reason}\n",
+            "pattern_key: {latest_approval_pattern_key}\n",
+            "operator_explanation: {latest_approval_operator_explanation}\n",
+            "remembered_decision_state: {latest_approval_remembered_decision_state}\n",
             "latest_background_job_id: {latest_background_job_id}\n",
             "latest_background_job_state: {latest_background_state}\n",
             "consumed_tool_units: {consumed_tool_units}\n",
@@ -645,12 +729,57 @@ pub async fn run_inspect_session_command(
         latest_approval_id = latest_approval_id,
         latest_approval_state = latest_approval_state,
         latest_approval_note = latest_approval_note,
+        latest_approval_command = latest_approval_command,
+        latest_approval_path = latest_approval_path,
+        latest_approval_workspace_root = latest_approval_workspace_root,
+        latest_approval_sandbox_profile = latest_approval_sandbox_profile,
+        latest_approval_estimated_tool_units = latest_approval_estimated_tool_units,
+        latest_approval_risk_reason = latest_approval_risk_reason,
+        latest_approval_pattern_key = latest_approval_pattern_key,
+        latest_approval_operator_explanation = latest_approval_operator_explanation,
+        latest_approval_remembered_decision_state = latest_approval_remembered_decision_state,
         latest_background_job_id = latest_background_job_id,
         latest_background_state = latest_background_state,
         consumed_tool_units = snapshot.budget_usage.consumed_tool_units,
         max_tool_units = snapshot.budget_usage.max_tool_units,
         diagnostics = diagnostics,
         runtime_events = runtime_events,
+    ))
+}
+
+pub async fn run_remembered_approvals_command(endpoint: String) -> Result<String> {
+    let decisions = client::list_remembered_approvals(endpoint).await?;
+    Ok(decisions
+        .into_iter()
+        .map(|decision| {
+            format!(
+                concat!(
+                    "remembered_approval_id: {remembered_approval_id}\n",
+                    "profile_id: {profile_id}\n",
+                    "pattern_key: {pattern_key}\n",
+                    "decision: {decision}\n",
+                    "note: {note}\n",
+                    "created_at: {created_at}\n"
+                ),
+                remembered_approval_id = decision.remembered_approval_id,
+                profile_id = decision.profile_id,
+                pattern_key = decision.pattern_key,
+                decision = decision.decision,
+                note = decision.note,
+                created_at = decision.created_at,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub async fn run_revoke_remembered_approval_command(
+    endpoint: String,
+    remembered_approval_id: String,
+) -> Result<String> {
+    let revoked = client::revoke_remembered_approval(endpoint, remembered_approval_id.clone()).await?;
+    Ok(format!(
+        "remembered_approval_id: {remembered_approval_id}\nrevoked: {revoked}\n"
     ))
 }
 
@@ -754,6 +883,51 @@ pub async fn run_inspect_task_command(
         .as_ref()
         .map(|approval| approval.approval_state.as_str())
         .unwrap_or("");
+    let latest_approval_command = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.command.as_deref())
+        .unwrap_or("");
+    let latest_approval_path = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.path.as_deref())
+        .unwrap_or("");
+    let latest_approval_workspace_root = snapshot
+        .latest_approval
+        .as_ref()
+        .and_then(|approval| approval.workspace_root.as_deref())
+        .unwrap_or("");
+    let latest_approval_sandbox_profile = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.sandbox_profile_name.as_str())
+        .unwrap_or("");
+    let latest_approval_estimated_tool_units = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.estimated_tool_units)
+        .unwrap_or_default();
+    let latest_approval_risk_reason = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.risk_reason.as_str())
+        .unwrap_or("");
+    let latest_approval_pattern_key = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.pattern_key.as_str())
+        .unwrap_or("");
+    let latest_approval_operator_explanation = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.operator_explanation.as_str())
+        .unwrap_or("");
+    let latest_approval_remembered_decision_state = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.remembered_decision_state.as_str())
+        .unwrap_or("");
     let background_jobs = snapshot
         .background_jobs
         .into_iter()
@@ -779,6 +953,15 @@ pub async fn run_inspect_task_command(
             "session_id: {session_id}\n",
             "state: {state}\n",
             "latest_approval_state: {latest_approval_state}\n",
+            "command: {latest_approval_command}\n",
+            "path: {latest_approval_path}\n",
+            "workspace_root: {latest_approval_workspace_root}\n",
+            "sandbox_profile: {latest_approval_sandbox_profile}\n",
+            "estimated_tool_units: {latest_approval_estimated_tool_units}\n",
+            "risk_reason: {latest_approval_risk_reason}\n",
+            "pattern_key: {latest_approval_pattern_key}\n",
+            "operator_explanation: {latest_approval_operator_explanation}\n",
+            "remembered_decision_state: {latest_approval_remembered_decision_state}\n",
             "background_jobs:\n{background_jobs}\n",
             "tool_calls:\n{tool_calls}\n",
             "task_events:\n{task_events}\n"
@@ -787,6 +970,15 @@ pub async fn run_inspect_task_command(
         session_id = snapshot.task.session_id,
         state = snapshot.task.lifecycle_state,
         latest_approval_state = latest_approval_state,
+        latest_approval_command = latest_approval_command,
+        latest_approval_path = latest_approval_path,
+        latest_approval_workspace_root = latest_approval_workspace_root,
+        latest_approval_sandbox_profile = latest_approval_sandbox_profile,
+        latest_approval_estimated_tool_units = latest_approval_estimated_tool_units,
+        latest_approval_risk_reason = latest_approval_risk_reason,
+        latest_approval_pattern_key = latest_approval_pattern_key,
+        latest_approval_operator_explanation = latest_approval_operator_explanation,
+        latest_approval_remembered_decision_state = latest_approval_remembered_decision_state,
         background_jobs = background_jobs,
         tool_calls = tool_calls,
         task_events = task_events,

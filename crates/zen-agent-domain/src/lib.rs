@@ -17,7 +17,10 @@ mod tool_call;
 mod tool_registry;
 mod transcript;
 
-pub use approval::{ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState};
+pub use approval::{
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
+    RememberedApprovalDecision,
+};
 pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
 pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
@@ -35,12 +38,13 @@ pub use llm::{
 pub use memory::{MemoryId, MemoryRecord, MemoryScope};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{
+    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargedPayload,
-    ContextSignalEmittedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobScheduledPayload,
+    BackgroundJobStartedPayload, BudgetChargedPayload, ContextSignalEmittedPayload,
+    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
     SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
     ToolCallStartedPayload, UserPromptSubmittedPayload,

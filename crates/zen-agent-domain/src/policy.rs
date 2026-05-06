@@ -45,6 +45,8 @@ pub struct PolicyDecision {
     pub reason: String,
     pub sandbox_profile_name: String,
     pub estimated_tool_units: u32,
+    pub risk_reason: Option<String>,
+    pub approval_pattern_key: Option<String>,
 }
 
 impl PolicyDecision {
@@ -55,6 +57,8 @@ impl PolicyDecision {
             reason: reason.to_owned(),
             sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
             estimated_tool_units: 1,
+            risk_reason: None,
+            approval_pattern_key: None,
         }
     }
 
@@ -65,6 +69,8 @@ impl PolicyDecision {
             reason: reason.to_owned(),
             sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
             estimated_tool_units: 1,
+            risk_reason: None,
+            approval_pattern_key: None,
         }
     }
 
@@ -75,6 +81,8 @@ impl PolicyDecision {
             reason: reason.to_owned(),
             sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
             estimated_tool_units: 1,
+            risk_reason: None,
+            approval_pattern_key: None,
         }
     }
 
@@ -92,5 +100,15 @@ impl PolicyDecision {
         let mut decision = Self::require_approval(tool_name, reason);
         decision.sandbox_profile_name = sandbox_profile_name.to_owned();
         decision
+    }
+
+    pub fn with_risk(mut self, risk_reason: impl Into<String>) -> Self {
+        self.risk_reason = Some(risk_reason.into());
+        self
+    }
+
+    pub fn with_pattern_key(mut self, pattern_key: impl Into<String>) -> Self {
+        self.approval_pattern_key = Some(pattern_key.into());
+        self
     }
 }

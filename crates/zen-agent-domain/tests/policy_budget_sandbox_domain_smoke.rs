@@ -43,3 +43,26 @@ fn tool_policy_request_carries_context_and_estimated_budget() {
     assert_eq!(request.tool_name, "native.echo");
     assert_eq!(request.estimated_tool_units, 1);
 }
+
+#[test]
+fn policy_decision_can_explain_approval_pattern_and_risk() {
+    let decision = PolicyDecision::require_approval_with_sandbox(
+        "native.shell.run",
+        "workspace shell command",
+        "WORKSPACE_SHELL",
+    )
+    .with_risk("shell command can read workspace state")
+    .with_pattern_key("profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q");
+
+    assert_eq!(
+        decision.risk_reason.as_deref(),
+        Some("shell command can read workspace state")
+    );
+    assert!(
+        decision
+            .approval_pattern_key
+            .as_deref()
+            .unwrap()
+            .contains("native.shell.run")
+    );
+}

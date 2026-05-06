@@ -1,8 +1,10 @@
 use zen_agent_domain::{
+    ApprovalRequiredPayload, ApprovalResolvedPayload,
+    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     AssistantDeltaPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ApprovalResolvedPayload, ProviderErrorClassifiedPayload,
+    ModelCallStartedPayload, ProviderErrorClassifiedPayload, RuntimeEventKind,
+    SessionInterruptedPayload, SessionResumedPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
 
 fn assert_runtime_event_domain_smoke() {
@@ -141,4 +143,57 @@ fn provider_error_event_payload_classifies_operator_visible_error() {
     assert_eq!(RuntimeEventKind::ProviderErrorClassified.as_str(), "ProviderErrorClassified");
     assert_eq!(payload.category, "auth_missing");
     assert!(payload.message.contains("OPENAI_API_KEY"));
+}
+
+#[test]
+fn approval_required_event_carries_safety_context() {
+    let payload = ApprovalRequiredPayload {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        requested_action: "native.shell.run".to_owned(),
+        reason: "workspace shell command".to_owned(),
+        command: Some("cargo test -q".to_owned()),
+        path: None,
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+        estimated_tool_units: 3,
+        risk_reason: "shell command can read workspace state".to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
+                .to_owned(),
+        operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
+    };
+
+    assert_eq!(payload.command.as_deref(), Some("cargo test -q"));
+    assert_eq!(payload.estimated_tool_units, 3);
+}
+
+#[test]
+fn approval_remembered_decision_runtime_events_have_operator_visible_payloads() {
+    assert_eq!(
+        RuntimeEventKind::ApprovalRememberedDecisionApplied.as_str(),
+        "ApprovalRememberedDecisionApplied"
+    );
+    assert_eq!(
+        RuntimeEventKind::ApprovalRememberedDecisionRejected.as_str(),
+        "ApprovalRememberedDecisionRejected"
+    );
+
+    let applied = ApprovalRememberedDecisionAppliedPayload {
+        task_id: "task-1".to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
+                .to_owned(),
+        reason: "reused exact remembered approval".to_owned(),
+    };
+    let rejected = ApprovalRememberedDecisionRejectedPayload {
+        task_id: "task-1".to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:echo hello|path:"
+                .to_owned(),
+        reason: "collision".to_owned(),
+    };
+
+    assert!(applied.pattern_key.contains("native.shell.run"));
+    assert_eq!(rejected.reason, "collision");
 }

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, RuntimeEventKind, RuntimeEventRecord, TranscriptItem,
-    TranscriptItemRole, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, RuntimeEventKind, RuntimeEventRecord, ToolCallCompletedPayload,
+    TranscriptItem, TranscriptItemRole, UserPromptSubmittedPayload,
 };
 
 pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<TranscriptItem>> {
@@ -16,10 +16,11 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::SandboxProfileSelected
             | RuntimeEventKind::ToolCallRequested
             | RuntimeEventKind::ToolCallStarted
-            | RuntimeEventKind::ToolCallCompleted
             | RuntimeEventKind::BudgetCharged
             | RuntimeEventKind::ApprovalRequired
             | RuntimeEventKind::ApprovalResolved
+            | RuntimeEventKind::ApprovalRememberedDecisionApplied
+            | RuntimeEventKind::ApprovalRememberedDecisionRejected
             | RuntimeEventKind::BackgroundJobScheduled
             | RuntimeEventKind::BackgroundJobStarted
             | RuntimeEventKind::BackgroundJobCompleted
@@ -47,6 +48,16 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
                     sequence_no: event.sequence_no,
                     role: TranscriptItemRole::Assistant,
                     text: payload.assistant_text,
+                    source_event_type: event.event_kind.as_str().to_owned(),
+                    recorded_at: event.recorded_at,
+                });
+            }
+            RuntimeEventKind::ToolCallCompleted => {
+                let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
+                items.push(TranscriptItem {
+                    sequence_no: event.sequence_no,
+                    role: TranscriptItemRole::Tool,
+                    text: payload.output_json,
                     source_event_type: event.event_kind.as_str().to_owned(),
                     recorded_at: event.recorded_at,
                 });

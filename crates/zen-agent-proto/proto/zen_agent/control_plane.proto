@@ -105,6 +105,7 @@ message RespondApprovalRequest {
   string approval_request_id = 1;
   string decision = 2;
   string note = 3;
+  bool remember_for_profile = 4;
 }
 
 message RespondApprovalReply {
@@ -262,6 +263,38 @@ message ApprovalRequestSnapshot {
   string requested_action = 4;
   string reason = 5;
   string resolution_note = 6;
+  optional string command = 7;
+  optional string path = 8;
+  optional string workspace_root = 9;
+  string sandbox_profile_name = 10;
+  uint32 estimated_tool_units = 11;
+  string risk_reason = 12;
+  string pattern_key = 13;
+  string operator_explanation = 14;
+  string remembered_decision_state = 15;
+}
+
+message RememberedApprovalDecisionSnapshot {
+  string remembered_approval_id = 1;
+  string profile_id = 2;
+  string pattern_key = 3;
+  string decision = 4;
+  string note = 5;
+  string created_at = 6;
+}
+
+message ListRememberedApprovalsRequest {}
+
+message ListRememberedApprovalsReply {
+  repeated RememberedApprovalDecisionSnapshot decisions = 1;
+}
+
+message RevokeRememberedApprovalRequest {
+  string remembered_approval_id = 1;
+}
+
+message RevokeRememberedApprovalReply {
+  bool revoked = 1;
 }
 
 message BackgroundJobSnapshot {
@@ -423,6 +456,8 @@ service SessionControl {
 
 service ApprovalControl {
   rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
+  rpc ListRememberedApprovals(ListRememberedApprovalsRequest) returns (ListRememberedApprovalsReply);
+  rpc RevokeRememberedApproval(RevokeRememberedApprovalRequest) returns (RevokeRememberedApprovalReply);
 }
 
 service TaskControl {

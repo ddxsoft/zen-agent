@@ -14,10 +14,13 @@ use zen_agent_proto::control::{
     CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
     GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest,
+    HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest,
+    ListRememberedApprovalsRequest, ListTasksRequest,
     ListModelsRequest, ModelDescriptor as ProtoModelDescriptor, ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
-    RespondApprovalRequest, ResumeSessionRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
+    RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
+    RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, StartSessionRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -145,6 +148,15 @@ pub struct ApprovalRequestSnapshot {
     pub requested_action: String,
     pub reason: String,
     pub resolution_note: String,
+    pub command: Option<String>,
+    pub path: Option<String>,
+    pub workspace_root: Option<String>,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+    pub risk_reason: String,
+    pub pattern_key: String,
+    pub operator_explanation: String,
+    pub remembered_decision_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +303,16 @@ pub struct GatewayPromptSnapshot {
     pub applied_skills: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedApprovalDecisionSnapshot {
+    pub remembered_approval_id: String,
+    pub profile_id: String,
+    pub pattern_key: String,
+    pub decision: String,
+    pub note: String,
+    pub created_at: String,
+}
+
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
     let mut health = HealthControlClient::connect(endpoint.clone()).await?;
     let mut version = RuntimeControlClient::connect(endpoint.clone()).await?;
@@ -379,6 +401,7 @@ pub async fn respond_approval(
     approval_request_id: String,
     decision: String,
     note: String,
+    remember_for_profile: bool,
 ) -> Result<ApprovalResponseSnapshot> {
     let mut approval = ApprovalControlClient::connect(endpoint).await?;
     let reply = approval
@@ -386,6 +409,7 @@ pub async fn respond_approval(
             approval_request_id,
             decision,
             note,
+            remember_for_profile,
         })
         .await?
         .into_inner();
@@ -607,6 +631,35 @@ pub async fn get_session_diagnostics(
     })
 }
 
+pub async fn list_remembered_approvals(
+    endpoint: String,
+) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
+    let mut approval = ApprovalControlClient::connect(endpoint).await?;
+    let reply = approval
+        .list_remembered_approvals(ListRememberedApprovalsRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .decisions
+        .into_iter()
+        .map(map_remembered_approval_snapshot)
+        .collect())
+}
+
+pub async fn revoke_remembered_approval(
+    endpoint: String,
+    remembered_approval_id: String,
+) -> Result<bool> {
+    let mut approval = ApprovalControlClient::connect(endpoint).await?;
+    let reply = approval
+        .revoke_remembered_approval(RevokeRememberedApprovalRequest {
+            remembered_approval_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.revoked)
+}
+
 pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
     let mut provider = ProviderControlClient::connect(endpoint).await?;
     let reply = provider
@@ -802,6 +855,15 @@ fn map_approval_snapshot(approval: ProtoApprovalRequestSnapshot) -> ApprovalRequ
         requested_action: approval.requested_action,
         reason: approval.reason,
         resolution_note: approval.resolution_note,
+        command: approval.command,
+        path: approval.path,
+        workspace_root: approval.workspace_root,
+        sandbox_profile_name: approval.sandbox_profile_name,
+        estimated_tool_units: approval.estimated_tool_units,
+        risk_reason: approval.risk_reason,
+        pattern_key: approval.pattern_key,
+        operator_explanation: approval.operator_explanation,
+        remembered_decision_state: approval.remembered_decision_state,
     }
 }
 
@@ -884,6 +946,19 @@ fn map_compatibility_entry_snapshot(
         status: entry.status,
         operator_action: entry.operator_action,
         evidence_ref: entry.evidence_ref,
+    }
+}
+
+fn map_remembered_approval_snapshot(
+    decision: ProtoRememberedApprovalDecisionSnapshot,
+) -> RememberedApprovalDecisionSnapshot {
+    RememberedApprovalDecisionSnapshot {
+        remembered_approval_id: decision.remembered_approval_id,
+        profile_id: decision.profile_id,
+        pattern_key: decision.pattern_key,
+        decision: decision.decision,
+        note: decision.note,
+        created_at: decision.created_at,
     }
 }
 

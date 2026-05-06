@@ -317,3 +317,36 @@ fn proto_exposes_m4_provider_control_contract() {
         model: "qwen2.5-coder".to_owned(),
     };
 }
+
+#[test]
+fn proto_exposes_m5_approval_safety_contract() {
+    let approval = zen_agent_proto::control::ApprovalRequestSnapshot {
+        approval_request_id: "approval-1".to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: "PENDING".to_owned(),
+        requested_action: "native.shell.run".to_owned(),
+        reason: "workspace shell command".to_owned(),
+        resolution_note: String::new(),
+        command: Some("cargo test -q".to_owned()),
+        path: None,
+        workspace_root: Some("E:/taiyi-soft/zen-agent".to_owned()),
+        sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
+        estimated_tool_units: 3,
+        risk_reason: "shell command can read workspace state".to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
+                .to_owned(),
+        operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
+        remembered_decision_state: "NONE".to_owned(),
+    };
+
+    let remember = zen_agent_proto::control::RespondApprovalRequest {
+        approval_request_id: "approval-1".to_owned(),
+        decision: "approve".to_owned(),
+        note: "ok".to_owned(),
+        remember_for_profile: true,
+    };
+
+    assert_eq!(approval.estimated_tool_units, 3);
+    assert!(remember.remember_for_profile);
+}

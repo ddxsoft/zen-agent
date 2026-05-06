@@ -186,6 +186,8 @@ pub fn assemble_replay_messages_with_trace(
             | RuntimeEventKind::BudgetCharged
             | RuntimeEventKind::ApprovalRequired
             | RuntimeEventKind::ApprovalResolved
+            | RuntimeEventKind::ApprovalRememberedDecisionApplied
+            | RuntimeEventKind::ApprovalRememberedDecisionRejected
             | RuntimeEventKind::BackgroundJobScheduled
             | RuntimeEventKind::BackgroundJobStarted
             | RuntimeEventKind::BackgroundJobCompleted
