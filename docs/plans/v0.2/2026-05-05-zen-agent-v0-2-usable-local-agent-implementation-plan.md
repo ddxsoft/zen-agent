@@ -72,13 +72,17 @@
 
 - [2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-06-v0-2-m6-local-skills-and-release-closure-implementation-plan.md)
 
+当前 release closure 草案是：
+
+- [2026-05-06-zen-agent-v0.2-release-closure.md](/e:/taiyi-soft/zen-agent/docs/architecture/v0.2/2026-05-06-zen-agent-v0.2-release-closure.md)
+
 最近完成并已冻结的基线是：
 
 - [2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md](/e:/taiyi-soft/zen-agent/docs/plans/v0.2/2026-05-05-v0-2-m3-native-workspace-tools-implementation-plan.md)
 
 `M4` 已冻结 CLI/TUI direct local chat workflow。`M5` 的 approval/resume/background scheduler operational hardening 已按当前代码状态落地完成，不新增工具能力，也不改变 service-owned runtime ownership。
 
-`M6` 的当前执行范围是 filesystem-backed local skills、direct CLI prompt skill injection，以及 `v0.2` operator/release contract 收口；它不扩张 marketplace、dynamic loading、MCP、plugin runtime 或新的 client ownership。
+`M6` 的当前执行范围是 filesystem-backed local skills、direct CLI prompt skill injection，以及 `v0.2` operator/release contract 收口；它不扩张 marketplace、dynamic loading、skills sync、MCP、WASM、plugin runtime 或新的 client ownership。
 
 `M2` 拆分时已根据现有代码基线补入一个关键隐含任务：把结构化 tool definitions 传进真实 provider request；否则 `M1` 已成立的 tool-call loop 无法在真实 OpenAI-compatible adapter 上稳定复现。
 
@@ -129,7 +133,7 @@
 - 模型可以触发并完成至少一个 native tool call
 - approval-required tool 可以 approve 和 deny
 - policy、budget、sandbox 的约束被测试覆盖
-- local skills 可以从文件系统发现并注入 context
+- local skills 可以从 `.zen-agent/skills` 与 `<workspace>/skills` 发现，并通过 `prompt --skill` 注入 context
 - service scheduler 可以执行 due background job
 - `cargo test -q` 全 workspace 通过
 

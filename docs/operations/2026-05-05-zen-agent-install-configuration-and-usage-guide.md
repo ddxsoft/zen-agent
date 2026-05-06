@@ -57,6 +57,7 @@ POSIX shell:
 - `.zen-agent/service.json`
 - `.zen-agent/client.json`
 - `.zen-agent/state.sqlite3`
+- `.zen-agent/skills/`
 
 如果需要在别的目录初始化：
 
@@ -81,6 +82,9 @@ POSIX shell:
 - `.zen-agent/service.json`
 - `.zen-agent/client.json`
 - `.zen-agent/state.sqlite3`
+- `.zen-agent/skills/`
+
+本地 skill discovery 额外读取 `<workspace>/skills/`。如果同名 skill 同时出现在 `.zen-agent/skills/` 和 `<workspace>/skills/`，workspace 版本覆盖 profile 版本。
 
 ### `service.json`
 
@@ -270,6 +274,12 @@ POSIX shell:
 .\target\release\zen-agent-cli.exe transcript <session_id>
 ```
 
+如果要附加本地 skill context：
+
+```powershell
+.\target\release\zen-agent-cli.exe prompt <session_id> "summarize the repo state" --skill skill.workspace-research
+```
+
 需要审批的工具调用可以先提交 prompt，再通过 session inspection 找到 approval request：
 
 ```powershell
@@ -292,6 +302,7 @@ POSIX shell:
 
 - `extensions` 查看 gateway / plugin / skill catalog
 - `compatibility` 查看兼容矩阵和退休边界
+- skills 目录搜索顺序是 `.zen-agent/skills/*.json` 然后 `<workspace>/skills/*.json`
 
 ### Send a gateway prompt
 
@@ -394,9 +405,9 @@ TUI 支持以下视图：
 
 ## 11. Scope Reminder
 
-`v0.2-M4` 当前仍是单用户本地 / self-host 阶段。以下内容不在本阶段支持范围内：
+`v0.2` 当前仍是单用户本地 / self-host 阶段。以下内容不在本阶段支持范围内：
 
 - Docker / Kubernetes / system service packaging
-- plugin marketplace / MCP / WASM / dynamic loading
+- plugin marketplace / skills sync / MCP / WASM / dynamic loading
 - 多租户、团队治理、operator cockpit
 - 外部 observability sink，如 Prometheus / OpenTelemetry
