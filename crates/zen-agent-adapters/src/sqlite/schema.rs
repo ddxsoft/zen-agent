@@ -1,4 +1,5 @@
 use anyhow::Result;
+use sqlx::Row;
 use sqlx::SqlitePool;
 
 pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
@@ -221,6 +222,35 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(
+        pool,
+        "session_context_projections",
+        "source_first_sequence_no",
+        "INTEGER NOT NULL DEFAULT 1",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "session_context_projections",
+        "source_last_sequence_no",
+        "INTEGER NOT NULL DEFAULT 1",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "session_context_projections",
+        "source_event_count",
+        "INTEGER NOT NULL DEFAULT 1",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "session_context_projections",
+        "compression_reason",
+        "TEXT NOT NULL DEFAULT 'legacy_projection'",
+    )
+    .await?;
+
     sqlx::query(
         r#"
         CREATE INDEX IF NOT EXISTS idx_tasks_session_created
@@ -356,5 +386,27 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    Ok(())
+}
+
+async fn ensure_column(
+    pool: &SqlitePool,
+    table_name: &str,
+    column_name: &str,
+    definition: &str,
+) -> Result<()> {
+    let rows = sqlx::query(&format!("PRAGMA table_info({table_name})"))
+        .fetch_all(pool)
+        .await?;
+    let exists = rows
+        .iter()
+        .any(|row| row.get::<&str, _>("name") == column_name);
+    if !exists {
+        sqlx::query(&format!(
+            "ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}"
+        ))
+        .execute(pool)
+        .await?;
+    }
     Ok(())
 }

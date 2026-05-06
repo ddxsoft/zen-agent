@@ -302,6 +302,14 @@ message GetSessionDiagnosticsReply {
   repeated RuntimeEventSnapshot runtime_events = 6;
   uint64 latest_runtime_sequence_no = 7;
   string latest_streaming_event_type = 8;
+  string latest_context_pressure_state = 9;
+  uint32 latest_context_used_units = 10;
+  uint32 latest_context_max_units = 11;
+  string memory_recall_state = 12;
+  uint32 memory_recall_count = 13;
+  string memory_write_state = 14;
+  string recovery_projection_state = 15;
+  string latest_compression_summary = 16;
 }
 
 message GetTaskDiagnosticsRequest {

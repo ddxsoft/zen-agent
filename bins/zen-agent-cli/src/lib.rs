@@ -71,6 +71,49 @@ pub fn format_operator_error(message: &str) -> String {
     format!("category: {category}\nerror: {message}\n")
 }
 
+pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> String {
+    let context = match (
+        snapshot.latest_context_pressure_state.as_deref(),
+        snapshot.latest_context_used_units,
+        snapshot.latest_context_max_units,
+    ) {
+        (Some(state), Some(used), Some(max)) => format!("{state} {used}/{max}"),
+        (Some(state), _, _) => state.to_owned(),
+        _ => String::new(),
+    };
+    let memory_recall = match (
+        snapshot.memory_recall_state.as_deref(),
+        snapshot.memory_recall_count,
+    ) {
+        (Some(state), Some(count)) => format!("{state} {count}"),
+        (Some(state), None) => state.to_owned(),
+        _ => String::new(),
+    };
+    let memory_write = snapshot.memory_write_state.clone().unwrap_or_default();
+    let recovery = snapshot
+        .recovery_projection_state
+        .clone()
+        .unwrap_or_default();
+    let compression = snapshot
+        .latest_compression_summary
+        .clone()
+        .unwrap_or_default();
+    format!(
+        concat!(
+            "context: {context}\n",
+            "memory recall: {memory_recall}\n",
+            "memory write: {memory_write}\n",
+            "recovery: {recovery}\n",
+            "compression: {compression}\n"
+        ),
+        context = context,
+        memory_recall = memory_recall,
+        memory_write = memory_write,
+        recovery = recovery,
+        compression = compression,
+    )
+}
+
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(format!(
@@ -483,6 +526,7 @@ pub async fn run_inspect_session_command(
         .as_ref()
         .map(|job| job.background_job_id.as_str())
         .unwrap_or("");
+    let diagnostics = format_diagnostics(&snapshot);
     let runtime_events = snapshot
         .runtime_events
         .into_iter()
@@ -503,6 +547,7 @@ pub async fn run_inspect_session_command(
             "latest_background_job_state: {latest_background_state}\n",
             "consumed_tool_units: {consumed_tool_units}\n",
             "max_tool_units: {max_tool_units}\n",
+            "{diagnostics}",
             "runtime_events:\n{runtime_events}\n"
         ),
         session_id = snapshot.session.session_id,
@@ -516,6 +561,7 @@ pub async fn run_inspect_session_command(
         latest_background_state = latest_background_state,
         consumed_tool_units = snapshot.budget_usage.consumed_tool_units,
         max_tool_units = snapshot.budget_usage.max_tool_units,
+        diagnostics = diagnostics,
         runtime_events = runtime_events,
     ))
 }

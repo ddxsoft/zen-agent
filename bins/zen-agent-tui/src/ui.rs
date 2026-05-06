@@ -29,6 +29,8 @@ pub struct InteractiveChatState {
     pub latest_approval_state: Option<String>,
     pub latest_tool_activity: Vec<String>,
     pub latest_context_signal: Option<String>,
+    pub latest_memory_signal: Option<String>,
+    pub latest_recovery_signal: Option<String>,
     pub consumed_tool_units: u32,
     pub max_tool_units: u32,
     pub latest_sequence_no: u64,
@@ -49,6 +51,8 @@ impl InteractiveChatState {
             latest_approval_state: None,
             latest_tool_activity: Vec::new(),
             latest_context_signal: None,
+            latest_memory_signal: None,
+            latest_recovery_signal: None,
             consumed_tool_units: 0,
             max_tool_units: 0,
             latest_sequence_no: 0,
@@ -130,10 +134,28 @@ impl InteractiveChatState {
                 }
             }
             "ContextSignalEmitted" => {
-                self.latest_context_signal = value
+                let pressure = value
                     .get("pressure_state")
                     .and_then(|text| text.as_str())
-                    .map(str::to_owned);
+                    .unwrap_or("");
+                let used = value
+                    .get("used_context_units")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                let max = value
+                    .get("max_context_units")
+                    .and_then(|item| item.as_u64())
+                    .unwrap_or(0);
+                let note = value.get("note").and_then(|text| text.as_str()).unwrap_or("");
+                self.latest_context_signal = if pressure.is_empty() {
+                    None
+                } else if used > 0 && max > 0 {
+                    Some(format!("{pressure} {used}/{max}"))
+                } else {
+                    Some(pressure.to_owned())
+                };
+                self.latest_memory_signal = parse_memory_signal(note);
+                self.latest_recovery_signal = parse_recovery_signal(note);
             }
             _ => {}
         }
@@ -162,6 +184,36 @@ impl InteractiveChatState {
             .map(|approval| approval.approval_state.clone());
         self.consumed_tool_units = snapshot.budget_usage.consumed_tool_units;
         self.max_tool_units = snapshot.budget_usage.max_tool_units;
+        self.latest_context_signal = match (
+            snapshot.latest_context_pressure_state.as_deref(),
+            snapshot.latest_context_used_units,
+            snapshot.latest_context_max_units,
+        ) {
+            (Some(state), Some(used), Some(max)) => Some(format!("{state} {used}/{max}")),
+            (Some(state), _, _) => Some(state.to_owned()),
+            _ => None,
+        };
+        self.latest_memory_signal = match (
+            snapshot.memory_recall_state.as_deref(),
+            snapshot.memory_recall_count,
+            snapshot.memory_write_state.as_deref(),
+        ) {
+            (Some(recall), Some(count), Some(write)) => {
+                Some(format!("recall {recall} {count} | write {write}"))
+            }
+            (Some(recall), Some(count), None) => Some(format!("recall {recall} {count}")),
+            (Some(recall), None, Some(write)) => Some(format!("recall {recall} | write {write}")),
+            (None, None, Some(write)) => Some(format!("write {write}")),
+            _ => None,
+        };
+        self.latest_recovery_signal = match (
+            snapshot.recovery_projection_state.as_deref(),
+            snapshot.latest_compression_summary.as_deref(),
+        ) {
+            (Some(recovery), Some(compression)) => Some(format!("{recovery} {compression}")),
+            (Some(recovery), None) => Some(recovery.to_owned()),
+            _ => None,
+        };
         self.assistant_stream_text.clear();
         self.runtime_events.clear();
         for event in &snapshot.runtime_events {
@@ -423,9 +475,39 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "consumed_tool_units: {}\nmax_tool_units: {}\nlatest_approval: {}\nlatest_background: {}",
+            "consumed_tool_units: {}\nmax_tool_units: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
+            match (
+                snapshot.latest_context_pressure_state.as_deref(),
+                snapshot.latest_context_used_units,
+                snapshot.latest_context_max_units
+            ) {
+                (Some(state), Some(used), Some(max)) => format!("{state} {used}/{max}"),
+                (Some(state), _, _) => state.to_owned(),
+                _ => String::new(),
+            },
+            match (
+                snapshot.memory_recall_state.as_deref(),
+                snapshot.memory_recall_count,
+                snapshot.memory_write_state.as_deref()
+            ) {
+                (Some(recall), Some(count), Some(write)) => {
+                    format!("recall {recall} {count} | write {write}")
+                }
+                (Some(recall), Some(count), None) => format!("recall {recall} {count}"),
+                (Some(recall), None, Some(write)) => format!("recall {recall} | write {write}"),
+                (None, None, Some(write)) => format!("write {write}"),
+                _ => String::new(),
+            },
+            match (
+                snapshot.recovery_projection_state.as_deref(),
+                snapshot.latest_compression_summary.as_deref()
+            ) {
+                (Some(recovery), Some(compression)) => format!("{recovery} {compression}"),
+                (Some(recovery), None) => recovery.to_owned(),
+                _ => String::new(),
+            },
             snapshot
                 .latest_approval
                 .as_ref()
@@ -587,7 +669,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(9),
         Constraint::Min(10),
-        Constraint::Length(7),
+        Constraint::Length(9),
         Constraint::Length(4),
     ])
     .split(frame.area());
@@ -635,9 +717,39 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "consumed_tool_units: {}\nmax_tool_units: {}\nruntime_events:\n{}",
+            "consumed_tool_units: {}\nmax_tool_units: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
+            match (
+                snapshot.latest_context_pressure_state.as_deref(),
+                snapshot.latest_context_used_units,
+                snapshot.latest_context_max_units
+            ) {
+                (Some(state), Some(used), Some(max)) => format!("{state} {used}/{max}"),
+                (Some(state), _, _) => state.to_owned(),
+                _ => String::new(),
+            },
+            match (
+                snapshot.memory_recall_state.as_deref(),
+                snapshot.memory_recall_count,
+                snapshot.memory_write_state.as_deref()
+            ) {
+                (Some(recall), Some(count), Some(write)) => {
+                    format!("recall {recall} {count} | write {write}")
+                }
+                (Some(recall), Some(count), None) => format!("recall {recall} {count}"),
+                (Some(recall), None, Some(write)) => format!("recall {recall} | write {write}"),
+                (None, None, Some(write)) => format!("write {write}"),
+                _ => String::new(),
+            },
+            match (
+                snapshot.recovery_projection_state.as_deref(),
+                snapshot.latest_compression_summary.as_deref()
+            ) {
+                (Some(recovery), Some(compression)) => format!("{recovery} {compression}"),
+                (Some(recovery), None) => recovery.to_owned(),
+                _ => String::new(),
+            },
             snapshot
                 .runtime_events
                 .iter()
@@ -658,7 +770,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
 pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     let areas = Layout::vertical([
-        Constraint::Length(8),
+        Constraint::Length(10),
         Constraint::Min(10),
         Constraint::Length(7),
         Constraint::Length(4),
@@ -688,7 +800,7 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {}\nlatest_sequence: {}\ntask: {} {}\napproval: {} {}\ncontext: {} | budget: {}/{}",
+            "session: {}\nlatest_sequence: {}\ntask: {} {}\napproval: {} {}\ncontext: {}\nmemory: {}\nrecovery: {}\nbudget: {}/{}",
             state.session_id,
             state.latest_sequence_no,
             state.latest_task_id.as_deref().unwrap_or(""),
@@ -696,6 +808,8 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
             state.latest_approval_request_id.as_deref().unwrap_or(""),
             state.latest_approval_state.as_deref().unwrap_or(""),
             state.latest_context_signal.as_deref().unwrap_or(""),
+            state.latest_memory_signal.as_deref().unwrap_or(""),
+            state.latest_recovery_signal.as_deref().unwrap_or(""),
             state.consumed_tool_units,
             state.max_tool_units
         ))
@@ -783,4 +897,37 @@ pub fn render_interactive_chat_to_string(
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+fn parse_memory_signal(note: &str) -> Option<String> {
+    let recall = note
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("memory_recall="))
+        .map(str::to_owned);
+    let count = note
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("memory="))
+        .map(str::to_owned);
+    let write = note
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("memory_write="))
+        .map(str::to_owned);
+    match (recall, count, write) {
+        (Some(recall), Some(count), Some(write)) => Some(format!("recall {recall} {count} | write {write}")),
+        (Some(recall), Some(count), None) => Some(format!("recall {recall} {count}")),
+        (Some(recall), None, Some(write)) => Some(format!("recall {recall} | write {write}")),
+        (None, None, Some(write)) => Some(format!("write {write}")),
+        _ => None,
+    }
+}
+
+fn parse_recovery_signal(note: &str) -> Option<String> {
+    let projection = note
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("projection="))
+        .map(|value| value.to_ascii_uppercase());
+    match projection {
+        Some(projection) => Some(projection),
+        None => None,
+    }
 }

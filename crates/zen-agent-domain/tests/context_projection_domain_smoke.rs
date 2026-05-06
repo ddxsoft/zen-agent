@@ -10,6 +10,10 @@ fn session_context_projection_binds_session_workspace_and_sequence() {
         session_id: SessionId(Uuid::from_u128(1)),
         workspace_id: "default".to_owned(),
         through_sequence_no: 8,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: 8,
+        source_event_count: 8,
+        compression_reason: "threshold_exceeded".to_owned(),
         compressed_transcript: "Earlier transcript context".to_owned(),
         created_at: now,
         updated_at: now,
@@ -18,6 +22,10 @@ fn session_context_projection_binds_session_workspace_and_sequence() {
     assert_eq!(record.session_id.0, Uuid::from_u128(1));
     assert_eq!(record.workspace_id, "default");
     assert_eq!(record.through_sequence_no, 8);
+    assert_eq!(record.source_first_sequence_no, 1);
+    assert_eq!(record.source_last_sequence_no, 8);
+    assert_eq!(record.source_event_count, 8);
+    assert_eq!(record.compression_reason, "threshold_exceeded");
 }
 
 #[test]
@@ -28,10 +36,34 @@ fn session_context_projection_rejects_non_positive_sequence() {
         session_id: SessionId(Uuid::from_u128(2)),
         workspace_id: "default".to_owned(),
         through_sequence_no: 0,
+        source_first_sequence_no: 0,
+        source_last_sequence_no: 0,
+        source_event_count: 0,
+        compression_reason: String::new(),
         compressed_transcript: "Earlier transcript context".to_owned(),
         created_at: now,
         updated_at: now,
     };
 
     assert!(record.validate().is_err());
+}
+
+#[test]
+fn session_context_projection_records_compression_range_and_reason() {
+    let projection = SessionContextProjectionRecord::new_for_compression(
+        SessionId(Uuid::new_v4()),
+        "bootstrap-workspace".to_owned(),
+        2,
+        9,
+        6,
+        "threshold_exceeded".to_owned(),
+        "COMPRESSED CONTEXT".to_owned(),
+        OffsetDateTime::now_utc(),
+    );
+
+    projection.validate().expect("valid projection");
+    assert_eq!(projection.source_first_sequence_no, 2);
+    assert_eq!(projection.source_last_sequence_no, 9);
+    assert_eq!(projection.source_event_count, 6);
+    assert_eq!(projection.compression_reason, "threshold_exceeded");
 }

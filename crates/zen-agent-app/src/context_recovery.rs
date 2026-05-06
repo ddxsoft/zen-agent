@@ -1,9 +1,8 @@
 use anyhow::Result;
 use time::OffsetDateTime;
-use uuid::Uuid;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
-    RuntimeEventRecord, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 
@@ -16,6 +15,11 @@ pub struct SessionPromptContext {
     pub through_sequence_no: Option<i64>,
     pub latest_sequence_no: i64,
     pub used_persisted_projection: bool,
+    pub projection_source: String,
+    pub source_first_sequence_no: Option<i64>,
+    pub source_last_sequence_no: Option<i64>,
+    pub source_event_count: usize,
+    pub compression_reason: Option<String>,
 }
 
 pub async fn load_or_rebuild_session_prompt_context<E, P>(
@@ -47,6 +51,11 @@ where
             through_sequence_no: Some(projection.through_sequence_no),
             latest_sequence_no,
             used_persisted_projection: true,
+            projection_source: "persisted".to_owned(),
+            source_first_sequence_no: Some(projection.source_first_sequence_no),
+            source_last_sequence_no: Some(projection.source_last_sequence_no),
+            source_event_count: projection.source_event_count,
+            compression_reason: Some(projection.compression_reason),
         });
     }
 
@@ -64,15 +73,19 @@ where
     ) {
         let now = OffsetDateTime::now_utc();
         projection_store
-            .upsert_latest_session_projection(SessionContextProjectionRecord {
-                projection_id: SessionContextProjectionId(Uuid::new_v4()),
-                session_id: session_id.clone(),
-                workspace_id: workspace_id.to_owned(),
+            .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+                session_id.clone(),
+                workspace_id.to_owned(),
+                decision.source_first_sequence_no.unwrap_or(through_sequence_no),
                 through_sequence_no,
+                decision.source_event_count.max(1),
+                decision
+                    .compression_reason
+                    .clone()
+                    .unwrap_or_else(|| "threshold_exceeded".to_owned()),
                 compressed_transcript,
-                created_at: now,
-                updated_at: now,
-            })
+                now,
+            ))
             .await?;
     }
 
@@ -84,11 +97,21 @@ where
         None => prior_events,
     };
 
+    let has_compressed_block = decision.compressed_block.is_some();
     Ok(SessionPromptContext {
         compressed_block: decision.compressed_block,
         replay_events,
         through_sequence_no: decision.through_sequence_no,
         latest_sequence_no,
         used_persisted_projection: false,
+        projection_source: if has_compressed_block {
+            "rebuilt".to_owned()
+        } else {
+            "none".to_owned()
+        },
+        source_first_sequence_no: decision.source_first_sequence_no,
+        source_last_sequence_no: decision.through_sequence_no,
+        source_event_count: decision.source_event_count,
+        compression_reason: decision.compression_reason,
     })
 }

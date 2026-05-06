@@ -21,6 +21,9 @@ impl ContextCompressionPolicy {
 pub struct ContextCompressionDecision {
     pub compressed_block: Option<String>,
     pub through_sequence_no: Option<i64>,
+    pub source_first_sequence_no: Option<i64>,
+    pub source_event_count: usize,
+    pub compression_reason: Option<String>,
     pub tail_items: Vec<TranscriptItem>,
 }
 
@@ -32,6 +35,9 @@ pub fn compress_transcript_for_context(
         return ContextCompressionDecision {
             compressed_block: None,
             through_sequence_no: None,
+            source_first_sequence_no: None,
+            source_event_count: 0,
+            compression_reason: None,
             tail_items: items.to_vec(),
         };
     }
@@ -54,6 +60,9 @@ pub fn compress_transcript_for_context(
     ContextCompressionDecision {
         compressed_block: Some(compressed_block),
         through_sequence_no: head.last().map(|item| item.sequence_no),
+        source_first_sequence_no: head.first().map(|item| item.sequence_no),
+        source_event_count: head.len(),
+        compression_reason: Some("threshold_exceeded".to_owned()),
         tail_items,
     }
 }

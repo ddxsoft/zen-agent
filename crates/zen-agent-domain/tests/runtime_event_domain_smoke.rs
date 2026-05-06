@@ -110,3 +110,20 @@ fn runtime_event_domain_smoke() {
 fn streaming_runtime_event_smoke() {
     assert_runtime_event_domain_smoke();
 }
+
+#[test]
+fn context_pressure_payload_carries_non_placeholder_accounting() {
+    let payload = ContextSignalEmittedPayload {
+        task_id: "task-1".to_owned(),
+        pressure_state: "WARN".to_owned(),
+        used_context_units: 90,
+        max_context_units: 100,
+        note: "context pressure WARN: 90/100 units; memory=2 projection=persisted replay_events=4"
+            .to_owned(),
+    };
+
+    assert_eq!(payload.pressure_state, "WARN");
+    assert_eq!(payload.used_context_units, 90);
+    assert_eq!(payload.max_context_units, 100);
+    assert!(payload.note.contains("projection=persisted"));
+}

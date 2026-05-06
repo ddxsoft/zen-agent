@@ -11,6 +11,7 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
@@ -19,9 +20,9 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
-use zen_agent_domain::{PersonalBudgetLimit, WorkspaceId};
+use zen_agent_domain::{MemoryId, MemoryRecord, PersonalBudgetLimit, WorkspaceId};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
-use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort, RuntimeEventStorePort};
+use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort, MemoryStorePort, RuntimeEventStorePort};
 
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -38,6 +39,7 @@ pub use session_runtime::{
     TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
+
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
     inner: SqliteRuntimeStateStore,
@@ -88,6 +90,66 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
     ) -> Result<Vec<RuntimeEventRecord>> {
         self.inner
             .list_session_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FaultInjectingMemoryStore {
+    inner: SqliteRuntimeStateStore,
+    fail_recall: bool,
+    fail_write: bool,
+    write_attempts: Arc<AtomicUsize>,
+}
+
+impl FaultInjectingMemoryStore {
+    fn recall_failing(inner: SqliteRuntimeStateStore) -> Self {
+        Self {
+            inner,
+            fail_recall: true,
+            fail_write: false,
+            write_attempts: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn write_failing(inner: SqliteRuntimeStateStore) -> Self {
+        Self {
+            inner,
+            fail_recall: false,
+            fail_write: true,
+            write_attempts: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+#[async_trait]
+impl MemoryStorePort for FaultInjectingMemoryStore {
+    async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+        if self.fail_write {
+            self.write_attempts.fetch_add(1, Ordering::SeqCst);
+            return Err(anyhow!("memory write fault injected"));
+        }
+        self.inner.create_memory(memory).await
+    }
+
+    async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord> {
+        self.inner.update_memory(memory).await
+    }
+
+    async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
+        self.inner.get_memory(memory_id).await
+    }
+
+    async fn list_memories_for_context(
+        &self,
+        workspace_id: &str,
+        session_id: Option<&SessionId>,
+    ) -> Result<Vec<MemoryRecord>> {
+        if self.fail_recall {
+            return Err(anyhow!("memory recall fault injected"));
+        }
+        self.inner
+            .list_memories_for_context(workspace_id, session_id)
             .await
     }
 }
@@ -187,6 +249,26 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
 >;
+pub type RecallFailingTestAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    FaultInjectingMemoryStore,
+    SqliteRuntimeStateStore,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
+    RecordingChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
+    StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
+>;
+pub type WriteFailingTestAppService = RecallFailingTestAppService;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let mut path = std::env::temp_dir();
@@ -380,6 +462,76 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_memory_recall_failing_test_service() -> anyhow::Result<RecallFailingTestAppService> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-memory-recall-failing-app-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-memory-recall-failing-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
+    let memory_store = FaultInjectingMemoryStore::recall_failing(store.clone());
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        memory_store,
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFailingTestAppService> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-memory-write-failing-app-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-memory-write-failing-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
+    let memory_store = FaultInjectingMemoryStore::write_failing(store.clone());
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        memory_store,
         store.clone(),
         StaticToolRegistry::for_p4_m3(),
         NativeAndLegacyToolExecutor::for_p4_m3(),

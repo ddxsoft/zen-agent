@@ -633,6 +633,16 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .collect(),
             latest_runtime_sequence_no: snapshot.latest_runtime_sequence_no as u64,
             latest_streaming_event_type: snapshot.latest_streaming_event_type.unwrap_or_default(),
+            latest_context_pressure_state: snapshot
+                .latest_context_pressure_state
+                .unwrap_or_default(),
+            latest_context_used_units: snapshot.latest_context_used_units.unwrap_or_default(),
+            latest_context_max_units: snapshot.latest_context_max_units.unwrap_or_default(),
+            memory_recall_state: snapshot.memory_recall_state.unwrap_or_default(),
+            memory_recall_count: snapshot.memory_recall_count.unwrap_or_default(),
+            memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
+            recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
+            latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),
         }))
     }
 

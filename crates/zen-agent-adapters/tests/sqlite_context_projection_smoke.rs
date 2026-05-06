@@ -38,6 +38,38 @@ async fn sqlite_projection_store_persists_latest_projection_across_reopen() -> R
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_context_projection_roundtrips_compression_metadata() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m3-context-projection");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let now = OffsetDateTime::now_utc();
+
+    store.create_session(session.clone()).await?;
+    let stored = store
+        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+            2,
+            9,
+            6,
+            "threshold_exceeded".to_owned(),
+            "COMPRESSED CONTEXT".to_owned(),
+            now,
+        ))
+        .await?;
+    let loaded = store
+        .get_latest_session_projection(&session.session_id)
+        .await?
+        .expect("projection");
+
+    assert_eq!(loaded.source_first_sequence_no, stored.source_first_sequence_no);
+    assert_eq!(loaded.source_last_sequence_no, stored.source_last_sequence_no);
+    assert_eq!(loaded.source_event_count, stored.source_event_count);
+    assert_eq!(loaded.compression_reason, "threshold_exceeded");
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -70,6 +102,10 @@ fn make_projection(
         session_id: session.session_id.clone(),
         workspace_id: session.workspace_id.clone(),
         through_sequence_no,
+        source_first_sequence_no: 1,
+        source_last_sequence_no: through_sequence_no,
+        source_event_count: through_sequence_no as usize,
+        compression_reason: "legacy_projection".to_owned(),
         compressed_transcript: compressed_transcript.to_owned(),
         created_at: OffsetDateTime::now_utc(),
         updated_at: OffsetDateTime::now_utc(),

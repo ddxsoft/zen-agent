@@ -312,6 +312,28 @@ fn cli_formats_control_plane_errors_with_operator_category() {
     assert!(context.contains("category: context"));
 }
 
+#[test]
+fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        latest_context_pressure_state: Some("WARN".to_owned()),
+        latest_context_used_units: Some(7200),
+        latest_context_max_units: Some(8000),
+        memory_recall_state: Some("OK".to_owned()),
+        memory_recall_count: Some(3),
+        memory_write_state: Some("DEGRADED".to_owned()),
+        recovery_projection_state: Some("PERSISTED".to_owned()),
+        latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("context: WARN 7200/8000"));
+    assert!(rendered.contains("memory recall: OK 3"));
+    assert!(rendered.contains("memory write: DEGRADED"));
+    assert!(rendered.contains("recovery: PERSISTED"));
+}
+
 #[tokio::test]
 async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

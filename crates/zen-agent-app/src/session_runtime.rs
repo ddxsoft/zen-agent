@@ -34,7 +34,10 @@ use zen_agent_ports::{
 use crate::{
     build_bootstrap_workspace, context_recovery::load_or_rebuild_session_prompt_context,
     memory_context::CapturedMessagesPort,
-    prompt_assembly::{assemble_replay_messages, assemble_turn_messages},
+    prompt_assembly::{
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        PromptAssemblyTrace,
+    },
     transcript_projection::project_transcript,
 };
 
@@ -176,6 +179,14 @@ pub struct SessionDiagnosticsSnapshot {
     pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
     pub latest_runtime_sequence_no: i64,
     pub latest_streaming_event_type: Option<String>,
+    pub latest_context_pressure_state: Option<String>,
+    pub latest_context_used_units: Option<u32>,
+    pub latest_context_max_units: Option<u32>,
+    pub memory_recall_state: Option<String>,
+    pub memory_recall_count: Option<u32>,
+    pub memory_write_state: Option<String>,
+    pub recovery_projection_state: Option<String>,
+    pub latest_compression_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +388,56 @@ where
     K: ExtensionCatalogPort,
     G: GatewayBindingStorePort,
 {
+    async fn emit_context_signal(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        trace: &PromptAssemblyTrace,
+    ) -> Result<()> {
+        let projection_label = match (
+            trace.used_compressed_projection,
+            trace.projection_through_sequence_no,
+        ) {
+            (true, Some(through_sequence_no)) => {
+                format!("projection=persisted through={through_sequence_no}")
+            }
+            (true, None) => "projection=persisted".to_owned(),
+            (false, Some(through_sequence_no)) => {
+                format!("projection=rebuilt through={through_sequence_no}")
+            }
+            (false, None) => "projection=none".to_owned(),
+        };
+        let mut note = format!(
+            "context pressure {}: {}/{} units; memory={} skill_blocks={} {} replay_events={}",
+            trace.pressure_state,
+            trace.used_context_units,
+            trace.max_context_units,
+            trace.memory_count,
+            trace.skill_block_count,
+            projection_label,
+            trace.replay_event_count
+        );
+        if !trace.recovery_note.is_empty() {
+            note.push_str(" recovery=");
+            note.push_str(&trace.recovery_note);
+        }
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ContextSignalEmitted,
+            serde_json::to_string(&ContextSignalEmittedPayload {
+                task_id: task_id.0.to_string(),
+                pressure_state: trace.pressure_state.clone(),
+                used_context_units: trace.used_context_units,
+                max_context_units: trace.max_context_units,
+                note,
+            })?,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
         let persisted = self.create_session_record().await?;
         let events = self
@@ -600,10 +661,18 @@ where
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
-        let memories = self
+        let (memories, memory_recall_state, memory_recall_error) = match self
             .memory_store
             .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
-            .await?;
+            .await
+        {
+            Ok(memories) => (memories, "ok".to_owned(), None),
+            Err(error) => (
+                Vec::new(),
+                "degraded".to_owned(),
+                Some(classify_memory_error_category(&error.to_string())),
+            ),
+        };
 
         let now = OffsetDateTime::now_utc();
         let created_task = self
@@ -768,14 +837,32 @@ where
             .iter()
             .flat_map(|attachment| attachment.blocks.clone())
             .collect();
-        let messages = assemble_turn_messages(
+        let recovery_note = build_recovery_note(
+            &prompt_context,
+            &memory_recall_state,
+            memory_recall_error.as_deref(),
+        );
+        let (messages, prompt_trace) = assemble_turn_messages_with_trace(
             &session.workspace_id,
             &memories,
             &skill_blocks,
             prompt_context.compressed_block.as_deref(),
             &prompt_context.replay_events,
             &prompt_text,
+            prompt_context.compressed_block.is_some(),
+            prompt_context.through_sequence_no,
+            prompt_context.source_first_sequence_no,
+            prompt_context.source_last_sequence_no,
+            prompt_context.compression_reason.as_deref(),
+            recovery_note,
         )?;
+        self.emit_context_signal(
+            &session.session_id,
+            &mut next_sequence_no,
+            &executing_task.task_id,
+            &prompt_trace,
+        )
+        .await?;
         self.append_task_state_changed_event(
             &session.session_id,
             &mut next_sequence_no,
@@ -815,19 +902,6 @@ where
         mut next_sequence_no: i64,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
-            self.append_runtime_event(
-                &session.session_id,
-                &mut next_sequence_no,
-                RuntimeEventKind::ContextSignalEmitted,
-                serde_json::to_string(&ContextSignalEmittedPayload {
-                    task_id: executing_task.task_id.0.to_string(),
-                    pressure_state: "OK".to_owned(),
-                    used_context_units: 0,
-                    max_context_units: 0,
-                    note: "context accounting not yet enabled".to_owned(),
-                })?,
-            )
-            .await?;
             self.append_runtime_event(
                 &session.session_id,
                 &mut next_sequence_no,
@@ -1254,6 +1328,61 @@ where
         Ok(build_memory_snapshot(stored))
     }
 
+    pub async fn attempt_session_memory_write_for_test(
+        &self,
+        session_id: String,
+        task_id: String,
+        title: String,
+        content: String,
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let record = MemoryRecord::new_session(
+            session.workspace_id.clone(),
+            session.session_id.clone(),
+            Some(task_id.clone()),
+            title,
+            content,
+            OffsetDateTime::now_utc(),
+        );
+        let write_state = match self.memory_store.create_memory(record).await {
+            Ok(_) => "OK",
+            Err(_) => "DEGRADED",
+        };
+        let events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+        let latest_context = latest_context_payload(&events);
+        let mut next_sequence_no = events.len() as i64 + 1;
+        self.append_runtime_event(
+            &session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ContextSignalEmitted,
+            serde_json::to_string(&ContextSignalEmittedPayload {
+                task_id: task_id.0.to_string(),
+                pressure_state: latest_context
+                    .as_ref()
+                    .map(|payload| payload.pressure_state.clone())
+                    .unwrap_or_else(|| "OK".to_owned()),
+                used_context_units: latest_context
+                    .as_ref()
+                    .map(|payload| payload.used_context_units)
+                    .unwrap_or(0),
+                max_context_units: latest_context
+                    .as_ref()
+                    .map(|payload| payload.max_context_units)
+                    .unwrap_or(8_000),
+                note: format!("memory_write={write_state}"),
+            })?,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
         let Some(mut session) = self.session_store.get_session(&session_id).await? else {
@@ -1461,6 +1590,11 @@ where
         let latest_streaming_event_type = all_runtime_events
             .last()
             .map(|event| event.event_kind.as_str().to_owned());
+        let latest_context = latest_context_payload(&all_runtime_events);
+        let latest_projection = self
+            .context_projection_store
+            .get_latest_session_projection(&session_id_value)
+            .await?;
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -1471,6 +1605,38 @@ where
             runtime_events,
             latest_runtime_sequence_no,
             latest_streaming_event_type,
+            latest_context_pressure_state: latest_context
+                .as_ref()
+                .map(|payload| payload.pressure_state.clone()),
+            latest_context_used_units: latest_context
+                .as_ref()
+                .map(|payload| payload.used_context_units),
+            latest_context_max_units: latest_context
+                .as_ref()
+                .map(|payload| payload.max_context_units),
+            memory_recall_state: latest_context
+                .as_ref()
+                .and_then(|payload| parse_note_token(&payload.note, "memory_recall="))
+                .map(|value| value.to_ascii_uppercase()),
+            memory_recall_count: latest_context
+                .as_ref()
+                .and_then(|payload| parse_note_token(&payload.note, "memory="))
+                .and_then(|value| value.parse::<u32>().ok()),
+            memory_write_state: all_runtime_events
+                .iter()
+                .rev()
+                .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
+                .filter_map(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
+                .find_map(|payload| parse_note_token(&payload.note, "memory_write=").map(|value| value.to_owned())),
+            recovery_projection_state: latest_context
+                .as_ref()
+                .and_then(|payload| parse_projection_state(&payload.note)),
+            latest_compression_summary: latest_projection.map(|projection| {
+                format!(
+                    "{} through={}",
+                    projection.compression_reason, projection.through_sequence_no
+                )
+            }),
         })
     }
 
@@ -1846,6 +2012,7 @@ where
                         )
                         .await?;
                     if action.completion_mode == "model_turn_loop" {
+                        next_sequence_no = outcome.next_sequence_no;
                         let Some(session) = self.session_store.get_session(&session_id).await? else {
                             return Err(anyhow!("session not found"));
                         };
@@ -1857,27 +2024,56 @@ where
                             &ContextCompressionPolicy::for_p4_m2(),
                         )
                         .await?;
-                        let memories = self
+                        let (memories, memory_recall_state, memory_recall_error) = match self
                             .memory_store
                             .list_memories_for_context(
                                 &session.workspace_id,
                                 Some(&session.session_id),
                             )
-                            .await?;
-                        let messages = assemble_replay_messages(
+                            .await
+                        {
+                            Ok(memories) => (memories, "ok".to_owned(), None),
+                            Err(error) => (
+                                Vec::new(),
+                                "degraded".to_owned(),
+                                Some(classify_memory_error_category(&error.to_string())),
+                            ),
+                        };
+                        let recovery_note = build_recovery_note(
+                            &prompt_context,
+                            &memory_recall_state,
+                            memory_recall_error.as_deref(),
+                        );
+                        let (messages, prompt_trace) = assemble_replay_messages_with_trace(
                             &session.workspace_id,
                             &memories,
                             &[],
                             prompt_context.compressed_block.as_deref(),
                             &prompt_context.replay_events,
+                            prompt_context.compressed_block.is_some(),
+                            prompt_context.through_sequence_no,
+                            prompt_context.source_first_sequence_no,
+                            prompt_context.source_last_sequence_no,
+                            prompt_context.compression_reason.as_deref(),
+                            memories.len(),
+                            0,
+                            prompt_context.replay_events.len(),
+                            recovery_note,
                         )?;
+                        self.emit_context_signal(
+                            &session.session_id,
+                            &mut next_sequence_no,
+                            &outcome.task.task_id,
+                            &prompt_trace,
+                        )
+                        .await?;
                         let continued = self
                             .execute_model_turn_loop(
                             session,
                             outcome.task,
                             &mut task_events,
                             messages,
-                            outcome.next_sequence_no,
+                            next_sequence_no,
                         )
                         .await?;
                         let continued_task_id =
@@ -3085,4 +3281,55 @@ fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
+}
+
+fn build_recovery_note(
+    prompt_context: &crate::context_recovery::SessionPromptContext,
+    memory_recall_state: &str,
+    memory_recall_error: Option<&str>,
+) -> String {
+    let mut note = match prompt_context.through_sequence_no {
+        Some(through_sequence_no) => format!(
+            "projection={} through={} memory_recall={}",
+            prompt_context.projection_source, through_sequence_no, memory_recall_state
+        ),
+        None => format!(
+            "projection={} memory_recall={}",
+            prompt_context.projection_source, memory_recall_state
+        ),
+    };
+    if let Some(error_category) = memory_recall_error {
+        note.push_str(" memory_recall_error=");
+        note.push_str(error_category);
+    }
+    note
+}
+
+fn classify_memory_error_category(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
+        "store"
+    } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
+        "io"
+    } else {
+        "unknown"
+    }
+}
+
+fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignalEmittedPayload> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
+        .and_then(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
+}
+
+fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
+    note.split_whitespace()
+        .find_map(|part| part.strip_prefix(key))
+        .map(|value| value.trim_end_matches(';'))
+}
+
+fn parse_projection_state(note: &str) -> Option<String> {
+    parse_note_token(note, "projection=").map(|value| value.to_ascii_uppercase())
 }

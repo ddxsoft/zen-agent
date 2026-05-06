@@ -71,6 +71,14 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_approval: Some(approval_snapshot("approval-1", "PENDING")),
         budget_usage: budget_snapshot("session-1"),
         runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -100,6 +108,14 @@ fn chat_screen_renders_denied_approval_note() {
         latest_approval: Some(denied_approval_snapshot("approval-1", "not safe")),
         budget_usage: budget_snapshot("session-1"),
         runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -127,6 +143,14 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_approval: None,
         budget_usage: budget_snapshot("session-1"),
         runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -191,7 +215,9 @@ fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
     state.latest_task_state = Some("RUNNING".to_owned());
     state.latest_approval_request_id = Some("approval-1".to_owned());
     state.latest_approval_state = Some("PENDING".to_owned());
-    state.latest_context_signal = Some("OK".to_owned());
+    state.latest_context_signal = Some("WARN 7200/8000".to_owned());
+    state.latest_memory_signal = Some("recall OK 3 | write DEGRADED".to_owned());
+    state.latest_recovery_signal = Some("PERSISTED threshold_exceeded through=17".to_owned());
     state.consumed_tool_units = 1;
     state.max_tool_units = 12;
     state.latest_tool_activity
@@ -206,8 +232,44 @@ fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
     assert!(rendered.contains("approval-1"));
     assert!(rendered.contains("PENDING"));
     assert!(rendered.contains("native.echo"));
-    assert!(rendered.contains("OK"));
+    assert!(rendered.contains("memory"));
+    assert!(rendered.contains("recovery"));
     assert!(rendered.contains("1/12"));
+}
+
+#[test]
+fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![("user", "hello"), ("assistant", "stub-echo: hello")],
+        ),
+        latest_task: Some(task_snapshot("task-1", "COMPLETED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: Some("WARN".to_owned()),
+        latest_context_used_units: Some(7200),
+        latest_context_max_units: Some(8000),
+        memory_recall_state: Some("OK".to_owned()),
+        memory_recall_count: Some(3),
+        memory_write_state: Some("DEGRADED".to_owned()),
+        recovery_projection_state: Some("PERSISTED".to_owned()),
+        latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
+    };
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.latest_context_signal = Some("WARN 7200/8000".to_owned());
+    state.latest_memory_signal = Some("recall OK 3 | write DEGRADED".to_owned());
+    state.latest_recovery_signal = Some("PERSISTED threshold_exceeded through=17".to_owned());
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 32);
+    let workflow = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
+
+    assert!(rendered.contains("memory"));
+    assert!(rendered.contains("recovery"));
+    assert!(workflow.contains("memory"));
+    assert!(workflow.contains("recovery"));
 }
 
 #[tokio::test]

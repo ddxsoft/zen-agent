@@ -204,6 +204,7 @@ fn proto_exposes_phase5_diagnostics_contract() {
         runtime_events: vec![],
         latest_runtime_sequence_no: 9,
         latest_streaming_event_type: "TaskStateChanged".to_owned(),
+        ..Default::default()
     };
     let task = GetTaskDiagnosticsReply {
         task: None,
@@ -227,6 +228,23 @@ fn proto_exposes_phase5_diagnostics_contract() {
         after_sequence_no: 0,
         limit: 20,
     };
+}
+
+#[test]
+fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
+    let reply = GetSessionDiagnosticsReply {
+        latest_context_pressure_state: "OK".to_owned(),
+        latest_context_used_units: 42,
+        latest_context_max_units: 8000,
+        memory_recall_state: "OK".to_owned(),
+        memory_recall_count: 2,
+        memory_write_state: "OK".to_owned(),
+        recovery_projection_state: "REBUILT".to_owned(),
+        latest_compression_summary: "threshold_exceeded through=17".to_owned(),
+        ..Default::default()
+    };
+
+    assert_eq!(reply.recovery_projection_state, "REBUILT");
 }
 
 #[test]

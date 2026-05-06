@@ -5,6 +5,35 @@ use zen_agent_domain::{
     RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
+const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
+const M3_WARN_CONTEXT_PERCENT: u32 = 70;
+const M3_CRITICAL_CONTEXT_PERCENT: u32 = 90;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptAssemblyTrace {
+    pub used_context_units: u32,
+    pub max_context_units: u32,
+    pub pressure_state: String,
+    pub memory_count: usize,
+    pub skill_block_count: usize,
+    pub replay_event_count: usize,
+    pub used_compressed_projection: bool,
+    pub projection_through_sequence_no: Option<i64>,
+    pub recovery_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryPromptInputs<'a> {
+    pub projection_source: &'a str,
+    pub projection_through_sequence_no: Option<i64>,
+    pub source_first_sequence_no: Option<i64>,
+    pub source_last_sequence_no: Option<i64>,
+    pub compression_reason: Option<&'a str>,
+    pub memory_count: usize,
+    pub skill_block_count: usize,
+    pub replay_event_count: usize,
+}
+
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
@@ -13,15 +42,60 @@ pub fn assemble_turn_messages(
     replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
 ) -> Result<Vec<ModelMessage>> {
-    let mut messages = assemble_replay_messages(
+    let (mut messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
         skill_blocks,
         compressed_context,
         replay_events,
+        false,
+        None,
+        None,
+        None,
+        None,
+        memories.len(),
+        skill_blocks.len(),
+        replay_events.len(),
+        "projection=none".to_owned(),
     )?;
     messages.push(ModelMessage::user(new_prompt));
     Ok(messages)
+}
+
+pub fn assemble_turn_messages_with_trace(
+    workspace_id: &str,
+    memories: &[MemoryRecord],
+    skill_blocks: &[SkillContextBlock],
+    compressed_context: Option<&str>,
+    replay_events: &[RuntimeEventRecord],
+    new_prompt: &str,
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    recovery_note: String,
+) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
+    let (mut messages, mut trace) = assemble_replay_messages_with_trace(
+        workspace_id,
+        memories,
+        skill_blocks,
+        compressed_context,
+        replay_events,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        memories.len(),
+        skill_blocks.len(),
+        replay_events.len(),
+        recovery_note,
+    )?;
+    messages.push(ModelMessage::user(new_prompt));
+    trace.used_context_units = estimate_context_units(&messages);
+    trace.pressure_state = classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    Ok((messages, trace))
 }
 
 pub fn assemble_replay_messages(
@@ -31,6 +105,41 @@ pub fn assemble_replay_messages(
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
 ) -> Result<Vec<ModelMessage>> {
+    let (messages, _) = assemble_replay_messages_with_trace(
+        workspace_id,
+        memories,
+        skill_blocks,
+        compressed_context,
+        replay_events,
+        false,
+        None,
+        None,
+        None,
+        None,
+        memories.len(),
+        skill_blocks.len(),
+        replay_events.len(),
+        "projection=none".to_owned(),
+    )?;
+    Ok(messages)
+}
+
+pub fn assemble_replay_messages_with_trace(
+    workspace_id: &str,
+    memories: &[MemoryRecord],
+    skill_blocks: &[SkillContextBlock],
+    compressed_context: Option<&str>,
+    replay_events: &[RuntimeEventRecord],
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    memory_count: usize,
+    skill_block_count: usize,
+    replay_event_count: usize,
+    recovery_note: String,
+) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let mut system = format!("You are zen-agent operating in workspace `{workspace_id}`.");
     system.push_str(&render_memory_context(memories));
     system.push_str(&render_skill_context(skill_blocks));
@@ -38,6 +147,22 @@ pub fn assemble_replay_messages(
         system.push_str("\n\n");
         system.push_str(block);
     }
+    system.push_str(&render_recovery_inputs(&RecoveryPromptInputs {
+        projection_source: if used_compressed_projection {
+            "persisted"
+        } else if compressed_context.is_some() {
+            "rebuilt"
+        } else {
+            "none"
+        },
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        memory_count,
+        skill_block_count,
+        replay_event_count,
+    }));
 
     let mut messages = vec![ModelMessage::system(system)];
 
@@ -82,5 +207,80 @@ pub fn assemble_replay_messages(
         }
     }
 
-    Ok(messages)
+    let used_context_units = estimate_context_units(&messages);
+    Ok((
+        messages,
+        PromptAssemblyTrace {
+            used_context_units,
+            max_context_units: M3_DEFAULT_MAX_CONTEXT_UNITS,
+            pressure_state: classify_pressure_state(
+                used_context_units,
+                M3_DEFAULT_MAX_CONTEXT_UNITS,
+            ),
+            memory_count,
+            skill_block_count,
+            replay_event_count,
+            used_compressed_projection,
+            projection_through_sequence_no,
+            recovery_note,
+        },
+    ))
+}
+
+fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {
+    match (
+        inputs.projection_through_sequence_no,
+        inputs.source_first_sequence_no,
+        inputs.source_last_sequence_no,
+        inputs.compression_reason,
+    ) {
+        (Some(through), Some(first), Some(last), Some(reason)) => format!(
+            "\n\nRECOVERY INPUTS\n- projection={} through={} source_range={}..{} reason={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            through,
+            first,
+            last,
+            reason,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+        (Some(through), _, _, _) => format!(
+            "\n\nRECOVERY INPUTS\n- projection={} through={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            through,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+        _ => format!(
+            "\n\nRECOVERY INPUTS\n- projection={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+    }
+}
+
+fn estimate_context_units(messages: &[ModelMessage]) -> u32 {
+    messages
+        .iter()
+        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .sum()
+}
+
+fn classify_pressure_state(used_context_units: u32, max_context_units: u32) -> String {
+    let percent = if max_context_units == 0 {
+        0
+    } else {
+        used_context_units.saturating_mul(100) / max_context_units
+    };
+    if percent >= M3_CRITICAL_CONTEXT_PERCENT {
+        "CRITICAL".to_owned()
+    } else if percent >= M3_WARN_CONTEXT_PERCENT {
+        "WARN".to_owned()
+    } else {
+        "OK".to_owned()
+    }
 }

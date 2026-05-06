@@ -872,6 +872,36 @@ async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello m3 diagnostics",
+    )
+    .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 0,
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.memory_recall_state, "OK");
+    assert!(!reply.latest_context_pressure_state.is_empty());
+    assert!(!reply.recovery_projection_state.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
     use tokio::time::{timeout, Duration};
 

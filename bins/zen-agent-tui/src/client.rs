@@ -129,6 +129,14 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_background_job: Option<BackgroundJobSnapshot>,
     pub budget_usage: BudgetUsageSnapshot,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
+    pub latest_context_pressure_state: Option<String>,
+    pub latest_context_used_units: Option<u32>,
+    pub latest_context_max_units: Option<u32>,
+    pub memory_recall_state: Option<String>,
+    pub memory_recall_count: Option<u32>,
+    pub memory_write_state: Option<String>,
+    pub recovery_projection_state: Option<String>,
+    pub latest_compression_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +147,14 @@ pub struct ChatWorkflowSnapshot {
     pub latest_approval: Option<ApprovalRequestSnapshot>,
     pub budget_usage: BudgetUsageSnapshot,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
+    pub latest_context_pressure_state: Option<String>,
+    pub latest_context_used_units: Option<u32>,
+    pub latest_context_max_units: Option<u32>,
+    pub memory_recall_state: Option<String>,
+    pub memory_recall_count: Option<u32>,
+    pub memory_write_state: Option<String>,
+    pub recovery_projection_state: Option<String>,
+    pub latest_compression_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,6 +354,14 @@ pub async fn fetch_session_diagnostics(
             .into_iter()
             .map(map_runtime_event_snapshot)
             .collect(),
+        latest_context_pressure_state: non_empty(reply.latest_context_pressure_state),
+        latest_context_used_units: non_zero(reply.latest_context_used_units),
+        latest_context_max_units: non_zero(reply.latest_context_max_units),
+        memory_recall_state: non_empty(reply.memory_recall_state),
+        memory_recall_count: non_zero(reply.memory_recall_count),
+        memory_write_state: non_empty(reply.memory_write_state),
+        recovery_projection_state: non_empty(reply.recovery_projection_state),
+        latest_compression_summary: non_empty(reply.latest_compression_summary),
     })
 }
 
@@ -355,6 +379,14 @@ pub async fn fetch_chat_workflow_snapshot(
         latest_approval: diagnostics.latest_approval,
         budget_usage: diagnostics.budget_usage,
         runtime_events: diagnostics.runtime_events,
+        latest_context_pressure_state: diagnostics.latest_context_pressure_state,
+        latest_context_used_units: diagnostics.latest_context_used_units,
+        latest_context_max_units: diagnostics.latest_context_max_units,
+        memory_recall_state: diagnostics.memory_recall_state,
+        memory_recall_count: diagnostics.memory_recall_count,
+        memory_write_state: diagnostics.memory_write_state,
+        recovery_projection_state: diagnostics.recovery_projection_state,
+        latest_compression_summary: diagnostics.latest_compression_summary,
     })
 }
 
@@ -561,5 +593,21 @@ fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
         tool_name: call.tool_name,
         lifecycle_state: call.lifecycle_state,
         output_json: call.output_json,
+    }
+}
+
+fn non_empty(value: String) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn non_zero(value: u32) -> Option<u32> {
+    if value == 0 {
+        None
+    } else {
+        Some(value)
     }
 }

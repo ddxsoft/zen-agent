@@ -157,3 +157,60 @@ async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Res
         .any(|event| event.event_kind == "AssistantDelta"));
     Ok(())
 }
+
+#[tokio::test]
+async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() -> Result<()> {
+    let service = zen_agent_app::build_memory_write_failing_test_service().await?;
+    let started = service.start_session().await?;
+
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember this after final answer".to_owned(),
+        )
+        .await?;
+    service
+        .attempt_session_memory_write_for_test(
+            started.session_id.clone(),
+            submitted.task_id.clone(),
+            "post-turn".to_owned(),
+            "remember this after final answer".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
+    let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
+    assert_eq!(diagnostics.memory_write_state.as_deref(), Some("DEGRADED"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_session_reports_m3_context_memory_compression_recovery_state() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .remember_user_memory(
+            "preference".to_owned(),
+            "Prefer explicit recovery notes.".to_owned(),
+        )
+        .await?;
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let snapshot = service.inspect_session(started.session_id, 0, 32).await?;
+
+    assert_eq!(snapshot.latest_context_pressure_state.as_deref(), Some("OK"));
+    assert!(snapshot.latest_context_used_units.unwrap_or_default() > 0);
+    assert_eq!(snapshot.memory_recall_state.as_deref(), Some("OK"));
+    assert!(snapshot.memory_recall_count.unwrap_or_default() >= 1);
+    assert_eq!(snapshot.recovery_projection_state.as_deref(), Some("PERSISTED"));
+    assert!(snapshot
+        .latest_compression_summary
+        .as_deref()
+        .unwrap_or("")
+        .contains("threshold_exceeded"));
+    Ok(())
+}

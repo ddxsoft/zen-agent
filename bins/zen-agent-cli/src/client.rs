@@ -163,6 +163,45 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_background_job: Option<BackgroundJobSnapshot>,
     pub budget_usage: BudgetUsageSnapshot,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
+    pub latest_context_pressure_state: Option<String>,
+    pub latest_context_used_units: Option<u32>,
+    pub latest_context_max_units: Option<u32>,
+    pub memory_recall_state: Option<String>,
+    pub memory_recall_count: Option<u32>,
+    pub memory_write_state: Option<String>,
+    pub recovery_projection_state: Option<String>,
+    pub latest_compression_summary: Option<String>,
+}
+
+impl SessionDiagnosticsSnapshot {
+    pub fn empty_for_test() -> Self {
+        Self {
+            session: SessionSnapshot {
+                session_id: String::new(),
+                lifecycle_state: String::new(),
+                workspace_id: String::new(),
+                runtime_event_count: 0,
+                last_event_type: String::new(),
+            },
+            latest_task: None,
+            latest_approval: None,
+            latest_background_job: None,
+            budget_usage: BudgetUsageSnapshot {
+                session_id: String::new(),
+                consumed_tool_units: 0,
+                max_tool_units: 0,
+            },
+            runtime_events: Vec::new(),
+            latest_context_pressure_state: None,
+            latest_context_used_units: None,
+            latest_context_max_units: None,
+            memory_recall_state: None,
+            memory_recall_count: None,
+            memory_write_state: None,
+            recovery_projection_state: None,
+            latest_compression_summary: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -521,6 +560,14 @@ pub async fn get_session_diagnostics(
             .into_iter()
             .map(map_runtime_event_delta_snapshot)
             .collect(),
+        latest_context_pressure_state: non_empty(reply.latest_context_pressure_state),
+        latest_context_used_units: non_zero(reply.latest_context_used_units),
+        latest_context_max_units: non_zero(reply.latest_context_max_units),
+        memory_recall_state: non_empty(reply.memory_recall_state),
+        memory_recall_count: non_zero(reply.memory_recall_count),
+        memory_write_state: non_empty(reply.memory_write_state),
+        recovery_projection_state: non_empty(reply.recovery_projection_state),
+        latest_compression_summary: non_empty(reply.latest_compression_summary),
     })
 }
 
@@ -749,5 +796,21 @@ fn map_compatibility_entry_snapshot(
         status: entry.status,
         operator_action: entry.operator_action,
         evidence_ref: entry.evidence_ref,
+    }
+}
+
+fn non_empty(value: String) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn non_zero(value: u32) -> Option<u32> {
+    if value == 0 {
+        None
+    } else {
+        Some(value)
     }
 }
