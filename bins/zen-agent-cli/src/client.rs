@@ -1,4 +1,5 @@
 use anyhow::Result;
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient,
     compatibility_control_client::CompatibilityControlClient,
@@ -54,6 +55,10 @@ pub struct RuntimeEventSnapshot {
     pub event_type: String,
     pub payload_json: String,
     pub recorded_at: String,
+    pub requested_after_sequence_no: u64,
+    pub latest_sequence_no: u64,
+    pub replay_kind: String,
+    pub stream_terminal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,6 +437,7 @@ pub async fn watch_session_events_until(
     endpoint: String,
     session_id: String,
     after_sequence_no: u64,
+    replay_limit: u32,
     limit: usize,
 ) -> Result<Vec<RuntimeEventSnapshot>> {
     let mut session = SessionControlClient::connect(endpoint).await?;
@@ -439,14 +445,18 @@ pub async fn watch_session_events_until(
         .watch_session_events(WatchSessionEventsRequest {
             session_id,
             after_sequence_no,
-            replay_limit: 0,
+            replay_limit,
         })
         .await?
         .into_inner();
     let mut events = Vec::new();
 
     while events.len() < limit {
-        let Some(event) = stream.message().await? else {
+        let next = timeout(Duration::from_millis(250), stream.message()).await;
+        let Some(event) = (match next {
+            Ok(reply) => reply?,
+            Err(_) => break,
+        }) else {
             break;
         };
         events.push(RuntimeEventSnapshot {
@@ -455,6 +465,10 @@ pub async fn watch_session_events_until(
             event_type: event.event_type,
             payload_json: event.payload_json,
             recorded_at: event.recorded_at,
+            requested_after_sequence_no: event.requested_after_sequence_no,
+            latest_sequence_no: event.latest_sequence_no,
+            replay_kind: event.replay_kind,
+            stream_terminal: event.stream_terminal,
         });
     }
 
@@ -698,6 +712,10 @@ fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> Runtime
         event_type: event.event_type,
         payload_json: event.payload_json,
         recorded_at: event.recorded_at,
+        requested_after_sequence_no: 0,
+        latest_sequence_no: event.sequence_no,
+        replay_kind: String::new(),
+        stream_terminal: false,
     }
 }
 

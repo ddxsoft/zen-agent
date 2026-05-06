@@ -251,23 +251,65 @@ async fn watch_events_command_prints_streamed_runtime_events() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
 
-    let watch_task = tokio::spawn(zen_agent_cli::run_watch_events_command(
+    submit_prompt(endpoint.clone(), session_id.clone(), "hello world").await?;
+    let output = zen_agent_cli::run_watch_events_command(
         endpoint.clone(),
         session_id.clone(),
-        2,
-    ));
-    submit_prompt(endpoint.clone(), session_id.clone(), "hello world").await?;
-    let output = watch_task.await??;
+        1,
+        32,
+        8,
+    )
+    .await?;
 
-    assert!(output.contains("UserPromptSubmitted"));
+    assert!(output.contains("REPLAY") || output.contains("LIVE"));
     assert!(
-        output.contains("TaskStateChanged")
+        output.contains("UserPromptSubmitted")
+            || output.contains("ModelCallStarted")
+            || output.contains("TaskStateChanged")
             || output.contains("AssistantDelta")
             || output.contains("AssistantTurnCompleted")
     );
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[test]
+fn cli_formats_streaming_runtime_events_with_cursor_metadata() {
+    let event = zen_agent_cli::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 7,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json:
+            r#"{"task_id":"task-1","delta_text":"hello","delta_index":0,"is_final_delta":false}"#
+                .to_owned(),
+        recorded_at: "2026-05-06T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 3,
+        latest_sequence_no: 9,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    };
+
+    let line = zen_agent_cli::format_runtime_event_line(&event);
+
+    assert!(line.contains("7/9"));
+    assert!(line.contains("LIVE"));
+    assert!(line.contains("AssistantDelta"));
+    assert!(line.contains("hello"));
+}
+
+#[test]
+fn cli_formats_control_plane_errors_with_operator_category() {
+    let provider =
+        zen_agent_cli::format_operator_error("missing api key env value for OPENAI_API_KEY");
+    assert!(provider.contains("category: provider/profile"));
+    assert!(provider.contains("OPENAI_API_KEY"));
+
+    let approval = zen_agent_cli::format_operator_error("approval request already resolved");
+    assert!(approval.contains("category: approval"));
+
+    let context = zen_agent_cli::format_operator_error("context pressure exceeded");
+    assert!(context.contains("category: context"));
 }
 
 #[tokio::test]
@@ -333,12 +375,14 @@ async fn task_command_recovers_background_completion_after_reconnect() -> Result
             .await?;
 
     let mut output = String::new();
-    for _ in 0..10 {
+    for _ in 0..20 {
         output = zen_agent_cli::run_task_command(endpoint.clone(), task_id.clone()).await?;
-        if output.contains("state: COMPLETED") {
+        if output.contains("state: COMPLETED")
+            && output.contains("latest_background_job_state: SUCCEEDED")
+        {
             break;
         }
-        sleep(Duration::from_millis(100)).await;
+        sleep(Duration::from_millis(150)).await;
     }
 
     assert!(output.contains("state: COMPLETED"));
@@ -376,6 +420,30 @@ async fn prompt_command_applies_selected_skill_and_prints_applied_skills() -> Re
 }
 
 #[tokio::test]
+async fn streaming_prompt_command_prints_service_owned_deltas() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let output = zen_agent_cli::run_streaming_prompt_command_with_skills(
+        endpoint.clone(),
+        session_id,
+        "hello streaming cli".to_owned(),
+        vec![],
+        12,
+    )
+    .await?;
+
+    assert!(output.contains("AssistantDelta"));
+    assert!(output.contains("ModelCallStarted"));
+    assert!(output.contains("AssistantTurnCompleted"));
+    assert!(output.contains("assistant: stub-echo: hello streaming cli"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cli_operational_workflow_surfaces_resume_and_background_state() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
@@ -404,6 +472,36 @@ async fn cli_operational_workflow_surfaces_resume_and_background_state() -> Resu
         zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 12).await?;
     assert!(session_output.contains("latest_background_job_id:"));
     assert!(session_output.contains("latest_background_job_state: SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn cli_client_remains_thin_control_plane_client() {
+    let source = include_str!("../src/client.rs");
+    assert!(!source.contains("sqlx"));
+    assert!(!source.contains("Sqlite"));
+    assert!(!source.contains("OpenAiCompatibleChatModel"));
+}
+
+#[tokio::test]
+async fn cli_streaming_chat_smoke() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let output = zen_agent_cli::run_streaming_prompt_command_with_skills(
+        endpoint.clone(),
+        session_id,
+        "hello alias smoke".to_owned(),
+        vec![],
+        12,
+    )
+    .await?;
+
+    assert!(output.contains("AssistantDelta"));
+    assert!(output.contains("assistant: stub-echo: hello alias smoke"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

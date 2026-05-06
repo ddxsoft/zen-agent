@@ -13,9 +13,162 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot,
+    SessionSnapshot, SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractiveChatState {
+    pub session_id: String,
+    pub composer_text: String,
+    pub transcript_lines: Vec<String>,
+    pub assistant_stream_text: String,
+    pub latest_task_id: Option<String>,
+    pub latest_task_state: Option<String>,
+    pub latest_approval_request_id: Option<String>,
+    pub latest_approval_state: Option<String>,
+    pub latest_tool_activity: Vec<String>,
+    pub latest_context_signal: Option<String>,
+    pub consumed_tool_units: u32,
+    pub max_tool_units: u32,
+    pub latest_sequence_no: u64,
+    pub status_line: String,
+    pub runtime_events: Vec<RuntimeEventSnapshot>,
+}
+
+impl InteractiveChatState {
+    pub fn for_session(session_id: String) -> Self {
+        Self {
+            session_id,
+            composer_text: String::new(),
+            transcript_lines: Vec::new(),
+            assistant_stream_text: String::new(),
+            latest_task_id: None,
+            latest_task_state: None,
+            latest_approval_request_id: None,
+            latest_approval_state: None,
+            latest_tool_activity: Vec::new(),
+            latest_context_signal: None,
+            consumed_tool_units: 0,
+            max_tool_units: 0,
+            latest_sequence_no: 0,
+            status_line: String::new(),
+            runtime_events: Vec::new(),
+        }
+    }
+
+    pub fn apply_runtime_event(&mut self, event: &RuntimeEventSnapshot) {
+        self.latest_sequence_no = event.latest_sequence_no.max(event.sequence_no);
+        self.runtime_events.push(event.clone());
+
+        let parsed = serde_json::from_str::<serde_json::Value>(&event.payload_json);
+        let Ok(value) = parsed else {
+            self.status_line = format!("event payload parse degraded: {}", event.event_type);
+            return;
+        };
+
+        match event.event_type.as_str() {
+            "UserPromptSubmitted" => {
+                if let Some(prompt_text) = value.get("prompt_text").and_then(|text| text.as_str()) {
+                    let line = format!("user: {prompt_text}");
+                    if !self.transcript_lines.iter().any(|existing| existing == &line) {
+                        self.transcript_lines.push(line);
+                    }
+                }
+            }
+            "AssistantDelta" => {
+                if let Some(delta_text) = value.get("delta_text").and_then(|text| text.as_str()) {
+                    self.assistant_stream_text.push_str(delta_text);
+                } else {
+                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                }
+            }
+            "AssistantTurnCompleted" => {
+                if let Some(assistant_text) = value.get("assistant_text").and_then(|text| text.as_str()) {
+                    let line = format!("assistant: {assistant_text}");
+                    if !self.transcript_lines.iter().any(|existing| existing == &line) {
+                        self.transcript_lines.push(line);
+                    }
+                    self.assistant_stream_text.clear();
+                } else {
+                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                }
+            }
+            "TaskStateChanged" => {
+                self.latest_task_id = value
+                    .get("task_id")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_task_state = value
+                    .get("to_state")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+            }
+            "ApprovalRequired" => {
+                self.latest_approval_request_id = value
+                    .get("approval_request_id")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_approval_state = Some("PENDING".to_owned());
+            }
+            "ApprovalResolved" => {
+                self.latest_approval_request_id = value
+                    .get("approval_request_id")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_approval_state = value
+                    .get("decision")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+            }
+            "ToolCallRequested" | "ToolCallStarted" | "ToolCallCompleted" => {
+                if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
+                    self.latest_tool_activity
+                        .push(format!("{} {}", event.event_type, tool_name));
+                } else {
+                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                }
+            }
+            "ContextSignalEmitted" => {
+                self.latest_context_signal = value
+                    .get("pressure_state")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn apply_chat_snapshot(&mut self, snapshot: &ChatWorkflowSnapshot) {
+        self.session_id = snapshot.session.session_id.clone();
+        self.transcript_lines = snapshot
+            .transcript
+            .items
+            .iter()
+            .map(|item| format!("{}: {}", item.role, item.text))
+            .collect();
+        self.latest_task_id = snapshot.latest_task.as_ref().map(|task| task.task_id.clone());
+        self.latest_task_state = snapshot
+            .latest_task
+            .as_ref()
+            .map(|task| task.lifecycle_state.clone());
+        self.latest_approval_request_id = snapshot
+            .latest_approval
+            .as_ref()
+            .map(|approval| approval.approval_request_id.clone());
+        self.latest_approval_state = snapshot
+            .latest_approval
+            .as_ref()
+            .map(|approval| approval.approval_state.clone());
+        self.consumed_tool_units = snapshot.budget_usage.consumed_tool_units;
+        self.max_tool_units = snapshot.budget_usage.max_tool_units;
+        self.assistant_stream_text.clear();
+        self.runtime_events.clear();
+        for event in &snapshot.runtime_events {
+            self.apply_runtime_event(event);
+        }
+    }
+}
 
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
     let rpc_lines = snapshot
@@ -497,9 +650,79 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     );
 
     frame.render_widget(
+        Paragraph::new("composer: ")
+        .block(Block::default().title("Composer").borders(Borders::ALL)),
+        areas[3],
+    );
+}
+
+pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
+    let areas = Layout::vertical([
+        Constraint::Length(8),
+        Constraint::Min(10),
+        Constraint::Length(7),
+        Constraint::Length(4),
+    ])
+    .split(frame.area());
+
+    let transcript = if state.assistant_stream_text.is_empty() {
+        state.transcript_lines.join("\n")
+    } else if state.transcript_lines.is_empty() {
+        state.assistant_stream_text.clone()
+    } else {
+        format!(
+            "{}\nassistant(stream): {}",
+            state.transcript_lines.join("\n"),
+            state.assistant_stream_text
+        )
+    };
+    let runtime_event_lines = state
+        .runtime_events
+        .iter()
+        .rev()
+        .take(5)
+        .rev()
+        .map(|event| format!("{} {}", event.sequence_no, event.event_type))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    frame.render_widget(
         Paragraph::new(format!(
-            "Use CLI prompt {} <text> to submit a message in M4.",
-            snapshot.session.session_id
+            "session: {}\nlatest_sequence: {}\ntask: {} {}\napproval: {} {}\ncontext: {} | budget: {}/{}",
+            state.session_id,
+            state.latest_sequence_no,
+            state.latest_task_id.as_deref().unwrap_or(""),
+            state.latest_task_state.as_deref().unwrap_or(""),
+            state.latest_approval_request_id.as_deref().unwrap_or(""),
+            state.latest_approval_state.as_deref().unwrap_or(""),
+            state.latest_context_signal.as_deref().unwrap_or(""),
+            state.consumed_tool_units,
+            state.max_tool_units
+        ))
+        .block(Block::default().title("Interactive Chat").borders(Borders::ALL)),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(transcript)
+            .block(Block::default().title("Transcript").borders(Borders::ALL)),
+        areas[1],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "tool_activity:\n{}\n\nrecent_events:\n{}",
+            state.latest_tool_activity.join("\n"),
+            runtime_event_lines
+        ))
+        .block(Block::default().title("Activity").borders(Borders::ALL)),
+        areas[2],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "composer: {}\nstatus: {}",
+            state.composer_text, state.status_line
         ))
         .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],
@@ -531,6 +754,27 @@ pub fn render_chat_workflow_to_string(
     terminal
         .draw(|frame| draw_chat_workflow(frame, snapshot))
         .expect("draw chat workflow");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_interactive_chat_to_string(
+    state: &InteractiveChatState,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_interactive_chat(frame, state))
+        .expect("draw interactive chat");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

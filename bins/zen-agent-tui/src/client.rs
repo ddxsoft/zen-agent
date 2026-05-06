@@ -1,15 +1,19 @@
 use anyhow::Result;
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, GetSessionDiagnosticsRequest,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
-    GetTaskDiagnosticsRequest, GetVersionRequest, HealthCheckRequest, ListTasksRequest,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
+    CancelTaskRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetVersionRequest, HealthCheckRequest,
+    InterruptSessionRequest, ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
+    SubmitPromptRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
+    WatchSessionEventsRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,10 +102,15 @@ pub struct BackgroundJobSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeEventSnapshot {
+    pub session_id: String,
     pub sequence_no: u64,
     pub event_type: String,
     pub payload_json: String,
     pub recorded_at: String,
+    pub requested_after_sequence_no: u64,
+    pub latest_sequence_no: u64,
+    pub replay_kind: String,
+    pub stream_terminal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +148,25 @@ pub struct TaskDiagnosticsSnapshot {
     pub background_jobs: Vec<BackgroundJobSnapshot>,
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitPromptSnapshot {
+    pub session_id: String,
+    pub assistant_text: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub approval_request_id: String,
+    pub approval_request_state: String,
+    pub applied_skills: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalResponseSnapshot {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -232,6 +260,57 @@ pub async fn fetch_tasks_snapshot(endpoint: String) -> Result<Vec<TaskSnapshot>>
         .collect())
 }
 
+pub async fn submit_prompt(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id,
+            prompt_text,
+            skill_names,
+        })
+        .await?
+        .into_inner();
+
+    Ok(SubmitPromptSnapshot {
+        session_id: reply.session_id,
+        assistant_text: reply.assistant_text,
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
+        approval_request_id: reply.approval_request_id,
+        approval_request_state: reply.approval_request_state,
+        applied_skills: reply.applied_skills,
+    })
+}
+
+pub async fn respond_approval(
+    endpoint: String,
+    approval_request_id: String,
+    decision: String,
+    note: String,
+) -> Result<ApprovalResponseSnapshot> {
+    let mut approval = ApprovalControlClient::connect(endpoint).await?;
+    let reply = approval
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id,
+            decision,
+            note,
+        })
+        .await?
+        .into_inner();
+
+    Ok(ApprovalResponseSnapshot {
+        approval_request_id: reply.approval_request_id,
+        approval_state: reply.approval_state,
+        task_id: reply.task_id,
+        task_lifecycle_state: reply.task_lifecycle_state,
+    })
+}
+
 pub async fn fetch_session_diagnostics(
     endpoint: String,
     session_id: String,
@@ -279,6 +358,48 @@ pub async fn fetch_chat_workflow_snapshot(
     })
 }
 
+pub async fn watch_session_events_until(
+    endpoint: String,
+    session_id: String,
+    after_sequence_no: u64,
+    replay_limit: u32,
+    limit: usize,
+) -> Result<Vec<RuntimeEventSnapshot>> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let mut stream = session
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id,
+            after_sequence_no,
+            replay_limit,
+        })
+        .await?
+        .into_inner();
+    let mut events = Vec::new();
+
+    while events.len() < limit {
+        let next = timeout(Duration::from_millis(250), stream.message()).await;
+        let Some(event) = (match next {
+            Ok(reply) => reply?,
+            Err(_) => break,
+        }) else {
+            break;
+        };
+        events.push(RuntimeEventSnapshot {
+            session_id: event.session_id,
+            sequence_no: event.sequence_no,
+            event_type: event.event_type,
+            payload_json: event.payload_json,
+            recorded_at: event.recorded_at,
+            requested_after_sequence_no: event.requested_after_sequence_no,
+            latest_sequence_no: event.latest_sequence_no,
+            replay_kind: event.replay_kind,
+            stream_terminal: event.stream_terminal,
+        });
+    }
+
+    Ok(events)
+}
+
 pub async fn fetch_task_diagnostics(
     endpoint: String,
     task_id: String,
@@ -314,6 +435,48 @@ pub async fn fetch_task_diagnostics(
             .map(map_task_event_snapshot)
             .collect(),
     })
+}
+
+pub async fn interrupt_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .interrupt_session(InterruptSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn resume_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
+    let mut session = SessionControlClient::connect(endpoint).await?;
+    let reply = session
+        .resume_session(ResumeSessionRequest { session_id })
+        .await?
+        .into_inner();
+
+    Ok(SessionSnapshot {
+        session_id: reply.session_id,
+        lifecycle_state: reply.lifecycle_state,
+        workspace_id: reply.workspace_id,
+        runtime_event_count: reply.runtime_event_count,
+        last_event_type: reply.last_event_type,
+    })
+}
+
+pub async fn cancel_task(endpoint: String, task_id: String, note: String) -> Result<TaskSnapshot> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .cancel_task(CancelTaskRequest { task_id, note })
+        .await?
+        .into_inner();
+
+    Ok(map_task_snapshot(reply.task.expect("task should exist")))
 }
 
 fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
@@ -370,10 +533,15 @@ fn map_background_job_snapshot(job: ProtoBackgroundJobSnapshot) -> BackgroundJob
 
 fn map_runtime_event_snapshot(event: ProtoRuntimeEventSnapshot) -> RuntimeEventSnapshot {
     RuntimeEventSnapshot {
+        session_id: String::new(),
         sequence_no: event.sequence_no,
         event_type: event.event_type,
         payload_json: event.payload_json,
         recorded_at: event.recorded_at,
+        requested_after_sequence_no: 0,
+        latest_sequence_no: event.sequence_no,
+        replay_kind: String::new(),
+        stream_terminal: false,
     }
 }
 

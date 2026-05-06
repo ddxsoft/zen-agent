@@ -22,6 +22,8 @@ struct Cli {
     session_id: Option<String>,
     #[arg(long)]
     task_id: Option<String>,
+    #[arg(long)]
+    once: bool,
 }
 
 #[tokio::main]
@@ -61,9 +63,13 @@ async fn main() -> Result<()> {
             let session_id = cli
                 .session_id
                 .ok_or_else(|| anyhow::anyhow!("--session-id is required for --view chat"))?;
-            let snapshot =
-                zen_agent_tui::client::fetch_chat_workflow_snapshot(endpoint, session_id).await?;
-            zen_agent_tui::ui::render_chat_workflow_to_terminal(&snapshot)?;
+            if cli.once {
+                let snapshot =
+                    zen_agent_tui::client::fetch_chat_workflow_snapshot(endpoint, session_id).await?;
+                zen_agent_tui::ui::render_chat_workflow_to_terminal(&snapshot)?;
+            } else {
+                zen_agent_tui::run_interactive_chat_terminal(endpoint, session_id).await?;
+            }
         }
     }
     Ok(())

@@ -136,6 +136,80 @@ fn chat_screen_renders_background_job_identity_and_state() {
     assert!(rendered.contains("BackgroundJobCompleted"));
 }
 
+#[test]
+fn tui_chat_state_reduces_streaming_events_into_renderable_state() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 2,
+        event_type: "ModelCallStarted".to_owned(),
+        payload_json: r#"{"task_id":"task-1","provider":"stub","model":"stub"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 4,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 3,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json: r#"{"task_id":"task-1","delta_text":"hello","delta_index":0,"is_final_delta":false}"#
+            .to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 4,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 4,
+        event_type: "TaskStateChanged".to_owned(),
+        payload_json: r#"{"task_id":"task-1","from_state":"RUNNING","to_state":"COMPLETED","reason":"done"}"#
+            .to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 4,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+
+    assert_eq!(state.assistant_stream_text, "hello");
+    assert_eq!(state.latest_task_state.as_deref(), Some("COMPLETED"));
+    assert_eq!(state.latest_sequence_no, 4);
+}
+
+#[test]
+fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.composer_text = "hello".to_owned();
+    state.transcript_lines = vec!["user: hello".to_owned()];
+    state.assistant_stream_text = "streaming reply".to_owned();
+    state.latest_task_id = Some("task-1".to_owned());
+    state.latest_task_state = Some("RUNNING".to_owned());
+    state.latest_approval_request_id = Some("approval-1".to_owned());
+    state.latest_approval_state = Some("PENDING".to_owned());
+    state.latest_context_signal = Some("OK".to_owned());
+    state.consumed_tool_units = 1;
+    state.max_tool_units = 12;
+    state.latest_tool_activity
+        .push("ToolCallStarted native.echo".to_owned());
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 32);
+
+    assert!(rendered.contains("session-1"));
+    assert!(rendered.contains("user: hello"));
+    assert!(rendered.contains("streaming reply"));
+    assert!(rendered.contains("hello"));
+    assert!(rendered.contains("approval-1"));
+    assert!(rendered.contains("PENDING"));
+    assert!(rendered.contains("native.echo"));
+    assert!(rendered.contains("OK"));
+    assert!(rendered.contains("1/12"));
+}
+
 #[tokio::test]
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -324,6 +398,98 @@ async fn tui_chat_view_renders_live_session_workflow() -> Result<()> {
 }
 
 #[tokio::test]
+async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let before =
+        zen_agent_tui::client::fetch_session_snapshot(endpoint.clone(), session_id.clone()).await?;
+    let reply = zen_agent_tui::client::submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello tui client".to_owned(),
+        vec![],
+    )
+    .await?;
+    let events = zen_agent_tui::client::watch_session_events_until(
+        endpoint.clone(),
+        session_id,
+        before.runtime_event_count,
+        64,
+        8,
+    )
+    .await?;
+
+    assert_eq!(reply.assistant_text, "stub-echo: hello tui client");
+    assert!(events.iter().any(|event| event.event_type == "AssistantDelta"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_interactive_chat_script_submits_prompt_and_streams_reply() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let rendered = zen_agent_tui::run_interactive_chat_script_for_test(
+        endpoint.clone(),
+        session_id,
+        vec![
+            zen_agent_tui::InteractiveChatTestAction::Type("hello tui interactive".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Submit,
+            zen_agent_tui::InteractiveChatTestAction::WaitForEvent(
+                "AssistantTurnCompleted".to_owned(),
+            ),
+        ],
+        120,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("user: hello tui interactive"));
+    assert!(rendered.contains("assistant: stub-echo: hello tui interactive"));
+    assert!(rendered.contains("AssistantTurnCompleted"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_interactive_chat_script_handles_approval_interrupt_resume_and_cancel() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let rendered = zen_agent_tui::run_interactive_chat_script_for_test(
+        endpoint.clone(),
+        session_id.clone(),
+        vec![
+            zen_agent_tui::InteractiveChatTestAction::Type(
+                "tool:native.fs.write {\"path\":\"m2.txt\",\"content\":\"ok\"}".to_owned(),
+            ),
+            zen_agent_tui::InteractiveChatTestAction::Submit,
+            zen_agent_tui::InteractiveChatTestAction::WaitForEvent("ApprovalRequired".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Approve("approved from tui script".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Interrupt,
+            zen_agent_tui::InteractiveChatTestAction::Resume,
+        ],
+        120,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("ApprovalRequired") || rendered.contains("APPROVED"));
+    assert!(rendered.contains("APPROVED"));
+    assert!(rendered.contains("SessionResumed") || rendered.contains("IDLE"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn dashboard_can_boot_from_profile_config_without_explicit_endpoint() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
@@ -341,6 +507,58 @@ async fn dashboard_can_boot_from_profile_config_without_explicit_endpoint() -> R
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
+fn tui_client_remains_thin_control_plane_client() {
+    let source = include_str!("../src/client.rs");
+    assert!(!source.contains("sqlx"));
+    assert!(!source.contains("Sqlite"));
+    assert!(!source.contains("OpenAiCompatibleChatModel"));
+}
+
+#[tokio::test]
+async fn tui_interactive_chat_smoke() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let rendered = zen_agent_tui::run_interactive_chat_script_for_test(
+        endpoint.clone(),
+        session_id,
+        vec![
+            zen_agent_tui::InteractiveChatTestAction::Type("hello alias tui".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Submit,
+            zen_agent_tui::InteractiveChatTestAction::WaitForEvent(
+                "AssistantTurnCompleted".to_owned(),
+            ),
+        ],
+        120,
+        32,
+    )
+    .await?;
+
+    assert!(rendered.contains("assistant: stub-echo: hello alias tui"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_streaming_render_smoke() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "hello render smoke").await?;
+
+    let rendered =
+        zen_agent_tui::run_chat_once_for_test(endpoint.clone(), session_id, 120, 30).await?;
+
+    assert!(rendered.contains("hello render smoke"));
+    assert!(rendered.contains("stub-echo: hello render smoke"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

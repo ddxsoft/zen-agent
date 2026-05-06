@@ -3439,6 +3439,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "serde_json",
  "tempfile",
  "tokio",
  "tonic",
@@ -3525,6 +3526,7 @@ dependencies = [
  "clap",
  "crossterm",
  "ratatui",
+ "serde_json",
  "tempfile",
  "tokio",
  "tonic",

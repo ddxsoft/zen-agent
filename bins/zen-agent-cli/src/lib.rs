@@ -3,6 +3,73 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
+use tokio::time::{timeout, Duration};
+
+pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
+    let summary = runtime_event_summary(event);
+    let replay = if event.replay_kind.is_empty() {
+        "SNAPSHOT"
+    } else {
+        event.replay_kind.as_str()
+    };
+    format!(
+        "{}/{} {} {} {}",
+        event.sequence_no, event.latest_sequence_no, replay, event.event_type, summary
+    )
+}
+
+fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
+    match event.event_type.as_str() {
+        "AssistantDelta" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("delta_text")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| event.payload_json.clone()),
+        "TaskStateChanged" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .map(|value| {
+                format!(
+                    "{} -> {}",
+                    value
+                        .get("from_state")
+                        .and_then(|state| state.as_str())
+                        .unwrap_or(""),
+                    value
+                        .get("to_state")
+                        .and_then(|state| state.as_str())
+                        .unwrap_or("")
+                )
+            })
+            .unwrap_or_else(|| event.payload_json.clone()),
+        _ => event.payload_json.clone(),
+    }
+}
+
+pub fn format_operator_error(message: &str) -> String {
+    let category = if message.contains("approval") {
+        "approval"
+    } else if message.contains("context")
+        || message.contains("compression")
+        || message.contains("memory")
+    {
+        "context"
+    } else if message.contains("provider")
+        || message.contains("model")
+        || message.contains("api key")
+        || message.contains("OPENAI_API_KEY")
+    {
+        "provider/profile"
+    } else if message.contains("task") || message.contains("session") {
+        "runtime"
+    } else {
+        "unknown"
+    };
+    format!("category: {category}\nerror: {message}\n")
+}
 
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
@@ -147,6 +214,85 @@ pub async fn run_prompt_command_with_skills(
     ))
 }
 
+fn is_terminal_prompt_event(event: &client::RuntimeEventSnapshot) -> bool {
+    match event.event_type.as_str() {
+        "AssistantTurnCompleted" | "ApprovalRequired" => true,
+        "TaskStateChanged" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("to_state")
+                    .and_then(|state| state.as_str())
+                    .map(str::to_owned)
+            })
+            .map(|state| matches!(state.as_str(), "COMPLETED" | "FAILED" | "CANCELED"))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+pub async fn run_streaming_prompt_command_with_skills(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+    stream_limit: usize,
+) -> Result<String> {
+    let before = client::fetch_session_snapshot(endpoint.clone(), session_id.clone()).await?;
+    let mut after_sequence_no = before.runtime_event_count;
+    let submit_endpoint = endpoint.clone();
+    let submit_session_id = session_id.clone();
+    let submit_prompt = prompt_text.clone();
+    let submit_skills = skill_names.clone();
+
+    let submit_task = tokio::spawn(async move {
+        client::submit_prompt_with_skills(
+            submit_endpoint,
+            submit_session_id,
+            submit_prompt,
+            submit_skills,
+        )
+        .await
+    });
+
+    let reply = submit_task.await??;
+    let mut events = Vec::new();
+
+    while events.len() < stream_limit {
+        let remaining = stream_limit.saturating_sub(events.len()).min(16).max(1);
+        let batch = timeout(
+            Duration::from_millis(1500),
+            client::watch_session_events_until(
+                endpoint.clone(),
+                session_id.clone(),
+                after_sequence_no,
+                64,
+                remaining,
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| Ok(Vec::new()))?;
+
+        if batch.is_empty() {
+            break;
+        }
+
+        after_sequence_no = batch
+            .last()
+            .map(|event| event.sequence_no)
+            .unwrap_or(after_sequence_no);
+        let reached_terminal = batch.iter().any(is_terminal_prompt_event);
+        events.extend(batch);
+        if reached_terminal {
+            break;
+        }
+    }
+
+    let mut lines = events.iter().map(format_runtime_event_line).collect::<Vec<_>>();
+    lines.push(format!("assistant: {}", reply.assistant_text));
+    Ok(lines.join("\n"))
+}
+
 pub async fn run_prompt_command_with_profile(
     endpoint: Option<String>,
     profile_dir: Option<PathBuf>,
@@ -278,18 +424,19 @@ pub async fn run_transcript_command_with_profile(
 pub async fn run_watch_events_command(
     endpoint: String,
     session_id: String,
+    after_sequence_no: u64,
+    replay_limit: u32,
     limit: usize,
 ) -> Result<String> {
-    let events = client::watch_session_events_until(endpoint, session_id, 1, limit).await?;
-    let lines = events
-        .into_iter()
-        .map(|event| {
-            format!(
-                "{} {} {}",
-                event.sequence_no, event.event_type, event.payload_json
-            )
-        })
-        .collect::<Vec<_>>();
+    let events = client::watch_session_events_until(
+        endpoint,
+        session_id,
+        after_sequence_no,
+        replay_limit,
+        limit,
+    )
+    .await?;
+    let lines = events.iter().map(format_runtime_event_line).collect::<Vec<_>>();
     Ok(lines.join("\n"))
 }
 

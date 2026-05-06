@@ -20,6 +20,10 @@ pub(crate) enum Command {
         prompt_text: String,
         #[arg(long = "skill")]
         skill_names: Vec<String>,
+        #[arg(long)]
+        stream: bool,
+        #[arg(long, default_value_t = 16)]
+        stream_limit: usize,
     },
     Approve {
         approval_request_id: String,
@@ -74,6 +78,10 @@ pub(crate) enum Command {
     },
     WatchEvents {
         session_id: String,
+        #[arg(long, default_value_t = 1)]
+        after_sequence_no: u64,
+        #[arg(long, default_value_t = 0)]
+        replay_limit: u32,
         #[arg(long, default_value_t = 2)]
         limit: usize,
     },
@@ -100,10 +108,14 @@ mod tests {
                 session_id,
                 prompt_text,
                 skill_names,
+                stream,
+                stream_limit,
             } => {
                 assert_eq!(session_id, "session-1");
                 assert_eq!(prompt_text, "hello");
                 assert!(skill_names.is_empty());
+                assert!(!stream);
+                assert_eq!(stream_limit, 16);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -121,10 +133,65 @@ mod tests {
                 session_id,
                 prompt_text,
                 skill_names,
+                stream,
+                stream_limit,
             } => {
                 assert_eq!(session_id, "session-1");
                 assert_eq!(prompt_text, "hello");
                 assert_eq!(skill_names, vec!["skill.safe-execution".to_owned()]);
+                assert!(!stream);
+                assert_eq!(stream_limit, 16);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "prompt",
+            "session-1",
+            "hello",
+            "--stream",
+            "--stream-limit",
+            "8",
+        ]);
+        match cli.command {
+            Command::Prompt {
+                session_id,
+                prompt_text,
+                stream,
+                stream_limit,
+                ..
+            } => {
+                assert_eq!(session_id, "session-1");
+                assert_eq!(prompt_text, "hello");
+                assert!(stream);
+                assert_eq!(stream_limit, 8);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "watch-events",
+            "session-1",
+            "--after-sequence-no",
+            "7",
+            "--replay-limit",
+            "32",
+            "--limit",
+            "4",
+        ]);
+        match cli.command {
+            Command::WatchEvents {
+                session_id,
+                after_sequence_no,
+                replay_limit,
+                limit,
+            } => {
+                assert_eq!(session_id, "session-1");
+                assert_eq!(after_sequence_no, 7);
+                assert_eq!(replay_limit, 32);
+                assert_eq!(limit, 4);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -164,6 +231,14 @@ mod tests {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Err(error) = run_cli(cli).await {
+        eprint!("{}", zen_agent_cli::format_operator_error(&error.to_string()));
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+async fn run_cli(cli: Cli) -> Result<()> {
     let endpoint = zen_agent_cli::config::service_endpoint_with_profile(
         cli.endpoint,
         cli.profile_dir,
@@ -180,9 +255,19 @@ async fn main() -> Result<()> {
             session_id,
             prompt_text,
             skill_names,
+            stream,
+            stream_limit,
         } => {
-            print!(
-                "{}",
+            let output = if stream {
+                zen_agent_cli::run_streaming_prompt_command_with_skills(
+                    endpoint,
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                    stream_limit,
+                )
+                .await?
+            } else {
                 zen_agent_cli::run_prompt_command_with_skills(
                     endpoint,
                     session_id,
@@ -190,7 +275,8 @@ async fn main() -> Result<()> {
                     skill_names,
                 )
                 .await?
-            );
+            };
+            print!("{output}");
         }
         Command::Approve {
             approval_request_id,
@@ -294,10 +380,22 @@ async fn main() -> Result<()> {
                 zen_agent_cli::run_resume_session_command(endpoint, session_id).await?
             );
         }
-        Command::WatchEvents { session_id, limit } => {
+        Command::WatchEvents {
+            session_id,
+            after_sequence_no,
+            replay_limit,
+            limit,
+        } => {
             print!(
                 "{}",
-                zen_agent_cli::run_watch_events_command(endpoint, session_id, limit).await?
+                zen_agent_cli::run_watch_events_command(
+                    endpoint,
+                    session_id,
+                    after_sequence_no,
+                    replay_limit,
+                    limit,
+                )
+                .await?
             );
         }
         Command::WatchTask { task_id, limit } => {
