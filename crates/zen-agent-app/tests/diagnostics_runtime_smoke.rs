@@ -76,6 +76,34 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
 }
 
 #[tokio::test]
+async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+
+    service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service.inspect_session(started.session_id, 0, 12).await?;
+
+    let approval = snapshot.latest_approval.expect("latest approval");
+    assert_eq!(approval.approval_state, "DENIED");
+    assert_eq!(approval.resolution_note.as_deref(), Some("not safe"));
+    assert_eq!(
+        snapshot.latest_task.expect("latest task").lifecycle_state,
+        "CANCELED"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

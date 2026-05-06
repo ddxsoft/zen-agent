@@ -432,7 +432,7 @@ pub fn render_task_diagnostics_to_string(
 
 pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
-        Constraint::Length(6),
+        Constraint::Length(7),
         Constraint::Min(10),
         Constraint::Length(7),
         Constraint::Length(4),
@@ -444,7 +444,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {}\nstate: {}\nlatest_task: {} {}\napproval: {} {}",
+            "session: {}\nstate: {}\nlatest_task: {} {}\napproval: {} {}\napproval_note: {}",
             snapshot.session.session_id,
             snapshot.session.lifecycle_state,
             task.map(|task| task.task_id.as_str()).unwrap_or(""),
@@ -454,6 +454,9 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
                 .unwrap_or(""),
             approval
                 .map(|approval| approval.approval_state.as_str())
+                .unwrap_or(""),
+            approval
+                .map(|approval| approval.resolution_note.as_str())
                 .unwrap_or("")
         ))
         .block(Block::default().title("Chat").borders(Borders::ALL)),

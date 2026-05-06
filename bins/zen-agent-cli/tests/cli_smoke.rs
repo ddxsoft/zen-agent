@@ -364,6 +364,34 @@ async fn inspect_session_command_renders_budget_and_recent_events() -> Result<()
 }
 
 #[tokio::test]
+async fn inspect_session_command_prints_approval_id_state_and_note() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let waiting = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "approval:deploy prod".to_owned(),
+    )
+    .await?;
+    let approval_id = extract_field(&waiting, "approval_request_id");
+    zen_agent_cli::run_deny_command(endpoint.clone(), approval_id.clone(), "not safe".to_owned())
+        .await?;
+
+    let output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 12).await?;
+
+    assert!(output.contains(&format!("latest_approval_id: {approval_id}")));
+    assert!(output.contains("latest_approval_state: DENIED"));
+    assert!(output.contains("latest_approval_note: not safe"));
+    assert!(output.contains("latest_task_state: CANCELED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn inspect_task_command_renders_tool_calls_and_task_events() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;

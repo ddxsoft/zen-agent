@@ -283,10 +283,25 @@ pub async fn run_inspect_session_command(
         .as_ref()
         .map(|task| task.task_id.as_str())
         .unwrap_or("");
+    let latest_task_state = snapshot
+        .latest_task
+        .as_ref()
+        .map(|task| task.lifecycle_state.as_str())
+        .unwrap_or("");
+    let latest_approval_id = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.approval_request_id.as_str())
+        .unwrap_or("");
     let latest_approval_state = snapshot
         .latest_approval
         .as_ref()
         .map(|approval| approval.approval_state.as_str())
+        .unwrap_or("");
+    let latest_approval_note = snapshot
+        .latest_approval
+        .as_ref()
+        .map(|approval| approval.resolution_note.as_str())
         .unwrap_or("");
     let latest_background_state = snapshot
         .latest_background_job
@@ -305,7 +320,10 @@ pub async fn run_inspect_session_command(
             "session_id: {session_id}\n",
             "state: {state}\n",
             "latest_task_id: {latest_task_id}\n",
+            "latest_task_state: {latest_task_state}\n",
+            "latest_approval_id: {latest_approval_id}\n",
             "latest_approval_state: {latest_approval_state}\n",
+            "latest_approval_note: {latest_approval_note}\n",
             "latest_background_job_state: {latest_background_state}\n",
             "consumed_tool_units: {consumed_tool_units}\n",
             "max_tool_units: {max_tool_units}\n",
@@ -314,7 +332,10 @@ pub async fn run_inspect_session_command(
         session_id = snapshot.session.session_id,
         state = snapshot.session.lifecycle_state,
         latest_task_id = latest_task_id,
+        latest_task_state = latest_task_state,
+        latest_approval_id = latest_approval_id,
         latest_approval_state = latest_approval_state,
+        latest_approval_note = latest_approval_note,
         latest_background_state = latest_background_state,
         consumed_tool_units = snapshot.budget_usage.consumed_tool_units,
         max_tool_units = snapshot.budget_usage.max_tool_units,

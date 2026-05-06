@@ -85,6 +85,31 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
     assert!(rendered.contains("Composer"));
 }
 
+#[test]
+fn chat_screen_renders_denied_approval_note() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![
+                ("user", "approval:deploy prod"),
+                ("assistant", "stub-approval-denied: deploy prod"),
+            ],
+        ),
+        latest_task: Some(task_snapshot("task-1", "CANCELED")),
+        latest_approval: Some(denied_approval_snapshot("approval-1", "not safe")),
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
+
+    assert!(rendered.contains("approval-1"));
+    assert!(rendered.contains("DENIED"));
+    assert!(rendered.contains("not safe"));
+    assert!(rendered.contains("CANCELED"));
+}
+
 #[tokio::test]
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -495,6 +520,20 @@ fn approval_snapshot(
         requested_action: "native.fs.write".to_owned(),
         reason: "workspace write requires approval".to_owned(),
         resolution_note: String::new(),
+    }
+}
+
+fn denied_approval_snapshot(
+    approval_request_id: &str,
+    resolution_note: &str,
+) -> zen_agent_tui::client::ApprovalRequestSnapshot {
+    zen_agent_tui::client::ApprovalRequestSnapshot {
+        approval_request_id: approval_request_id.to_owned(),
+        task_id: "task-1".to_owned(),
+        approval_state: "DENIED".to_owned(),
+        requested_action: "deploy prod".to_owned(),
+        reason: "approval required for prompt".to_owned(),
+        resolution_note: resolution_note.to_owned(),
     }
 }
 
