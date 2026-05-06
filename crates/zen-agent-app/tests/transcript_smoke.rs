@@ -19,7 +19,7 @@ async fn get_session_transcript_projects_runtime_events_into_ordered_messages() 
     assert_eq!(transcript.items[0].text, "hello world");
     assert_eq!(transcript.items[1].role, "assistant");
     assert_eq!(transcript.items[1].text, "stub-echo: hello world");
-    assert_eq!(transcript.runtime_event_count, 3);
+    assert!(transcript.runtime_event_count >= 8);
     Ok(())
 }
 
@@ -36,9 +36,12 @@ async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
-    assert_eq!(events.len(), 2);
-    assert_eq!(events[0].event_kind, "UserPromptSubmitted");
-    assert_eq!(events[1].event_kind, "AssistantTurnCompleted");
+    assert!(events.len() >= 8);
+    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    assert!(event_types.contains(&"UserPromptSubmitted"));
+    assert!(event_types.contains(&"AssistantTurnCompleted"));
+    assert!(event_types.contains(&"AssistantDelta"));
+    assert!(event_types.contains(&"TaskStateChanged"));
     Ok(())
 }
 

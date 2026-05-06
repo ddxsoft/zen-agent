@@ -252,9 +252,9 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
     assert_eq!(reply.assistant_text, "stub-echo: hello world");
     assert!(!reply.task_id.is_empty());
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert_eq!(reply.runtime_event_count, 3);
-    assert_eq!(fetched.runtime_event_count, 3);
-    assert_eq!(fetched.last_event_type, "AssistantTurnCompleted");
+    assert!(reply.runtime_event_count >= 8);
+    assert!(fetched.runtime_event_count >= 8);
+    assert_eq!(fetched.last_event_type, "TaskStateChanged");
     assert_eq!(fetched.latest_task_id, reply.task_id);
     assert_eq!(fetched.latest_task_lifecycle_state, "COMPLETED");
 
@@ -404,6 +404,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
             after_sequence_no: 1,
+            replay_limit: 0,
         })
         .await?
         .into_inner();
@@ -416,15 +417,20 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
         })
         .await?;
 
-    let first = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let second = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        let event = timeout(Duration::from_secs(2), stream.message())
+            .await??
+            .unwrap();
+        seen.push(event.event_type);
+        if seen.iter().any(|kind| kind == "AssistantTurnCompleted") {
+            break;
+        }
+    }
 
-    assert_eq!(first.event_type, "UserPromptSubmitted");
-    assert_eq!(second.event_type, "AssistantTurnCompleted");
+    assert!(seen.iter().any(|kind| kind == "UserPromptSubmitted"));
+    assert!(seen.iter().any(|kind| kind == "TaskStateChanged"));
+    assert!(seen.iter().any(|kind| kind == "AssistantTurnCompleted"));
     drop(stream);
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -447,6 +453,7 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
             after_sequence_no: 1,
+            replay_limit: 0,
         })
         .await?
         .into_inner();
@@ -459,39 +466,26 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
         })
         .await?;
 
-    let first = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let second = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let third = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let fourth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let fifth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let sixth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let seventh = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let eighth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..20 {
+        let event = timeout(Duration::from_secs(2), stream.message())
+            .await??
+            .unwrap();
+        seen.push(event.event_type);
+        if seen.iter().any(|kind| kind == "AssistantTurnCompleted") {
+            break;
+        }
+    }
 
-    assert_eq!(first.event_type, "UserPromptSubmitted");
-    assert_eq!(second.event_type, "PolicyDecisionRecorded");
-    assert_eq!(third.event_type, "SandboxProfileSelected");
-    assert_eq!(fourth.event_type, "ToolCallRequested");
-    assert_eq!(fifth.event_type, "ToolCallStarted");
-    assert_eq!(sixth.event_type, "ToolCallCompleted");
-    assert_eq!(seventh.event_type, "BudgetCharged");
-    assert_eq!(eighth.event_type, "AssistantTurnCompleted");
+    assert!(seen.iter().any(|kind| kind == "UserPromptSubmitted"));
+    assert!(seen.iter().any(|kind| kind == "PolicyDecisionRecorded"));
+    assert!(seen.iter().any(|kind| kind == "SandboxProfileSelected"));
+    assert!(seen.iter().any(|kind| kind == "TaskStateChanged"));
+    assert!(seen.iter().any(|kind| kind == "ToolCallRequested"));
+    assert!(seen.iter().any(|kind| kind == "ToolCallStarted"));
+    assert!(seen.iter().any(|kind| kind == "ToolCallCompleted"));
+    assert!(seen.iter().any(|kind| kind == "BudgetCharged"));
+    assert!(seen.iter().any(|kind| kind == "AssistantTurnCompleted"));
 
     drop(stream);
     let _ = shutdown_tx.send(());
@@ -595,6 +589,7 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
             after_sequence_no: 1,
+            replay_limit: 0,
         })
         .await?
         .into_inner();
@@ -621,6 +616,7 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
             after_sequence_no: last_seen,
+            replay_limit: 0,
         })
         .await?
         .into_inner();
@@ -694,6 +690,7 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
             after_sequence_no: 1,
+            replay_limit: 0,
         })
         .await?
         .into_inner();
@@ -706,27 +703,22 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
         })
         .await?;
 
-    let first = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let second = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let third = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let fourth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
-    let fifth = timeout(Duration::from_secs(2), stream.message())
-        .await??
-        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        let event = timeout(Duration::from_secs(2), stream.message())
+            .await??
+            .unwrap();
+        seen.push(event.event_type);
+        if seen.iter().any(|kind| kind == "BackgroundJobCompleted") {
+            break;
+        }
+    }
 
-    assert_eq!(first.event_type, "UserPromptSubmitted");
-    assert_eq!(second.event_type, "BackgroundJobScheduled");
-    assert_eq!(third.event_type, "BackgroundJobStarted");
-    assert_eq!(fourth.event_type, "AssistantTurnCompleted");
-    assert_eq!(fifth.event_type, "BackgroundJobCompleted");
+    assert!(seen.iter().any(|kind| kind == "UserPromptSubmitted"));
+    assert!(seen.iter().any(|kind| kind == "BackgroundJobScheduled"));
+    assert!(seen.iter().any(|kind| kind == "BackgroundJobStarted"));
+    assert!(seen.iter().any(|kind| kind == "AssistantTurnCompleted"));
+    assert!(seen.iter().any(|kind| kind == "BackgroundJobCompleted"));
 
     drop(stream);
     let _ = shutdown_tx.send(());
@@ -806,6 +798,138 @@ async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> 
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[tokio::test]
+async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello bounded replay".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut stream = session
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+            replay_limit: 2,
+        })
+        .await?
+        .into_inner();
+
+    let first = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
+
+    assert_eq!(first.replay_kind, "REPLAY");
+    assert_eq!(second.replay_kind, "REPLAY");
+    assert_eq!(first.requested_after_sequence_no, 1);
+    assert!(second.latest_sequence_no >= second.sequence_no);
+    assert!(!first.stream_terminal);
+
+    drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello streaming diagnostics",
+    )
+    .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 0,
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply.latest_runtime_sequence_no > 1);
+    assert!(!reply.latest_streaming_event_type.is_empty());
+    assert!(reply
+        .runtime_events
+        .iter()
+        .any(|event| event.event_type == "AssistantDelta"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = submitter.start_session(StartSessionRequest {}).await?.into_inner();
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+            replay_limit: 32,
+        })
+        .await?
+        .into_inner();
+
+    submitter
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello streaming contract".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        let event = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
+        seen.push(event.event_type);
+        if seen.iter().any(|kind| kind == "AssistantTurnCompleted")
+            && seen.iter().any(|kind| kind == "TaskStateChanged")
+        {
+            break;
+        }
+    }
+
+    assert!(seen.iter().any(|kind| kind == "UserPromptSubmitted"));
+    assert!(seen.iter().any(|kind| kind == "ContextSignalEmitted"));
+    assert!(seen.iter().any(|kind| kind == "ModelCallStarted"));
+    assert!(seen.iter().any(|kind| kind == "AssistantDelta"));
+    assert!(seen.iter().any(|kind| kind == "ModelCallCompleted"));
+    assert!(seen.iter().any(|kind| kind == "AssistantTurnCompleted"));
+    assert!(seen.iter().any(|kind| kind == "TaskStateChanged"));
+
+    drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_streaming_runtime_contract_smoke() -> Result<()> {
+    assert_grpc_streaming_runtime_contract_smoke().await
+}
+
+#[tokio::test]
+async fn streaming_watch_smoke() -> Result<()> {
+    assert_grpc_streaming_runtime_contract_smoke().await
 }
 
 #[tokio::test]

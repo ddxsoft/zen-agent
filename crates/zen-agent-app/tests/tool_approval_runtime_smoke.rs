@@ -273,6 +273,37 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+
+    service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+
+    let events = service.list_runtime_events_after(started.session_id, 1).await?;
+    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    assert!(event_types.contains(&"ApprovalRequired"));
+    assert!(event_types.contains(&"ApprovalResolved"));
+    assert!(event_types.contains(&"TaskStateChanged"));
+
+    let approval_resolved = events
+        .iter()
+        .find(|event| event.event_kind == "ApprovalResolved")
+        .expect("approval resolved");
+    assert!(approval_resolved.payload_json.contains(&waiting.task_id));
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

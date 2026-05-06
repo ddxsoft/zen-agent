@@ -135,3 +135,25 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
+        .await?;
+
+    let snapshot = service.inspect_session(started.session_id, 0, 20).await?;
+
+    assert!(snapshot.latest_runtime_sequence_no >= 1);
+    assert_eq!(
+        snapshot.latest_streaming_event_type.as_deref(),
+        Some("TaskStateChanged")
+    );
+    assert!(snapshot
+        .runtime_events
+        .iter()
+        .any(|event| event.event_kind == "AssistantDelta"));
+    Ok(())
+}

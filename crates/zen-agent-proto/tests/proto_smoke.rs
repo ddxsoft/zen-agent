@@ -169,6 +169,30 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
 }
 
 #[test]
+fn proto_exposes_streaming_watch_replay_metadata_contract() {
+    let request = WatchSessionEventsRequest {
+        session_id: "session-1".to_owned(),
+        after_sequence_no: 3,
+        replay_limit: 32,
+    };
+    let reply = WatchSessionEventsReply {
+        session_id: "session-1".to_owned(),
+        sequence_no: 4,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json: "{}".to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 3,
+        latest_sequence_no: 4,
+        replay_kind: "REPLAY".to_owned(),
+        stream_terminal: false,
+    };
+
+    assert_eq!(request.replay_limit, 32);
+    assert_eq!(reply.event_type, "AssistantDelta");
+    assert_eq!(reply.replay_kind, "REPLAY");
+}
+
+#[test]
 fn proto_exposes_phase5_diagnostics_contract() {
     let _client = std::any::type_name::<DiagnosticsControlClient<tonic::transport::Channel>>();
     let session = GetSessionDiagnosticsReply {
@@ -178,6 +202,8 @@ fn proto_exposes_phase5_diagnostics_contract() {
         latest_background_job: None,
         budget_usage: None,
         runtime_events: vec![],
+        latest_runtime_sequence_no: 9,
+        latest_streaming_event_type: "TaskStateChanged".to_owned(),
     };
     let task = GetTaskDiagnosticsReply {
         task: None,
@@ -188,6 +214,8 @@ fn proto_exposes_phase5_diagnostics_contract() {
     };
 
     assert!(session.runtime_events.is_empty());
+    assert_eq!(session.latest_runtime_sequence_no, 9);
+    assert_eq!(session.latest_streaming_event_type, "TaskStateChanged");
     assert!(task.tool_calls.is_empty());
     let _ = GetSessionDiagnosticsRequest {
         session_id: "session-1".to_owned(),

@@ -85,6 +85,53 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Result<()> {
+    let db_url = temp_sqlite_database_url("streaming-runtime-events");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let kinds = vec![
+        RuntimeEventKind::ModelCallStarted,
+        RuntimeEventKind::AssistantDelta,
+        RuntimeEventKind::ModelCallCompleted,
+        RuntimeEventKind::TaskStateChanged,
+        RuntimeEventKind::ContextSignalEmitted,
+    ];
+
+    for (index, kind) in kinds.iter().cloned().enumerate() {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: index as i64 + 1,
+                event_kind: kind,
+                payload_json: "{}".to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+
+    let replayed = store.list_session_events_after(&session_id, 1).await?;
+    assert_eq!(replayed.len(), 4);
+    assert_eq!(replayed[0].event_kind, RuntimeEventKind::AssistantDelta);
+    assert_eq!(
+        replayed[3].event_kind,
+        RuntimeEventKind::ContextSignalEmitted
+    );
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));

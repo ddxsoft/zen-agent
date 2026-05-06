@@ -57,16 +57,28 @@ impl RuntimeEventStorePort for SqliteRuntimeStateStore {
         session_id: &SessionId,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventRecord>> {
+        self.list_session_events_after_bounded(session_id, after_sequence_no, usize::MAX)
+            .await
+    }
+
+    async fn list_session_events_after_bounded(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
         let rows = sqlx::query(
             r#"
             SELECT event_id, session_id, sequence_no, event_kind, payload_json, recorded_at
             FROM runtime_events
             WHERE session_id = ?1 AND sequence_no > ?2
             ORDER BY sequence_no ASC
+            LIMIT ?3
             "#,
         )
         .bind(session_id.0.to_string())
         .bind(after_sequence_no)
+        .bind(limit as i64)
         .fetch_all(&self.pool)
         .await?;
 
@@ -89,6 +101,11 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
     match value {
         "SessionStarted" => Ok(RuntimeEventKind::SessionStarted),
         "UserPromptSubmitted" => Ok(RuntimeEventKind::UserPromptSubmitted),
+        "ModelCallStarted" => Ok(RuntimeEventKind::ModelCallStarted),
+        "ModelCallCompleted" => Ok(RuntimeEventKind::ModelCallCompleted),
+        "AssistantDelta" => Ok(RuntimeEventKind::AssistantDelta),
+        "TaskStateChanged" => Ok(RuntimeEventKind::TaskStateChanged),
+        "ContextSignalEmitted" => Ok(RuntimeEventKind::ContextSignalEmitted),
         "AssistantTurnCompleted" => Ok(RuntimeEventKind::AssistantTurnCompleted),
         "SessionInterrupted" => Ok(RuntimeEventKind::SessionInterrupted),
         "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),

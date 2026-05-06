@@ -439,6 +439,7 @@ pub async fn watch_session_events_until(
         .watch_session_events(WatchSessionEventsRequest {
             session_id,
             after_sequence_no,
+            replay_limit: 0,
         })
         .await?
         .into_inner();

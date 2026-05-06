@@ -67,6 +67,19 @@ impl RuntimeEventStorePort for NoopStore {
             .filter(|event| event.sequence_no > after_sequence_no)
             .collect())
     }
+
+    async fn list_session_events_after_bounded(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let mut events = self
+            .list_session_events_after(session_id, after_sequence_no)
+            .await?;
+        events.truncate(limit);
+        Ok(events)
+    }
 }
 
 #[tokio::test]

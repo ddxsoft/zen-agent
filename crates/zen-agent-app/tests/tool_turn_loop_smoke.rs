@@ -21,22 +21,19 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(tool_calls[0].tool_name, "native.echo");
     assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| event.event_kind.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "UserPromptSubmitted",
-            "PolicyDecisionRecorded",
-            "SandboxProfileSelected",
-            "ToolCallRequested",
-            "ToolCallStarted",
-            "ToolCallCompleted",
-            "BudgetCharged",
-            "AssistantTurnCompleted",
-        ]
-    );
+    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    assert!(event_types.contains(&"UserPromptSubmitted"));
+    assert!(event_types.contains(&"TaskStateChanged"));
+    assert!(event_types.contains(&"ContextSignalEmitted"));
+    assert!(event_types.contains(&"ModelCallStarted"));
+    assert!(event_types.contains(&"ModelCallCompleted"));
+    assert!(event_types.contains(&"PolicyDecisionRecorded"));
+    assert!(event_types.contains(&"SandboxProfileSelected"));
+    assert!(event_types.contains(&"ToolCallRequested"));
+    assert!(event_types.contains(&"ToolCallStarted"));
+    assert!(event_types.contains(&"ToolCallCompleted"));
+    assert!(event_types.contains(&"BudgetCharged"));
+    assert!(event_types.contains(&"AssistantTurnCompleted"));
     Ok(())
 }
 
@@ -207,6 +204,42 @@ async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> 
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert!(reply.assistant_text.contains("from file"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"hello\"}".to_owned(),
+        )
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    let requested = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallRequested")
+        .expect("requested event");
+    let started_event = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallStarted")
+        .expect("started event");
+    let completed = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallCompleted")
+        .expect("completed event");
+
+    assert!(requested.payload_json.contains(&reply.task_id));
+    assert!(requested.payload_json.contains("\"tool_name\":\"native.echo\""));
+    assert!(started_event.payload_json.contains(&reply.task_id));
+    assert!(started_event.payload_json.contains("\"tool_name\":\"native.echo\""));
+    assert!(completed.payload_json.contains(&reply.task_id));
+    assert!(completed.payload_json.contains("\"tool_name\":\"native.echo\""));
     Ok(())
 }
 

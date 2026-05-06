@@ -11,6 +11,11 @@ pub struct RuntimeEventId(pub Uuid);
 pub enum RuntimeEventKind {
     SessionStarted,
     UserPromptSubmitted,
+    ModelCallStarted,
+    ModelCallCompleted,
+    AssistantDelta,
+    TaskStateChanged,
+    ContextSignalEmitted,
     AssistantTurnCompleted,
     SessionInterrupted,
     SessionResumed,
@@ -34,6 +39,11 @@ impl RuntimeEventKind {
         match self {
             Self::SessionStarted => "SessionStarted",
             Self::UserPromptSubmitted => "UserPromptSubmitted",
+            Self::ModelCallStarted => "ModelCallStarted",
+            Self::ModelCallCompleted => "ModelCallCompleted",
+            Self::AssistantDelta => "AssistantDelta",
+            Self::TaskStateChanged => "TaskStateChanged",
+            Self::ContextSignalEmitted => "ContextSignalEmitted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
             Self::SessionInterrupted => "SessionInterrupted",
             Self::SessionResumed => "SessionResumed",
@@ -57,6 +67,45 @@ impl RuntimeEventKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserPromptSubmittedPayload {
     pub prompt_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCallStartedPayload {
+    pub task_id: String,
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCallCompletedPayload {
+    pub task_id: String,
+    pub outcome: String,
+    pub output_text_len: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantDeltaPayload {
+    pub task_id: String,
+    pub delta_text: String,
+    pub delta_index: u32,
+    pub is_final_delta: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStateChangedPayload {
+    pub task_id: String,
+    pub from_state: String,
+    pub to_state: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextSignalEmittedPayload {
+    pub task_id: String,
+    pub pressure_state: String,
+    pub used_context_units: u32,
+    pub max_context_units: u32,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,8 +161,17 @@ pub struct ToolCallRequestedPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallStartedPayload {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallCompletedPayload {
     pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
     pub outcome: String,
     pub output_json: String,
 }
@@ -137,6 +195,7 @@ pub struct ApprovalRequiredPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalResolvedPayload {
     pub approval_request_id: String,
+    pub task_id: String,
     pub decision: String,
     pub note: String,
 }

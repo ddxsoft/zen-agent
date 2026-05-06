@@ -63,7 +63,12 @@ pub fn assemble_replay_messages(
             | RuntimeEventKind::ApprovalResolved
             | RuntimeEventKind::BackgroundJobScheduled
             | RuntimeEventKind::BackgroundJobStarted
-            | RuntimeEventKind::BackgroundJobCompleted => {}
+            | RuntimeEventKind::BackgroundJobCompleted
+            | RuntimeEventKind::ModelCallStarted
+            | RuntimeEventKind::ModelCallCompleted
+            | RuntimeEventKind::AssistantDelta
+            | RuntimeEventKind::TaskStateChanged
+            | RuntimeEventKind::ContextSignalEmitted => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

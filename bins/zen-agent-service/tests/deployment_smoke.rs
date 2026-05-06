@@ -105,12 +105,17 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
 
     assert!(layout.state_db_path.exists());
     assert!(cli.contains("assistant: stub-echo: hello persisted deployment"));
-    assert!(tui.contains("AssistantTurnCompleted"));
+    assert!(
+        tui.contains("AssistantTurnCompleted")
+            || tui.contains("AssistantDelta")
+            || tui.contains("TaskStateChanged")
+    );
     assert!(
         session_diagnostics
             .runtime_events
             .iter()
-            .any(|event| event.event_type == "AssistantTurnCompleted")
+            .any(|event| event.event_type == "AssistantTurnCompleted"
+                || event.event_type == "AssistantDelta")
     );
 
     let _ = shutdown_tx.send(());

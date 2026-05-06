@@ -35,12 +35,15 @@ pub use llm::{
 pub use memory::{MemoryId, MemoryRecord, MemoryScope};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{
-    ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantTurnCompletedPayload,
-    BackgroundJobCompletedPayload, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
-    BudgetChargedPayload, GatewayIngressReceivedPayload, PolicyDecisionRecordedPayload,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, UserPromptSubmittedPayload,
+    ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
+    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargedPayload,
+    ContextSignalEmittedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
+    SessionResumedPayload, SkillContextAttachedPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};

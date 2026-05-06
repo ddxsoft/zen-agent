@@ -409,6 +409,12 @@ impl SessionControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let session_id = request.session_id;
         let after_sequence_no = request.after_sequence_no as i64;
+        let requested_after_sequence_no = request.after_sequence_no;
+        let replay_limit = if request.replay_limit == 0 {
+            256usize
+        } else {
+            (request.replay_limit as usize).clamp(1, 512)
+        };
 
         self.session_runtime
             .get_session(session_id.clone())
@@ -421,15 +427,32 @@ impl SessionControl for ControlPlaneGrpc {
 
         tokio::spawn(async move {
             let mut last_seen = after_sequence_no;
+            let mut caught_up_once = false;
 
             loop {
+                let latest_sequence_no = match runtime.get_session(session_id.clone()).await {
+                    Ok(Some(session)) => session.runtime_event_count as u64,
+                    Ok(None) => {
+                        let _ = tx.send(Err(tonic::Status::not_found("session not found"))).await;
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(map_session_runtime_error(error))).await;
+                        return;
+                    }
+                };
                 match runtime
-                    .list_runtime_events_after(session_id.clone(), last_seen)
+                    .list_runtime_events_after_bounded(session_id.clone(), last_seen, replay_limit)
                     .await
                 {
                     Ok(events) => {
+                        let had_events = !events.is_empty();
+                        if !had_events {
+                            caught_up_once = true;
+                        }
                         for event in events {
                             last_seen = event.sequence_no;
+                            let replay_kind = if caught_up_once { "LIVE" } else { "REPLAY" };
                             if tx
                                 .send(Ok(WatchSessionEventsReply {
                                     session_id: session_id.clone(),
@@ -437,12 +460,19 @@ impl SessionControl for ControlPlaneGrpc {
                                     event_type: event.event_kind,
                                     payload_json: event.payload_json,
                                     recorded_at: event.recorded_at,
+                                    requested_after_sequence_no,
+                                    latest_sequence_no,
+                                    replay_kind: replay_kind.to_owned(),
+                                    stream_terminal: false,
                                 }))
                                 .await
                                 .is_err()
                             {
                                 return;
                             }
+                        }
+                        if had_events && last_seen >= latest_sequence_no as i64 {
+                            caught_up_once = true;
                         }
                     }
                     Err(error) => {
@@ -601,6 +631,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .into_iter()
                 .map(map_runtime_event_snapshot)
                 .collect(),
+            latest_runtime_sequence_no: snapshot.latest_runtime_sequence_no as u64,
+            latest_streaming_event_type: snapshot.latest_streaming_event_type.unwrap_or_default(),
         }))
     }
 

@@ -80,3 +80,28 @@ async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> 
     assert_eq!(deltas[0].event_kind, "TaskTransitioned");
     Ok(())
 }
+
+#[tokio::test]
+async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(started.session_id.clone(), "hello world".to_owned())
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    let task_state_events: Vec<_> = events
+        .iter()
+        .filter(|event| event.event_kind == "TaskStateChanged")
+        .collect();
+
+    assert!(task_state_events.len() >= 2);
+    assert!(task_state_events.iter().any(|event| {
+        event.payload_json.contains(&reply.task_id)
+            && event.payload_json.contains("\"to_state\":\"COMPLETED\"")
+    }));
+    Ok(())
+}

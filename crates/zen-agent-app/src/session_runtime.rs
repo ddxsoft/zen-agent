@@ -6,18 +6,21 @@ use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload, ChatCompletionOutcome, ChatCompletionRequest, MemoryRecord,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    ApprovalResolvedPayload, AssistantDeltaPayload, AssistantTurnCompletedPayload,
+    BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ChatCompletionOutcome,
+    ChatCompletionRequest, ContextSignalEmittedPayload, GatewayIngressReceivedPayload,
+    MemoryRecord, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
     PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
     SessionRecord, SessionResumedPayload, SkillContextAttachedPayload, SkillContextBlock,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
-    ToolPolicyRequest, UserPromptSubmittedPayload, GatewayIngressReceivedPayload,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
@@ -171,6 +174,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_background_job: Option<BackgroundJobSnapshot>,
     pub budget_usage: BudgetUsageAppSnapshot,
     pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
+    pub latest_runtime_sequence_no: i64,
+    pub latest_streaming_event_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -771,6 +776,15 @@ where
             &prompt_context.replay_events,
             &prompt_text,
         )?;
+        self.append_task_state_changed_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            &executing_task.task_id,
+            TaskLifecycleState::Planned.as_str(),
+            executing_task.lifecycle_state.as_str(),
+            "starting inline execution",
+        )
+        .await?;
         self.execute_model_turn_loop(
             session,
             executing_task,
@@ -801,6 +815,30 @@ where
         mut next_sequence_no: i64,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
+            self.append_runtime_event(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ContextSignalEmitted,
+                serde_json::to_string(&ContextSignalEmittedPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    pressure_state: "OK".to_owned(),
+                    used_context_units: 0,
+                    max_context_units: 0,
+                    note: "context accounting not yet enabled".to_owned(),
+                })?,
+            )
+            .await?;
+            self.append_runtime_event(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ModelCallStarted,
+                serde_json::to_string(&ModelCallStartedPayload {
+                    task_id: executing_task.task_id.0.to_string(),
+                    provider: "configured".to_owned(),
+                    model: "configured".to_owned(),
+                })?,
+            )
+            .await?;
             let tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
             let completion = match self
                 .chat_model
@@ -831,7 +869,7 @@ where
                             &session.session_id,
                             executing_task,
                             task_events,
-                            next_sequence_no,
+                            &mut next_sequence_no,
                             assistant_message.content,
                             "assistant reply persisted",
                         )
@@ -852,6 +890,17 @@ where
                     });
                 }
                 ChatCompletionOutcome::ToolCalls { tool_calls } => {
+                    self.append_runtime_event(
+                        &session.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ModelCallCompleted,
+                        serde_json::to_string(&ModelCallCompletedPayload {
+                            task_id: executing_task.task_id.0.to_string(),
+                            outcome: "TOOL_CALLS".to_owned(),
+                            output_text_len: 0,
+                        })?,
+                    )
+                    .await?;
                     if tool_calls.is_empty() {
                         let _ = self
                             .transition_task(
@@ -921,31 +970,129 @@ where
         session_id: &SessionId,
         task: TaskRecord,
         task_events: &mut Vec<TaskEventRecord>,
-        sequence_no: i64,
+        next_sequence_no: &mut i64,
         assistant_text: String,
         completion_reason: &str,
     ) -> Result<ToolExecutionAppOutcome> {
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session_id.clone(),
-                sequence_no,
-                event_kind: RuntimeEventKind::AssistantTurnCompleted,
-                payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
-                    assistant_text: assistant_text.clone(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
+        let previous_state = task.lifecycle_state.as_str().to_owned();
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::AssistantDelta,
+            serde_json::to_string(&AssistantDeltaPayload {
+                task_id: task.task_id.0.to_string(),
+                delta_text: assistant_text.clone(),
+                delta_index: 0,
+                is_final_delta: true,
+            })?,
+        )
+        .await?;
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ModelCallCompleted,
+            serde_json::to_string(&ModelCallCompletedPayload {
+                task_id: task.task_id.0.to_string(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_text_len: assistant_text.len(),
+            })?,
+        )
+        .await?;
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text: assistant_text.clone(),
+            })?,
+        )
+        .await?;
         let completed_task = self
             .transition_task(task, TaskLifecycleState::Completed, completion_reason, task_events)
             .await?;
+        self.append_task_state_changed_event(
+            session_id,
+            next_sequence_no,
+            &completed_task.task_id,
+            &previous_state,
+            completed_task.lifecycle_state.as_str(),
+            completion_reason,
+        )
+        .await?;
         Ok(ToolExecutionAppOutcome {
             task: completed_task,
             assistant_text,
-            runtime_event_count: sequence_no as usize,
-            last_event_type: RuntimeEventKind::AssistantTurnCompleted.as_str().to_owned(),
+            runtime_event_count: (*next_sequence_no - 1) as usize,
+            last_event_type: RuntimeEventKind::TaskStateChanged.as_str().to_owned(),
         })
+    }
+
+    async fn append_runtime_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> Result<RuntimeEventRecord> {
+        let event = self
+            .runtime_event_store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: *next_sequence_no,
+                event_kind,
+                payload_json,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        *next_sequence_no += 1;
+        Ok(event)
+    }
+
+    async fn append_task_state_changed_event(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        from_state: &str,
+        to_state: &str,
+        reason: &str,
+    ) -> Result<RuntimeEventRecord> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::TaskStateChanged,
+            serde_json::to_string(&TaskStateChangedPayload {
+                task_id: task_id.0.to_string(),
+                from_state: from_state.to_owned(),
+                to_state: to_state.to_owned(),
+                reason: reason.to_owned(),
+            })?,
+        )
+        .await
+    }
+
+    async fn transition_task_and_record_runtime_event(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: &str,
+        task_events: &mut Vec<TaskEventRecord>,
+        next_sequence_no: &mut i64,
+    ) -> Result<TaskRecord> {
+        let previous = task.lifecycle_state.as_str().to_owned();
+        let updated = self.transition_task(task, next, reason, task_events).await?;
+        self.append_task_state_changed_event(
+            session_id,
+            next_sequence_no,
+            &updated.task_id,
+            &previous,
+            updated.lifecycle_state.as_str(),
+            reason,
+        )
+        .await?;
+        Ok(updated)
     }
 
     async fn execute_model_requested_tool_call(
@@ -1047,6 +1194,8 @@ where
                 event_kind: RuntimeEventKind::ToolCallCompleted,
                 payload_json: serde_json::to_string(&ToolCallCompletedPayload {
                     tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: stored_tool_call.tool_name.clone(),
                     outcome: stored_tool_call.lifecycle_state.as_str().to_owned(),
                     output_json: stored_tool_call.output_json.clone().unwrap_or_default(),
                 })?,
@@ -1217,15 +1366,27 @@ where
         session_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.list_runtime_events_after_bounded(session_id, after_sequence_no, usize::MAX)
+            .await
+    }
+
+    pub async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
         let session = self.session_store.get_session(&session_id).await?;
         if session.is_none() {
             return Err(anyhow!("session not found"));
         }
 
+        let bounded_limit = limit.clamp(1, 512);
+
         let events = self
             .runtime_event_store
-            .list_session_events_after(&session_id, after_sequence_no)
+            .list_session_events_after_bounded(&session_id, after_sequence_no, bounded_limit)
             .await?;
 
         events
@@ -1272,6 +1433,7 @@ where
             .get_session(session_id.clone())
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
+        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
         let latest_task = match session.latest_task_id.clone() {
             Some(task_id) => self.get_task(task_id).await?,
             None => None,
@@ -1285,12 +1447,20 @@ where
             None => None,
         };
         let budget_usage = self.get_session_budget_usage(session_id.clone()).await?;
+        let all_runtime_events = self
+            .runtime_event_store
+            .list_session_events(&session_id_value)
+            .await?;
         let runtime_events = self
-            .list_runtime_events_after(session_id, after_sequence_no)
-            .await?
-            .into_iter()
-            .take(limit)
-            .collect();
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await?;
+        let latest_runtime_sequence_no = all_runtime_events
+            .last()
+            .map(|event| event.sequence_no)
+            .unwrap_or(0);
+        let latest_streaming_event_type = all_runtime_events
+            .last()
+            .map(|event| event.event_kind.as_str().to_owned());
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -1299,6 +1469,8 @@ where
             latest_background_job,
             budget_usage,
             runtime_events,
+            latest_runtime_sequence_no,
+            latest_streaming_event_type,
         })
     }
 
@@ -1482,7 +1654,14 @@ where
         let Some(task) = self.task_store.get_task(&task_id).await? else {
             return Err(anyhow!("task not found"));
         };
+        let session_id = task.session_id.clone();
         let mut task_events = self.task_event_store.list_task_events(&task_id).await?;
+        let mut next_sequence_no = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?
+            .len() as i64
+            + 1;
 
         match task.lifecycle_state {
             TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
@@ -1519,10 +1698,6 @@ where
                 .await?
             {
                 if approval.approval_state == ApprovalRequestState::Pending {
-                    let prior_events = self
-                        .runtime_event_store
-                        .list_session_events(&task.session_id)
-                        .await?;
                     let now = OffsetDateTime::now_utc();
                     approval.approval_state = ApprovalRequestState::Denied;
                     approval.resolution_note = Some(note.clone());
@@ -1532,30 +1707,30 @@ where
                         .approval_request_store
                         .update_approval_request(approval)
                         .await?;
-                    self.runtime_event_store
-                        .append_event(RuntimeEventRecord {
-                            event_id: RuntimeEventId(Uuid::new_v4()),
-                            session_id: task.session_id.clone(),
-                            sequence_no: prior_events.len() as i64 + 1,
-                            event_kind: RuntimeEventKind::ApprovalResolved,
-                            payload_json: serde_json::to_string(&ApprovalResolvedPayload {
-                                approval_request_id: approval.approval_request_id.0.to_string(),
-                                decision: approval.approval_state.as_str().to_owned(),
-                                note: note.clone(),
-                            })?,
-                            recorded_at: now,
-                        })
-                        .await?;
+                    self.append_runtime_event(
+                        &session_id,
+                        &mut next_sequence_no,
+            RuntimeEventKind::ApprovalResolved,
+            serde_json::to_string(&ApprovalResolvedPayload {
+                approval_request_id: approval.approval_request_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                decision: approval.approval_state.as_str().to_owned(),
+                note: note.clone(),
+            })?,
+                    )
+                    .await?;
                 }
             }
         }
 
         let canceled = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &session_id,
                 task,
                 TaskLifecycleState::Canceled,
                 &format!("operator canceled: {note}"),
                 &mut task_events,
+                &mut next_sequence_no,
             )
             .await?;
         self.build_task_runtime_snapshot(canceled).await
@@ -1583,10 +1758,11 @@ where
             return Err(anyhow!("task not found for approval request"));
         };
         let session_id = approval.session_id.clone();
-        let prior_events = self
+        let next_sequence_no = self
             .runtime_event_store
             .list_session_events(&session_id)
             .await?;
+        let mut next_sequence_no = next_sequence_no.len() as i64 + 1;
         let mut task_events = self
             .task_event_store
             .list_task_events(&task.task_id)
@@ -1607,20 +1783,18 @@ where
             .update_approval_request(approval)
             .await?;
 
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session_id.clone(),
-                sequence_no: prior_events.len() as i64 + 1,
-                event_kind: RuntimeEventKind::ApprovalResolved,
-                payload_json: serde_json::to_string(&ApprovalResolvedPayload {
-                    approval_request_id: approval.approval_request_id.0.to_string(),
-                    decision: approval.approval_state.as_str().to_owned(),
-                    note,
-                })?,
-                recorded_at: now,
-            })
-            .await?;
+        self.append_runtime_event(
+            &session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ApprovalResolved,
+            serde_json::to_string(&ApprovalResolvedPayload {
+                approval_request_id: approval.approval_request_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                decision: approval.approval_state.as_str().to_owned(),
+                note,
+            })?,
+        )
+        .await?;
 
         let task = match approval.approval_state {
             ApprovalRequestState::Approved => {
@@ -1629,19 +1803,23 @@ where
                     let tool_name = action.tool_name.clone();
                     let input_json = action.input_json.clone();
                     let planned = self
-                        .transition_task(
+                        .transition_task_and_record_runtime_event(
+                            &session_id,
                             task,
                             TaskLifecycleState::Planned,
                             "approval granted",
                             &mut task_events,
+                            &mut next_sequence_no,
                         )
                         .await?;
                     let executing = self
-                        .transition_task(
+                        .transition_task_and_record_runtime_event(
+                            &session_id,
                             planned,
                             TaskLifecycleState::Executing,
                             "resuming after approval",
                             &mut task_events,
+                            &mut next_sequence_no,
                         )
                         .await?;
                     let Some(session) = self.session_store.get_session(&session_id).await? else {
@@ -1664,7 +1842,7 @@ where
                                 sandbox_profile_name: action.sandbox_profile_name,
                                 estimated_tool_units: action.estimated_tool_units,
                             },
-                            prior_events.len() as i64 + 2,
+                            next_sequence_no,
                         )
                         .await?;
                     if action.completion_mode == "model_turn_loop" {
@@ -1711,11 +1889,12 @@ where
                             .await?
                             .ok_or_else(|| anyhow!("continued task not found"))?
                     } else {
+                        let mut next_sequence_no = outcome.next_sequence_no;
                         self.persist_assistant_turn_and_complete_task(
                             &session_id,
                             outcome.task,
                             &mut task_events,
-                            outcome.next_sequence_no,
+                            &mut next_sequence_no,
                             format!("stub-tool: {}", outcome.tool_result_message.content),
                             "tool result persisted",
                         )
@@ -1724,66 +1903,68 @@ where
                     }
                 } else {
                     let planned = self
-                        .transition_task(
+                        .transition_task_and_record_runtime_event(
+                            &session_id,
                             task,
                             TaskLifecycleState::Planned,
                             "approval granted",
                             &mut task_events,
+                            &mut next_sequence_no,
                         )
                         .await?;
                     let executing = self
-                        .transition_task(
+                        .transition_task_and_record_runtime_event(
+                            &session_id,
                             planned,
                             TaskLifecycleState::Executing,
                             "resuming after approval",
                             &mut task_events,
+                            &mut next_sequence_no,
                         )
                         .await?;
-                    self.runtime_event_store
-                        .append_event(RuntimeEventRecord {
-                            event_id: RuntimeEventId(Uuid::new_v4()),
-                            session_id: session_id.clone(),
-                            sequence_no: prior_events.len() as i64 + 2,
-                            event_kind: RuntimeEventKind::AssistantTurnCompleted,
-                            payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
-                                assistant_text: format!(
-                                    "stub-approval-approved: {}",
-                                    approval.requested_action
-                                ),
-                            })?,
-                            recorded_at: OffsetDateTime::now_utc(),
-                        })
-                        .await?;
-                    self.transition_task(
+                    self.append_runtime_event(
+                        &session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::AssistantTurnCompleted,
+                        serde_json::to_string(&AssistantTurnCompletedPayload {
+                            assistant_text: format!(
+                                "stub-approval-approved: {}",
+                                approval.requested_action
+                            ),
+                        })?,
+                    )
+                    .await?;
+                    self.transition_task_and_record_runtime_event(
+                        &session_id,
                         executing,
                         TaskLifecycleState::Completed,
                         "approval resolution persisted",
                         &mut task_events,
+                        &mut next_sequence_no,
                     )
                     .await?
                 }
             }
             ApprovalRequestState::Denied => {
-                self.runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: session_id.clone(),
-                        sequence_no: prior_events.len() as i64 + 2,
-                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
-                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
-                            assistant_text: format!(
-                                "stub-approval-denied: {}",
-                                approval.requested_action
-                            ),
-                        })?,
-                        recorded_at: OffsetDateTime::now_utc(),
-                    })
-                    .await?;
-                self.transition_task(
+                self.append_runtime_event(
+                    &session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::AssistantTurnCompleted,
+                    serde_json::to_string(&AssistantTurnCompletedPayload {
+                        assistant_text: format!(
+                            "stub-approval-denied: {}",
+                            approval.requested_action
+                        ),
+                    })?,
+                )
+                .await?;
+                self.transition_task_and_record_runtime_event(
+                    &session_id,
                     task,
                     TaskLifecycleState::Canceled,
                     "approval denied",
                     &mut task_events,
+                    &mut next_sequence_no,
                 )
                 .await?
             }
@@ -1941,12 +2122,13 @@ where
                 background_job_state: None,
             }),
             RegisteredToolCallAppOutcome::Executed(outcome) => {
+                let mut next_sequence_no = outcome.next_sequence_no;
                 let tool_outcome = self
                     .persist_assistant_turn_and_complete_task(
                         &session.session_id,
                         outcome.task,
                         &mut task_events,
-                        outcome.next_sequence_no,
+                        &mut next_sequence_no,
                         format!("stub-tool: {}", outcome.tool_result_message.content),
                         "tool result persisted",
                     )
@@ -2005,29 +2187,29 @@ where
                 resolved_at: None,
             })
             .await?;
+        let mut next_sequence_no = approval_sequence_no;
         let waiting_task = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &session.session_id,
                 executing_task,
                 TaskLifecycleState::WaitingApproval,
                 "approval requested by policy",
                 task_events,
+                &mut next_sequence_no,
             )
             .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: approval_sequence_no,
-                event_kind: RuntimeEventKind::ApprovalRequired,
-                payload_json: serde_json::to_string(&ApprovalRequiredPayload {
-                    approval_request_id: approval.approval_request_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    requested_action: approval.requested_action.clone(),
-                    reason: approval.reason.clone(),
-                })?,
-                recorded_at: now,
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ApprovalRequired,
+            serde_json::to_string(&ApprovalRequiredPayload {
+                approval_request_id: approval.approval_request_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                requested_action: approval.requested_action.clone(),
+                reason: approval.reason.clone(),
+            })?,
+        )
+        .await?;
 
         Ok(build_approval_request_snapshot(&approval))
     }
@@ -2041,6 +2223,7 @@ where
         policy_decision: PolicyDecision,
         sequence_start: i64,
     ) -> Result<RegisteredToolExecutionOutcome> {
+        let mut next_sequence_no = sequence_start;
         let consumed_before = self
             .budget_ledger
             .get_budget_usage(BudgetUsageQuery::session(&session.session_id.0.to_string()))
@@ -2051,11 +2234,13 @@ where
             .allows(consumed_before, policy_decision.estimated_tool_units)
         {
             let _ = self
-                .transition_task(
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
                     executing_task,
                     TaskLifecycleState::Failed,
                     "tool budget exceeded",
                     task_events,
+                    &mut next_sequence_no,
                 )
                 .await;
             return Err(anyhow!("budget exceeded for session"));
@@ -2067,11 +2252,13 @@ where
             .await?
         else {
             let _ = self
-                .transition_task(
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
                     executing_task,
                     TaskLifecycleState::Failed,
                     "policy allowed missing tool registration",
                     task_events,
+                    &mut next_sequence_no,
                 )
                 .await;
             return Err(anyhow!(
@@ -2084,20 +2271,17 @@ where
             .sandbox_profile_catalog
             .get_sandbox_profile(&policy_decision.sandbox_profile_name)
             .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start,
-                event_kind: RuntimeEventKind::SandboxProfileSelected,
-                payload_json: serde_json::to_string(&SandboxProfileSelectedPayload {
-                    task_id: executing_task.task_id.0.to_string(),
-                    tool_name: tool_prompt.requested_tool_name.clone(),
-                    sandbox_profile_name: sandbox_profile.name.clone(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::SandboxProfileSelected,
+            serde_json::to_string(&SandboxProfileSelectedPayload {
+                task_id: executing_task.task_id.0.to_string(),
+                tool_name: tool_prompt.requested_tool_name.clone(),
+                sandbox_profile_name: sandbox_profile.name.clone(),
+            })?,
+        )
+        .await?;
 
         let now = OffsetDateTime::now_utc();
         let mut tool_call = self
@@ -2115,45 +2299,41 @@ where
             })
             .await?;
         let waiting_task = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &session.session_id,
                 executing_task,
                 TaskLifecycleState::WaitingTool,
                 "tool requested",
                 task_events,
+                &mut next_sequence_no,
             )
             .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start + 1,
-                event_kind: RuntimeEventKind::ToolCallRequested,
-                payload_json: serde_json::to_string(&ToolCallRequestedPayload {
-                    tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: tool_call.tool_name.clone(),
-                })?,
-                recorded_at: now,
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ToolCallRequested,
+            serde_json::to_string(&ToolCallRequestedPayload {
+                tool_call_id: tool_call.tool_call_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+            })?,
+        )
+        .await?;
 
         tool_call.lifecycle_state = ToolCallLifecycleState::Running;
         tool_call.updated_at = OffsetDateTime::now_utc();
         tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start + 2,
-                event_kind: RuntimeEventKind::ToolCallStarted,
-                payload_json: serde_json::to_string(&ToolCallRequestedPayload {
-                    tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: tool_call.tool_name.clone(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ToolCallStarted,
+            serde_json::to_string(&ToolCallStartedPayload {
+                tool_call_id: tool_call.tool_call_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+            })?,
+        )
+        .await?;
 
         let execution = match self
             .tool_executor
@@ -2179,38 +2359,41 @@ where
                     Ok(record) => record,
                     Err(_) => {
                         let _ = self
-                            .transition_task(
+                            .transition_task_and_record_runtime_event(
+                                &session.session_id,
                                 waiting_task,
                                 TaskLifecycleState::Failed,
                                 "tool execution failed",
                                 task_events,
+                                &mut next_sequence_no,
                             )
                             .await;
                         return Err(error);
                     }
                 };
                 let _ = self
-                    .runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: session.session_id.clone(),
-                        sequence_no: sequence_start + 3,
-                        event_kind: RuntimeEventKind::ToolCallCompleted,
-                        payload_json: serde_json::to_string(&ToolCallCompletedPayload {
+                    .append_runtime_event(
+                        &session.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ToolCallCompleted,
+                        serde_json::to_string(&ToolCallCompletedPayload {
                             tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                            task_id: waiting_task.task_id.0.to_string(),
+                            tool_name: failed_tool_call.tool_name.clone(),
                             outcome: failed_tool_call.lifecycle_state.as_str().to_owned(),
                             output_json: failed_tool_call.output_json.clone().unwrap_or_default(),
                         })
                         .unwrap_or_else(|_| "{\"error\":\"serialization failed\"}".to_owned()),
-                        recorded_at: OffsetDateTime::now_utc(),
-                    })
+                    )
                     .await;
                 let _ = self
-                    .transition_task(
+                    .transition_task_and_record_runtime_event(
+                        &session.session_id,
                         waiting_task,
                         TaskLifecycleState::Failed,
                         "tool execution failed",
                         task_events,
+                        &mut next_sequence_no,
                     )
                     .await;
                 return Err(error);
@@ -2221,20 +2404,19 @@ where
         tool_call.output_json = Some(execution.output_json.clone());
         tool_call.updated_at = OffsetDateTime::now_utc();
         let tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start + 3,
-                event_kind: RuntimeEventKind::ToolCallCompleted,
-                payload_json: serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    outcome: tool_call.lifecycle_state.as_str().to_owned(),
-                    output_json: execution.output_json.clone(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::ToolCallCompleted,
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: tool_call.tool_call_id.0.to_string(),
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+                outcome: tool_call.lifecycle_state.as_str().to_owned(),
+                output_json: execution.output_json.clone(),
+            })?,
+        )
+        .await?;
 
         let charge = BudgetChargeRecord {
             budget_charge_id: BudgetChargeId(Uuid::new_v4()),
@@ -2246,28 +2428,27 @@ where
             created_at: OffsetDateTime::now_utc(),
         };
         self.budget_ledger.record_budget_charge(charge).await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start + 4,
-                event_kind: RuntimeEventKind::BudgetCharged,
-                payload_json: serde_json::to_string(&BudgetChargedPayload {
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: tool_call.tool_name.clone(),
-                    tool_units: policy_decision.estimated_tool_units,
-                    consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
+        self.append_runtime_event(
+            &session.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::BudgetCharged,
+            serde_json::to_string(&BudgetChargedPayload {
+                task_id: waiting_task.task_id.0.to_string(),
+                tool_name: tool_call.tool_name.clone(),
+                tool_units: policy_decision.estimated_tool_units,
+                consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
+            })?,
+        )
+        .await?;
 
         let executing_task = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &session.session_id,
                 waiting_task,
                 TaskLifecycleState::Executing,
                 "tool execution finished",
                 task_events,
+                &mut next_sequence_no,
             )
             .await?;
         Ok(RegisteredToolExecutionOutcome {
@@ -2279,7 +2460,7 @@ where
                 Some(tool_call.tool_name.clone()),
                 execution.output_json,
             ),
-            next_sequence_no: sequence_start + 5,
+            next_sequence_no,
         })
     }
 
@@ -2292,6 +2473,7 @@ where
         mut task_events: Vec<TaskEventRecord>,
         requested_action: String,
     ) -> Result<SubmitPromptResult> {
+        let mut next_sequence_no = sequence_start;
         let now = OffsetDateTime::now_utc();
         let approval = self
             .approval_request_store
@@ -2309,35 +2491,34 @@ where
             })
             .await?;
         let waiting_task = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &session.session_id,
                 executing_task,
                 TaskLifecycleState::WaitingApproval,
                 "approval requested",
                 &mut task_events,
+                &mut next_sequence_no,
             )
             .await?;
         let approval_event = self
-            .runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start,
-                event_kind: RuntimeEventKind::ApprovalRequired,
-                payload_json: serde_json::to_string(&ApprovalRequiredPayload {
+            .append_runtime_event(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalRequired,
+                serde_json::to_string(&ApprovalRequiredPayload {
                     approval_request_id: approval.approval_request_id.0.to_string(),
                     task_id: waiting_task.task_id.0.to_string(),
                     requested_action: approval.requested_action.clone(),
                     reason: approval.reason.clone(),
                 })?,
-                recorded_at: now,
-            })
+            )
             .await?;
         Ok(SubmitPromptResult {
             session_id: session.session_id.0.to_string(),
             lifecycle_state: session.lifecycle_state.as_str().to_owned(),
             workspace_id: session.workspace_id,
             assistant_text: String::new(),
-            runtime_event_count: sequence_start as usize,
+            runtime_event_count: (next_sequence_no - 1) as usize,
             last_event_type: Some(approval_event.event_kind.as_str().to_owned()),
             task_id: waiting_task.task_id.0.to_string(),
             task_lifecycle_state: waiting_task.lifecycle_state.as_str().to_owned(),
@@ -2426,10 +2607,12 @@ where
             .task_event_store
             .list_task_events(&task.task_id)
             .await?;
-        let mut session_events = self
+        let mut next_sequence_no = self
             .runtime_event_store
             .list_session_events(&job.session_id)
-            .await?;
+            .await?
+            .len() as i64
+            + 1;
 
         let mut running_job = job;
         running_job.lifecycle_state = BackgroundJobLifecycleState::Running;
@@ -2439,54 +2622,48 @@ where
             .background_job_store
             .update_background_job(running_job)
             .await?;
-        let started_event = self
-            .runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: running_job.session_id.clone(),
-                sequence_no: session_events.len() as i64 + 1,
-                event_kind: RuntimeEventKind::BackgroundJobStarted,
-                payload_json: serde_json::to_string(&BackgroundJobStartedPayload {
-                    background_job_id: running_job.background_job_id.0.to_string(),
-                    task_id: running_job.task_id.0.to_string(),
-                    job_type: running_job.job_type.clone(),
-                })?,
-                recorded_at: running_job.updated_at,
-            })
-            .await?;
-        session_events.push(started_event);
+        self.append_runtime_event(
+            &running_job.session_id,
+            &mut next_sequence_no,
+            RuntimeEventKind::BackgroundJobStarted,
+            serde_json::to_string(&BackgroundJobStartedPayload {
+                background_job_id: running_job.background_job_id.0.to_string(),
+                task_id: running_job.task_id.0.to_string(),
+                job_type: running_job.job_type.clone(),
+            })?,
+        )
+        .await?;
 
         let executing_task = self
-            .transition_task(
+            .transition_task_and_record_runtime_event(
+                &running_job.session_id,
                 task,
                 TaskLifecycleState::Executing,
                 "background job started",
                 &mut task_events,
+                &mut next_sequence_no,
             )
             .await?;
 
         let failed = match execute_deterministic_background_job(&running_job) {
             Ok((assistant_text, output_json)) => {
-                let assistant_event = self
-                    .runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: running_job.session_id.clone(),
-                        sequence_no: session_events.len() as i64 + 1,
-                        event_kind: RuntimeEventKind::AssistantTurnCompleted,
-                        payload_json: serde_json::to_string(&AssistantTurnCompletedPayload {
-                            assistant_text,
-                        })?,
-                        recorded_at: OffsetDateTime::now_utc(),
-                    })
-                    .await?;
-                session_events.push(assistant_event);
+                self.append_runtime_event(
+                    &running_job.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::AssistantTurnCompleted,
+                    serde_json::to_string(&AssistantTurnCompletedPayload {
+                        assistant_text,
+                    })?,
+                )
+                .await?;
 
-                self.transition_task(
+                self.transition_task_and_record_runtime_event(
+                    &running_job.session_id,
                     executing_task,
                     TaskLifecycleState::Completed,
                     "background job completed",
                     &mut task_events,
+                    &mut next_sequence_no,
                 )
                 .await?;
 
@@ -2501,29 +2678,28 @@ where
                     .update_background_job(succeeded_job)
                     .await?;
 
-                self.runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: succeeded_job.session_id.clone(),
-                        sequence_no: session_events.len() as i64 + 1,
-                        event_kind: RuntimeEventKind::BackgroundJobCompleted,
-                        payload_json: serde_json::to_string(&BackgroundJobCompletedPayload {
-                            background_job_id: succeeded_job.background_job_id.0.to_string(),
-                            outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
-                            output_json,
-                        })?,
-                        recorded_at: succeeded_job.updated_at,
-                    })
-                    .await?;
+                self.append_runtime_event(
+                    &succeeded_job.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::BackgroundJobCompleted,
+                    serde_json::to_string(&BackgroundJobCompletedPayload {
+                        background_job_id: succeeded_job.background_job_id.0.to_string(),
+                        outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
+                        output_json,
+                    })?,
+                )
+                .await?;
                 false
             }
             Err(error) => {
                 let error_message = error.to_string();
-                self.transition_task(
+                self.transition_task_and_record_runtime_event(
+                    &running_job.session_id,
                     executing_task,
                     TaskLifecycleState::Failed,
                     "background job failed",
                     &mut task_events,
+                    &mut next_sequence_no,
                 )
                 .await?;
 
@@ -2538,20 +2714,17 @@ where
                     .update_background_job(failed_job)
                     .await?;
 
-                self.runtime_event_store
-                    .append_event(RuntimeEventRecord {
-                        event_id: RuntimeEventId(Uuid::new_v4()),
-                        session_id: failed_job.session_id.clone(),
-                        sequence_no: session_events.len() as i64 + 1,
-                        event_kind: RuntimeEventKind::BackgroundJobCompleted,
-                        payload_json: serde_json::to_string(&BackgroundJobCompletedPayload {
-                            background_job_id: failed_job.background_job_id.0.to_string(),
-                            outcome: failed_job.lifecycle_state.as_str().to_owned(),
-                            output_json: json!({ "error": error_message }).to_string(),
-                        })?,
-                        recorded_at: failed_job.updated_at,
-                    })
-                    .await?;
+                self.append_runtime_event(
+                    &failed_job.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::BackgroundJobCompleted,
+                    serde_json::to_string(&BackgroundJobCompletedPayload {
+                        background_job_id: failed_job.background_job_id.0.to_string(),
+                        outcome: failed_job.lifecycle_state.as_str().to_owned(),
+                        output_json: json!({ "error": error_message }).to_string(),
+                    })?,
+                )
+                .await?;
                 true
             }
         };

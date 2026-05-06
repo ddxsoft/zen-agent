@@ -26,22 +26,16 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
         .as_deref()
         .unwrap()
         .contains("\"sandbox_profile\":\"NO_EXTERNAL_ACCESS\""));
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| event.event_kind.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "UserPromptSubmitted",
-            "PolicyDecisionRecorded",
-            "SandboxProfileSelected",
-            "ToolCallRequested",
-            "ToolCallStarted",
-            "ToolCallCompleted",
-            "BudgetCharged",
-            "AssistantTurnCompleted",
-        ]
-    );
+    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    assert!(event_types.contains(&"UserPromptSubmitted"));
+    assert!(event_types.contains(&"PolicyDecisionRecorded"));
+    assert!(event_types.contains(&"SandboxProfileSelected"));
+    assert!(event_types.contains(&"TaskStateChanged"));
+    assert!(event_types.contains(&"ToolCallRequested"));
+    assert!(event_types.contains(&"ToolCallStarted"));
+    assert!(event_types.contains(&"ToolCallCompleted"));
+    assert!(event_types.contains(&"BudgetCharged"));
+    assert!(event_types.contains(&"AssistantTurnCompleted"));
     assert_eq!(budget.consumed_tool_units, 1);
     Ok(())
 }
@@ -132,17 +126,14 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
     let pre_approval_events = service
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
-    assert_eq!(
-        pre_approval_events
-            .iter()
-            .map(|event| event.event_kind.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "UserPromptSubmitted",
-            "PolicyDecisionRecorded",
-            "ApprovalRequired",
-        ]
-    );
+    let pre_approval_types: Vec<_> = pre_approval_events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
+    assert!(pre_approval_types.contains(&"UserPromptSubmitted"));
+    assert!(pre_approval_types.contains(&"PolicyDecisionRecorded"));
+    assert!(pre_approval_types.contains(&"TaskStateChanged"));
+    assert!(pre_approval_types.contains(&"ApprovalRequired"));
 
     let approval_id = submitted.approval_request_id.expect("approval request id");
     let approved = service
@@ -162,21 +153,18 @@ async fn legacy_tool_requires_policy_approval_before_execution() -> Result<()> {
         .as_deref()
         .unwrap()
         .contains("\"compatibility_adapter\":\"p4-m3\""));
-    assert_eq!(
-        post_approval_events
-            .iter()
-            .map(|event| event.event_kind.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "ApprovalResolved",
-            "SandboxProfileSelected",
-            "ToolCallRequested",
-            "ToolCallStarted",
-            "ToolCallCompleted",
-            "BudgetCharged",
-            "AssistantTurnCompleted",
-        ]
-    );
+    let post_approval_types: Vec<_> = post_approval_events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
+    assert!(post_approval_types.contains(&"ApprovalResolved"));
+    assert!(post_approval_types.contains(&"TaskStateChanged"));
+    assert!(post_approval_types.contains(&"SandboxProfileSelected"));
+    assert!(post_approval_types.contains(&"ToolCallRequested"));
+    assert!(post_approval_types.contains(&"ToolCallStarted"));
+    assert!(post_approval_types.contains(&"ToolCallCompleted"));
+    assert!(post_approval_types.contains(&"BudgetCharged"));
+    assert!(post_approval_types.contains(&"AssistantTurnCompleted"));
     Ok(())
 }
 

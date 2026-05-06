@@ -79,6 +79,17 @@ impl RuntimeEventStorePort for ProjectionReadSpyRuntimeEventStore {
             .list_session_events_after(session_id, after_sequence_no)
             .await
     }
+
+    async fn list_session_events_after_bounded(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        self.inner
+            .list_session_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
 }
 
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<

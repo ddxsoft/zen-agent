@@ -136,6 +136,7 @@ message GetSessionTranscriptReply {
 message WatchSessionEventsRequest {
   string session_id = 1;
   uint64 after_sequence_no = 2;
+  uint32 replay_limit = 3;
 }
 
 message WatchSessionEventsReply {
@@ -144,6 +145,10 @@ message WatchSessionEventsReply {
   string event_type = 3;
   string payload_json = 4;
   string recorded_at = 5;
+  uint64 requested_after_sequence_no = 6;
+  uint64 latest_sequence_no = 7;
+  string replay_kind = 8;
+  bool stream_terminal = 9;
 }
 
 message GatewayDescriptor {
@@ -295,6 +300,8 @@ message GetSessionDiagnosticsReply {
   optional BackgroundJobSnapshot latest_background_job = 4;
   optional BudgetUsageSnapshot budget_usage = 5;
   repeated RuntimeEventSnapshot runtime_events = 6;
+  uint64 latest_runtime_sequence_no = 7;
+  string latest_streaming_event_type = 8;
 }
 
 message GetTaskDiagnosticsRequest {

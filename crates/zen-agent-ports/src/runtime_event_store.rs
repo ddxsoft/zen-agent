@@ -13,4 +13,11 @@ pub trait RuntimeEventStorePort: Send + Sync {
         session_id: &SessionId,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventRecord>>;
+
+    async fn list_session_events_after_bounded(
+        &self,
+        session_id: &SessionId,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventRecord>>;
 }
