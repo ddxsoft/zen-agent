@@ -98,20 +98,93 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         .latest_compression_summary
         .clone()
         .unwrap_or_default();
+    let provider_error = match (
+        snapshot.latest_provider_error_category.as_deref(),
+        snapshot.latest_provider_error_message.as_deref(),
+    ) {
+        (Some(category), Some(message)) => format!("{category} {message}"),
+        (Some(category), None) => category.to_owned(),
+        _ => String::new(),
+    };
+    let active_provider = snapshot.active_provider.clone().unwrap_or_default();
+    let active_model = snapshot.active_model.clone().unwrap_or_default();
     format!(
         concat!(
             "context: {context}\n",
             "memory recall: {memory_recall}\n",
             "memory write: {memory_write}\n",
             "recovery: {recovery}\n",
-            "compression: {compression}\n"
+            "compression: {compression}\n",
+            "active_provider: {active_provider}\n",
+            "active_model: {active_model}\n",
+            "provider_error: {provider_error}\n"
         ),
         context = context,
         memory_recall = memory_recall,
         memory_write = memory_write,
         recovery = recovery,
         compression = compression,
+        active_provider = active_provider,
+        active_model = active_model,
+        provider_error = provider_error,
     )
+}
+
+pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
+    format!(
+        concat!(
+            "provider: {provider}\n",
+            "active_model: {active_model}\n",
+            "base_url: {base_url}\n",
+            "api_key_env: {api_key_env}\n",
+            "timeout_secs: {timeout_secs}\n",
+            "streaming: {streaming}\n",
+            "tool_calls: {tool_calls}\n",
+            "max_context_units: {max_context_units}\n",
+            "unsupported_feature_reason: {unsupported_feature_reason}\n"
+        ),
+        provider = snapshot.provider,
+        active_model = snapshot.active_model,
+        base_url = snapshot.base_url.clone().unwrap_or_default(),
+        api_key_env = snapshot.api_key_env.clone().unwrap_or_default(),
+        timeout_secs = snapshot.timeout_secs,
+        streaming = snapshot.streaming,
+        tool_calls = snapshot.tool_calls,
+        max_context_units = snapshot
+            .max_context_units
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        unsupported_feature_reason = snapshot
+            .unsupported_feature_reason
+            .clone()
+            .unwrap_or_default(),
+    )
+}
+
+pub fn format_models(models: &[client::ModelDescriptorSnapshot]) -> String {
+    models
+        .iter()
+        .map(|model| {
+            format!(
+                concat!(
+                    "model: {model}\n",
+                    "display_name: {display_name}\n",
+                    "max_context_units: {max_context_units}\n",
+                    "supports_tools: {supports_tools}\n",
+                    "supports_streaming: {supports_streaming}\n"
+                ),
+                model = model.model,
+                display_name = model.display_name,
+                max_context_units = model
+                    .max_context_units
+                    .map(|value| value.to_string())
+                    .unwrap_or_default(),
+                supports_tools = model.supports_tools,
+                supports_streaming = model.supports_streaming,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub async fn run_status_command(endpoint: String) -> Result<String> {
@@ -223,6 +296,21 @@ pub async fn run_prompt_command(
     prompt_text: String,
 ) -> Result<String> {
     run_prompt_command_with_skills(endpoint, session_id, prompt_text, Vec::new()).await
+}
+
+pub async fn run_provider_status_command(endpoint: String) -> Result<String> {
+    let snapshot = client::get_provider_status(endpoint).await?;
+    Ok(format_provider_status(&snapshot))
+}
+
+pub async fn run_models_command(endpoint: String) -> Result<String> {
+    let models = client::list_models(endpoint).await?;
+    Ok(format_models(&models))
+}
+
+pub async fn run_switch_model_command(endpoint: String, model: String) -> Result<String> {
+    let snapshot = client::switch_model(endpoint, model).await?;
+    Ok(format_provider_status(&snapshot))
 }
 
 pub async fn run_prompt_command_with_skills(

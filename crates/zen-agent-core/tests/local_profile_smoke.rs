@@ -57,6 +57,17 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
         Some("OPENAI_API_KEY")
     );
     assert_eq!(service_config.chat_model.timeout_secs, Some(30));
+    assert_eq!(
+        service_config.chat_model.capabilities,
+        Some(zen_agent_core::ProviderCapabilityProfileConfig {
+            streaming: true,
+            tool_calls: true,
+            max_context_units: Some(8_000),
+            unsupported_feature_reason: None,
+        })
+    );
+    assert_eq!(service_config.chat_model.models.len(), 1);
+    assert_eq!(service_config.chat_model.models[0].model, "stub");
     Ok(())
 }
 
@@ -85,6 +96,8 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
             model: Some("gpt-4.1-mini".to_owned()),
             api_key_env: Some("ZEN_AGENT_REAL_API_KEY".to_owned()),
             timeout_secs: Some(45),
+            capabilities: None,
+            models: Vec::new(),
         },
     };
 
@@ -92,5 +105,55 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
     let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&payload)?;
 
     assert_eq!(decoded, config);
+    Ok(())
+}
+
+#[test]
+fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Result<()> {
+    let config = zen_agent_core::ServiceProfileConfig {
+        bind_address: "127.0.0.1:50051".to_owned(),
+        database_url: None,
+        workspace_root: None,
+        background_scheduler: None,
+        chat_model: zen_agent_core::ChatModelProfileConfig {
+            provider: "openai-compatible".to_owned(),
+            base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
+            model: Some("qwen2.5-coder".to_owned()),
+            api_key_env: Some("OPENAI_API_KEY".to_owned()),
+            timeout_secs: Some(30),
+            capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
+                streaming: true,
+                tool_calls: true,
+                max_context_units: Some(32_000),
+                unsupported_feature_reason: None,
+            }),
+            models: vec![
+                zen_agent_core::ModelProfileEntry {
+                    model: "qwen2.5-coder".to_owned(),
+                    display_name: "Qwen Coder".to_owned(),
+                    max_context_units: Some(32_000),
+                    supports_tools: true,
+                    supports_streaming: true,
+                },
+                zen_agent_core::ModelProfileEntry {
+                    model: "llama3.2".to_owned(),
+                    display_name: "Llama 3.2".to_owned(),
+                    max_context_units: Some(8_000),
+                    supports_tools: false,
+                    supports_streaming: false,
+                },
+            ],
+        },
+    };
+
+    let encoded = serde_json::to_string_pretty(&config)?;
+    let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&encoded)?;
+
+    assert_eq!(
+        decoded.chat_model.capabilities.as_ref().unwrap().max_context_units,
+        Some(32_000)
+    );
+    assert_eq!(decoded.chat_model.models.len(), 2);
+    assert_eq!(decoded.chat_model.models[1].model, "llama3.2");
     Ok(())
 }

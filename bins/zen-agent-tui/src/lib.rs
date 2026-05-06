@@ -70,6 +70,11 @@ pub async fn run_tasks_once_for_test(endpoint: String, width: u16, height: u16) 
     Ok(ui::render_task_board_to_string(&tasks, width, height))
 }
 
+pub async fn run_provider_status_once_for_test(endpoint: String) -> Result<String> {
+    let snapshot = client::fetch_provider_status(endpoint).await?;
+    Ok(ui::render_provider_status_for_test(&snapshot))
+}
+
 pub async fn run_session_diagnostics_once_for_test(
     endpoint: String,
     session_id: String,

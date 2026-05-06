@@ -6,16 +6,18 @@ use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
+    provider_control_client::ProviderControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest, ListTasksRequest,
+    ListModelsRequest, ModelDescriptor as ProtoModelDescriptor, ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     RespondApprovalRequest, ResumeSessionRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -171,6 +173,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
+    pub latest_provider_error_category: Option<String>,
+    pub latest_provider_error_message: Option<String>,
+    pub active_provider: Option<String>,
+    pub active_model: Option<String>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -200,8 +206,34 @@ impl SessionDiagnosticsSnapshot {
             memory_write_state: None,
             recovery_projection_state: None,
             latest_compression_summary: None,
+            latest_provider_error_category: None,
+            latest_provider_error_message: None,
+            active_provider: None,
+            active_model: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStatusSnapshot {
+    pub provider: String,
+    pub active_model: String,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub timeout_secs: u64,
+    pub streaming: bool,
+    pub tool_calls: bool,
+    pub max_context_units: Option<u32>,
+    pub unsupported_feature_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelDescriptorSnapshot {
+    pub model: String,
+    pub display_name: String,
+    pub max_context_units: Option<u32>,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -568,7 +600,39 @@ pub async fn get_session_diagnostics(
         memory_write_state: non_empty(reply.memory_write_state),
         recovery_projection_state: non_empty(reply.recovery_projection_state),
         latest_compression_summary: non_empty(reply.latest_compression_summary),
+        latest_provider_error_category: non_empty(reply.latest_provider_error_category),
+        latest_provider_error_message: non_empty(reply.latest_provider_error_message),
+        active_provider: non_empty(reply.active_provider),
+        active_model: non_empty(reply.active_model),
     })
+}
+
+pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner();
+    Ok(map_provider_status_snapshot(
+        reply.status.expect("provider status should exist"),
+    ))
+}
+
+pub async fn list_models(endpoint: String) -> Result<Vec<ModelDescriptorSnapshot>> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider.list_models(ListModelsRequest {}).await?.into_inner();
+    Ok(reply.models.into_iter().map(map_model_descriptor_snapshot).collect())
+}
+
+pub async fn switch_model(endpoint: String, model: String) -> Result<ProviderStatusSnapshot> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider
+        .switch_model(SwitchModelRequest { model })
+        .await?
+        .into_inner();
+    Ok(map_provider_status_snapshot(
+        reply.status.expect("provider status should exist"),
+    ))
 }
 
 pub async fn interrupt_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
@@ -763,6 +827,30 @@ fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> Runtime
         latest_sequence_no: event.sequence_no,
         replay_kind: String::new(),
         stream_terminal: false,
+    }
+}
+
+fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
+    ProviderStatusSnapshot {
+        provider: status.provider,
+        active_model: status.active_model,
+        base_url: status.base_url,
+        api_key_env: status.api_key_env,
+        timeout_secs: status.timeout_secs,
+        streaming: status.streaming,
+        tool_calls: status.tool_calls,
+        max_context_units: status.max_context_units,
+        unsupported_feature_reason: status.unsupported_feature_reason,
+    }
+}
+
+fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptorSnapshot {
+    ModelDescriptorSnapshot {
+        model: model.model,
+        display_name: model.display_name,
+        max_context_units: model.max_context_units,
+        supports_tools: model.supports_tools,
+        supports_streaming: model.supports_streaming,
     }
 }
 

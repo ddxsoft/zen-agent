@@ -19,7 +19,7 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
                 zen_agent_service::config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
-            chat_model: zen_agent_service::config::ResolvedChatModelConfig::Stub,
+            chat_model: zen_agent_service::config::ResolvedChatModelConfig::stub_default(),
         })
         .await?;
 
@@ -68,12 +68,25 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                 zen_agent_service::config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
-            chat_model: zen_agent_service::config::ResolvedChatModelConfig::OpenAiCompatible {
-                base_url: provider.base_url(),
-                model: "gpt-4.1-mini".to_owned(),
-                api_key_env: env_name.clone(),
-                timeout_secs: 5,
-            },
+            chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
+                provider.base_url(),
+                "gpt-4.1-mini".to_owned(),
+                env_name.clone(),
+                5,
+                zen_agent_service::config::ResolvedProviderCapability {
+                    streaming: false,
+                    tool_calls: true,
+                    max_context_units: Some(8_000),
+                    unsupported_feature_reason: None,
+                },
+                vec![zen_agent_service::config::ResolvedModelEntry {
+                    model: "gpt-4.1-mini".to_owned(),
+                    display_name: "gpt-4.1-mini".to_owned(),
+                    max_context_units: Some(8_000),
+                    supports_tools: true,
+                    supports_streaming: false,
+                }],
+            ),
         })
         .await?;
 
@@ -120,12 +133,25 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
             zen_agent_service::config::default_background_scheduler_enabled(),
         background_scheduler_tick_interval_ms:
             zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
-        chat_model: zen_agent_service::config::ResolvedChatModelConfig::OpenAiCompatible {
-            base_url: "http://127.0.0.1:1/v1".to_owned(),
-            model: "gpt-4.1-mini".to_owned(),
-            api_key_env: env_name.clone(),
-            timeout_secs: 5,
-        },
+        chat_model: zen_agent_service::config::ResolvedChatModelConfig::openai_compatible(
+            "http://127.0.0.1:1/v1".to_owned(),
+            "gpt-4.1-mini".to_owned(),
+            env_name.clone(),
+            5,
+            zen_agent_service::config::ResolvedProviderCapability {
+                streaming: false,
+                tool_calls: true,
+                max_context_units: Some(8_000),
+                unsupported_feature_reason: None,
+            },
+            vec![zen_agent_service::config::ResolvedModelEntry {
+                model: "gpt-4.1-mini".to_owned(),
+                display_name: "gpt-4.1-mini".to_owned(),
+                max_context_units: Some(8_000),
+                supports_tools: true,
+                supports_streaming: false,
+            }],
+        ),
     })
     .await
     .expect_err("missing api key env should fail");

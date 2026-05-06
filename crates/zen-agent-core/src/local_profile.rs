@@ -39,12 +39,33 @@ pub struct BackgroundSchedulerProfileConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCapabilityProfileConfig {
+    pub streaming: bool,
+    pub tool_calls: bool,
+    pub max_context_units: Option<u32>,
+    pub unsupported_feature_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelProfileEntry {
+    pub model: String,
+    pub display_name: String,
+    pub max_context_units: Option<u32>,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatModelProfileConfig {
     pub provider: String,
     pub base_url: Option<String>,
     pub model: Option<String>,
     pub api_key_env: Option<String>,
     pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub capabilities: Option<ProviderCapabilityProfileConfig>,
+    #[serde(default)]
+    pub models: Vec<ModelProfileEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +120,19 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                 model: None,
                 api_key_env: Some(DEFAULT_CHAT_MODEL_API_KEY_ENV.to_owned()),
                 timeout_secs: Some(DEFAULT_CHAT_MODEL_TIMEOUT_SECS),
+                capabilities: Some(ProviderCapabilityProfileConfig {
+                    streaming: true,
+                    tool_calls: true,
+                    max_context_units: Some(8_000),
+                    unsupported_feature_reason: None,
+                }),
+                models: vec![ModelProfileEntry {
+                    model: "stub".to_owned(),
+                    display_name: "Stub".to_owned(),
+                    max_context_units: Some(8_000),
+                    supports_tools: true,
+                    supports_streaming: true,
+                }],
             },
         },
     )?;

@@ -2,7 +2,7 @@ use zen_agent_domain::{
     AssistantDeltaPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
     ModelCallStartedPayload, RuntimeEventKind, SessionInterruptedPayload, SessionResumedPayload,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ApprovalResolvedPayload,
+    ToolCallStartedPayload, ApprovalResolvedPayload, ProviderErrorClassifiedPayload,
 };
 
 fn assert_runtime_event_domain_smoke() {
@@ -126,4 +126,19 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
     assert_eq!(payload.used_context_units, 90);
     assert_eq!(payload.max_context_units, 100);
     assert!(payload.note.contains("projection=persisted"));
+}
+
+#[test]
+fn provider_error_event_payload_classifies_operator_visible_error() {
+    let payload = ProviderErrorClassifiedPayload {
+        task_id: "task-1".to_owned(),
+        provider: "openai-compatible".to_owned(),
+        model: "qwen2.5-coder".to_owned(),
+        category: "auth_missing".to_owned(),
+        message: "missing api key env value for OPENAI_API_KEY".to_owned(),
+    };
+
+    assert_eq!(RuntimeEventKind::ProviderErrorClassified.as_str(), "ProviderErrorClassified");
+    assert_eq!(payload.category, "auth_missing");
+    assert!(payload.message.contains("OPENAI_API_KEY"));
 }

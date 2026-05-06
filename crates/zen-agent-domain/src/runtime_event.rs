@@ -32,6 +32,7 @@ pub enum RuntimeEventKind {
     BackgroundJobScheduled,
     BackgroundJobStarted,
     BackgroundJobCompleted,
+    ProviderErrorClassified,
 }
 
 impl RuntimeEventKind {
@@ -60,6 +61,7 @@ impl RuntimeEventKind {
             Self::BackgroundJobScheduled => "BackgroundJobScheduled",
             Self::BackgroundJobStarted => "BackgroundJobStarted",
             Self::BackgroundJobCompleted => "BackgroundJobCompleted",
+            Self::ProviderErrorClassified => "ProviderErrorClassified",
         }
     }
 }
@@ -220,6 +222,15 @@ pub struct BackgroundJobCompletedPayload {
     pub background_job_id: String,
     pub outcome: String,
     pub output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderErrorClassifiedPayload {
+    pub task_id: String,
+    pub provider: String,
+    pub model: String,
+    pub category: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

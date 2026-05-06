@@ -27,7 +27,8 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ModelCallCompleted
             | RuntimeEventKind::AssistantDelta
             | RuntimeEventKind::TaskStateChanged
-            | RuntimeEventKind::ContextSignalEmitted => {}
+            | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::ProviderErrorClassified => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

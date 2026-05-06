@@ -1,4 +1,13 @@
 use anyhow::Result;
+use async_trait::async_trait;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+};
+use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
 async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<()> {
@@ -213,4 +222,112 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
         .unwrap_or("")
         .contains("threshold_exceeded"));
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct MetadataTestModel {
+    provider: String,
+    model: String,
+    supports_tools: bool,
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl ChatModelPort for MetadataTestModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> anyhow::Result<ChatCompletionResult> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("metadata-ok"),
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        self.provider.clone()
+    }
+
+    fn model_label(&self) -> String {
+        self.model.clone()
+    }
+
+    fn supports_tools(&self) -> bool {
+        self.supports_tools
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        Some(4096)
+    }
+}
+
+#[tokio::test]
+async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata() -> Result<()> {
+    let db_url = temp_db_url("provider-metadata");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        MetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "test-model".to_owned(),
+            supports_tools: true,
+            calls: Arc::new(AtomicUsize::new(0)),
+        },
+    )
+    .await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(started.session_id.clone(), "hello metadata".to_owned())
+        .await?;
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+
+    assert_eq!(snapshot.active_provider.as_deref(), Some("test-provider"));
+    assert_eq!(snapshot.active_model.as_deref(), Some("test-model"));
+    assert!(snapshot.runtime_events.iter().any(|event| {
+        event.event_kind == "ModelCallStarted"
+            && event.payload_json.contains("\"provider\":\"test-provider\"")
+            && event.payload_json.contains("\"model\":\"test-model\"")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_classify_unsupported_provider_capability_before_model_call() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let db_url = temp_db_url("unsupported-capability");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        MetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "tool-less-model".to_owned(),
+            supports_tools: false,
+            calls: calls.clone(),
+        },
+    )
+    .await?;
+    let started = service.start_session().await?;
+    let error = service
+        .submit_prompt(started.session_id.clone(), "hello unsupported".to_owned())
+        .await
+        .expect_err("tool-less model should fail before provider call");
+
+    assert!(error.to_string().contains("unsupported provider capability"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(
+        snapshot.latest_provider_error_category.as_deref(),
+        Some("unsupported_capability")
+    );
+    assert_eq!(snapshot.active_model.as_deref(), Some("tool-less-model"));
+    assert!(snapshot.runtime_events.iter().any(|event| {
+        event.event_kind == "ProviderErrorClassified"
+            && event.payload_json.contains("\"category\":\"unsupported_capability\"")
+    }));
+    Ok(())
+}
+
+fn temp_db_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-diagnostics-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

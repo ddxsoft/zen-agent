@@ -287,6 +287,48 @@ message TaskEventSnapshot {
   string recorded_at = 4;
 }
 
+message ProviderStatusSnapshot {
+  string provider = 1;
+  string active_model = 2;
+  optional string base_url = 3;
+  optional string api_key_env = 4;
+  uint64 timeout_secs = 5;
+  bool streaming = 6;
+  bool tool_calls = 7;
+  optional uint32 max_context_units = 8;
+  optional string unsupported_feature_reason = 9;
+}
+
+message ModelDescriptor {
+  string model = 1;
+  string display_name = 2;
+  optional uint32 max_context_units = 3;
+  bool supports_tools = 4;
+  bool supports_streaming = 5;
+}
+
+message GetProviderStatusRequest {}
+
+message GetProviderStatusReply {
+  optional ProviderStatusSnapshot status = 1;
+}
+
+message ListModelsRequest {}
+
+message ListModelsReply {
+  string active_model = 1;
+  repeated ModelDescriptor models = 2;
+}
+
+message SwitchModelRequest {
+  string model = 1;
+}
+
+message SwitchModelReply {
+  optional ProviderStatusSnapshot status = 1;
+  string previous_model = 2;
+}
+
 message GetSessionDiagnosticsRequest {
   string session_id = 1;
   uint64 after_sequence_no = 2;
@@ -310,6 +352,10 @@ message GetSessionDiagnosticsReply {
   string memory_write_state = 14;
   string recovery_projection_state = 15;
   string latest_compression_summary = 16;
+  string latest_provider_error_category = 17;
+  string latest_provider_error_message = 18;
+  string active_provider = 19;
+  string active_model = 20;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -356,6 +402,12 @@ service ExtensionControl {
 
 service CompatibilityControl {
   rpc ListCompatibility(ListCompatibilityRequest) returns (ListCompatibilityReply);
+}
+
+service ProviderControl {
+  rpc GetProviderStatus(GetProviderStatusRequest) returns (GetProviderStatusReply);
+  rpc ListModels(ListModelsRequest) returns (ListModelsReply);
+  rpc SwitchModel(SwitchModelRequest) returns (SwitchModelReply);
 }
 
 service SessionControl {

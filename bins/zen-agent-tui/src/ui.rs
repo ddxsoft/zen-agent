@@ -14,7 +14,7 @@ use std::io::{stdout, Stdout};
 
 use crate::client::{
     ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot,
-    SessionSnapshot, SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ProviderStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,9 +475,11 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "consumed_tool_units: {}\nmax_tool_units: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\nlatest_background: {}",
+            "tool_budget: {}/{}\nprovider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
+            snapshot.active_provider.as_deref().unwrap_or(""),
+            snapshot.active_model.as_deref().unwrap_or(""),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -717,9 +719,11 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "consumed_tool_units: {}\nmax_tool_units: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
+            "tool_budget: {}/{}\nprovider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
+            snapshot.active_provider.as_deref().unwrap_or(""),
+            snapshot.active_model.as_deref().unwrap_or(""),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -868,6 +872,38 @@ pub fn render_chat_workflow_to_string(
     terminal
         .draw(|frame| draw_chat_workflow(frame, snapshot))
         .expect("draw chat workflow");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> String {
+    let backend = TestBackend::new(100, 10);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(format!(
+                    "provider: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}",
+                    snapshot.provider,
+                    snapshot.active_model,
+                    snapshot.streaming,
+                    snapshot.tool_calls,
+                    snapshot
+                        .max_context_units
+                        .map(|value| value.to_string())
+                        .unwrap_or_default()
+                ))
+                .block(Block::default().title("Provider").borders(Borders::ALL)),
+                frame.area(),
+            )
+        })
+        .expect("draw provider status");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

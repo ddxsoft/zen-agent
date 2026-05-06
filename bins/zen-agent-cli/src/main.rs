@@ -37,6 +37,11 @@ pub(crate) enum Command {
     },
     Extensions,
     Compatibility,
+    Models,
+    ProviderStatus,
+    SwitchModel {
+        model: String,
+    },
     GatewaySend {
         gateway_name: String,
         external_thread_id: String,
@@ -101,6 +106,15 @@ mod tests {
     fn cli_parser_accepts_chat_workflow_commands() {
         let cli = Cli::parse_from(["zen-agent-cli", "start-session"]);
         assert!(matches!(cli.command, Command::StartSession));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "models"]);
+        assert!(matches!(cli.command, Command::Models));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "switch-model", "stub-alt"]);
+        match cli.command {
+            Command::SwitchModel { model } => assert_eq!(model, "stub-alt"),
+            other => panic!("unexpected command: {other:?}"),
+        }
 
         let cli = Cli::parse_from(["zen-agent-cli", "prompt", "session-1", "hello"]);
         match cli.command {
@@ -301,6 +315,15 @@ async fn run_cli(cli: Cli) -> Result<()> {
         }
         Command::Compatibility => {
             print!("{}", zen_agent_cli::run_compatibility_command(endpoint).await?);
+        }
+        Command::Models => {
+            print!("{}", zen_agent_cli::run_models_command(endpoint).await?);
+        }
+        Command::ProviderStatus => {
+            print!("{}", zen_agent_cli::run_provider_status_command(endpoint).await?);
+        }
+        Command::SwitchModel { model } => {
+            print!("{}", zen_agent_cli::run_switch_model_command(endpoint, model).await?);
         }
         Command::GatewaySend {
             gateway_name,

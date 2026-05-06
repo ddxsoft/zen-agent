@@ -1,6 +1,9 @@
-use crate::config::{ResolvedChatModelConfig, ResolvedServiceConfig};
+use crate::config::{
+    ResolvedChatModelConfig, ResolvedModelEntry, ResolvedProviderStatus, ResolvedServiceConfig,
+};
 use anyhow::Result;
 use std::pin::Pin;
+use std::sync::{Arc, RwLock};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -26,27 +29,37 @@ use zen_agent_proto::control::{
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     health_control_server::{HealthControl, HealthControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ApprovalRequestSnapshot, BackgroundJobSnapshot, BudgetUsageSnapshot, CancelTaskReply,
-    CancelTaskRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
-    GetSessionRequest, GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    CancelTaskRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
     GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
-    ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListTasksReply,
-    ListTasksRequest, RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply,
-    ResumeSessionRequest, RuntimeEventSnapshot, StartSessionReply, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
-    TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
+    ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
+    ListModelsRequest, ModelDescriptor, ProviderStatusSnapshot, ListTasksReply, ListTasksRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    RuntimeEventSnapshot, StartSessionReply, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
 pub enum ConfiguredChatModel {
     Stub(StubChatModel),
     OpenAiCompatible(OpenAiCompatibleChatModel),
+}
+
+#[derive(Debug, Clone)]
+pub struct SwitchableChatModel {
+    inner: Arc<RwLock<ConfiguredChatModel>>,
+    status: Arc<RwLock<ResolvedProviderStatus>>,
 }
 
 #[tonic::async_trait]
@@ -62,23 +75,71 @@ impl ChatModelPort for ConfiguredChatModel {
     }
 }
 
+#[tonic::async_trait]
+impl ChatModelPort for SwitchableChatModel {
+    async fn complete(
+        &self,
+        request: zen_agent_domain::ChatCompletionRequest,
+    ) -> anyhow::Result<zen_agent_domain::ChatCompletionResult> {
+        let model = self
+            .inner
+            .read()
+            .map_err(|_| anyhow::anyhow!("switchable chat model lock poisoned"))?
+            .clone();
+        model.complete(request).await
+    }
+
+    fn provider_label(&self) -> String {
+        self.status
+            .read()
+            .map(|status| status.provider.clone())
+            .unwrap_or_else(|_| "configured".to_owned())
+    }
+
+    fn model_label(&self) -> String {
+        self.status
+            .read()
+            .map(|status| status.active_model.clone())
+            .unwrap_or_else(|_| "configured".to_owned())
+    }
+
+    fn supports_tools(&self) -> bool {
+        self.status
+            .read()
+            .map(|status| status.tool_calls)
+            .unwrap_or(true)
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        self.status
+            .read()
+            .ok()
+            .and_then(|status| status.max_context_units)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
     session_runtime:
-        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<ConfiguredChatModel, FilesystemSkillCatalog>,
+        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<SwitchableChatModel, FilesystemSkillCatalog>,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
+    provider_state: SwitchableChatModel,
 }
 
 impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
+        let provider_state = SwitchableChatModel {
+            inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
+            status: Arc::new(RwLock::new(config.chat_model.provider_status())),
+        };
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
             session_runtime:
                 build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &config.database_url,
                     config.workspace_root.clone(),
-                    build_chat_model(&config.chat_model)?,
+                    provider_state.clone(),
                     FilesystemSkillCatalog::new(
                         config.profile_dir.join("skills"),
                         config.workspace_root.join("skills"),
@@ -86,7 +147,16 @@ impl ControlPlaneGrpc {
                 )
                 .await?,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
+            provider_state,
         })
+    }
+
+    fn provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
+        self.provider_state
+            .status
+            .read()
+            .map(|status| status.clone())
+            .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
     }
 }
 
@@ -213,6 +283,67 @@ impl CompatibilityControl for ControlPlaneGrpc {
                     evidence_ref: entry.evidence_ref,
                 })
                 .collect(),
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl ProviderControl for ControlPlaneGrpc {
+    async fn get_provider_status(
+        &self,
+        _request: tonic::Request<GetProviderStatusRequest>,
+    ) -> Result<tonic::Response<GetProviderStatusReply>, tonic::Status> {
+        Ok(tonic::Response::new(GetProviderStatusReply {
+            status: Some(map_provider_status_snapshot(self.provider_status()?)),
+        }))
+    }
+
+    async fn list_models(
+        &self,
+        _request: tonic::Request<ListModelsRequest>,
+    ) -> Result<tonic::Response<ListModelsReply>, tonic::Status> {
+        let status = self.provider_status()?;
+        Ok(tonic::Response::new(ListModelsReply {
+            active_model: status.active_model,
+            models: status.models.into_iter().map(map_model_descriptor).collect(),
+        }))
+    }
+
+    async fn switch_model(
+        &self,
+        request: tonic::Request<SwitchModelRequest>,
+    ) -> Result<tonic::Response<SwitchModelReply>, tonic::Status> {
+        let requested_model = request.into_inner().model;
+        let current_status = self.provider_status()?;
+        let selected = current_status
+            .models
+            .iter()
+            .find(|entry| entry.model == requested_model)
+            .cloned()
+            .ok_or_else(|| tonic::Status::invalid_argument("requested model is not configured"))?;
+        let next_status = resolve_switched_provider_status(&current_status, &selected);
+        let next_model =
+            build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
+        {
+            let mut model = self
+                .provider_state
+                .inner
+                .write()
+                .map_err(|_| tonic::Status::internal("chat model lock poisoned"))?;
+            *model = next_model;
+        }
+        {
+            let mut status = self
+                .provider_state
+                .status
+                .write()
+                .map_err(|_| tonic::Status::internal("provider status lock poisoned"))?;
+            *status = next_status.clone();
+        }
+
+        Ok(tonic::Response::new(SwitchModelReply {
+            status: Some(map_provider_status_snapshot(next_status)),
+            previous_model: current_status.active_model,
         }))
     }
 }
@@ -643,6 +774,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
             recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
             latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),
+            latest_provider_error_category: snapshot
+                .latest_provider_error_category
+                .unwrap_or_default(),
+            latest_provider_error_message: snapshot.latest_provider_error_message.unwrap_or_default(),
+            active_provider: snapshot.active_provider.unwrap_or_default(),
+            active_model: snapshot.active_model.unwrap_or_default(),
         }))
     }
 
@@ -726,6 +863,7 @@ where
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))
         .add_service(CompatibilityControlServer::new(grpc.clone()))
+        .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
@@ -747,12 +885,13 @@ where
 
 fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {
     match config {
-        ResolvedChatModelConfig::Stub => Ok(ConfiguredChatModel::Stub(StubChatModel)),
+        ResolvedChatModelConfig::Stub { .. } => Ok(ConfiguredChatModel::Stub(StubChatModel)),
         ResolvedChatModelConfig::OpenAiCompatible {
             base_url,
             model,
             api_key_env,
             timeout_secs,
+            ..
         } => {
             let api_key = std::env::var(api_key_env)
                 .ok()
@@ -771,8 +910,76 @@ fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatMo
     }
 }
 
+fn build_chat_model_from_provider_status(status: &ResolvedProviderStatus) -> Result<ConfiguredChatModel> {
+    match status.provider.as_str() {
+        "stub" => Ok(ConfiguredChatModel::Stub(StubChatModel)),
+        "openai-compatible" => {
+            let base_url = status
+                .base_url
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
+            let api_key_env = status
+                .api_key_env
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+            let api_key = std::env::var(&api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| anyhow::anyhow!("missing api key env value for {api_key_env}"))?;
+            Ok(ConfiguredChatModel::OpenAiCompatible(
+                OpenAiCompatibleChatModel::new(
+                    base_url,
+                    status.active_model.clone(),
+                    api_key,
+                    std::time::Duration::from_secs(status.timeout_secs),
+                )?,
+            ))
+        }
+        provider => Err(anyhow::anyhow!(
+            "unsupported provider in runtime status `{provider}`"
+        )),
+    }
+}
+
+fn resolve_switched_provider_status(
+    current: &ResolvedProviderStatus,
+    selected: &ResolvedModelEntry,
+) -> ResolvedProviderStatus {
+    let mut next = current.clone();
+    next.active_model = selected.model.clone();
+    next.streaming = selected.supports_streaming;
+    next.tool_calls = selected.supports_tools;
+    next.max_context_units = selected.max_context_units;
+    next
+}
+
 fn internal_error(error: anyhow::Error) -> tonic::Status {
     tonic::Status::internal(error.to_string())
+}
+
+fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatusSnapshot {
+    ProviderStatusSnapshot {
+        provider: status.provider,
+        active_model: status.active_model,
+        base_url: status.base_url,
+        api_key_env: status.api_key_env,
+        timeout_secs: status.timeout_secs,
+        streaming: status.streaming,
+        tool_calls: status.tool_calls,
+        max_context_units: status.max_context_units,
+        unsupported_feature_reason: status.unsupported_feature_reason,
+    }
+}
+
+fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor {
+    ModelDescriptor {
+        model: model.model,
+        display_name: model.display_name,
+        max_context_units: model.max_context_units,
+        supports_tools: model.supports_tools,
+        supports_streaming: model.supports_streaming,
+    }
 }
 
 fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {

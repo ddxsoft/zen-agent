@@ -21,7 +21,7 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         background_scheduler_enabled: config::default_background_scheduler_enabled(),
         background_scheduler_tick_interval_ms:
             config::default_background_scheduler_tick_interval_ms(),
-        chat_model: ResolvedChatModelConfig::Stub,
+        chat_model: ResolvedChatModelConfig::stub_default(),
     })
     .await
 }
@@ -67,7 +67,7 @@ where
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 config::default_background_scheduler_tick_interval_ms(),
-            chat_model: ResolvedChatModelConfig::Stub,
+            chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
     )
@@ -92,7 +92,7 @@ where
             background_scheduler_enabled: config::default_background_scheduler_enabled(),
             background_scheduler_tick_interval_ms:
                 config::default_background_scheduler_tick_interval_ms(),
-            chat_model: ResolvedChatModelConfig::Stub,
+            chat_model: ResolvedChatModelConfig::stub_default(),
         },
         shutdown,
     )

@@ -25,6 +25,9 @@ async fn status_command_reports_runtime_snapshot() -> Result<()> {
     assert!(output.contains("ListExtensions"));
     assert!(output.contains("SubmitGatewayPrompt"));
     assert!(output.contains("ListCompatibility"));
+    assert!(output.contains("GetProviderStatus"));
+    assert!(output.contains("ListModels"));
+    assert!(output.contains("SwitchModel"));
     assert!(output.contains("ListTasks"));
     assert!(output.contains("GetTask"));
     assert!(output.contains("CancelTask"));
@@ -269,6 +272,33 @@ async fn watch_events_command_prints_streamed_runtime_events() -> Result<()> {
             || output.contains("AssistantDelta")
             || output.contains("AssistantTurnCompleted")
     );
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_model_switch_smoke() -> Result<()> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-model-switch-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let addr = reserve_local_addr().await?;
+    write_provider_switch_profile(&layout, addr)?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let endpoint = profile_endpoint(&layout)?;
+
+    let models = zen_agent_cli::run_models_command(endpoint.clone()).await?;
+    assert!(models.contains("model: stub"));
+    assert!(models.contains("model: stub-alt"));
+
+    let switched =
+        zen_agent_cli::run_switch_model_command(endpoint.clone(), "stub-alt".to_owned()).await?;
+    assert!(switched.contains("active_model: stub-alt"));
+
+    let status = zen_agent_cli::run_provider_status_command(endpoint).await?;
+    assert!(status.contains("provider: stub"));
+    assert!(status.contains("active_model: stub-alt"));
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -731,6 +761,56 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: st
     "model":null,
     "api_key_env":"OPENAI_API_KEY",
     "timeout_secs":30
+  }}
+}}"#,
+            layout.database_url()
+        ),
+    )?;
+    std::fs::write(
+        &layout.client_config_path,
+        format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
+    )?;
+    Ok(())
+}
+
+fn write_provider_switch_profile(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: std::net::SocketAddr,
+) -> Result<()> {
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{
+  "bind_address":"{addr}",
+  "database_url":"{}",
+  "chat_model": {{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities": {{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":null
+    }},
+    "models":[
+      {{
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true
+      }},
+      {{
+        "model":"stub-alt",
+        "display_name":"Stub Alt",
+        "max_context_units":4000,
+        "supports_tools":false,
+        "supports_streaming":true
+      }}
+    ]
   }}
 }}"#,
             layout.database_url()

@@ -19,6 +19,9 @@ fn status_screen_renders_control_plane_snapshot() {
             "ListExtensions".to_owned(),
             "SubmitGatewayPrompt".to_owned(),
             "ListCompatibility".to_owned(),
+            "GetProviderStatus".to_owned(),
+            "ListModels".to_owned(),
+            "SwitchModel".to_owned(),
             "StartSession".to_owned(),
             "GetSession".to_owned(),
             "SubmitPrompt".to_owned(),
@@ -51,6 +54,9 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("ListExtensions"));
     assert!(rendered.contains("SubmitGatewayPrompt"));
     assert!(rendered.contains("ListCompatibility"));
+    assert!(rendered.contains("GetProviderStatus"));
+    assert!(rendered.contains("ListModels"));
+    assert!(rendered.contains("SwitchModel"));
     assert!(rendered.contains("ListTasks"));
     assert!(rendered.contains("GetTask"));
     assert!(rendered.contains("CancelTask"));
@@ -79,6 +85,10 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        active_provider: None,
+        active_model: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -116,6 +126,10 @@ fn chat_screen_renders_denied_approval_note() {
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        active_provider: None,
+        active_model: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -151,6 +165,10 @@ fn chat_screen_renders_background_job_identity_and_state() {
         memory_write_state: None,
         recovery_projection_state: None,
         latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        active_provider: None,
+        active_model: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -257,6 +275,10 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        active_provider: Some("stub".to_owned()),
+        active_model: Some("stub".to_owned()),
     };
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.latest_context_signal = Some("WARN 7200/8000".to_owned());
@@ -270,6 +292,28 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
     assert!(rendered.contains("recovery"));
     assert!(workflow.contains("memory"));
     assert!(workflow.contains("recovery"));
+}
+
+#[test]
+fn tui_provider_status_smoke() {
+    let snapshot = zen_agent_tui::client::ProviderStatusSnapshot {
+        provider: "openai-compatible".to_owned(),
+        active_model: "qwen2.5-coder".to_owned(),
+        base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
+        api_key_env: Some("OPENAI_API_KEY".to_owned()),
+        timeout_secs: 30,
+        streaming: true,
+        tool_calls: true,
+        max_context_units: Some(32_000),
+        unsupported_feature_reason: None,
+    };
+
+    let rendered = zen_agent_tui::ui::render_provider_status_for_test(&snapshot);
+
+    assert!(rendered.contains("openai-compatible"));
+    assert!(rendered.contains("qwen2.5-coder"));
+    assert!(rendered.contains("streaming"));
+    assert!(rendered.contains("tool_calls"));
 }
 
 #[tokio::test]
@@ -402,7 +446,7 @@ async fn tui_session_view_renders_diagnostics_snapshot() -> Result<()> {
             .await?;
 
     assert!(rendered.contains("ToolCallCompleted"));
-    assert!(rendered.contains("consumed_tool_units"));
+    assert!(rendered.contains("tool_budget"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

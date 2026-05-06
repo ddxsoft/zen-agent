@@ -7,7 +7,7 @@ pub use compression::{
 pub use local_profile::{
     initialize_workspace_local_profile, load_client_profile_config, load_service_profile_config,
     BackgroundSchedulerProfileConfig, ChatModelProfileConfig, ClientProfileConfig,
-    LocalProfileLayout, ServiceProfileConfig,
+    LocalProfileLayout, ModelProfileEntry, ProviderCapabilityProfileConfig, ServiceProfileConfig,
 };
 use zen_agent_domain::WorkspaceId;
 

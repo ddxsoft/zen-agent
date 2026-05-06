@@ -3,14 +3,17 @@ use zen_agent_proto::control::{
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
+    provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
-    CancelTaskReply, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
-    GetVersionRequest, HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest,
-    ListExtensionsReply, ListExtensionsRequest, ListTasksReply, RespondApprovalReply,
-    ResumeSessionReply, ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, TaskSnapshot, WatchSessionEventsReply,
+    CancelTaskReply, GetProviderStatusReply, GetProviderStatusRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
+    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListModelsReply, ListModelsRequest, ListTasksReply, ModelDescriptor,
+    ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
+    StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest,
+    SwitchModelReply, SwitchModelRequest, TaskSnapshot, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
@@ -241,10 +244,15 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
         memory_write_state: "OK".to_owned(),
         recovery_projection_state: "REBUILT".to_owned(),
         latest_compression_summary: "threshold_exceeded through=17".to_owned(),
+        latest_provider_error_category: "timeout".to_owned(),
+        latest_provider_error_message: "provider timeout: request timed out".to_owned(),
+        active_provider: "openai-compatible".to_owned(),
+        active_model: "qwen2.5-coder".to_owned(),
         ..Default::default()
     };
 
     assert_eq!(reply.recovery_projection_state, "REBUILT");
+    assert_eq!(reply.active_model, "qwen2.5-coder");
 }
 
 #[test]
@@ -263,4 +271,49 @@ fn proto_exposes_phase5_compatibility_contract() {
 
     assert_eq!(reply.entries[0].status, "RETIRED");
     let _ = zen_agent_proto::control::ListCompatibilityRequest {};
+}
+
+#[test]
+fn proto_exposes_m4_provider_control_contract() {
+    let _client = std::any::type_name::<ProviderControlClient<tonic::transport::Channel>>();
+    let status = ProviderStatusSnapshot {
+        provider: "openai-compatible".to_owned(),
+        active_model: "qwen2.5-coder".to_owned(),
+        base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
+        api_key_env: Some("OPENAI_API_KEY".to_owned()),
+        timeout_secs: 30,
+        streaming: true,
+        tool_calls: true,
+        max_context_units: Some(32_000),
+        unsupported_feature_reason: None,
+    };
+    let get = GetProviderStatusReply {
+        status: Some(status.clone()),
+    };
+    let list = ListModelsReply {
+        active_model: status.active_model.clone(),
+        models: vec![ModelDescriptor {
+            model: "qwen2.5-coder".to_owned(),
+            display_name: "Qwen Coder".to_owned(),
+            max_context_units: Some(32_000),
+            supports_tools: true,
+            supports_streaming: true,
+        }],
+    };
+    let switched = SwitchModelReply {
+        status: Some(status),
+        previous_model: "llama3.2".to_owned(),
+    };
+
+    assert_eq!(list.models[0].model, "qwen2.5-coder");
+    assert_eq!(switched.previous_model, "llama3.2");
+    assert_eq!(
+        get.status.expect("status").base_url.as_deref(),
+        Some("http://127.0.0.1:11434/v1")
+    );
+    let _ = GetProviderStatusRequest {};
+    let _ = ListModelsRequest {};
+    let _ = SwitchModelRequest {
+        model: "qwen2.5-coder".to_owned(),
+    };
 }

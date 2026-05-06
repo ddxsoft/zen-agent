@@ -4,14 +4,15 @@ use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
+    provider_control_client::ProviderControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    CancelTaskRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    CancelTaskRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetVersionRequest, HealthCheckRequest,
     InterruptSessionRequest, ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
     SubmitPromptRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest,
 };
@@ -137,6 +138,23 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
+    pub latest_provider_error_category: Option<String>,
+    pub latest_provider_error_message: Option<String>,
+    pub active_provider: Option<String>,
+    pub active_model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStatusSnapshot {
+    pub provider: String,
+    pub active_model: String,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub timeout_secs: u64,
+    pub streaming: bool,
+    pub tool_calls: bool,
+    pub max_context_units: Option<u32>,
+    pub unsupported_feature_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +173,10 @@ pub struct ChatWorkflowSnapshot {
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
+    pub latest_provider_error_category: Option<String>,
+    pub latest_provider_error_message: Option<String>,
+    pub active_provider: Option<String>,
+    pub active_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,7 +384,22 @@ pub async fn fetch_session_diagnostics(
         memory_write_state: non_empty(reply.memory_write_state),
         recovery_projection_state: non_empty(reply.recovery_projection_state),
         latest_compression_summary: non_empty(reply.latest_compression_summary),
+        latest_provider_error_category: non_empty(reply.latest_provider_error_category),
+        latest_provider_error_message: non_empty(reply.latest_provider_error_message),
+        active_provider: non_empty(reply.active_provider),
+        active_model: non_empty(reply.active_model),
     })
+}
+
+pub async fn fetch_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner();
+    Ok(map_provider_status_snapshot(
+        reply.status.expect("provider status should exist"),
+    ))
 }
 
 pub async fn fetch_chat_workflow_snapshot(
@@ -387,6 +424,10 @@ pub async fn fetch_chat_workflow_snapshot(
         memory_write_state: diagnostics.memory_write_state,
         recovery_projection_state: diagnostics.recovery_projection_state,
         latest_compression_summary: diagnostics.latest_compression_summary,
+        latest_provider_error_category: diagnostics.latest_provider_error_category,
+        latest_provider_error_message: diagnostics.latest_provider_error_message,
+        active_provider: diagnostics.active_provider,
+        active_model: diagnostics.active_model,
     })
 }
 
@@ -593,6 +634,20 @@ fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
         tool_name: call.tool_name,
         lifecycle_state: call.lifecycle_state,
         output_json: call.output_json,
+    }
+}
+
+fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
+    ProviderStatusSnapshot {
+        provider: status.provider,
+        active_model: status.active_model,
+        base_url: status.base_url,
+        api_key_env: status.api_key_env,
+        timeout_secs: status.timeout_secs,
+        streaming: status.streaming,
+        tool_calls: status.tool_calls,
+        max_context_units: status.max_context_units,
+        unsupported_feature_reason: status.unsupported_feature_reason,
     }
 }
 

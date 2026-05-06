@@ -94,15 +94,21 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default(
     );
     assert!(profile_only.background_scheduler_enabled);
     assert_eq!(profile_only.background_scheduler_tick_interval_ms, 250);
-    assert_eq!(
-        profile_only.chat_model,
+    match &profile_only.chat_model {
         ResolvedChatModelConfig::OpenAiCompatible {
-            base_url: "http://127.0.0.1:11434/v1".to_owned(),
-            model: "profile-model".to_owned(),
-            api_key_env: "PROFILE_API_KEY".to_owned(),
-            timeout_secs: 41,
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+            ..
+        } => {
+            assert_eq!(base_url, "http://127.0.0.1:11434/v1");
+            assert_eq!(model, "profile-model");
+            assert_eq!(api_key_env, "PROFILE_API_KEY");
+            assert_eq!(*timeout_secs, 41);
         }
-    );
+        other => panic!("unexpected chat model: {other:?}"),
+    }
 
     std::env::set_var("ZEN_AGENT_BIND_ADDRESS", "127.0.0.1:50112");
     std::env::set_var("ZEN_AGENT_MODEL_PROVIDER", "openai-compatible");
@@ -125,15 +131,21 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default(
     );
     assert!(!env_override.background_scheduler_enabled);
     assert_eq!(env_override.background_scheduler_tick_interval_ms, 75);
-    assert_eq!(
-        env_override.chat_model,
+    match &env_override.chat_model {
         ResolvedChatModelConfig::OpenAiCompatible {
-            base_url: "http://127.0.0.1:12456/v1".to_owned(),
-            model: "env-model".to_owned(),
-            api_key_env: "ENV_API_KEY".to_owned(),
-            timeout_secs: 52,
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+            ..
+        } => {
+            assert_eq!(base_url, "http://127.0.0.1:12456/v1");
+            assert_eq!(model, "env-model");
+            assert_eq!(api_key_env, "ENV_API_KEY");
+            assert_eq!(*timeout_secs, 52);
         }
-    );
+        other => panic!("unexpected chat model: {other:?}"),
+    }
     clear_service_env();
 
     let explicit = zen_agent_service::config::resolve_service_config(
@@ -160,7 +172,10 @@ fn resolved_service_config_defaults_to_stub_model() -> anyhow::Result<()> {
     let config =
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
 
-    assert_eq!(config.chat_model, ResolvedChatModelConfig::Stub);
+    assert!(matches!(
+        config.chat_model,
+        ResolvedChatModelConfig::Stub { .. }
+    ));
     assert_eq!(config.workspace_root, temp.path().to_path_buf());
     Ok(())
 }
@@ -228,5 +243,57 @@ fn resolved_service_config_rejects_incomplete_openai_compatible_profile() -> any
     .expect_err("missing base_url should fail");
 
     assert!(error.to_string().contains("base_url"));
+    Ok(())
+}
+
+#[test]
+fn resolved_service_config_carries_provider_capabilities_and_model_entries() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"http://127.0.0.1:11434/v1",
+    "model":"qwen2.5-coder",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":32000,
+      "unsupported_feature_reason":null
+    },
+    "models":[
+      {
+        "model":"qwen2.5-coder",
+        "display_name":"Qwen Coder",
+        "max_context_units":32000,
+        "supports_tools":true,
+        "supports_streaming":true
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir),
+    )?;
+
+    let status = config.chat_model.provider_status();
+    assert_eq!(status.provider, "openai-compatible");
+    assert_eq!(status.active_model, "qwen2.5-coder");
+    assert_eq!(status.max_context_units, Some(32_000));
+    assert_eq!(status.models.len(), 1);
     Ok(())
 }

@@ -14,13 +14,13 @@ use zen_agent_domain::{
     MemoryRecord, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
     ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
     PolicyDecisionRecordedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillContextAttachedPayload, SkillContextBlock,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
-    UserPromptSubmittedPayload,
+    ProviderErrorClassifiedPayload, SandboxProfileSelectedPayload, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillContextAttachedPayload, SkillContextBlock, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolPolicyRequest, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
@@ -187,6 +187,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
+    pub latest_provider_error_category: Option<String>,
+    pub latest_provider_error_message: Option<String>,
+    pub active_provider: Option<String>,
+    pub active_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -902,18 +906,45 @@ where
         mut next_sequence_no: i64,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
+            let provider = self.chat_model.provider_label();
+            let model = self.chat_model.model_label();
             self.append_runtime_event(
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ModelCallStarted,
                 serde_json::to_string(&ModelCallStartedPayload {
                     task_id: executing_task.task_id.0.to_string(),
-                    provider: "configured".to_owned(),
-                    model: "configured".to_owned(),
+                    provider: provider.clone(),
+                    model: model.clone(),
                 })?,
             )
             .await?;
             let tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
+            if !tools.is_empty() && !self.chat_model.supports_tools() {
+                let message = "unsupported provider capability".to_owned();
+                self.append_runtime_event(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ProviderErrorClassified,
+                    serde_json::to_string(&ProviderErrorClassifiedPayload {
+                        task_id: executing_task.task_id.0.to_string(),
+                        provider: provider.clone(),
+                        model: model.clone(),
+                        category: "unsupported_capability".to_owned(),
+                        message: message.clone(),
+                    })?,
+                )
+                .await?;
+                let _ = self
+                    .transition_task(
+                        executing_task,
+                        TaskLifecycleState::Failed,
+                        &message,
+                        task_events,
+                    )
+                    .await;
+                return Err(anyhow!(message));
+            }
             let completion = match self
                 .chat_model
                 .complete(ChatCompletionRequest {
@@ -924,6 +955,20 @@ where
             {
                 Ok(completion) => completion,
                 Err(error) => {
+                    let classified = classify_provider_error(&error.to_string());
+                    self.append_runtime_event(
+                        &session.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::ProviderErrorClassified,
+                        serde_json::to_string(&ProviderErrorClassifiedPayload {
+                            task_id: executing_task.task_id.0.to_string(),
+                            provider: provider.clone(),
+                            model: model.clone(),
+                            category: classified.0.to_owned(),
+                            message: classified.1,
+                        })?,
+                    )
+                    .await?;
                     let _ = self
                         .transition_task(
                             executing_task,
@@ -1637,6 +1682,18 @@ where
                     projection.compression_reason, projection.through_sequence_no
                 )
             }),
+            latest_provider_error_category: latest_provider_error_payload(&all_runtime_events)
+                .as_ref()
+                .map(|payload| payload.category.clone()),
+            latest_provider_error_message: latest_provider_error_payload(&all_runtime_events)
+                .as_ref()
+                .map(|payload| payload.message.clone()),
+            active_provider: latest_model_call_started_payload(&all_runtime_events)
+                .as_ref()
+                .map(|payload| payload.provider.clone()),
+            active_model: latest_model_call_started_payload(&all_runtime_events)
+                .as_ref()
+                .map(|payload| payload.model.clone()),
         })
     }
 
@@ -3316,12 +3373,48 @@ fn classify_memory_error_category(message: &str) -> &'static str {
     }
 }
 
+fn classify_provider_error(message: &str) -> (&'static str, String) {
+    if message.contains("missing api key env value") {
+        ("auth_missing", message.to_owned())
+    } else if message.contains("provider auth:") {
+        ("auth_rejected", message.to_owned())
+    } else if message.contains("provider timeout:") {
+        ("timeout", message.to_owned())
+    } else if message.contains("provider http:") {
+        ("http_error", message.to_owned())
+    } else if message.contains("provider schema mismatch:") {
+        ("schema_mismatch", message.to_owned())
+    } else if message.contains("unsupported provider capability") {
+        ("unsupported_capability", message.to_owned())
+    } else {
+        ("unknown_provider_error", message.to_owned())
+    }
+}
+
 fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignalEmittedPayload> {
     events
         .iter()
         .rev()
         .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
         .and_then(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
+}
+
+fn latest_model_call_started_payload(events: &[RuntimeEventRecord]) -> Option<ModelCallStartedPayload> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ModelCallStarted)
+        .and_then(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json).ok())
+}
+
+fn latest_provider_error_payload(events: &[RuntimeEventRecord]) -> Option<ProviderErrorClassifiedPayload> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ProviderErrorClassified)
+        .and_then(|event| {
+            serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
+        })
 }
 
 fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {

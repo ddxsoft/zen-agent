@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, ChatModelProfileConfig,
-    LocalProfileLayout,
+    LocalProfileLayout, ModelProfileEntry, ProviderCapabilityProfileConfig,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,14 +19,133 @@ pub struct ResolvedServiceConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedProviderCapability {
+    pub streaming: bool,
+    pub tool_calls: bool,
+    pub max_context_units: Option<u32>,
+    pub unsupported_feature_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedModelEntry {
+    pub model: String,
+    pub display_name: String,
+    pub max_context_units: Option<u32>,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedProviderStatus {
+    pub provider: String,
+    pub active_model: String,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub timeout_secs: u64,
+    pub streaming: bool,
+    pub tool_calls: bool,
+    pub max_context_units: Option<u32>,
+    pub unsupported_feature_reason: Option<String>,
+    pub models: Vec<ResolvedModelEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedChatModelConfig {
-    Stub,
+    Stub {
+        capabilities: ResolvedProviderCapability,
+        models: Vec<ResolvedModelEntry>,
+    },
     OpenAiCompatible {
         base_url: String,
         model: String,
         api_key_env: String,
         timeout_secs: u64,
+        capabilities: ResolvedProviderCapability,
+        models: Vec<ResolvedModelEntry>,
     },
+}
+
+impl ResolvedChatModelConfig {
+    pub fn stub_default() -> Self {
+        Self::Stub {
+            capabilities: ResolvedProviderCapability {
+                streaming: true,
+                tool_calls: true,
+                max_context_units: Some(8_000),
+                unsupported_feature_reason: None,
+            },
+            models: vec![ResolvedModelEntry {
+                model: "stub".to_owned(),
+                display_name: "Stub".to_owned(),
+                max_context_units: Some(8_000),
+                supports_tools: true,
+                supports_streaming: true,
+            }],
+        }
+    }
+
+    pub fn openai_compatible(
+        base_url: String,
+        model: String,
+        api_key_env: String,
+        timeout_secs: u64,
+        capabilities: ResolvedProviderCapability,
+        models: Vec<ResolvedModelEntry>,
+    ) -> Self {
+        Self::OpenAiCompatible {
+            base_url,
+            model,
+            api_key_env,
+            timeout_secs,
+            capabilities,
+            models,
+        }
+    }
+
+    pub fn provider_status(&self) -> ResolvedProviderStatus {
+        match self {
+            Self::Stub {
+                capabilities,
+                models,
+            } => {
+                let active_model = models
+                    .first()
+                    .map(|entry| entry.model.clone())
+                    .unwrap_or_else(|| "stub".to_owned());
+                ResolvedProviderStatus {
+                    provider: "stub".to_owned(),
+                    active_model,
+                    base_url: None,
+                    api_key_env: None,
+                    timeout_secs: 30,
+                    streaming: capabilities.streaming,
+                    tool_calls: capabilities.tool_calls,
+                    max_context_units: capabilities.max_context_units,
+                    unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
+                    models: models.clone(),
+                }
+            }
+            Self::OpenAiCompatible {
+                base_url,
+                model,
+                api_key_env,
+                timeout_secs,
+                capabilities,
+                models,
+            } => ResolvedProviderStatus {
+                provider: "openai-compatible".to_owned(),
+                active_model: model.clone(),
+                base_url: Some(base_url.clone()),
+                api_key_env: Some(api_key_env.clone()),
+                timeout_secs: *timeout_secs,
+                streaming: capabilities.streaming,
+                tool_calls: capabilities.tool_calls,
+                max_context_units: capabilities.max_context_units,
+                unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
+                models: models.clone(),
+            },
+        }
+    }
 }
 
 pub fn default_bind_address() -> SocketAddr {
@@ -171,24 +290,24 @@ fn resolve_chat_model_config(
         .unwrap_or_else(|| "stub".to_owned());
 
     match provider.as_str() {
-        "stub" => Ok(ResolvedChatModelConfig::Stub),
-        "openai-compatible" => Ok(ResolvedChatModelConfig::OpenAiCompatible {
-            base_url: required_chat_model_field(
+        "stub" => Ok(resolve_stub_chat_model_config(profile)),
+        "openai-compatible" => {
+            let base_url = required_chat_model_field(
                 "base_url",
                 env::var("ZEN_AGENT_MODEL_BASE_URL").ok(),
                 profile.and_then(|config| config.base_url.clone()),
-            )?,
-            model: required_chat_model_field(
+            )?;
+            let model = required_chat_model_field(
                 "model",
                 env::var("ZEN_AGENT_MODEL_NAME").ok(),
                 profile.and_then(|config| config.model.clone()),
-            )?,
-            api_key_env: required_chat_model_field(
+            )?;
+            let api_key_env = required_chat_model_field(
                 "api_key_env",
                 env::var("ZEN_AGENT_MODEL_API_KEY_ENV").ok(),
                 profile.and_then(|config| config.api_key_env.clone()),
-            )?,
-            timeout_secs: env::var("ZEN_AGENT_MODEL_TIMEOUT_SECS")
+            )?;
+            let timeout_secs = env::var("ZEN_AGENT_MODEL_TIMEOUT_SECS")
                 .ok()
                 .map(|raw| {
                     raw.parse::<u64>()
@@ -196,9 +315,134 @@ fn resolve_chat_model_config(
                 })
                 .transpose()?
                 .or_else(|| profile.and_then(|config| config.timeout_secs))
-                .unwrap_or(30),
-        }),
+                .unwrap_or(30);
+            let (capabilities, models) =
+                resolve_openai_compatible_provider_state(profile, model.as_str());
+            Ok(ResolvedChatModelConfig::openai_compatible(
+                base_url,
+                model,
+                api_key_env,
+                timeout_secs,
+                capabilities,
+                models,
+            ))
+        }
         _ => Err(anyhow!("unsupported chat model provider `{provider}`")),
+    }
+}
+
+fn resolve_stub_chat_model_config(profile: Option<&ChatModelProfileConfig>) -> ResolvedChatModelConfig {
+    let capabilities = profile
+        .and_then(|config| config.capabilities.as_ref())
+        .map(resolve_provider_capability_from_profile)
+        .unwrap_or(ResolvedProviderCapability {
+            streaming: true,
+            tool_calls: true,
+            max_context_units: Some(8_000),
+            unsupported_feature_reason: None,
+        });
+    let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub");
+    ResolvedChatModelConfig::Stub {
+        capabilities,
+        models,
+    }
+}
+
+fn resolve_openai_compatible_provider_state(
+    profile: Option<&ChatModelProfileConfig>,
+    active_model: &str,
+) -> (ResolvedProviderCapability, Vec<ResolvedModelEntry>) {
+    let fallback_capability = ResolvedProviderCapability {
+        streaming: false,
+        tool_calls: true,
+        max_context_units: Some(8_000),
+        unsupported_feature_reason: None,
+    };
+    let profile_capability = profile
+        .and_then(|config| config.capabilities.as_ref())
+        .map(resolve_provider_capability_from_profile);
+    let mut models =
+        resolve_models_from_profile(profile, active_model, &fallback_capability, active_model);
+    let active_entry = models
+        .iter()
+        .find(|entry| entry.model == active_model)
+        .cloned();
+    let base = profile_capability.unwrap_or(fallback_capability);
+    let capabilities = ResolvedProviderCapability {
+        streaming: base.streaming,
+        tool_calls: base.tool_calls,
+        max_context_units: active_entry
+            .as_ref()
+            .and_then(|entry| entry.max_context_units)
+            .or(base.max_context_units)
+            .or(Some(8_000)),
+        unsupported_feature_reason: base.unsupported_feature_reason,
+    };
+    if !models.iter().any(|entry| entry.model == active_model) {
+        models.push(ResolvedModelEntry {
+            model: active_model.to_owned(),
+            display_name: active_model.to_owned(),
+            max_context_units: capabilities.max_context_units,
+            supports_tools: capabilities.tool_calls,
+            supports_streaming: capabilities.streaming,
+        });
+    }
+    (capabilities, models)
+}
+
+fn resolve_provider_capability_from_profile(
+    profile: &ProviderCapabilityProfileConfig,
+) -> ResolvedProviderCapability {
+    ResolvedProviderCapability {
+        streaming: profile.streaming,
+        tool_calls: profile.tool_calls,
+        max_context_units: profile.max_context_units,
+        unsupported_feature_reason: profile.unsupported_feature_reason.clone(),
+    }
+}
+
+fn resolve_models_from_profile(
+    profile: Option<&ChatModelProfileConfig>,
+    active_model: &str,
+    capabilities: &ResolvedProviderCapability,
+    default_display_name: &str,
+) -> Vec<ResolvedModelEntry> {
+    let mut models: Vec<ResolvedModelEntry> = profile
+        .map(|config| {
+            config
+                .models
+                .iter()
+                .map(resolve_model_entry_from_profile)
+                .collect()
+        })
+        .unwrap_or_default();
+    if models.is_empty() {
+        models.push(ResolvedModelEntry {
+            model: active_model.to_owned(),
+            display_name: default_display_name.to_owned(),
+            max_context_units: capabilities.max_context_units.or(Some(8_000)),
+            supports_tools: capabilities.tool_calls,
+            supports_streaming: capabilities.streaming,
+        });
+    } else if !models.iter().any(|entry| entry.model == active_model) {
+        models.push(ResolvedModelEntry {
+            model: active_model.to_owned(),
+            display_name: active_model.to_owned(),
+            max_context_units: capabilities.max_context_units.or(Some(8_000)),
+            supports_tools: capabilities.tool_calls,
+            supports_streaming: capabilities.streaming,
+        });
+    }
+    models
+}
+
+fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> ResolvedModelEntry {
+    ResolvedModelEntry {
+        model: entry.model.clone(),
+        display_name: entry.display_name.clone(),
+        max_context_units: entry.max_context_units,
+        supports_tools: entry.supports_tools,
+        supports_streaming: entry.supports_streaming,
     }
 }
 

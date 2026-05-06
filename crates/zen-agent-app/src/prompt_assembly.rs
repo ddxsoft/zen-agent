@@ -193,7 +193,8 @@ pub fn assemble_replay_messages_with_trace(
             | RuntimeEventKind::ModelCallCompleted
             | RuntimeEventKind::AssistantDelta
             | RuntimeEventKind::TaskStateChanged
-            | RuntimeEventKind::ContextSignalEmitted => {}
+            | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::ProviderErrorClassified => {}
             RuntimeEventKind::UserPromptSubmitted => {
                 let payload: UserPromptSubmittedPayload =
                     serde_json::from_str(&event.payload_json)?;

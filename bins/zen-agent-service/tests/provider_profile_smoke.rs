@@ -1,0 +1,191 @@
+use anyhow::Result;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use uuid::Uuid;
+use zen_agent_proto::control::{
+    diagnostics_control_client::DiagnosticsControlClient,
+    provider_control_client::ProviderControlClient, GetProviderStatusRequest, ListModelsRequest,
+    session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, StartSessionRequest,
+    SubmitPromptRequest, SwitchModelRequest,
+};
+
+#[tokio::test]
+async fn provider_control_reports_and_switches_service_owned_model() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut client = ProviderControlClient::connect(endpoint).await?;
+
+    let status = client
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("status");
+    assert_eq!(status.provider, "stub");
+    assert_eq!(status.active_model, "stub");
+
+    let list = client.list_models(ListModelsRequest {}).await?.into_inner();
+    assert!(list.models.iter().any(|model| model.model == "stub-alt"));
+
+    let switched = client
+        .switch_model(SwitchModelRequest {
+            model: "stub-alt".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(switched.previous_model, "stub");
+    assert_eq!(switched.status.expect("status").active_model, "stub-alt");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+    provider
+        .switch_model(SwitchModelRequest {
+            model: "stub-alt".to_owned(),
+        })
+        .await?;
+
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let _ = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello".to_owned(),
+            skill_names: vec![],
+        })
+        .await;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let inspected = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+
+    assert!(inspected.runtime_events.iter().any(|event| {
+        event.event_type == "ModelCallStarted" && event.payload_json.contains("\"model\":\"stub-alt\"")
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+    provider
+        .switch_model(SwitchModelRequest {
+            model: "stub-alt".to_owned(),
+        })
+        .await?;
+
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let error = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello unsupported".to_owned(),
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("stub-alt should reject tool capability path");
+    assert!(error.to_string().contains("unsupported provider capability"));
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let inspected = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(
+        inspected.latest_provider_error_category,
+        "unsupported_capability"
+    );
+    assert_eq!(inspected.active_model, "stub-alt");
+    assert!(inspected.runtime_events.iter().any(|event| {
+        event.event_type == "ProviderErrorClassified"
+            && event
+                .payload_json
+                .contains("\"category\":\"unsupported_capability\"")
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+async fn spawn_provider_profile_service(
+) -> Result<(String, oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-provider-profile-smoke-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":null
+    },
+    "models":[
+      {
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true
+      },
+      {
+        "model":"stub-alt",
+        "display_name":"Stub Alt",
+        "max_context_units":4000,
+        "supports_tools":false,
+        "supports_streaming":true
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+
+    Ok((endpoint, shutdown_tx, server_task))
+}
