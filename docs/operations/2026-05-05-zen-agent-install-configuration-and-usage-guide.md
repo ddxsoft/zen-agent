@@ -96,6 +96,10 @@ POSIX shell:
     "model": null,
     "api_key_env": "OPENAI_API_KEY",
     "timeout_secs": 30
+  },
+  "background_scheduler": {
+    "enabled": true,
+    "tick_interval_ms": 100
   }
 }
 ```
@@ -107,6 +111,8 @@ POSIX shell:
 - `chat_model.provider` 当前支持 `stub` 和 `openai-compatible`
 - `chat_model.base_url` / `model` / `api_key_env` 只在 `openai-compatible` 下必填
 - API key 值本身不写入 `service.json`，只通过环境变量读取
+- `background_scheduler.enabled` 控制 service 常驻 loop 是否自动执行 due background jobs
+- `background_scheduler.tick_interval_ms` 控制 scheduler 轮询间隔，必须大于 `0`
 
 ### `client.json`
 
@@ -141,6 +147,8 @@ Service 侧优先级：
 - `ZEN_AGENT_MODEL_NAME`
 - `ZEN_AGENT_MODEL_API_KEY_ENV`
 - `ZEN_AGENT_MODEL_TIMEOUT_SECS`
+- `ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED`
+- `ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS`
 
 ### Optional real model configuration
 
@@ -168,6 +176,8 @@ $env:OPENAI_API_KEY = "your-api-key"
 ```
 
 当前 `M4` 的本地主路径是 service + CLI/TUI direct chat workflow。CLI/TUI 通过 control-plane gRPC 调用 service，不直接读取 SQLite，也不拥有 session/task/runtime truth。
+
+当前 `M5` 的运维加固路径在同一主路径上补齐 approval、interrupt/resume 和 background scheduler diagnostics；它不新增 native tool capability，也不改变 service-owned runtime ownership。
 
 CLI/TUI 侧优先级：
 
@@ -309,6 +319,8 @@ Gateway loopback remains available for compatibility and extension testing, but 
 .\target\release\zen-agent-cli.exe watch-task <task_id>
 ```
 
+`inspect-session` 和 `inspect-task` 会显示 approval id/state/note、background job id/state、task lifecycle、budget usage 和近期事件，用于判断等待审批、被拒绝、后台 job 完成或失败等运维状态。
+
 ## 8. Daily TUI Usage
 
 TUI 支持以下视图：
@@ -334,7 +346,7 @@ TUI 支持以下视图：
 - `tasks` 显示任务列表
 - `session` 显示 session diagnostics
 - `task` 显示 task diagnostics
-- `chat` 显示 transcript、latest task、approval state、minimal diagnostics 和 M4 composer placeholder
+- `chat` 显示 transcript、latest task、approval state/note、background state、last event、minimal diagnostics 和 M4 composer placeholder
 
 ## 9. Compatibility Notes
 
