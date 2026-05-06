@@ -9,16 +9,19 @@ use zen_agent_proto::control::{
 
 #[tokio::test]
 async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
-    let (endpoint, shutdown_tx, server_task) = spawn_service_with_config(
-        zen_agent_service::config::ResolvedServiceConfig {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
             bind_address: "127.0.0.1:0".parse()?,
             database_url: temp_sqlite_database_url("stub-default"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-stub"),
             workspace_root: std::env::temp_dir().join("zen-agent-openai-service-stub-workspace"),
+            background_scheduler_enabled:
+                zen_agent_service::config::default_background_scheduler_enabled(),
+            background_scheduler_tick_interval_ms:
+                zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::Stub,
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
@@ -54,21 +57,24 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
     let env_name = format!("ZEN_AGENT_TEST_API_KEY_{}", uuid::Uuid::new_v4().simple());
     std::env::set_var(&env_name, "service-test-key");
 
-    let (endpoint, shutdown_tx, server_task) = spawn_service_with_config(
-        zen_agent_service::config::ResolvedServiceConfig {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
             bind_address: "127.0.0.1:0".parse()?,
             database_url: temp_sqlite_database_url("openai-compatible"),
             profile_dir: std::env::temp_dir().join("zen-agent-openai-service-real"),
             workspace_root: std::env::temp_dir().join("zen-agent-openai-service-real-workspace"),
+            background_scheduler_enabled:
+                zen_agent_service::config::default_background_scheduler_enabled(),
+            background_scheduler_tick_interval_ms:
+                zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
             chat_model: zen_agent_service::config::ResolvedChatModelConfig::OpenAiCompatible {
                 base_url: provider.base_url(),
                 model: "gpt-4.1-mini".to_owned(),
                 api_key_env: env_name.clone(),
                 timeout_secs: 5,
             },
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
@@ -97,7 +103,10 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
 
 #[tokio::test]
 async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
-    let env_name = format!("ZEN_AGENT_TEST_MISSING_KEY_{}", uuid::Uuid::new_v4().simple());
+    let env_name = format!(
+        "ZEN_AGENT_TEST_MISSING_KEY_{}",
+        uuid::Uuid::new_v4().simple()
+    );
     std::env::remove_var(&env_name);
 
     let error = spawn_service_with_config(zen_agent_service::config::ResolvedServiceConfig {
@@ -105,6 +114,10 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
         database_url: temp_sqlite_database_url("missing-key"),
         profile_dir: std::env::temp_dir().join("zen-agent-openai-service-missing-key"),
         workspace_root: std::env::temp_dir().join("zen-agent-openai-service-missing-key-workspace"),
+        background_scheduler_enabled:
+            zen_agent_service::config::default_background_scheduler_enabled(),
+        background_scheduler_tick_interval_ms:
+            zen_agent_service::config::default_background_scheduler_tick_interval_ms(),
         chat_model: zen_agent_service::config::ResolvedChatModelConfig::OpenAiCompatible {
             base_url: "http://127.0.0.1:1/v1".to_owned(),
             model: "gpt-4.1-mini".to_owned(),
