@@ -1,3 +1,4 @@
+use crate::config::{ResolvedChatModelConfig, ResolvedServiceConfig};
 use anyhow::Result;
 use std::pin::Pin;
 use time::OffsetDateTime;
@@ -10,18 +11,17 @@ use tokio_stream::{
     Stream,
 };
 use tonic::transport::Server;
+use zen_agent_adapters::{OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel};
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
-    CompatibilityAppService,
-    ConfiguredSqliteSessionRuntimeAppService, ServiceShellAppService,
+    CompatibilityAppService, ConfiguredSqliteSessionRuntimeAppService, ServiceShellAppService,
 };
-use zen_agent_adapters::{OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel};
 use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
     health_control_server::{HealthControl, HealthControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
@@ -39,7 +39,6 @@ use zen_agent_proto::control::{
     TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
 };
-use crate::config::{ResolvedChatModelConfig, ResolvedServiceConfig};
 
 #[derive(Debug, Clone)]
 pub enum ConfiguredChatModel {
@@ -71,12 +70,13 @@ impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
-            session_runtime: build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-                &config.database_url,
-                config.workspace_root.clone(),
-                build_chat_model(&config.chat_model)?,
-            )
-            .await?,
+            session_runtime:
+                build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+                    &config.database_url,
+                    config.workspace_root.clone(),
+                    build_chat_model(&config.chat_model)?,
+                )
+                .await?,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
         })
     }
@@ -638,26 +638,32 @@ where
 {
     let grpc = ControlPlaneGrpc::new(&config).await?;
     let (scheduler_stop_tx, mut scheduler_stop_rx) = watch::channel(false);
-    let scheduler_runtime = grpc.session_runtime.clone();
-    let scheduler_task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                changed = scheduler_stop_rx.changed() => {
-                    if changed.is_err() || *scheduler_stop_rx.borrow() {
-                        break;
+    let scheduler_task = if config.background_scheduler_enabled {
+        let scheduler_runtime = grpc.session_runtime.clone();
+        let scheduler_interval =
+            Duration::from_millis(config.background_scheduler_tick_interval_ms);
+        Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    changed = scheduler_stop_rx.changed() => {
+                        if changed.is_err() || *scheduler_stop_rx.borrow() {
+                            break;
+                        }
                     }
-                }
-                _ = sleep(Duration::from_millis(100)) => {
-                    if let Err(error) = scheduler_runtime
-                        .run_due_background_jobs_once(OffsetDateTime::now_utc())
-                        .await
-                    {
-                        tracing::warn!(%error, "background scheduler tick failed");
+                    _ = sleep(scheduler_interval) => {
+                        if let Err(error) = scheduler_runtime
+                            .run_due_background_jobs_once(OffsetDateTime::now_utc())
+                            .await
+                        {
+                            tracing::warn!(%error, "background scheduler tick failed");
+                        }
                     }
                 }
             }
-        }
-    });
+        }))
+    } else {
+        None
+    };
     let scheduler_stop_for_shutdown = scheduler_stop_tx.clone();
 
     let server_result = Server::builder()
@@ -676,7 +682,9 @@ where
         .await;
 
     let _ = scheduler_stop_tx.send(true);
-    let _ = scheduler_task.await;
+    if let Some(scheduler_task) = scheduler_task {
+        let _ = scheduler_task.await;
+    }
     server_result?;
 
     Ok(())
@@ -773,9 +781,7 @@ fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapshot) -> GetSe
     }
 }
 
-fn map_budget_usage_snapshot(
-    budget: zen_agent_app::BudgetUsageAppSnapshot,
-) -> BudgetUsageSnapshot {
+fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> BudgetUsageSnapshot {
     BudgetUsageSnapshot {
         session_id: budget.session_id,
         consumed_tool_units: budget.consumed_tool_units,
@@ -796,9 +802,7 @@ fn map_approval_snapshot(
     }
 }
 
-fn map_background_job_snapshot(
-    job: zen_agent_app::BackgroundJobSnapshot,
-) -> BackgroundJobSnapshot {
+fn map_background_job_snapshot(job: zen_agent_app::BackgroundJobSnapshot) -> BackgroundJobSnapshot {
     BackgroundJobSnapshot {
         background_job_id: job.background_job_id,
         task_id: job.task_id,

@@ -7,7 +7,10 @@ fn workspace_local_profile_freezes_expected_layout_contract() {
     let layout = zen_agent_core::LocalProfileLayout::workspace_local(&root);
 
     assert_eq!(layout.profile_dir, root.join(".zen-agent"));
-    assert_eq!(layout.state_db_path, root.join(".zen-agent").join("state.sqlite3"));
+    assert_eq!(
+        layout.state_db_path,
+        root.join(".zen-agent").join("state.sqlite3")
+    );
     assert_eq!(
         layout.service_config_path,
         root.join(".zen-agent").join("service.json")
@@ -32,6 +35,20 @@ fn initialize_profile_materializes_directories_and_default_config_files() -> Res
     assert_eq!(service_config.bind_address, "127.0.0.1:50051");
     assert_eq!(service_config.database_url, None);
     assert_eq!(service_config.workspace_root, None);
+    assert_eq!(
+        service_config
+            .background_scheduler
+            .as_ref()
+            .and_then(|scheduler| scheduler.enabled),
+        Some(true)
+    );
+    assert_eq!(
+        service_config
+            .background_scheduler
+            .as_ref()
+            .and_then(|scheduler| scheduler.tick_interval_ms),
+        Some(100)
+    );
     assert_eq!(service_config.chat_model.provider, "stub");
     assert_eq!(service_config.chat_model.base_url, None);
     assert_eq!(service_config.chat_model.model, None);
@@ -49,6 +66,10 @@ fn service_profile_config_round_trips_chat_model_block() -> Result<()> {
         bind_address: "127.0.0.1:50061".to_owned(),
         database_url: Some("sqlite:///tmp/zen-agent.sqlite3".to_owned()),
         workspace_root: Some("/tmp/zen-agent-workspace".to_owned()),
+        background_scheduler: Some(zen_agent_core::BackgroundSchedulerProfileConfig {
+            enabled: Some(true),
+            tick_interval_ms: Some(250),
+        }),
         chat_model: zen_agent_core::ChatModelProfileConfig {
             provider: "openai-compatible".to_owned(),
             base_url: Some("http://127.0.0.1:11434/v1".to_owned()),

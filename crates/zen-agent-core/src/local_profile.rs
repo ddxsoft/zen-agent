@@ -12,6 +12,8 @@ const DEFAULT_SERVICE_ENDPOINT: &str = "http://127.0.0.1:50051";
 const DEFAULT_CHAT_MODEL_PROVIDER: &str = "stub";
 const DEFAULT_CHAT_MODEL_API_KEY_ENV: &str = "OPENAI_API_KEY";
 const DEFAULT_CHAT_MODEL_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_BACKGROUND_SCHEDULER_ENABLED: bool = true;
+const DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS: u64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalProfileLayout {
@@ -26,7 +28,14 @@ pub struct ServiceProfileConfig {
     pub bind_address: String,
     pub database_url: Option<String>,
     pub workspace_root: Option<String>,
+    pub background_scheduler: Option<BackgroundSchedulerProfileConfig>,
     pub chat_model: ChatModelProfileConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundSchedulerProfileConfig {
+    pub enabled: Option<bool>,
+    pub tick_interval_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +84,10 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
             bind_address: DEFAULT_BIND_ADDRESS.to_owned(),
             database_url: None,
             workspace_root: None,
+            background_scheduler: Some(BackgroundSchedulerProfileConfig {
+                enabled: Some(DEFAULT_BACKGROUND_SCHEDULER_ENABLED),
+                tick_interval_ms: Some(DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS),
+            }),
             chat_model: ChatModelProfileConfig {
                 provider: DEFAULT_CHAT_MODEL_PROVIDER.to_owned(),
                 base_url: None,

@@ -1,11 +1,13 @@
-use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use zen_agent_service::config::ResolvedChatModelConfig;
 
 fn env_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().expect("env lock")
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .expect("env lock")
 }
 
 fn clear_service_env() {
@@ -17,6 +19,8 @@ fn clear_service_env() {
         "ZEN_AGENT_MODEL_API_KEY_ENV",
         "ZEN_AGENT_MODEL_TIMEOUT_SECS",
         "ZEN_AGENT_WORKSPACE_ROOT",
+        "ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED",
+        "ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS",
     ] {
         std::env::remove_var(key);
     }
@@ -47,8 +51,8 @@ fn default_profile_dir_uses_workspace_local_profile_path() {
 }
 
 #[test]
-fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default() -> anyhow::Result<()>
-{
+fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default(
+) -> anyhow::Result<()> {
     let _guard = env_lock();
     clear_service_env();
     let temp = tempfile::tempdir()?;
@@ -60,6 +64,10 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
   "bind_address":"127.0.0.1:50111",
   "database_url":"sqlite://./.zen-agent/custom.sqlite3",
   "workspace_root":"./explicit-workspace",
+  "background_scheduler": {
+    "enabled": true,
+    "tick_interval_ms": 250
+  },
   "chat_model": {
     "provider":"openai-compatible",
     "base_url":"http://127.0.0.1:11434/v1",
@@ -70,14 +78,22 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
 }"#,
     )?;
 
-    let profile_only =
-        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    let profile_only = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
     assert_eq!(profile_only.bind_address, "127.0.0.1:50111".parse()?);
     assert_eq!(
         profile_only.database_url,
         "sqlite://./.zen-agent/custom.sqlite3"
     );
-    assert_eq!(profile_only.workspace_root, PathBuf::from("./explicit-workspace"));
+    assert_eq!(
+        profile_only.workspace_root,
+        PathBuf::from("./explicit-workspace")
+    );
+    assert!(profile_only.background_scheduler_enabled);
+    assert_eq!(profile_only.background_scheduler_tick_interval_ms, 250);
     assert_eq!(
         profile_only.chat_model,
         ResolvedChatModelConfig::OpenAiCompatible {
@@ -95,10 +111,20 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
     std::env::set_var("ZEN_AGENT_MODEL_API_KEY_ENV", "ENV_API_KEY");
     std::env::set_var("ZEN_AGENT_MODEL_TIMEOUT_SECS", "52");
     std::env::set_var("ZEN_AGENT_WORKSPACE_ROOT", "env-workspace-root");
-    let env_override =
-        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir.clone()))?;
+    std::env::set_var("ZEN_AGENT_BACKGROUND_SCHEDULER_ENABLED", "false");
+    std::env::set_var("ZEN_AGENT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS", "75");
+    let env_override = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
     assert_eq!(env_override.bind_address, "127.0.0.1:50112".parse()?);
-    assert_eq!(env_override.workspace_root, PathBuf::from("env-workspace-root"));
+    assert_eq!(
+        env_override.workspace_root,
+        PathBuf::from("env-workspace-root")
+    );
+    assert!(!env_override.background_scheduler_enabled);
+    assert_eq!(env_override.background_scheduler_tick_interval_ms, 75);
     assert_eq!(
         env_override.chat_model,
         ResolvedChatModelConfig::OpenAiCompatible {
@@ -117,7 +143,10 @@ fn resolved_service_config_prefers_explicit_then_env_then_profile_then_default()
     )?;
     assert_eq!(explicit.bind_address, "127.0.0.1:50113".parse()?);
     assert_eq!(explicit.database_url, "sqlite:///tmp/explicit.sqlite3");
-    assert_eq!(explicit.workspace_root, PathBuf::from("./explicit-workspace"));
+    assert_eq!(
+        explicit.workspace_root,
+        PathBuf::from("./explicit-workspace")
+    );
     Ok(())
 }
 

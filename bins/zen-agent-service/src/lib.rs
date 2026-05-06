@@ -9,8 +9,8 @@ use std::path::Path;
 use tokio::net::TcpListener;
 use zen_agent_core::initialize_workspace_local_profile;
 
-use crate::config::ResolvedServiceConfig;
 use crate::config::ResolvedChatModelConfig;
+use crate::config::ResolvedServiceConfig;
 
 pub async fn run(addr: SocketAddr) -> Result<()> {
     run_with_config(ResolvedServiceConfig {
@@ -18,6 +18,9 @@ pub async fn run(addr: SocketAddr) -> Result<()> {
         database_url: config::default_database_url(),
         profile_dir: config::default_profile_dir(),
         workspace_root: std::env::current_dir()?,
+        background_scheduler_enabled: config::default_background_scheduler_enabled(),
+        background_scheduler_tick_interval_ms:
+            config::default_background_scheduler_tick_interval_ms(),
         chat_model: ResolvedChatModelConfig::Stub,
     })
     .await
@@ -61,6 +64,9 @@ where
             database_url: config::default_database_url(),
             profile_dir: config::default_profile_dir(),
             workspace_root: std::env::current_dir()?,
+            background_scheduler_enabled: config::default_background_scheduler_enabled(),
+            background_scheduler_tick_interval_ms:
+                config::default_background_scheduler_tick_interval_ms(),
             chat_model: ResolvedChatModelConfig::Stub,
         },
         shutdown,
@@ -83,6 +89,9 @@ where
             database_url,
             profile_dir: config::default_profile_dir(),
             workspace_root: std::env::current_dir()?,
+            background_scheduler_enabled: config::default_background_scheduler_enabled(),
+            background_scheduler_tick_interval_ms:
+                config::default_background_scheduler_tick_interval_ms(),
             chat_model: ResolvedChatModelConfig::Stub,
         },
         shutdown,
