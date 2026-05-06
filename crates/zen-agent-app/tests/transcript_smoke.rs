@@ -67,6 +67,7 @@ async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Res
     assert_eq!(transcript.items.len(), 2);
     assert_eq!(transcript.items[0].role, "user");
     assert_eq!(transcript.items[1].role, "assistant");
+    assert!(!transcript.items.iter().any(|item| item.role == "tool"));
     assert!(events
         .iter()
         .any(|event| event.event_kind == "PolicyDecisionRecorded"));

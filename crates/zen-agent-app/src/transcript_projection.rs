@@ -54,13 +54,15 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             }
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
-                items.push(TranscriptItem {
-                    sequence_no: event.sequence_no,
-                    role: TranscriptItemRole::Tool,
-                    text: payload.output_json,
-                    source_event_type: event.event_kind.as_str().to_owned(),
-                    recorded_at: event.recorded_at,
-                });
+                if payload.outcome != "SUCCEEDED" {
+                    items.push(TranscriptItem {
+                        sequence_no: event.sequence_no,
+                        role: TranscriptItemRole::Tool,
+                        text: payload.output_json,
+                        source_event_type: event.event_kind.as_str().to_owned(),
+                        recorded_at: event.recorded_at,
+                    });
+                }
             }
         }
     }
