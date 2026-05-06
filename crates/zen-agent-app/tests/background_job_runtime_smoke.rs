@@ -52,6 +52,7 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
         .await?;
 
     assert_eq!(ran.executed_job_count, 1);
+    assert_eq!(ran.failed_job_count, 0);
     assert_eq!(task.lifecycle_state, "COMPLETED");
     assert!(transcript
         .items
@@ -85,5 +86,43 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
     assert_eq!(canceled.lifecycle_state, "CANCELED");
     assert_eq!(jobs[0].lifecycle_state, "CANCELED");
     assert_eq!(ran.executed_job_count, 0);
+    assert_eq!(ran.failed_job_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let started = service.start_session().await?;
+    let first = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "background:unsupported fail".to_owned(),
+        )
+        .await?;
+    let second = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "background:echo still runs".to_owned(),
+        )
+        .await?;
+
+    let ran = service
+        .run_due_background_jobs_once(OffsetDateTime::now_utc())
+        .await?;
+    let failed_task = service
+        .get_task(first.task_id)
+        .await?
+        .expect("failed task should exist");
+    let completed_task = service
+        .get_task(second.task_id)
+        .await?
+        .expect("completed task should exist");
+
+    assert_eq!(ran.executed_job_count, 2);
+    assert_eq!(ran.failed_job_count, 1);
+    assert_eq!(failed_task.lifecycle_state, "FAILED");
+    assert_eq!(completed_task.lifecycle_state, "COMPLETED");
     Ok(())
 }

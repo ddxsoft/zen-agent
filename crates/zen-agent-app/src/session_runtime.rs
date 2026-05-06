@@ -106,6 +106,7 @@ pub struct ApprovalResponseResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulerTickResult {
     pub executed_job_count: usize,
+    pub failed_job_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -673,7 +674,20 @@ where
                 .register_background_prompt(
                     session,
                     planned_task,
-                    echo_text,
+                    "background:echo".to_owned(),
+                    json!({ "text": echo_text }).to_string(),
+                    next_sequence_no,
+                )
+                .await;
+        }
+
+        if let Some(unsupported_text) = parse_background_unsupported_prompt(&prompt_text) {
+            return self
+                .register_background_prompt(
+                    session,
+                    planned_task,
+                    "background:unsupported".to_owned(),
+                    json!({ "text": unsupported_text }).to_string(),
                     next_sequence_no,
                 )
                 .await;
@@ -1417,13 +1431,19 @@ where
             .list_runnable_background_jobs(now, 100)
             .await?;
         let mut executed_job_count = 0;
+        let mut failed_job_count = 0;
 
         for job in runnable_jobs {
-            self.execute_background_job(job).await?;
             executed_job_count += 1;
+            if self.execute_background_job(job).await? {
+                failed_job_count += 1;
+            }
         }
 
-        Ok(SchedulerTickResult { executed_job_count })
+        Ok(SchedulerTickResult {
+            executed_job_count,
+            failed_job_count,
+        })
     }
 
     pub async fn get_approval_request(
@@ -2313,7 +2333,8 @@ where
         &self,
         session: SessionRecord,
         planned_task: TaskRecord,
-        echo_text: String,
+        job_type: String,
+        payload_json: String,
         sequence_start: i64,
     ) -> Result<SubmitPromptResult> {
         let now = OffsetDateTime::now_utc();
@@ -2326,8 +2347,8 @@ where
                 background_job_id: BackgroundJobId(Uuid::new_v4()),
                 task_id: planned_task.task_id.clone(),
                 session_id: session.session_id.clone(),
-                job_type: "background:echo".to_owned(),
-                payload_json: json!({ "text": echo_text }).to_string(),
+                job_type,
+                payload_json,
                 due_at: now + Duration::minutes(5),
                 lifecycle_state: BackgroundJobLifecycleState::Pending,
                 output_json: None,
@@ -2377,7 +2398,7 @@ where
         })
     }
 
-    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<()> {
+    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {
         let Some(task) = self.task_store.get_task(&job.task_id).await? else {
             return Err(anyhow!("task not found for background job"));
         };
@@ -2425,7 +2446,7 @@ where
             )
             .await?;
 
-        match execute_deterministic_background_job(&running_job) {
+        let failed = match execute_deterministic_background_job(&running_job) {
             Ok((assistant_text, output_json)) => {
                 let assistant_event = self
                     .runtime_event_store
@@ -2475,6 +2496,7 @@ where
                         recorded_at: succeeded_job.updated_at,
                     })
                     .await?;
+                false
             }
             Err(error) => {
                 let error_message = error.to_string();
@@ -2511,10 +2533,11 @@ where
                         recorded_at: failed_job.updated_at,
                     })
                     .await?;
+                true
             }
-        }
+        };
 
-        Ok(())
+        Ok(failed)
     }
 
     async fn build_task_runtime_snapshot(&self, task: TaskRecord) -> Result<TaskRuntimeSnapshot> {
@@ -2761,6 +2784,14 @@ fn parse_background_echo_payload(payload_json: &str) -> Result<String> {
 fn parse_background_echo_prompt(prompt_text: &str) -> Option<String> {
     prompt_text
         .strip_prefix("background:echo ")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn parse_background_unsupported_prompt(prompt_text: &str) -> Option<String> {
+    prompt_text
+        .strip_prefix("background:unsupported ")
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
