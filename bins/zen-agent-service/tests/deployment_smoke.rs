@@ -57,6 +57,7 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
             .submit_prompt(SubmitPromptRequest {
                 session_id: started.session_id.clone(),
                 prompt_text: "hello persisted deployment".to_owned(),
+                skill_names: vec![],
             })
             .await?;
 
@@ -125,9 +126,9 @@ async fn spawn_profile_service(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
-        zen_agent_service::run_with_listener_shutdown_and_database_url(
+        zen_agent_service::run_with_listener_config_shutdown(
             listener,
-            config.database_url,
+            config,
             async move {
                 let _ = shutdown_rx.await;
             },
