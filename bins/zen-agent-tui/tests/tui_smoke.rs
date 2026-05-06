@@ -370,6 +370,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?;
     Ok(())
@@ -407,6 +408,7 @@ async fn submit_prompt_and_return_task(
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();

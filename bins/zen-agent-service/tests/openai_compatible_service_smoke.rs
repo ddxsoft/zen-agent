@@ -32,6 +32,7 @@ async fn service_defaults_to_stub_model_when_profile_uses_stub() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -85,6 +86,7 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "service hello".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
