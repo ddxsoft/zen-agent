@@ -110,6 +110,32 @@ fn chat_screen_renders_denied_approval_note() {
     assert!(rendered.contains("CANCELED"));
 }
 
+#[test]
+fn chat_screen_renders_background_job_identity_and_state() {
+    let mut task = task_snapshot("task-1", "COMPLETED");
+    task.latest_background_job_state = "SUCCEEDED".to_owned();
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "BackgroundJobCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![
+                ("user", "background:echo operational"),
+                ("assistant", "stub-background: echoed operational"),
+            ],
+        ),
+        latest_task: Some(task),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
+
+    assert!(rendered.contains("background"));
+    assert!(rendered.contains("SUCCEEDED"));
+    assert!(rendered.contains("BackgroundJobCompleted"));
+}
+
 #[tokio::test]
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
