@@ -47,6 +47,25 @@ async fn gateway_ingress_attaches_skill_context_before_model_call() -> Result<()
 }
 
 #[tokio::test]
+async fn direct_submit_prompt_attaches_selected_skill_context_before_model_call() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let _ = service
+        .submit_prompt_with_skills(
+            started.session_id.clone(),
+            "summarize this".to_owned(),
+            vec!["skill.safe-execution".to_owned()],
+        )
+        .await?;
+
+    let captured = service.captured_messages_for_test();
+    assert!(captured[0].content.contains("Loaded skill blocks:"));
+    assert!(captured[0].content.contains("skill.safe-execution"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;

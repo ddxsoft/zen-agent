@@ -21,7 +21,7 @@ use zen_agent_adapters::{
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{PersonalBudgetLimit, WorkspaceId};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
-use zen_agent_ports::{ChatModelPort, RuntimeEventStorePort};
+use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort, RuntimeEventStorePort};
 
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -119,6 +119,25 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
 >;
+pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
+    M,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
+    K,
+    SqliteRuntimeStateStore,
+>;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -199,6 +218,25 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_an
 where
     M: ChatModelPort + Clone,
 {
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+        database_url,
+        workspace_root,
+        chat_model,
+        StaticExtensionCatalog::for_p5_m1(),
+    )
+    .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog<M, K>(
+    database_url: &str,
+    workspace_root: PathBuf,
+    chat_model: M,
+    extension_catalog: K,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>
+where
+    M: ChatModelPort + Clone,
+    K: ExtensionCatalogPort + Clone,
+{
     std::fs::create_dir_all(&workspace_root)?;
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
     Ok(SessionRuntimeAppService::new(
@@ -217,7 +255,7 @@ where
         StaticPersonalPolicyEvaluator::for_p4_m4(),
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
-        StaticExtensionCatalog::for_p5_m1(),
+        extension_catalog,
         store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),

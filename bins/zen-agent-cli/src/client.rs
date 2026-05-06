@@ -79,6 +79,7 @@ pub struct SubmitPromptSnapshot {
     pub approval_request_state: String,
     pub background_job_id: String,
     pub background_job_state: String,
+    pub applied_skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,11 +262,21 @@ pub async fn submit_prompt(
     session_id: String,
     prompt_text: String,
 ) -> Result<SubmitPromptSnapshot> {
+    submit_prompt_with_skills(endpoint, session_id, prompt_text, Vec::new()).await
+}
+
+pub async fn submit_prompt_with_skills(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<SubmitPromptSnapshot> {
     let mut session = SessionControlClient::connect(endpoint).await?;
     let reply = session
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text,
+            skill_names,
         })
         .await?
         .into_inner();
@@ -283,6 +294,7 @@ pub async fn submit_prompt(
         approval_request_state: reply.approval_request_state,
         background_job_id: reply.background_job_id,
         background_job_state: reply.background_job_state,
+        applied_skills: reply.applied_skills,
     })
 }
 

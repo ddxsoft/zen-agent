@@ -1,5 +1,4 @@
 use anyhow::Result;
-use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -41,6 +40,43 @@ async fn grpc_list_extensions_returns_gateway_plugin_and_skill_catalog() -> Resu
     assert_eq!(reply.gateways[0].name, "gateway.loopback");
     assert_eq!(reply.plugins[0].name, "plugin.control-plane-observer");
     assert_eq!(reply.skills[0].name, "skill.safe-execution");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_extensions_includes_filesystem_skill_titles_from_profile() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        layout
+            .profile_dir
+            .join("skills")
+            .join("workspace-research.json"),
+        r#"{
+  "name":"skill.workspace-research",
+  "description":"Bias toward workspace-grounded reasoning.",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"workspace","content":"prefer workspace facts"}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+    let reply = client
+        .list_extensions(ListExtensionsRequest {})
+        .await?
+        .into_inner();
+
+    let skill = reply
+        .skills
+        .iter()
+        .find(|skill| skill.name == "skill.workspace-research")
+        .expect("filesystem skill should be listed");
+    assert_eq!(skill.description, "Bias toward workspace-grounded reasoning.");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -202,6 +238,7 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -227,6 +264,47 @@ async fn grpc_submit_prompt_returns_completed_task_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let reply = client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "summarize".to_owned(),
+            skill_names: vec!["skill.safe-execution".to_owned()],
+        })
+        .await?
+        .into_inner();
+    let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+        .await?
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 12,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.applied_skills, vec!["skill.safe-execution".to_owned()]);
+    assert!(diagnostics
+        .runtime_events
+        .iter()
+        .any(|event| event.event_type == "SkillContextAttached"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -240,6 +318,7 @@ async fn grpc_respond_approval_completes_waiting_task() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -290,6 +369,7 @@ async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Res
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?;
 
@@ -332,6 +412,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?;
 
@@ -374,6 +455,7 @@ async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "tool:native.echo {\"text\":\"hello world\"}".to_owned(),
+            skill_names: vec![],
         })
         .await?;
 
@@ -431,6 +513,7 @@ async fn grpc_legacy_tool_requires_policy_approval_then_executes_after_approval(
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "tool:legacy.echo hello".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -476,6 +559,7 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await
         .expect_err("submit should fail while interrupted");
@@ -567,6 +651,7 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -617,6 +702,7 @@ async fn grpc_watch_session_events_streams_background_job_progress() -> Result<(
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
             prompt_text: "background:echo hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?;
 
@@ -666,6 +752,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: first.session_id.clone(),
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -673,6 +760,7 @@ async fn grpc_list_tasks_returns_cross_session_task_snapshots() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: second.session_id.clone(),
             prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -808,6 +896,7 @@ async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -844,6 +933,7 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "background:echo do-not-run".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -882,6 +972,7 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -930,6 +1021,7 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id,
             prompt_text: "background:echo hello world".to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -995,19 +1087,25 @@ async fn spawn_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let endpoint = format!("http://{}", addr);
-    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    spawn_profile_service(&layout.profile_dir).await
+}
 
+async fn spawn_profile_service(
+    profile_dir: &std::path::Path,
+) -> Result<(String, oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown_and_database_url(
-            listener,
-            temp_sqlite_database_url("grpc-smoke"),
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
         .await
     });
 
@@ -1029,6 +1127,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?;
     Ok(())
@@ -1044,19 +1143,37 @@ async fn submit_prompt_and_return_task(
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
     Ok(reply.task_id)
 }
 
-fn temp_sqlite_database_url(name: &str) -> String {
-    let mut path = std::env::temp_dir();
-    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
-    sqlite_url_from_path(path)
-}
 
-fn sqlite_url_from_path(path: PathBuf) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    format!("sqlite://{normalized}")
+fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
+    std::fs::write(
+        layout.profile_dir.join("skills").join("safe-execution.json"),
+        r#"{
+  "name":"skill.safe-execution",
+  "description":"Keep work aligned with policy, approval, and sandbox boundaries.",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"skill.safe-execution","content":"Prefer approved, budget-safe actions and surface blockers explicitly."}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+    std::fs::write(
+        layout
+            .profile_dir
+            .join("skills")
+            .join("workspace-research.json"),
+        r#"{
+  "name":"skill.workspace-research",
+  "description":"Bias the assistant toward careful workspace-grounded reasoning.",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"skill.workspace-research","content":"Use existing workspace state and transcript evidence before guessing."}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+    Ok(())
 }

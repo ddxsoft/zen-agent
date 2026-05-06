@@ -445,6 +445,16 @@ where
         session_id: String,
         prompt_text: String,
     ) -> Result<SubmitPromptResult> {
+        self.submit_prompt_with_skills(session_id, prompt_text, Vec::new())
+            .await
+    }
+
+    pub async fn submit_prompt_with_skills(
+        &self,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<SubmitPromptResult> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
         let Some(session) = self.session_store.get_session(&session_id).await? else {
             return Err(anyhow!("session not found"));
@@ -452,7 +462,8 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
-        self.submit_prompt_for_session(session, prompt_text, Vec::new(), None)
+        let attachments = self.resolve_skill_attachments(&skill_names).await?;
+        self.submit_prompt_for_session(session, prompt_text, attachments, None)
             .await
     }
 
@@ -503,16 +514,7 @@ where
             return Err(anyhow!("gateway not found"));
         };
 
-        let mut attachments = Vec::new();
-        for skill_name in &skill_names {
-            let Some(skill) = self.extension_catalog.get_skill(skill_name).await? else {
-                return Err(anyhow!("skill not found: {skill_name}"));
-            };
-            attachments.push(SkillAttachment {
-                skill_name: skill.name,
-                blocks: skill.context_blocks,
-            });
-        }
+        let attachments = self.resolve_skill_attachments(&skill_names).await?;
 
         let existing_binding = self
             .gateway_binding_store
@@ -559,6 +561,23 @@ where
             created_session,
             applied_skills: skill_names,
         })
+    }
+
+    async fn resolve_skill_attachments(
+        &self,
+        skill_names: &[String],
+    ) -> Result<Vec<SkillAttachment>> {
+        let mut attachments = Vec::new();
+        for skill_name in skill_names {
+            let Some(skill) = self.extension_catalog.get_skill(skill_name).await? else {
+                return Err(anyhow!("skill not found: {skill_name}"));
+            };
+            attachments.push(SkillAttachment {
+                skill_name: skill.name,
+                blocks: skill.context_blocks,
+            });
+        }
+        Ok(attachments)
     }
 
     async fn submit_prompt_for_session(

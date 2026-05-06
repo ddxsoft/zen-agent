@@ -153,6 +153,22 @@ fn proto_exposes_phase5_extension_ingress_contract() {
 }
 
 #[test]
+fn proto_exposes_direct_prompt_skill_injection_contract() {
+    let submit = SubmitPromptRequest {
+        session_id: "session-1".to_owned(),
+        prompt_text: "summarize".to_owned(),
+        skill_names: vec!["skill.safe-execution".to_owned()],
+    };
+    let reply = SubmitPromptReply {
+        applied_skills: vec!["skill.safe-execution".to_owned()],
+        ..Default::default()
+    };
+
+    assert_eq!(submit.skill_names, vec!["skill.safe-execution".to_owned()]);
+    assert_eq!(reply.applied_skills, vec!["skill.safe-execution".to_owned()]);
+}
+
+#[test]
 fn proto_exposes_phase5_diagnostics_contract() {
     let _client = std::any::type_name::<DiagnosticsControlClient<tonic::transport::Channel>>();
     let session = GetSessionDiagnosticsReply {

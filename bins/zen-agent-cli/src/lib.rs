@@ -112,7 +112,17 @@ pub async fn run_prompt_command(
     session_id: String,
     prompt_text: String,
 ) -> Result<String> {
-    let snapshot = client::submit_prompt(endpoint, session_id, prompt_text).await?;
+    run_prompt_command_with_skills(endpoint, session_id, prompt_text, Vec::new()).await
+}
+
+pub async fn run_prompt_command_with_skills(
+    endpoint: String,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<String> {
+    let snapshot = client::submit_prompt_with_skills(endpoint, session_id, prompt_text, skill_names)
+        .await?;
     Ok(format!(
         concat!(
             "session_id: {session_id}\n",
@@ -122,6 +132,7 @@ pub async fn run_prompt_command(
             "approval_state: {approval_state}\n",
             "background_job_id: {background_job_id}\n",
             "background_state: {background_state}\n",
+            "skills: {skills}\n",
             "assistant: {assistant}\n"
         ),
         session_id = snapshot.session_id,
@@ -131,8 +142,20 @@ pub async fn run_prompt_command(
         approval_state = snapshot.approval_request_state,
         background_job_id = snapshot.background_job_id,
         background_state = snapshot.background_job_state,
+        skills = snapshot.applied_skills.join(","),
         assistant = snapshot.assistant_text,
     ))
+}
+
+pub async fn run_prompt_command_with_profile(
+    endpoint: Option<String>,
+    profile_dir: Option<PathBuf>,
+    session_id: String,
+    prompt_text: String,
+    skill_names: Vec<String>,
+) -> Result<String> {
+    let endpoint = config::service_endpoint_with_profile(endpoint, profile_dir)?;
+    run_prompt_command_with_skills(endpoint, session_id, prompt_text, skill_names).await
 }
 
 pub async fn run_approve_command(

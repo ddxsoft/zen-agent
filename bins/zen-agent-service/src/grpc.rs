@@ -11,10 +11,13 @@ use tokio_stream::{
     Stream,
 };
 use tonic::transport::Server;
-use zen_agent_adapters::{OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel};
+use zen_agent_adapters::{
+    FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
+};
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
-    CompatibilityAppService, ConfiguredSqliteSessionRuntimeAppService, ServiceShellAppService,
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
+    CompatibilityAppService, ConfiguredSqliteSessionRuntimeAppServiceWithCatalog,
+    ServiceShellAppService,
 };
 use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
@@ -62,7 +65,8 @@ impl ChatModelPort for ConfiguredChatModel {
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
-    session_runtime: ConfiguredSqliteSessionRuntimeAppService<ConfiguredChatModel>,
+    session_runtime:
+        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<ConfiguredChatModel, FilesystemSkillCatalog>,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
 }
 
@@ -71,10 +75,14 @@ impl ControlPlaneGrpc {
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
             session_runtime:
-                build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+                build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &config.database_url,
                     config.workspace_root.clone(),
                     build_chat_model(&config.chat_model)?,
+                    FilesystemSkillCatalog::new(
+                        config.profile_dir.join("skills"),
+                        config.workspace_root.join("skills"),
+                    ),
                 )
                 .await?,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
@@ -303,7 +311,11 @@ impl SessionControl for ControlPlaneGrpc {
         let request = request.into_inner();
         let reply = self
             .session_runtime
-            .submit_prompt(request.session_id, request.prompt_text)
+            .submit_prompt_with_skills(
+                request.session_id,
+                request.prompt_text,
+                request.skill_names.clone(),
+            )
             .await
             .map_err(map_submit_prompt_error)?;
 
@@ -320,6 +332,7 @@ impl SessionControl for ControlPlaneGrpc {
             approval_request_state: reply.approval_request_state.unwrap_or_default(),
             background_job_id: reply.background_job_id.unwrap_or_default(),
             background_job_state: reply.background_job_state.unwrap_or_default(),
+            applied_skills: request.skill_names,
         }))
     }
 

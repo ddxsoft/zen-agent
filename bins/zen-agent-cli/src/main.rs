@@ -18,6 +18,8 @@ pub(crate) enum Command {
     Prompt {
         session_id: String,
         prompt_text: String,
+        #[arg(long = "skill")]
+        skill_names: Vec<String>,
     },
     Approve {
         approval_request_id: String,
@@ -97,9 +99,32 @@ mod tests {
             Command::Prompt {
                 session_id,
                 prompt_text,
+                skill_names,
             } => {
                 assert_eq!(session_id, "session-1");
                 assert_eq!(prompt_text, "hello");
+                assert!(skill_names.is_empty());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "prompt",
+            "session-1",
+            "hello",
+            "--skill",
+            "skill.safe-execution",
+        ]);
+        match cli.command {
+            Command::Prompt {
+                session_id,
+                prompt_text,
+                skill_names,
+            } => {
+                assert_eq!(session_id, "session-1");
+                assert_eq!(prompt_text, "hello");
+                assert_eq!(skill_names, vec!["skill.safe-execution".to_owned()]);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -154,10 +179,17 @@ async fn main() -> Result<()> {
         Command::Prompt {
             session_id,
             prompt_text,
+            skill_names,
         } => {
             print!(
                 "{}",
-                zen_agent_cli::run_prompt_command(endpoint, session_id, prompt_text).await?
+                zen_agent_cli::run_prompt_command_with_skills(
+                    endpoint,
+                    session_id,
+                    prompt_text,
+                    skill_names,
+                )
+                .await?
             );
         }
         Command::Approve {

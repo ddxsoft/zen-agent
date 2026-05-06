@@ -1,5 +1,4 @@
 use anyhow::Result;
-use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
@@ -329,12 +328,43 @@ async fn task_command_recovers_background_completion_after_reconnect() -> Result
         submit_prompt_and_return_task(endpoint.clone(), session_id, "background:echo hello world")
             .await?;
 
-    sleep(Duration::from_millis(400)).await;
-
-    let output = zen_agent_cli::run_task_command(endpoint.clone(), task_id).await?;
+    let mut output = String::new();
+    for _ in 0..10 {
+        output = zen_agent_cli::run_task_command(endpoint.clone(), task_id.clone()).await?;
+        if output.contains("state: COMPLETED") {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
 
     assert!(output.contains("state: COMPLETED"));
     assert!(output.contains("latest_background_job_state: SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_command_applies_selected_skill_and_prints_applied_skills() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    write_default_skill_descriptors(&layout)?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let session_id = start_session(profile_endpoint(&layout)?).await?;
+
+    let output = zen_agent_cli::run_prompt_command_with_profile(
+        None,
+        Some(layout.profile_dir.clone()),
+        session_id,
+        "summarize".to_owned(),
+        vec!["skill.safe-execution".to_owned()],
+    )
+    .await?;
+
+    assert!(output.contains("skills: skill.safe-execution"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -491,6 +521,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?;
     Ok(())
@@ -510,6 +541,7 @@ async fn submit_prompt_and_return_task(
         .submit_prompt(SubmitPromptRequest {
             session_id,
             prompt_text: prompt_text.to_owned(),
+            skill_names: vec![],
         })
         .await?
         .into_inner();
@@ -527,23 +559,14 @@ async fn spawn_test_server() -> Result<(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<Result<()>>,
 )> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let endpoint = format!("http://{}", addr);
-    let (shutdown_tx, shutdown_rx) = oneshot::channel();
-
-    let server_task = tokio::spawn(async move {
-        zen_agent_service::run_with_listener_shutdown_and_database_url(
-            listener,
-            temp_sqlite_database_url("cli-smoke"),
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
-        .await
-    });
-
-    Ok((endpoint, shutdown_tx, server_task))
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    write_default_skill_descriptors(&layout)?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    Ok((profile_endpoint(&layout)?, shutdown_tx, server_task))
 }
 
 async fn spawn_profile_service(
@@ -554,9 +577,9 @@ async fn spawn_profile_service(
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
-        zen_agent_service::run_with_listener_shutdown_and_database_url(
+        zen_agent_service::run_with_listener_config_shutdown(
             listener,
-            config.database_url,
+            config,
             async move {
                 let _ = shutdown_rx.await;
             },
@@ -596,6 +619,26 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: st
     Ok(())
 }
 
+fn write_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
+    std::fs::write(
+        layout.profile_dir.join("skills").join("safe-execution.json"),
+        r#"{
+  "name":"skill.safe-execution",
+  "description":"Keep work aligned with policy, approval, and sandbox boundaries.",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"skill.safe-execution","content":"Prefer approved, budget-safe actions and surface blockers explicitly."}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+    Ok(())
+}
+
+fn profile_endpoint(layout: &zen_agent_core::LocalProfileLayout) -> Result<String> {
+    let client = zen_agent_core::load_client_profile_config(&layout.client_config_path)?
+        .expect("client config");
+    Ok(client.service_endpoint)
+}
+
 fn extract_field(output: &str, field: &str) -> String {
     output
         .lines()
@@ -605,13 +648,3 @@ fn extract_field(output: &str, field: &str) -> String {
         .to_owned()
 }
 
-fn temp_sqlite_database_url(name: &str) -> String {
-    let mut path = std::env::temp_dir();
-    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
-    sqlite_url_from_path(path)
-}
-
-fn sqlite_url_from_path(path: PathBuf) -> String {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    format!("sqlite://{normalized}")
-}

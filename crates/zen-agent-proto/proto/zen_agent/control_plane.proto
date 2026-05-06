@@ -82,6 +82,7 @@ message ResumeSessionReply {
 message SubmitPromptRequest {
   string session_id = 1;
   string prompt_text = 2;
+  repeated string skill_names = 3;
 }
 
 message SubmitPromptReply {
@@ -97,6 +98,7 @@ message SubmitPromptReply {
   string approval_request_state = 10;
   string background_job_id = 11;
   string background_job_state = 12;
+  repeated string applied_skills = 13;
 }
 
 message RespondApprovalRequest {
