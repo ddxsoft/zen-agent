@@ -331,10 +331,13 @@ async fn cli_model_switch_smoke() -> Result<()> {
     let switched =
         zen_agent_cli::run_switch_model_command(endpoint.clone(), "stub-alt".to_owned()).await?;
     assert!(switched.contains("active_model: stub-alt"));
+    assert!(switched.contains("tool_calls_state: unsupported"));
+    assert!(switched.contains("tool_calls_unsupported_reason: model_unsupported"));
 
     let status = zen_agent_cli::run_provider_status_command(endpoint).await?;
     assert!(status.contains("provider: stub"));
     assert!(status.contains("active_model: stub-alt"));
+    assert!(status.contains("tool_calls_state: unsupported"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -417,6 +420,47 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
     assert!(rendered.contains("latest tool: native.fs.write FAILED"));
     assert!(rendered.contains("contract=tool_failed"));
     assert!(rendered.contains("not_executed=false"));
+}
+
+#[test]
+fn cli_formats_provider_status_with_normalized_capability_metadata() {
+    let rendered = zen_agent_cli::format_provider_status(&zen_agent_cli::client::ProviderStatusSnapshot {
+        provider: "stub".to_owned(),
+        active_model: "stub-alt".to_owned(),
+        base_url: None,
+        api_key_env: None,
+        timeout_secs: 30,
+        streaming: true,
+        tool_calls: false,
+        max_context_units: Some(4_000),
+        unsupported_feature_reason: None,
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "unsupported".to_owned(),
+        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+    });
+
+    assert!(rendered.contains("streaming_state: supported"));
+    assert!(rendered.contains("tool_calls_state: unsupported"));
+    assert!(rendered.contains("tool_calls_unsupported_reason: model_unsupported"));
+}
+
+#[test]
+fn cli_formats_models_with_normalized_capability_metadata() {
+    let rendered = zen_agent_cli::format_models(&[zen_agent_cli::client::ModelDescriptorSnapshot {
+        model: "stub-alt".to_owned(),
+        display_name: "Stub Alt".to_owned(),
+        max_context_units: Some(4_000),
+        supports_tools: false,
+        supports_streaming: true,
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "unsupported".to_owned(),
+        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+    }]);
+
+    assert!(rendered.contains("tool_calls_state: unsupported"));
+    assert!(rendered.contains("tool_calls_unsupported_reason: model_unsupported"));
 }
 
 #[tokio::test]
@@ -896,14 +940,18 @@ fn write_provider_switch_profile(
         "display_name":"Stub",
         "max_context_units":8000,
         "supports_tools":true,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
       }},
       {{
         "model":"stub-alt",
         "display_name":"Stub Alt",
         "max_context_units":4000,
         "supports_tools":false,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
       }}
     ]
   }}

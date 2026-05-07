@@ -109,6 +109,19 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     };
     let active_provider = snapshot.active_provider.clone().unwrap_or_default();
     let active_model = snapshot.active_model.clone().unwrap_or_default();
+    let active_capabilities = match (
+        snapshot.active_streaming_state.as_deref(),
+        snapshot.active_tool_calls_state.as_deref(),
+        snapshot.active_max_context_units,
+    ) {
+        (Some(streaming), Some(tools), Some(max)) => {
+            format!("streaming={streaming} tool_calls={tools} max_context={max}")
+        }
+        (Some(streaming), Some(tools), None) => {
+            format!("streaming={streaming} tool_calls={tools}")
+        }
+        _ => String::new(),
+    };
     lines.push(format!("context: {context}"));
     lines.push(format!("memory recall: {memory_recall}"));
     lines.push(format!("memory write: {memory_write}"));
@@ -116,6 +129,7 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("compression: {compression}"));
     lines.push(format!("active_provider: {active_provider}"));
     lines.push(format!("active_model: {active_model}"));
+    lines.push(format!("active_capabilities: {active_capabilities}"));
     lines.push(format!("provider_error: {provider_error}"));
     if !snapshot.latest_tool_name.is_empty() || !snapshot.latest_tool_outcome.is_empty() {
         lines.push(format!(
@@ -141,7 +155,11 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             "streaming: {streaming}\n",
             "tool_calls: {tool_calls}\n",
             "max_context_units: {max_context_units}\n",
-            "unsupported_feature_reason: {unsupported_feature_reason}\n"
+            "unsupported_feature_reason: {unsupported_feature_reason}\n",
+            "streaming_state: {streaming_state}\n",
+            "streaming_unsupported_reason: {streaming_unsupported_reason}\n",
+            "tool_calls_state: {tool_calls_state}\n",
+            "tool_calls_unsupported_reason: {tool_calls_unsupported_reason}\n"
         ),
         provider = snapshot.provider,
         active_model = snapshot.active_model,
@@ -158,6 +176,16 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             .unsupported_feature_reason
             .clone()
             .unwrap_or_default(),
+        streaming_state = snapshot.streaming_state,
+        streaming_unsupported_reason = snapshot
+            .streaming_unsupported_reason
+            .clone()
+            .unwrap_or_default(),
+        tool_calls_state = snapshot.tool_calls_state,
+        tool_calls_unsupported_reason = snapshot
+            .tool_calls_unsupported_reason
+            .clone()
+            .unwrap_or_default(),
     )
 }
 
@@ -171,7 +199,11 @@ pub fn format_models(models: &[client::ModelDescriptorSnapshot]) -> String {
                     "display_name: {display_name}\n",
                     "max_context_units: {max_context_units}\n",
                     "supports_tools: {supports_tools}\n",
-                    "supports_streaming: {supports_streaming}\n"
+                    "supports_streaming: {supports_streaming}\n",
+                    "streaming_state: {streaming_state}\n",
+                    "streaming_unsupported_reason: {streaming_unsupported_reason}\n",
+                    "tool_calls_state: {tool_calls_state}\n",
+                    "tool_calls_unsupported_reason: {tool_calls_unsupported_reason}\n"
                 ),
                 model = model.model,
                 display_name = model.display_name,
@@ -181,6 +213,16 @@ pub fn format_models(models: &[client::ModelDescriptorSnapshot]) -> String {
                     .unwrap_or_default(),
                 supports_tools = model.supports_tools,
                 supports_streaming = model.supports_streaming,
+                streaming_state = model.streaming_state,
+                streaming_unsupported_reason = model
+                    .streaming_unsupported_reason
+                    .clone()
+                    .unwrap_or_default(),
+                tool_calls_state = model.tool_calls_state,
+                tool_calls_unsupported_reason = model
+                    .tool_calls_unsupported_reason
+                    .clone()
+                    .unwrap_or_default(),
             )
         })
         .collect::<Vec<_>>()

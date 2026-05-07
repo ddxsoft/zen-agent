@@ -189,6 +189,11 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub active_streaming_state: Option<String>,
+    pub active_streaming_unsupported_reason: Option<String>,
+    pub active_tool_calls_state: Option<String>,
+    pub active_tool_calls_unsupported_reason: Option<String>,
+    pub active_max_context_units: Option<u32>,
     pub latest_tool_name: String,
     pub latest_tool_outcome: String,
     pub latest_tool_contract_kind: String,
@@ -227,6 +232,11 @@ impl SessionDiagnosticsSnapshot {
             latest_provider_error_message: None,
             active_provider: None,
             active_model: None,
+            active_streaming_state: None,
+            active_streaming_unsupported_reason: None,
+            active_tool_calls_state: None,
+            active_tool_calls_unsupported_reason: None,
+            active_max_context_units: None,
             latest_tool_name: String::new(),
             latest_tool_outcome: String::new(),
             latest_tool_contract_kind: String::new(),
@@ -247,6 +257,10 @@ pub struct ProviderStatusSnapshot {
     pub tool_calls: bool,
     pub max_context_units: Option<u32>,
     pub unsupported_feature_reason: Option<String>,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,6 +270,10 @@ pub struct ModelDescriptorSnapshot {
     pub max_context_units: Option<u32>,
     pub supports_tools: bool,
     pub supports_streaming: bool,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -638,6 +656,11 @@ pub async fn get_session_diagnostics(
         latest_provider_error_message: non_empty(reply.latest_provider_error_message),
         active_provider: non_empty(reply.active_provider),
         active_model: non_empty(reply.active_model),
+        active_streaming_state: non_empty(reply.active_streaming_state),
+        active_streaming_unsupported_reason: reply.active_streaming_unsupported_reason,
+        active_tool_calls_state: non_empty(reply.active_tool_calls_state),
+        active_tool_calls_unsupported_reason: reply.active_tool_calls_unsupported_reason,
+        active_max_context_units: reply.active_max_context_units,
         latest_tool_name: reply.latest_tool_name,
         latest_tool_outcome: reply.latest_tool_outcome,
         latest_tool_contract_kind: reply.latest_tool_contract_kind,
@@ -918,6 +941,10 @@ fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> Provider
         tool_calls: status.tool_calls,
         max_context_units: status.max_context_units,
         unsupported_feature_reason: status.unsupported_feature_reason,
+        streaming_state: status.streaming_state,
+        streaming_unsupported_reason: status.streaming_unsupported_reason,
+        tool_calls_state: status.tool_calls_state,
+        tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
     }
 }
 
@@ -928,6 +955,10 @@ fn map_model_descriptor_snapshot(model: ProtoModelDescriptor) -> ModelDescriptor
         max_context_units: model.max_context_units,
         supports_tools: model.supports_tools,
         supports_streaming: model.supports_streaming,
+        streaming_state: model.streaming_state,
+        streaming_unsupported_reason: model.streaming_unsupported_reason,
+        tool_calls_state: model.tool_calls_state,
+        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
     }
 }
 
