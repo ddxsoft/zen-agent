@@ -3,8 +3,9 @@ use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
-    load_service_profile_config, BackgroundSchedulerProfileConfig, ChatModelProfileConfig,
-    LocalProfileLayout, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
+    ChatModelProfileConfig, LocalProfileLayout, ModelProfileEntry,
+    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +28,23 @@ pub struct ResolvedProviderCapability {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCapabilitySupport {
+    pub name: String,
+    pub state: String,
+    pub unsupported_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedModelEntry {
     pub model: String,
     pub display_name: String,
     pub max_context_units: Option<u32>,
     pub supports_tools: bool,
     pub supports_streaming: bool,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +56,10 @@ pub struct ResolvedProviderStatus {
     pub timeout_secs: u64,
     pub streaming: bool,
     pub tool_calls: bool,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
     pub max_context_units: Option<u32>,
     pub unsupported_feature_reason: Option<String>,
     pub models: Vec<ResolvedModelEntry>,
@@ -80,6 +96,10 @@ impl ResolvedChatModelConfig {
                 max_context_units: Some(8_000),
                 supports_tools: true,
                 supports_streaming: true,
+                tool_calls_state: support_state(true),
+                tool_calls_unsupported_reason: None,
+                streaming_state: support_state(true),
+                streaming_unsupported_reason: None,
             }],
         }
     }
@@ -108,8 +128,9 @@ impl ResolvedChatModelConfig {
                 capabilities,
                 models,
             } => {
-                let active_model = models
-                    .first()
+                let active_entry = models.first().cloned();
+                let active_model = active_entry
+                    .as_ref()
                     .map(|entry| entry.model.clone())
                     .unwrap_or_else(|| "stub".to_owned());
                 ResolvedProviderStatus {
@@ -118,9 +139,44 @@ impl ResolvedChatModelConfig {
                     base_url: None,
                     api_key_env: None,
                     timeout_secs: 30,
-                    streaming: capabilities.streaming,
-                    tool_calls: capabilities.tool_calls,
-                    max_context_units: capabilities.max_context_units,
+                    streaming: active_entry
+                        .as_ref()
+                        .map(|entry| entry.supports_streaming)
+                        .unwrap_or(capabilities.streaming),
+                    tool_calls: active_entry
+                        .as_ref()
+                        .map(|entry| entry.supports_tools)
+                        .unwrap_or(capabilities.tool_calls),
+                    streaming_state: active_entry
+                        .as_ref()
+                        .map(|entry| entry.streaming_state.clone())
+                        .unwrap_or_else(|| support_state(capabilities.streaming)),
+                    streaming_unsupported_reason: active_entry
+                        .as_ref()
+                        .and_then(|entry| entry.streaming_unsupported_reason.clone())
+                        .or_else(|| {
+                            unsupported_reason_from_capability(
+                                capabilities.streaming,
+                                capabilities.unsupported_feature_reason.clone(),
+                            )
+                        }),
+                    tool_calls_state: active_entry
+                        .as_ref()
+                        .map(|entry| entry.tool_calls_state.clone())
+                        .unwrap_or_else(|| support_state(capabilities.tool_calls)),
+                    tool_calls_unsupported_reason: active_entry
+                        .as_ref()
+                        .and_then(|entry| entry.tool_calls_unsupported_reason.clone())
+                        .or_else(|| {
+                            unsupported_reason_from_capability(
+                                capabilities.tool_calls,
+                                capabilities.unsupported_feature_reason.clone(),
+                            )
+                        }),
+                    max_context_units: active_entry
+                        .as_ref()
+                        .and_then(|entry| entry.max_context_units)
+                        .or(capabilities.max_context_units),
                     unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
                     models: models.clone(),
                 }
@@ -132,18 +188,49 @@ impl ResolvedChatModelConfig {
                 timeout_secs,
                 capabilities,
                 models,
-            } => ResolvedProviderStatus {
-                provider: "openai-compatible".to_owned(),
-                active_model: model.clone(),
-                base_url: Some(base_url.clone()),
-                api_key_env: Some(api_key_env.clone()),
-                timeout_secs: *timeout_secs,
-                streaming: capabilities.streaming,
-                tool_calls: capabilities.tool_calls,
-                max_context_units: capabilities.max_context_units,
-                unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
-                models: models.clone(),
-            },
+            } => {
+                let active_entry = models.iter().find(|entry| entry.model == *model);
+                ResolvedProviderStatus {
+                    provider: "openai-compatible".to_owned(),
+                    active_model: model.clone(),
+                    base_url: Some(base_url.clone()),
+                    api_key_env: Some(api_key_env.clone()),
+                    timeout_secs: *timeout_secs,
+                    streaming: active_entry
+                        .map(|entry| entry.supports_streaming)
+                        .unwrap_or(capabilities.streaming),
+                    tool_calls: active_entry
+                        .map(|entry| entry.supports_tools)
+                        .unwrap_or(capabilities.tool_calls),
+                    streaming_state: active_entry
+                        .map(|entry| entry.streaming_state.clone())
+                        .unwrap_or_else(|| support_state(capabilities.streaming)),
+                    streaming_unsupported_reason: active_entry
+                        .and_then(|entry| entry.streaming_unsupported_reason.clone())
+                        .or_else(|| {
+                            unsupported_reason_from_capability(
+                                capabilities.streaming,
+                                capabilities.unsupported_feature_reason.clone(),
+                            )
+                        }),
+                    tool_calls_state: active_entry
+                        .map(|entry| entry.tool_calls_state.clone())
+                        .unwrap_or_else(|| support_state(capabilities.tool_calls)),
+                    tool_calls_unsupported_reason: active_entry
+                        .and_then(|entry| entry.tool_calls_unsupported_reason.clone())
+                        .or_else(|| {
+                            unsupported_reason_from_capability(
+                                capabilities.tool_calls,
+                                capabilities.unsupported_feature_reason.clone(),
+                            )
+                        }),
+                    max_context_units: active_entry
+                        .and_then(|entry| entry.max_context_units)
+                        .or(capabilities.max_context_units),
+                    unsupported_feature_reason: capabilities.unsupported_feature_reason.clone(),
+                    models: models.clone(),
+                }
+            }
         }
     }
 }
@@ -361,13 +448,12 @@ fn resolve_openai_compatible_provider_state(
     let profile_capability = profile
         .and_then(|config| config.capabilities.as_ref())
         .map(resolve_provider_capability_from_profile);
-    let mut models =
-        resolve_models_from_profile(profile, active_model, &fallback_capability, active_model);
+    let base = profile_capability.unwrap_or(fallback_capability);
+    let mut models = resolve_models_from_profile(profile, active_model, &base, active_model);
     let active_entry = models
         .iter()
         .find(|entry| entry.model == active_model)
         .cloned();
-    let base = profile_capability.unwrap_or(fallback_capability);
     let capabilities = ResolvedProviderCapability {
         streaming: base.streaming,
         tool_calls: base.tool_calls,
@@ -385,6 +471,16 @@ fn resolve_openai_compatible_provider_state(
             max_context_units: capabilities.max_context_units,
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
+            tool_calls_state: support_state(capabilities.tool_calls),
+            tool_calls_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.tool_calls,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
+            streaming_state: support_state(capabilities.streaming),
+            streaming_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.streaming,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
         });
     }
     (capabilities, models)
@@ -423,6 +519,16 @@ fn resolve_models_from_profile(
             max_context_units: capabilities.max_context_units.or(Some(8_000)),
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
+            tool_calls_state: support_state(capabilities.tool_calls),
+            tool_calls_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.tool_calls,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
+            streaming_state: support_state(capabilities.streaming),
+            streaming_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.streaming,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
         });
     } else if !models.iter().any(|entry| entry.model == active_model) {
         models.push(ResolvedModelEntry {
@@ -431,6 +537,16 @@ fn resolve_models_from_profile(
             max_context_units: capabilities.max_context_units.or(Some(8_000)),
             supports_tools: capabilities.tool_calls,
             supports_streaming: capabilities.streaming,
+            tool_calls_state: support_state(capabilities.tool_calls),
+            tool_calls_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.tool_calls,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
+            streaming_state: support_state(capabilities.streaming),
+            streaming_unsupported_reason: unsupported_reason_from_capability(
+                capabilities.streaming,
+                capabilities.unsupported_feature_reason.clone(),
+            ),
         });
     }
     models
@@ -443,7 +559,51 @@ fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> ResolvedModelE
         max_context_units: entry.max_context_units,
         supports_tools: entry.supports_tools,
         supports_streaming: entry.supports_streaming,
+        tool_calls_state: support_state(entry.supports_tools),
+        tool_calls_unsupported_reason: unsupported_reason_from_model(
+            entry.supports_tools,
+            entry.tool_calls_unsupported_reason.clone(),
+        ),
+        streaming_state: support_state(entry.supports_streaming),
+        streaming_unsupported_reason: unsupported_reason_from_model(
+            entry.supports_streaming,
+            entry.streaming_unsupported_reason.clone(),
+        ),
     }
+}
+
+fn support_state(supported: bool) -> String {
+    if supported {
+        CapabilitySupportState::Supported.as_str().to_owned()
+    } else {
+        CapabilitySupportState::Unsupported.as_str().to_owned()
+    }
+}
+
+fn unsupported_reason_from_capability(
+    supported: bool,
+    reason: Option<String>,
+) -> Option<String> {
+    if supported {
+        None
+    } else {
+        default_unsupported_reason(reason, UnsupportedCapabilityReason::ProviderUnsupported)
+    }
+}
+
+fn unsupported_reason_from_model(supported: bool, reason: Option<String>) -> Option<String> {
+    if supported {
+        None
+    } else {
+        default_unsupported_reason(reason, UnsupportedCapabilityReason::ModelUnsupported)
+    }
+}
+
+fn default_unsupported_reason(
+    reason: Option<String>,
+    fallback: UnsupportedCapabilityReason,
+) -> Option<String> {
+    reason.or_else(|| Some(fallback.as_str().to_owned()))
 }
 
 fn required_chat_model_field(

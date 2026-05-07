@@ -85,6 +85,10 @@ async fn service_uses_openai_compatible_model_for_grpc_submit_prompt() -> Result
                     max_context_units: Some(8_000),
                     supports_tools: true,
                     supports_streaming: false,
+                    tool_calls_state: "supported".to_owned(),
+                    tool_calls_unsupported_reason: None,
+                    streaming_state: "unsupported".to_owned(),
+                    streaming_unsupported_reason: Some("provider_unsupported".to_owned()),
                 }],
             ),
         })
@@ -150,6 +154,10 @@ async fn service_rejects_real_model_without_api_key_env_value() -> Result<()> {
                 max_context_units: Some(8_000),
                 supports_tools: true,
                 supports_streaming: false,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                streaming_state: "unsupported".to_owned(),
+                streaming_unsupported_reason: Some("provider_unsupported".to_owned()),
             }],
         ),
     })

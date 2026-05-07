@@ -297,3 +297,104 @@ fn resolved_service_config_carries_provider_capabilities_and_model_entries() -> 
     assert_eq!(status.models.len(), 1);
     Ok(())
 }
+
+#[test]
+fn model_capabilities_override_provider_defaults_with_stable_reasons() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"http://127.0.0.1:11434/v1",
+    "model":"small-model",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":32000,
+      "unsupported_feature_reason":null
+    },
+    "models":[
+      {
+        "model":"small-model",
+        "display_name":"Small Model",
+        "max_context_units":4000,
+        "supports_tools":false,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let status = config.chat_model.provider_status();
+
+    assert_eq!(status.active_model, "small-model");
+    assert_eq!(status.max_context_units, Some(4_000));
+    assert!(!status.tool_calls);
+    assert_eq!(status.tool_calls_state, "unsupported");
+    assert_eq!(
+        status.tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
+    assert_eq!(status.streaming_state, "supported");
+    Ok(())
+}
+
+#[test]
+fn synthesized_active_model_inherits_provider_capability_taxonomy() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"http://127.0.0.1:11434/v1",
+    "model":"unlisted-active-model",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":false,
+      "tool_calls":false,
+      "max_context_units":16000,
+      "unsupported_feature_reason":"provider_unsupported"
+    },
+    "models":[]
+  }
+}"#,
+    )?;
+
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
+    let status = config.chat_model.provider_status();
+
+    assert_eq!(status.models.len(), 1);
+    assert_eq!(status.models[0].model, "unlisted-active-model");
+    assert_eq!(status.models[0].tool_calls_state, "unsupported");
+    assert_eq!(
+        status.models[0].tool_calls_unsupported_reason.as_deref(),
+        Some("provider_unsupported")
+    );
+    assert_eq!(status.models[0].max_context_units, Some(16_000));
+    Ok(())
+}

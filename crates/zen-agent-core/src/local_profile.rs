@@ -15,6 +15,59 @@ const DEFAULT_CHAT_MODEL_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_BACKGROUND_SCHEDULER_ENABLED: bool = true;
 const DEFAULT_BACKGROUND_SCHEDULER_TICK_INTERVAL_MS: u64 = 100;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilityName {
+    Streaming,
+    ToolCalls,
+    MaxContext,
+}
+
+impl CapabilityName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Streaming => "streaming",
+            Self::ToolCalls => "tool_calls",
+            Self::MaxContext => "max_context",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilitySupportState {
+    Supported,
+    Unsupported,
+    Unknown,
+}
+
+impl CapabilitySupportState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Supported => "supported",
+            Self::Unsupported => "unsupported",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnsupportedCapabilityReason {
+    ProviderUnsupported,
+    ModelUnsupported,
+    NotConfigured,
+    Unknown,
+}
+
+impl UnsupportedCapabilityReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProviderUnsupported => "provider_unsupported",
+            Self::ModelUnsupported => "model_unsupported",
+            Self::NotConfigured => "not_configured",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalProfileLayout {
     pub profile_dir: PathBuf,
@@ -47,12 +100,22 @@ pub struct ProviderCapabilityProfileConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilitySupportProfileConfig {
+    pub supported: Option<bool>,
+    pub unsupported_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelProfileEntry {
     pub model: String,
     pub display_name: String,
     pub max_context_units: Option<u32>,
     pub supports_tools: bool,
     pub supports_streaming: bool,
+    #[serde(default)]
+    pub tool_calls_unsupported_reason: Option<String>,
+    #[serde(default)]
+    pub streaming_unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +195,8 @@ pub fn initialize_workspace_local_profile(root: impl AsRef<Path>) -> Result<Loca
                     max_context_units: Some(8_000),
                     supports_tools: true,
                     supports_streaming: true,
+                    tool_calls_unsupported_reason: None,
+                    streaming_unsupported_reason: None,
                 }],
             },
         },

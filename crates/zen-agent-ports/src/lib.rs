@@ -22,7 +22,7 @@ use zen_agent_domain::WorkspaceId;
 pub use approval_request_store::ApprovalRequestStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
-pub use chat_model::ChatModelPort;
+pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
 pub use extension_catalog::ExtensionCatalogPort;

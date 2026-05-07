@@ -2,6 +2,38 @@ use anyhow::Result;
 use std::path::PathBuf;
 
 #[test]
+fn capability_taxonomy_exposes_stable_operator_names() {
+    assert_eq!(zen_agent_core::CapabilityName::Streaming.as_str(), "streaming");
+    assert_eq!(zen_agent_core::CapabilityName::ToolCalls.as_str(), "tool_calls");
+    assert_eq!(zen_agent_core::CapabilityName::MaxContext.as_str(), "max_context");
+    assert_eq!(
+        zen_agent_core::CapabilitySupportState::Supported.as_str(),
+        "supported"
+    );
+    assert_eq!(
+        zen_agent_core::CapabilitySupportState::Unsupported.as_str(),
+        "unsupported"
+    );
+    assert_eq!(zen_agent_core::CapabilitySupportState::Unknown.as_str(), "unknown");
+    assert_eq!(
+        zen_agent_core::UnsupportedCapabilityReason::ProviderUnsupported.as_str(),
+        "provider_unsupported"
+    );
+    assert_eq!(
+        zen_agent_core::UnsupportedCapabilityReason::ModelUnsupported.as_str(),
+        "model_unsupported"
+    );
+    assert_eq!(
+        zen_agent_core::UnsupportedCapabilityReason::NotConfigured.as_str(),
+        "not_configured"
+    );
+    assert_eq!(
+        zen_agent_core::UnsupportedCapabilityReason::Unknown.as_str(),
+        "unknown"
+    );
+}
+
+#[test]
 fn workspace_local_profile_freezes_expected_layout_contract() {
     let root = PathBuf::from("workspace-root");
     let layout = zen_agent_core::LocalProfileLayout::workspace_local(&root);
@@ -134,6 +166,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
                     max_context_units: Some(32_000),
                     supports_tools: true,
                     supports_streaming: true,
+                    tool_calls_unsupported_reason: None,
+                    streaming_unsupported_reason: None,
                 },
                 zen_agent_core::ModelProfileEntry {
                     model: "llama3.2".to_owned(),
@@ -141,6 +175,8 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
                     max_context_units: Some(8_000),
                     supports_tools: false,
                     supports_streaming: false,
+                    tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+                    streaming_unsupported_reason: Some("model_unsupported".to_owned()),
                 },
             ],
         },
@@ -155,5 +191,48 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
     );
     assert_eq!(decoded.chat_model.models.len(), 2);
     assert_eq!(decoded.chat_model.models[1].model, "llama3.2");
+    Ok(())
+}
+
+#[test]
+fn service_profile_round_trips_model_level_capability_reasons() -> Result<()> {
+    let config = zen_agent_core::ServiceProfileConfig {
+        bind_address: "127.0.0.1:50051".to_owned(),
+        database_url: None,
+        workspace_root: None,
+        background_scheduler: None,
+        chat_model: zen_agent_core::ChatModelProfileConfig {
+            provider: "openai-compatible".to_owned(),
+            base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
+            model: Some("small-model".to_owned()),
+            api_key_env: Some("OPENAI_API_KEY".to_owned()),
+            timeout_secs: Some(30),
+            capabilities: Some(zen_agent_core::ProviderCapabilityProfileConfig {
+                streaming: true,
+                tool_calls: true,
+                max_context_units: Some(32_000),
+                unsupported_feature_reason: None,
+            }),
+            models: vec![zen_agent_core::ModelProfileEntry {
+                model: "small-model".to_owned(),
+                display_name: "Small Model".to_owned(),
+                max_context_units: Some(4_000),
+                supports_tools: false,
+                supports_streaming: true,
+                tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+                streaming_unsupported_reason: None,
+            }],
+        },
+    };
+
+    let encoded = serde_json::to_string_pretty(&config)?;
+    let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&encoded)?;
+
+    assert_eq!(
+        decoded.chat_model.models[0]
+            .tool_calls_unsupported_reason
+            .as_deref(),
+        Some("model_unsupported")
+    );
     Ok(())
 }

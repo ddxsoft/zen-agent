@@ -117,3 +117,16 @@ async fn chat_model_port_request_exposes_structured_tool_replay() -> Result<()> 
     assert_eq!(request.messages[2].tool_call_id.as_deref(), Some("call-1"));
     Ok(())
 }
+
+#[tokio::test]
+async fn chat_model_port_exposes_normalized_capability_metadata() -> Result<()> {
+    let model = NoopChatModel;
+    let capabilities = model.capability_metadata();
+
+    assert_eq!(capabilities.provider, "configured");
+    assert_eq!(capabilities.model, "configured");
+    assert_eq!(capabilities.streaming_state, "unknown");
+    assert_eq!(capabilities.tool_calls_state, "supported");
+    assert!(capabilities.max_context_units.is_none());
+    Ok(())
+}
