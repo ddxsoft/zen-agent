@@ -13,8 +13,9 @@ use zen_agent_domain::{
     BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
     BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ChatCompletionOutcome,
     ChatCompletionRequest, ContextSignalEmittedPayload, GatewayIngressReceivedPayload,
-    MemoryRecord, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
+    PolicyDecisionOutcome,
     PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
@@ -688,16 +689,28 @@ where
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
-        let (memories, memory_recall_state, memory_recall_error) = match self
+        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
             .memory_store
             .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
             .await
         {
-            Ok(memories) => (memories, "ok".to_owned(), None),
+            Ok(memories) if memories.is_empty() => (
+                memories,
+                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                None,
+                "no_memory_blocks".to_owned(),
+            ),
+            Ok(memories) => (
+                memories,
+                MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                None,
+                "used".to_owned(),
+            ),
             Err(error) => (
                 Vec::new(),
-                "degraded".to_owned(),
+                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
                 Some(classify_memory_error_category(&error.to_string())),
+                "fallback_without_memory".to_owned(),
             ),
         };
 
@@ -867,7 +880,9 @@ where
         let recovery_note = build_recovery_note(
             &prompt_context,
             &memory_recall_state,
-            memory_recall_error.as_deref(),
+            memories.len(),
+            &memory_recall_note,
+            memory_recall_error,
         );
         let (messages, prompt_trace) = assemble_turn_messages_with_trace(
             &session.workspace_id,
@@ -1416,9 +1431,13 @@ where
             content,
             OffsetDateTime::now_utc(),
         );
-        let write_state = match self.memory_store.create_memory(record).await {
-            Ok(_) => "OK",
-            Err(_) => "DEGRADED",
+        let (write_state, write_note, write_error) = match self.memory_store.create_memory(record).await {
+            Ok(_) => (MemoryRuntimeState::Ok, "written".to_owned(), None),
+            Err(error) => (
+                MemoryRuntimeState::Degraded,
+                "write_failed_non_terminal".to_owned(),
+                Some(classify_memory_error_category(&error.to_string())),
+            ),
         };
         let events = self
             .runtime_event_store
@@ -1426,6 +1445,15 @@ where
             .await?;
         let latest_context = latest_context_payload(&events);
         let mut next_sequence_no = events.len() as i64 + 1;
+        let mut note = format!(
+            "memory_write={} memory_write_note={}",
+            write_state.as_note_str(),
+            write_note
+        );
+        if let Some(error_category) = write_error {
+            note.push_str(" memory_write_error=");
+            note.push_str(error_category.as_str());
+        }
         self.append_runtime_event(
             &session_id,
             &mut next_sequence_no,
@@ -1444,7 +1472,7 @@ where
                     .as_ref()
                     .map(|payload| payload.max_context_units)
                     .unwrap_or(8_000),
-                note: format!("memory_write={write_state}"),
+                note,
             })?,
         )
         .await?;
@@ -1688,14 +1716,20 @@ where
                 .map(|value| value.to_ascii_uppercase()),
             memory_recall_count: latest_context
                 .as_ref()
-                .and_then(|payload| parse_note_token(&payload.note, "memory="))
+                .and_then(|payload| {
+                    parse_note_token(&payload.note, "memory_recall_count=")
+                        .or_else(|| parse_note_token(&payload.note, "memory="))
+                })
                 .and_then(|value| value.parse::<u32>().ok()),
             memory_write_state: all_runtime_events
                 .iter()
                 .rev()
                 .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
                 .filter_map(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
-                .find_map(|payload| parse_note_token(&payload.note, "memory_write=").map(|value| value.to_owned())),
+                .find_map(|payload| {
+                    parse_note_token(&payload.note, "memory_write=")
+                        .map(|value| value.to_ascii_uppercase())
+                }),
             recovery_projection_state: latest_context
                 .as_ref()
                 .and_then(|payload| parse_projection_state(&payload.note)),
@@ -2191,7 +2225,7 @@ where
                             &ContextCompressionPolicy::for_p4_m2(),
                         )
                         .await?;
-                        let (memories, memory_recall_state, memory_recall_error) = match self
+                        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
                             .memory_store
                             .list_memories_for_context(
                                 &session.workspace_id,
@@ -2199,17 +2233,31 @@ where
                             )
                             .await
                         {
-                            Ok(memories) => (memories, "ok".to_owned(), None),
+                            Ok(memories) if memories.is_empty() => (
+                                memories,
+                                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                                None,
+                                "no_memory_blocks".to_owned(),
+                            ),
+                            Ok(memories) => (
+                                memories,
+                                MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                                None,
+                                "used".to_owned(),
+                            ),
                             Err(error) => (
                                 Vec::new(),
-                                "degraded".to_owned(),
+                                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
                                 Some(classify_memory_error_category(&error.to_string())),
+                                "fallback_without_memory".to_owned(),
                             ),
                         };
                         let recovery_note = build_recovery_note(
                             &prompt_context,
                             &memory_recall_state,
-                            memory_recall_error.as_deref(),
+                            memories.len(),
+                            &memory_recall_note,
+                            memory_recall_error,
                         );
                         let (messages, prompt_trace) = assemble_replay_messages_with_trace(
                             &session.workspace_id,
@@ -3674,7 +3722,9 @@ fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
 fn build_recovery_note(
     prompt_context: &crate::context_recovery::SessionPromptContext,
     memory_recall_state: &str,
-    memory_recall_error: Option<&str>,
+    memory_recall_count: usize,
+    memory_recall_note: &str,
+    memory_recall_error: Option<MemoryFailureCategory>,
 ) -> String {
     let mut note = match prompt_context.through_sequence_no {
         Some(through_sequence_no) => format!(
@@ -3686,21 +3736,27 @@ fn build_recovery_note(
             prompt_context.projection_source, memory_recall_state
         ),
     };
+    note.push_str(" memory_recall_count=");
+    note.push_str(&memory_recall_count.to_string());
+    note.push_str(" memory_recall_note=");
+    note.push_str(memory_recall_note);
     if let Some(error_category) = memory_recall_error {
         note.push_str(" memory_recall_error=");
-        note.push_str(error_category);
+        note.push_str(error_category.as_str());
     }
     note
 }
 
-fn classify_memory_error_category(message: &str) -> &'static str {
+fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     let lower = message.to_ascii_lowercase();
     if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
-        "store"
+        MemoryFailureCategory::Store
+    } else if lower.contains("validation") || lower.contains("invalid") || lower.contains("must ") {
+        MemoryFailureCategory::Validation
     } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
-        "io"
+        MemoryFailureCategory::Io
     } else {
-        "unknown"
+        MemoryFailureCategory::Unknown
     }
 }
 
@@ -3756,4 +3812,20 @@ fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
 
 fn parse_projection_state(note: &str) -> Option<String> {
     parse_note_token(note, "projection=").map(|value| value.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zen_agent_domain::MemoryFailureCategory;
+
+    #[test]
+    fn classifies_memory_validation_errors() {
+        assert_eq!(
+            classify_memory_error_category(
+                "SESSION memory must carry both workspace_id and session_id"
+            ),
+            MemoryFailureCategory::Validation
+        );
+    }
 }

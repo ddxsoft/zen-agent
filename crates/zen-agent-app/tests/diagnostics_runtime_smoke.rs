@@ -190,6 +190,39 @@ async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() 
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
     let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
     assert_eq!(diagnostics.memory_write_state.as_deref(), Some("DEGRADED"));
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("memory_write=degraded")
+            && event.payload_json.contains("memory_write_error=unknown")
+            && event.payload_json.contains("memory_write_note=write_failed_non_terminal")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_write_success_is_visible_in_diagnostics() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let submitted = service
+        .submit_prompt(started.session_id.clone(), "remember success".to_owned())
+        .await?;
+    service
+        .attempt_session_memory_write_for_test(
+            started.session_id.clone(),
+            submitted.task_id,
+            "post-turn".to_owned(),
+            "remember success".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 24).await?;
+    assert_eq!(diagnostics.memory_write_state.as_deref(), Some("OK"));
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("memory_write=ok")
+            && event.payload_json.contains("memory_write_note=written")
+    }));
     Ok(())
 }
 

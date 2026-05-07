@@ -485,6 +485,12 @@ pub async fn build_memory_recall_failing_test_service() -> anyhow::Result<Recall
         uuid::Uuid::new_v4()
     ));
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    build_memory_recall_failing_test_service_with_database_url(&database_url).await
+}
+
+pub async fn build_memory_recall_failing_test_service_with_database_url(
+    database_url: &str,
+) -> anyhow::Result<RecallFailingTestAppService> {
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     let workspace_root = unique_temp_workspace_root("zen-agent-memory-recall-failing-workspace");
     std::fs::create_dir_all(&workspace_root)?;

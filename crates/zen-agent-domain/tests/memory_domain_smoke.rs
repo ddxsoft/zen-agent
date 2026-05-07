@@ -1,6 +1,21 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{MemoryRecord, MemoryScope, SessionId, TaskId};
+use zen_agent_domain::{
+    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
+};
+
+#[test]
+fn memory_runtime_contract_exposes_stable_state_and_failure_names() {
+    assert_eq!(MemoryRuntimeState::Ok.as_str(), "OK");
+    assert_eq!(MemoryRuntimeState::Skipped.as_str(), "SKIPPED");
+    assert_eq!(MemoryRuntimeState::Degraded.as_str(), "DEGRADED");
+    assert_eq!(MemoryRuntimeState::Failed.as_str(), "FAILED");
+
+    assert_eq!(MemoryFailureCategory::Store.as_str(), "store");
+    assert_eq!(MemoryFailureCategory::Io.as_str(), "io");
+    assert_eq!(MemoryFailureCategory::Validation.as_str(), "validation");
+    assert_eq!(MemoryFailureCategory::Unknown.as_str(), "unknown");
+}
 
 #[test]
 fn session_memory_requires_session_link_and_scope_order_is_stable() {

@@ -38,7 +38,9 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
 };
-pub use memory::{MemoryId, MemoryRecord, MemoryScope};
+pub use memory::{
+    MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope,
+};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,

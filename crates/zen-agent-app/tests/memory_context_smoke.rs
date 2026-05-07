@@ -1,4 +1,5 @@
 use anyhow::Result;
+use uuid::Uuid;
 
 #[tokio::test]
 async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_context() -> Result<()>
@@ -65,6 +66,29 @@ async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Resul
     assert!(context_event.payload_json.contains("\"used_context_units\":"));
     assert!(!context_event.payload_json.contains("\"used_context_units\":0"));
     assert!(context_event.payload_json.contains("memory=2"));
+    assert!(context_event.payload_json.contains("memory_recall=ok"));
+    assert!(context_event.payload_json.contains("memory_recall_count=2"));
+    assert!(context_event.payload_json.contains("memory_recall_note=used"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_recall_empty_context_is_explained_as_skipped() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "hello without memory".to_owned())
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("SKIPPED"));
+    assert_eq!(diagnostics.memory_recall_count, Some(0));
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("memory_recall=skipped")
+            && event.payload_json.contains("memory_recall_note=no_memory_blocks")
+    }));
     Ok(())
 }
 
@@ -88,4 +112,65 @@ async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
         .any(|event| event.event_kind == "ContextSignalEmitted"
             && event.payload_json.contains("memory_recall=degraded")));
     Ok(())
+}
+
+#[tokio::test]
+async fn long_session_uses_projection_and_continues_when_memory_recall_degrades() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v031-m2-long-session-memory-degraded");
+    let service =
+        zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+    drop(service);
+
+    let degraded =
+        zen_agent_app::build_memory_recall_failing_test_service_with_database_url(&db_url).await?;
+    let captured = degraded
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    assert!(captured[0].content.contains("projection=persisted"));
+
+    let diagnostics = degraded.inspect_session(started.session_id, 0, 64).await?;
+    assert_eq!(diagnostics.memory_recall_state.as_deref(), Some("DEGRADED"));
+    assert_eq!(diagnostics.recovery_projection_state.as_deref(), Some("PERSISTED"));
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("memory_recall_note=fallback_without_memory")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id, "hello".to_owned())
+        .await?;
+
+    let error = service
+        .attempt_session_memory_write_for_test(
+            Uuid::new_v4().to_string(),
+            submitted.task_id,
+            "post-turn".to_owned(),
+            "content".to_owned(),
+        )
+        .await
+        .expect_err("missing session should be terminal");
+
+    assert!(error.to_string().contains("session not found"));
+    Ok(())
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

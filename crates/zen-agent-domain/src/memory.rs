@@ -5,6 +5,53 @@ use uuid::Uuid;
 
 use crate::{SessionId, TaskId};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryRuntimeState {
+    Ok,
+    Skipped,
+    Degraded,
+    Failed,
+}
+
+impl MemoryRuntimeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "OK",
+            Self::Skipped => "SKIPPED",
+            Self::Degraded => "DEGRADED",
+            Self::Failed => "FAILED",
+        }
+    }
+
+    pub fn as_note_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Skipped => "skipped",
+            Self::Degraded => "degraded",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryFailureCategory {
+    Store,
+    Io,
+    Validation,
+    Unknown,
+}
+
+impl MemoryFailureCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::Io => "io",
+            Self::Validation => "validation",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryId(pub Uuid);
 
