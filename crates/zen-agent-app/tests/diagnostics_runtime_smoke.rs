@@ -376,6 +376,9 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
 
     assert_eq!(snapshot.active_provider.as_deref(), Some("test-provider"));
     assert_eq!(snapshot.active_model.as_deref(), Some("test-model"));
+    assert_eq!(snapshot.active_tool_calls_state.as_deref(), Some("supported"));
+    assert_eq!(snapshot.active_streaming_state.as_deref(), Some("supported"));
+    assert_eq!(snapshot.active_max_context_units, Some(4096));
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ModelCallStarted"
             && event.payload_json.contains("\"provider\":\"test-provider\"")
@@ -419,6 +422,11 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         Some("unsupported_capability")
     );
     assert_eq!(snapshot.active_model.as_deref(), Some("tool-less-model"));
+    assert_eq!(snapshot.active_tool_calls_state.as_deref(), Some("unsupported"));
+    assert_eq!(
+        snapshot.active_tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ProviderErrorClassified"
             && event.payload_json.contains("\"category\":\"unsupported_capability\"")

@@ -213,6 +213,11 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub active_streaming_state: Option<String>,
+    pub active_streaming_unsupported_reason: Option<String>,
+    pub active_tool_calls_state: Option<String>,
+    pub active_tool_calls_unsupported_reason: Option<String>,
+    pub active_max_context_units: Option<u32>,
     pub latest_tool_name: Option<String>,
     pub latest_tool_outcome: Option<String>,
     pub latest_tool_contract_kind: Option<String>,
@@ -1741,6 +1746,7 @@ where
             .last()
             .map(|event| event.event_kind.as_str().to_owned());
         let latest_context = latest_context_payload(&all_runtime_events);
+        let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
         let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
         let latest_projection = self
             .context_projection_store
@@ -1800,12 +1806,27 @@ where
             latest_provider_error_message: latest_provider_error_payload(&all_runtime_events)
                 .as_ref()
                 .map(|payload| payload.message.clone()),
-            active_provider: latest_model_call_started_payload(&all_runtime_events)
+            active_provider: latest_model_metadata
                 .as_ref()
                 .map(|payload| payload.provider.clone()),
-            active_model: latest_model_call_started_payload(&all_runtime_events)
+            active_model: latest_model_metadata
                 .as_ref()
                 .map(|payload| payload.model.clone()),
+            active_streaming_state: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.streaming_state.clone())),
+            active_streaming_unsupported_reason: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| payload.streaming_unsupported_reason.clone()),
+            active_tool_calls_state: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.tool_calls_state.clone())),
+            active_tool_calls_unsupported_reason: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| payload.tool_calls_unsupported_reason.clone()),
+            active_max_context_units: latest_model_metadata
+                .as_ref()
+                .and_then(|payload| payload.max_context_units),
             latest_tool_name: latest_tool_outcome
                 .as_ref()
                 .map(|item| item.tool_name.clone()),
@@ -3959,6 +3980,14 @@ fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
 
 fn parse_projection_state(note: &str) -> Option<String> {
     parse_note_token(note, "projection=").map(|value| value.to_ascii_uppercase())
+}
+
+fn non_empty_string(value: String) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 #[cfg(test)]

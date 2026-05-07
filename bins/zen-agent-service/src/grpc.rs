@@ -23,6 +23,7 @@ use zen_agent_app::{
     ServiceShellAppService,
 };
 use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::ChatModelCapabilityMetadata;
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
@@ -112,11 +113,41 @@ impl ChatModelPort for SwitchableChatModel {
             .unwrap_or(true)
     }
 
+    fn supports_streaming(&self) -> bool {
+        self.status
+            .read()
+            .map(|status| status.streaming)
+            .unwrap_or(false)
+    }
+
     fn max_context_units(&self) -> Option<u32> {
         self.status
             .read()
             .ok()
             .and_then(|status| status.max_context_units)
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        match self.status.read() {
+            Ok(status) => ChatModelCapabilityMetadata {
+                provider: status.provider.clone(),
+                model: status.active_model.clone(),
+                streaming_state: status.streaming_state.clone(),
+                streaming_unsupported_reason: status.streaming_unsupported_reason.clone(),
+                tool_calls_state: status.tool_calls_state.clone(),
+                tool_calls_unsupported_reason: status.tool_calls_unsupported_reason.clone(),
+                max_context_units: status.max_context_units,
+            },
+            Err(_) => ChatModelCapabilityMetadata {
+                provider: "configured".to_owned(),
+                model: "configured".to_owned(),
+                streaming_state: "unknown".to_owned(),
+                streaming_unsupported_reason: None,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                max_context_units: None,
+            },
+        }
     }
 }
 
@@ -825,6 +856,11 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_provider_error_message: snapshot.latest_provider_error_message.unwrap_or_default(),
             active_provider: snapshot.active_provider.unwrap_or_default(),
             active_model: snapshot.active_model.unwrap_or_default(),
+            active_streaming_state: snapshot.active_streaming_state.unwrap_or_default(),
+            active_streaming_unsupported_reason: snapshot.active_streaming_unsupported_reason,
+            active_tool_calls_state: snapshot.active_tool_calls_state.unwrap_or_default(),
+            active_tool_calls_unsupported_reason: snapshot.active_tool_calls_unsupported_reason,
+            active_max_context_units: snapshot.active_max_context_units,
             latest_tool_name: snapshot.latest_tool_name.unwrap_or_default(),
             latest_tool_outcome: snapshot.latest_tool_outcome.unwrap_or_default(),
             latest_tool_contract_kind: snapshot.latest_tool_contract_kind.unwrap_or_default(),
@@ -1000,6 +1036,10 @@ fn resolve_switched_provider_status(
     next.active_model = selected.model.clone();
     next.streaming = selected.supports_streaming;
     next.tool_calls = selected.supports_tools;
+    next.streaming_state = selected.streaming_state.clone();
+    next.streaming_unsupported_reason = selected.streaming_unsupported_reason.clone();
+    next.tool_calls_state = selected.tool_calls_state.clone();
+    next.tool_calls_unsupported_reason = selected.tool_calls_unsupported_reason.clone();
     next.max_context_units = selected.max_context_units;
     next
 }
@@ -1019,6 +1059,10 @@ fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatu
         tool_calls: status.tool_calls,
         max_context_units: status.max_context_units,
         unsupported_feature_reason: status.unsupported_feature_reason,
+        streaming_state: status.streaming_state,
+        streaming_unsupported_reason: status.streaming_unsupported_reason,
+        tool_calls_state: status.tool_calls_state,
+        tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
     }
 }
 
@@ -1029,6 +1073,10 @@ fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor {
         max_context_units: model.max_context_units,
         supports_tools: model.supports_tools,
         supports_streaming: model.supports_streaming,
+        streaming_state: model.streaming_state,
+        streaming_unsupported_reason: model.streaming_unsupported_reason,
+        tool_calls_state: model.tool_calls_state,
+        tool_calls_unsupported_reason: model.tool_calls_unsupported_reason,
     }
 }
 

@@ -308,6 +308,10 @@ fn proto_exposes_m4_provider_control_contract() {
         tool_calls: true,
         max_context_units: Some(32_000),
         unsupported_feature_reason: None,
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "supported".to_owned(),
+        tool_calls_unsupported_reason: None,
     };
     let get = GetProviderStatusReply {
         status: Some(status.clone()),
@@ -320,6 +324,10 @@ fn proto_exposes_m4_provider_control_contract() {
             max_context_units: Some(32_000),
             supports_tools: true,
             supports_streaming: true,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
         }],
     };
     let switched = SwitchModelReply {
@@ -338,6 +346,56 @@ fn proto_exposes_m4_provider_control_contract() {
     let _ = SwitchModelRequest {
         model: "qwen2.5-coder".to_owned(),
     };
+}
+
+#[test]
+fn proto_exposes_v032_m1_capability_taxonomy_contract() {
+    let status = ProviderStatusSnapshot {
+        provider: "openai-compatible".to_owned(),
+        active_model: "small-model".to_owned(),
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "unsupported".to_owned(),
+        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        max_context_units: Some(4_000),
+        ..Default::default()
+    };
+    let model = ModelDescriptor {
+        model: "small-model".to_owned(),
+        display_name: "Small Model".to_owned(),
+        max_context_units: Some(4_000),
+        supports_tools: false,
+        supports_streaming: true,
+        tool_calls_state: "unsupported".to_owned(),
+        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+    };
+
+    assert_eq!(status.tool_calls_state, "unsupported");
+    assert_eq!(
+        model.tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
+}
+
+#[test]
+fn diagnostics_reply_carries_active_provider_metadata() {
+    let reply = GetSessionDiagnosticsReply {
+        active_provider: "stub".to_owned(),
+        active_model: "stub-alt".to_owned(),
+        active_streaming_state: "supported".to_owned(),
+        active_tool_calls_state: "unsupported".to_owned(),
+        active_tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        active_max_context_units: Some(4_000),
+        ..Default::default()
+    };
+
+    assert_eq!(reply.active_tool_calls_state, "unsupported");
+    assert_eq!(
+        reply.active_tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
 }
 
 #[test]
