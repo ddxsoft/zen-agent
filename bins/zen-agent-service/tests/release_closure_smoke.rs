@@ -190,6 +190,57 @@ async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_3_2_release_validation_freezes_provider_contract() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_v0_3_2_provider_profile(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let provider_status = zen_agent_cli::run_provider_status_command(endpoint.clone()).await?;
+    assert!(provider_status.contains("provider: stub"));
+    assert!(provider_status.contains("active_model: stub"));
+    assert!(provider_status.contains("tool_calls_state: supported"));
+
+    let models = zen_agent_cli::run_models_command(endpoint.clone()).await?;
+    assert!(models.contains("model: stub"));
+    assert!(models.contains("model: stub-alt"));
+    assert!(models.contains("tool_calls_unsupported_reason: model_unsupported"));
+
+    let switched =
+        zen_agent_cli::run_switch_model_command(endpoint.clone(), "stub-alt".to_owned()).await?;
+    assert!(switched.contains("active_model: stub-alt"));
+    assert!(switched.contains("tool_calls_state: unsupported"));
+    assert!(switched.contains("tool_calls_unsupported_reason: model_unsupported"));
+
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+    let error = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello provider contract".to_owned(),
+    )
+    .await
+    .expect_err("stub-alt should reject unsupported tool-capability path");
+    let classified = zen_agent_cli::format_operator_error(&error.to_string());
+    assert!(classified.contains("category: provider/profile"));
+
+    let diagnostics =
+        zen_agent_cli::run_inspect_session_command(endpoint, session_id, 0, 64).await?;
+    assert!(diagnostics.contains("active_provider: stub"));
+    assert!(diagnostics.contains("active_model: stub-alt"));
+    assert!(diagnostics.contains("provider_error: unsupported_capability"));
+    assert!(diagnostics.contains("stub/stub-alt"));
+    assert!(diagnostics.contains("requested capability"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
@@ -262,6 +313,60 @@ fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: So
 }
 
 fn write_v0_3_profile(layout: &zen_agent_core::LocalProfileLayout, addr: SocketAddr) -> Result<()> {
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{
+  "bind_address":"{addr}",
+  "database_url":"{}",
+  "chat_model": {{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities": {{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":null
+    }},
+    "models":[
+      {{
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
+      }},
+      {{
+        "model":"stub-alt",
+        "display_name":"Stub Alt",
+        "max_context_units":4000,
+        "supports_tools":false,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
+      }}
+    ]
+  }}
+}}"#,
+            layout.database_url()
+        ),
+    )?;
+    std::fs::write(
+        &layout.client_config_path,
+        format!(r#"{{"service_endpoint":"http://{addr}"}}"#),
+    )?;
+    Ok(())
+}
+
+fn write_v0_3_2_provider_profile(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: SocketAddr,
+) -> Result<()> {
     std::fs::write(
         &layout.service_config_path,
         format!(
