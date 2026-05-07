@@ -89,6 +89,11 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
         latest_tool_name: String::new(),
         latest_tool_outcome: String::new(),
         latest_tool_contract_kind: String::new(),
@@ -135,6 +140,11 @@ fn chat_screen_renders_denied_approval_note() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
         latest_tool_name: String::new(),
         latest_tool_outcome: String::new(),
         latest_tool_contract_kind: String::new(),
@@ -189,6 +199,11 @@ fn tui_approval_safety_smoke() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
         latest_tool_name: String::new(),
         latest_tool_outcome: String::new(),
         latest_tool_contract_kind: String::new(),
@@ -233,6 +248,11 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
         latest_tool_name: String::new(),
         latest_tool_outcome: String::new(),
         latest_tool_contract_kind: String::new(),
@@ -387,6 +407,11 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_provider_error_message: None,
         active_provider: Some("stub".to_owned()),
         active_model: Some("stub".to_owned()),
+        active_streaming_state: Some("supported".to_owned()),
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: Some("supported".to_owned()),
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: Some(8_000),
         latest_tool_name: String::new(),
         latest_tool_outcome: String::new(),
         latest_tool_contract_kind: String::new(),
@@ -419,6 +444,10 @@ fn tui_provider_status_smoke() {
         tool_calls: true,
         max_context_units: Some(32_000),
         unsupported_feature_reason: None,
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "supported".to_owned(),
+        tool_calls_unsupported_reason: None,
     };
 
     let rendered = zen_agent_tui::ui::render_provider_status_for_test(&snapshot);
@@ -427,6 +456,31 @@ fn tui_provider_status_smoke() {
     assert!(rendered.contains("qwen2.5-coder"));
     assert!(rendered.contains("streaming"));
     assert!(rendered.contains("tool_calls"));
+}
+
+#[test]
+fn tui_renders_provider_status_with_normalized_capability_metadata() {
+    let rendered = zen_agent_tui::ui::render_provider_status_for_test(
+        &zen_agent_tui::client::ProviderStatusSnapshot {
+            provider: "stub".to_owned(),
+            active_model: "stub-alt".to_owned(),
+            base_url: None,
+            api_key_env: None,
+            timeout_secs: 30,
+            streaming: true,
+            tool_calls: false,
+            max_context_units: Some(4_000),
+            unsupported_feature_reason: None,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "unsupported".to_owned(),
+            tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        },
+    );
+
+    assert!(rendered.contains("tool_calls_state"));
+    assert!(rendered.contains("unsupported"));
+    assert!(rendered.contains("model_unsupported"));
 }
 
 #[tokio::test]

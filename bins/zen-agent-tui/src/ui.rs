@@ -836,11 +836,17 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{}\nprovider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
+            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
             snapshot.active_model.as_deref().unwrap_or(""),
+            snapshot.active_streaming_state.as_deref().unwrap_or(""),
+            snapshot.active_tool_calls_state.as_deref().unwrap_or(""),
+            snapshot
+                .active_max_context_units
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -1007,7 +1013,7 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .draw(|frame| {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "provider: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}",
+                    "provider: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}\nstreaming_state: {}\ntool_calls_state: {}\ntool_calls_unsupported_reason: {}",
                     snapshot.provider,
                     snapshot.active_model,
                     snapshot.streaming,
@@ -1015,6 +1021,12 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
                     snapshot
                         .max_context_units
                         .map(|value| value.to_string())
+                        .unwrap_or_default(),
+                    snapshot.streaming_state,
+                    snapshot.tool_calls_state,
+                    snapshot
+                        .tool_calls_unsupported_reason
+                        .clone()
                         .unwrap_or_default()
                 ))
                 .block(Block::default().title("Provider").borders(Borders::ALL)),
