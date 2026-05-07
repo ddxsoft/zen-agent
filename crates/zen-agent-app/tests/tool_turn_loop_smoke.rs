@@ -146,6 +146,7 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .await?
         .expect("task should exist");
     let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 1);
@@ -155,6 +156,18 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .as_deref()
         .unwrap_or_default()
         .contains("missing field"));
+    let failed = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("\"FAILED\"")
+                && event.payload_json.contains("tool_failed")
+        })
+        .expect("failed model tool completion");
+    let payload: serde_json::Value = serde_json::from_str(&failed.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+    assert_eq!(output["contract_kind"], "tool_failed");
+    assert_eq!(output["not_executed"], false);
     Ok(())
 }
 
@@ -240,6 +253,38 @@ async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Resul
     assert!(started_event.payload_json.contains("\"tool_name\":\"native.echo\""));
     assert!(completed.payload_json.contains(&reply.task_id));
     assert!(completed.payload_json.contains("\"tool_name\":\"native.echo\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn partial_file_read_output_remains_successful_but_visible() -> Result<()> {
+    let workspace = unique_workspace("partial-file-read")?;
+    let large = "x".repeat(70_000);
+    std::fs::write(workspace.join("large.txt"), large)?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
+        )
+        .await?;
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let completed = events
+        .iter()
+        .find(|event| event.event_kind == "ToolCallCompleted")
+        .expect("partial successful completion");
+    let payload: serde_json::Value = serde_json::from_str(&completed.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(payload["outcome"], "SUCCEEDED");
+    assert_eq!(payload["tool_name"], "native.fs.read");
+    assert_eq!(output["truncated"], true);
+    assert!(output["content"].as_str().unwrap().len() <= 65_536);
+
     Ok(())
 }
 

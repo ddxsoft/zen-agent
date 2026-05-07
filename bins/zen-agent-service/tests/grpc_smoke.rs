@@ -1028,6 +1028,45 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let err = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "tool:unknown.tool {\"value\":\"hello\"}".to_owned(),
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("unknown tool should be rejected");
+    assert!(err.message().contains("policy rejected tool"));
+
+    let inspected = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 64,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(inspected.latest_tool_name, "unknown.tool");
+    assert_eq!(inspected.latest_tool_outcome, "REJECTED");
+    assert_eq!(inspected.latest_tool_contract_kind, "policy_rejected");
+    assert!(inspected.latest_tool_not_executed);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
     use tokio::time::{timeout, Duration};
 

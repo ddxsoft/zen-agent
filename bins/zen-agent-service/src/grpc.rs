@@ -825,6 +825,11 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_provider_error_message: snapshot.latest_provider_error_message.unwrap_or_default(),
             active_provider: snapshot.active_provider.unwrap_or_default(),
             active_model: snapshot.active_model.unwrap_or_default(),
+            latest_tool_name: snapshot.latest_tool_name.unwrap_or_default(),
+            latest_tool_outcome: snapshot.latest_tool_outcome.unwrap_or_default(),
+            latest_tool_contract_kind: snapshot.latest_tool_contract_kind.unwrap_or_default(),
+            latest_tool_not_executed: snapshot.latest_tool_not_executed.unwrap_or_default(),
+            latest_tool_message: snapshot.latest_tool_message.unwrap_or_default(),
         }))
     }
 

@@ -47,6 +47,71 @@ impl ToolRuntimeContractKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolRuntimeMatrixRow {
+    pub outcome: ToolRuntimeOutcome,
+    pub contract_kind: ToolRuntimeContractKind,
+    pub not_executed: bool,
+    pub task_terminal_state: &'static str,
+    pub assistant_continuation: &'static str,
+}
+
+impl ToolRuntimeMatrixRow {
+    pub fn approval_denied() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Denied,
+            contract_kind: ToolRuntimeContractKind::ApprovalDenied,
+            not_executed: true,
+            task_terminal_state: "CANCELED",
+            assistant_continuation: "denial_only",
+        }
+    }
+
+    pub fn policy_rejected() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Rejected,
+            contract_kind: ToolRuntimeContractKind::PolicyRejected,
+            not_executed: true,
+            task_terminal_state: "FAILED",
+            assistant_continuation: "terminal_error",
+        }
+    }
+
+    pub fn sandbox_rejected() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Rejected,
+            contract_kind: ToolRuntimeContractKind::SandboxRejected,
+            not_executed: true,
+            task_terminal_state: "FAILED",
+            assistant_continuation: "terminal_error",
+        }
+    }
+
+    pub fn tool_failed() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Failed,
+            contract_kind: ToolRuntimeContractKind::ToolFailed,
+            not_executed: false,
+            task_terminal_state: "FAILED",
+            assistant_continuation: "terminal_error",
+        }
+    }
+
+    pub fn tool_timeout() -> Self {
+        Self::tool_failed()
+    }
+
+    pub fn partial_output() -> Self {
+        Self {
+            outcome: ToolRuntimeOutcome::Succeeded,
+            contract_kind: ToolRuntimeContractKind::ToolSucceeded,
+            not_executed: false,
+            task_terminal_state: "COMPLETED",
+            assistant_continuation: "normal_with_partial_flag",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolCallLifecycleState {
     Requested,

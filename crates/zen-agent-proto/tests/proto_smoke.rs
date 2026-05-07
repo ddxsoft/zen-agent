@@ -248,11 +248,33 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
         latest_provider_error_message: "provider timeout: request timed out".to_owned(),
         active_provider: "openai-compatible".to_owned(),
         active_model: "qwen2.5-coder".to_owned(),
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
         ..Default::default()
     };
 
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
+}
+
+#[test]
+fn proto_exposes_m4_latest_tool_outcome_diagnostics_contract() {
+    let reply = GetSessionDiagnosticsReply {
+        latest_tool_name: "native.fs.write".to_owned(),
+        latest_tool_outcome: "FAILED".to_owned(),
+        latest_tool_contract_kind: "tool_failed".to_owned(),
+        latest_tool_not_executed: false,
+        latest_tool_message: "tool execution failed".to_owned(),
+        ..Default::default()
+    };
+
+    assert_eq!(reply.latest_tool_name, "native.fs.write");
+    assert_eq!(reply.latest_tool_outcome, "FAILED");
+    assert_eq!(reply.latest_tool_contract_kind, "tool_failed");
+    assert!(!reply.latest_tool_not_executed);
 }
 
 #[test]

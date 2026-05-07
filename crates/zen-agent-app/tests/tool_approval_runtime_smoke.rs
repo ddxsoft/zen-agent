@@ -298,6 +298,56 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
 }
 
 #[tokio::test]
+async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
+    let workspace = unique_workspace("shell-timeout-contract")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+    let command = if cfg!(windows) {
+        "Start-Sleep -Seconds 10"
+    } else {
+        "sleep 10"
+    };
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            format!("tool:native.shell.run {{\"command\":\"{command}\"}}"),
+        )
+        .await?;
+    let err = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await
+        .expect_err("shell timeout should fail");
+    assert!(
+        err.to_string().contains("timed out") || err.to_string().contains("elapsed")
+    );
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let completed = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("\"FAILED\"")
+                && event.payload_json.contains("tool_failed")
+                && event.payload_json.contains("timed out")
+        })
+        .expect("timeout completion");
+    let payload: serde_json::Value = serde_json::from_str(&completed.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+
+    assert_eq!(payload["outcome"], "FAILED");
+    assert_eq!(output["contract_kind"], "tool_failed");
+    assert_eq!(output["not_executed"], false);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

@@ -401,6 +401,24 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
     assert!(rendered.contains("recovery: PERSISTED"));
 }
 
+#[test]
+fn cli_diagnostics_formats_latest_tool_outcome_contract() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        latest_tool_name: "native.fs.write".to_owned(),
+        latest_tool_outcome: "FAILED".to_owned(),
+        latest_tool_contract_kind: "tool_failed".to_owned(),
+        latest_tool_not_executed: false,
+        latest_tool_message: "tool execution failed".to_owned(),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("latest tool: native.fs.write FAILED"));
+    assert!(rendered.contains("contract=tool_failed"));
+    assert!(rendered.contains("not_executed=false"));
+}
+
 #[tokio::test]
 async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -641,6 +659,31 @@ async fn inspect_session_command_prints_approval_id_state_and_note() -> Result<(
     assert!(output.contains("latest_approval_state: DENIED"));
     assert!(output.contains("latest_approval_note: not safe"));
     assert!(output.contains("latest_task_state: CANCELED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_session_command_renders_latest_tool_outcome_contract() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let _ = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:unknown.tool {\"value\":\"hello\"}".to_owned(),
+    )
+    .await
+    .expect_err("unknown tool should fail");
+
+    let output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
+
+    assert!(output.contains("latest tool: unknown.tool REJECTED"));
+    assert!(output.contains("contract=policy_rejected"));
+    assert!(output.contains("not_executed=true"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -72,6 +72,7 @@ pub fn format_operator_error(message: &str) -> String {
 }
 
 pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> String {
+    let mut lines = Vec::new();
     let context = match (
         snapshot.latest_context_pressure_state.as_deref(),
         snapshot.latest_context_used_units,
@@ -108,26 +109,25 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     };
     let active_provider = snapshot.active_provider.clone().unwrap_or_default();
     let active_model = snapshot.active_model.clone().unwrap_or_default();
-    format!(
-        concat!(
-            "context: {context}\n",
-            "memory recall: {memory_recall}\n",
-            "memory write: {memory_write}\n",
-            "recovery: {recovery}\n",
-            "compression: {compression}\n",
-            "active_provider: {active_provider}\n",
-            "active_model: {active_model}\n",
-            "provider_error: {provider_error}\n"
-        ),
-        context = context,
-        memory_recall = memory_recall,
-        memory_write = memory_write,
-        recovery = recovery,
-        compression = compression,
-        active_provider = active_provider,
-        active_model = active_model,
-        provider_error = provider_error,
-    )
+    lines.push(format!("context: {context}"));
+    lines.push(format!("memory recall: {memory_recall}"));
+    lines.push(format!("memory write: {memory_write}"));
+    lines.push(format!("recovery: {recovery}"));
+    lines.push(format!("compression: {compression}"));
+    lines.push(format!("active_provider: {active_provider}"));
+    lines.push(format!("active_model: {active_model}"));
+    lines.push(format!("provider_error: {provider_error}"));
+    if !snapshot.latest_tool_name.is_empty() || !snapshot.latest_tool_outcome.is_empty() {
+        lines.push(format!(
+            "latest tool: {} {} contract={} not_executed={} message={}",
+            snapshot.latest_tool_name,
+            snapshot.latest_tool_outcome,
+            snapshot.latest_tool_contract_kind,
+            snapshot.latest_tool_not_executed,
+            snapshot.latest_tool_message
+        ));
+    }
+    lines.join("\n") + "\n"
 }
 
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {

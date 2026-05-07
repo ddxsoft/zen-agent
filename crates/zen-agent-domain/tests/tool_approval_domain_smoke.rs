@@ -1,5 +1,6 @@
 use zen_agent_domain::{
-    ApprovalRequestState, ToolCallLifecycleState, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    ApprovalRequestState, ToolCallLifecycleState, ToolRuntimeContractKind, ToolRuntimeMatrixRow,
+    ToolRuntimeOutcome,
 };
 
 #[test]
@@ -53,4 +54,30 @@ fn tool_runtime_outcome_contract_names_are_stable() {
     );
     assert_eq!(ToolRuntimeContractKind::ToolFailed.as_str(), "tool_failed");
     assert_eq!(ToolRuntimeContractKind::ToolSucceeded.as_str(), "tool_succeeded");
+}
+
+#[test]
+fn tool_runtime_matrix_rows_expose_operator_contract() {
+    let denied = ToolRuntimeMatrixRow::approval_denied();
+    assert_eq!(denied.outcome, ToolRuntimeOutcome::Denied);
+    assert_eq!(denied.contract_kind, ToolRuntimeContractKind::ApprovalDenied);
+    assert!(denied.not_executed);
+    assert_eq!(denied.task_terminal_state, "CANCELED");
+    assert_eq!(denied.assistant_continuation, "denial_only");
+
+    let timeout = ToolRuntimeMatrixRow::tool_timeout();
+    assert_eq!(timeout.outcome, ToolRuntimeOutcome::Failed);
+    assert_eq!(timeout.contract_kind, ToolRuntimeContractKind::ToolFailed);
+    assert!(!timeout.not_executed);
+    assert_eq!(timeout.task_terminal_state, "FAILED");
+    assert_eq!(timeout.assistant_continuation, "terminal_error");
+
+    let partial = ToolRuntimeMatrixRow::partial_output();
+    assert_eq!(partial.outcome, ToolRuntimeOutcome::Succeeded);
+    assert_eq!(partial.contract_kind, ToolRuntimeContractKind::ToolSucceeded);
+    assert!(!partial.not_executed);
+    assert_eq!(
+        partial.assistant_continuation,
+        "normal_with_partial_flag"
+    );
 }

@@ -170,7 +170,27 @@ impl InteractiveChatState {
                     .and_then(|text| text.as_str())
                     .map(str::to_owned);
             }
-            "ToolCallRequested" | "ToolCallStarted" | "ToolCallCompleted" => {
+            "ToolCallCompleted" => {
+                if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
+                    let outcome = value.get("outcome").and_then(|text| text.as_str()).unwrap_or("");
+                    let output = value
+                        .get("output_json")
+                        .and_then(|text| text.as_str())
+                        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+                    let contract = output
+                        .as_ref()
+                        .and_then(|value| value.get("contract_kind"))
+                        .and_then(|text| text.as_str())
+                        .unwrap_or("");
+                    self.latest_tool_activity.push(format!(
+                        "{} {tool_name} {outcome} {contract}",
+                        event.event_type
+                    ));
+                } else {
+                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                }
+            }
+            "ToolCallRequested" | "ToolCallStarted" => {
                 if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
                     self.latest_tool_activity
                         .push(format!("{} {}", event.event_type, tool_name));
@@ -529,7 +549,7 @@ pub fn draw_session_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(6),
-        Constraint::Length(6),
+        Constraint::Length(8),
         Constraint::Min(8),
     ])
     .split(frame.area());
@@ -552,7 +572,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -587,6 +607,7 @@ pub fn draw_session_diagnostics_dashboard(
                 (Some(recovery), None) => recovery.to_owned(),
                 _ => String::new(),
             },
+            format_latest_tool_outcome(snapshot),
             snapshot
                 .latest_approval
                 .as_ref()
@@ -1009,6 +1030,20 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    if snapshot.latest_tool_name.is_empty() && snapshot.latest_tool_outcome.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{} {} contract={} not_executed={} {}",
+        snapshot.latest_tool_name,
+        snapshot.latest_tool_outcome,
+        snapshot.latest_tool_contract_kind,
+        snapshot.latest_tool_not_executed,
+        snapshot.latest_tool_message
+    )
 }
 
 fn approval_target(approval: &ApprovalRequestSnapshot) -> String {

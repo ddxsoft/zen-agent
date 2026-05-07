@@ -62,7 +62,7 @@ pub use task_event::{
 };
 pub use tool_call::{
     ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolRuntimeContractKind,
-    ToolRuntimeOutcome,
+    ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
 pub use transcript::{TranscriptItem, TranscriptItemRole};

@@ -189,6 +189,11 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub latest_tool_name: String,
+    pub latest_tool_outcome: String,
+    pub latest_tool_contract_kind: String,
+    pub latest_tool_not_executed: bool,
+    pub latest_tool_message: String,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -222,6 +227,11 @@ impl SessionDiagnosticsSnapshot {
             latest_provider_error_message: None,
             active_provider: None,
             active_model: None,
+            latest_tool_name: String::new(),
+            latest_tool_outcome: String::new(),
+            latest_tool_contract_kind: String::new(),
+            latest_tool_not_executed: false,
+            latest_tool_message: String::new(),
         }
     }
 }
@@ -628,6 +638,11 @@ pub async fn get_session_diagnostics(
         latest_provider_error_message: non_empty(reply.latest_provider_error_message),
         active_provider: non_empty(reply.active_provider),
         active_model: non_empty(reply.active_model),
+        latest_tool_name: reply.latest_tool_name,
+        latest_tool_outcome: reply.latest_tool_outcome,
+        latest_tool_contract_kind: reply.latest_tool_contract_kind,
+        latest_tool_not_executed: reply.latest_tool_not_executed,
+        latest_tool_message: reply.latest_tool_message,
     })
 }
 

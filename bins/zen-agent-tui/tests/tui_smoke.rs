@@ -89,6 +89,11 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -130,6 +135,11 @@ fn chat_screen_renders_denied_approval_note() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -179,6 +189,11 @@ fn tui_approval_safety_smoke() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -218,6 +233,11 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_provider_error_message: None,
         active_provider: None,
         active_model: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -270,6 +290,45 @@ fn tui_chat_state_reduces_streaming_events_into_renderable_state() {
     assert_eq!(state.assistant_stream_text, "hello");
     assert_eq!(state.latest_task_state.as_deref(), Some("COMPLETED"));
     assert_eq!(state.latest_sequence_no, 4);
+}
+
+#[test]
+fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        latest_tool_name: "native.fs.write".to_owned(),
+        latest_tool_outcome: "FAILED".to_owned(),
+        latest_tool_contract_kind: "tool_failed".to_owned(),
+        latest_tool_not_executed: false,
+        latest_tool_message: "tool execution failed".to_owned(),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("native.fs.write"));
+    assert!(rendered.contains("FAILED"));
+    assert!(rendered.contains("tool_failed"));
+}
+
+#[test]
+fn tui_chat_state_reduces_tool_completed_contract() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 3,
+        event_type: "ToolCallCompleted".to_owned(),
+        payload_json: r#"{"tool_call_id":"tool-1","task_id":"task-1","tool_name":"native.fs.write","outcome":"FAILED","output_json":"{\"contract_kind\":\"tool_failed\",\"not_executed\":false,\"message\":\"tool execution failed\"}"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 3,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+
+    assert!(state
+        .latest_tool_activity
+        .iter()
+        .any(|line| line.contains("native.fs.write FAILED tool_failed")));
 }
 
 #[test]
@@ -328,6 +387,11 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_provider_error_message: None,
         active_provider: Some("stub".to_owned()),
         active_model: Some("stub".to_owned()),
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
     };
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.latest_context_signal = Some("WARN 7200/8000".to_owned());

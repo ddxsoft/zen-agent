@@ -213,6 +213,11 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub latest_tool_name: Option<String>,
+    pub latest_tool_outcome: Option<String>,
+    pub latest_tool_contract_kind: Option<String>,
+    pub latest_tool_not_executed: Option<bool>,
+    pub latest_tool_message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +296,15 @@ struct PolicyToolApprovalAction {
     sandbox_profile_name: String,
     completion_mode: String,
     provider_tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LatestToolOutcomeProjection {
+    tool_name: String,
+    outcome: String,
+    contract_kind: Option<String>,
+    not_executed: Option<bool>,
+    message: Option<String>,
 }
 
 const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
@@ -1721,6 +1735,7 @@ where
             .last()
             .map(|event| event.event_kind.as_str().to_owned());
         let latest_context = latest_context_payload(&all_runtime_events);
+        let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
         let latest_projection = self
             .context_projection_store
             .get_latest_session_projection(&session_id_value)
@@ -1785,6 +1800,21 @@ where
             active_model: latest_model_call_started_payload(&all_runtime_events)
                 .as_ref()
                 .map(|payload| payload.model.clone()),
+            latest_tool_name: latest_tool_outcome
+                .as_ref()
+                .map(|item| item.tool_name.clone()),
+            latest_tool_outcome: latest_tool_outcome
+                .as_ref()
+                .map(|item| item.outcome.clone()),
+            latest_tool_contract_kind: latest_tool_outcome
+                .as_ref()
+                .and_then(|item| item.contract_kind.clone()),
+            latest_tool_not_executed: latest_tool_outcome
+                .as_ref()
+                .and_then(|item| item.not_executed),
+            latest_tool_message: latest_tool_outcome
+                .as_ref()
+                .and_then(|item| item.message.clone()),
         })
     }
 
@@ -3881,6 +3911,37 @@ fn latest_provider_error_payload(events: &[RuntimeEventRecord]) -> Option<Provid
         .find(|event| event.event_kind == RuntimeEventKind::ProviderErrorClassified)
         .and_then(|event| {
             serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
+        })
+}
+
+fn latest_tool_outcome_projection(
+    events: &[RuntimeEventRecord],
+) -> Option<LatestToolOutcomeProjection> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
+        .and_then(|event| serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok())
+        .map(|payload| {
+            let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok();
+            LatestToolOutcomeProjection {
+                tool_name: payload.tool_name,
+                outcome: payload.outcome,
+                contract_kind: output
+                    .as_ref()
+                    .and_then(|value| value.get("contract_kind"))
+                    .and_then(|value| value.as_str())
+                    .map(ToOwned::to_owned),
+                not_executed: output
+                    .as_ref()
+                    .and_then(|value| value.get("not_executed"))
+                    .and_then(|value| value.as_bool()),
+                message: output
+                    .as_ref()
+                    .and_then(|value| value.get("message").or_else(|| value.get("error")))
+                    .and_then(|value| value.as_str())
+                    .map(ToOwned::to_owned),
+            }
         })
 }
 

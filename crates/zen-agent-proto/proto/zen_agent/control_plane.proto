@@ -389,6 +389,11 @@ message GetSessionDiagnosticsReply {
   string latest_provider_error_message = 18;
   string active_provider = 19;
   string active_model = 20;
+  string latest_tool_name = 21;
+  string latest_tool_outcome = 22;
+  string latest_tool_contract_kind = 23;
+  bool latest_tool_not_executed = 24;
+  string latest_tool_message = 25;
 }
 
 message GetTaskDiagnosticsRequest {

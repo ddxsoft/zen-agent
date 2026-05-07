@@ -257,6 +257,47 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
     Ok(())
 }
 
+#[tokio::test]
+async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<()> {
+    let workspace = unique_workspace("diagnostics-tool-outcome")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"missing/note.txt\",\"content\":\"blocked\"}"
+                .to_owned(),
+        )
+        .await?;
+    let _ = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await
+        .expect_err("post-approval execution should fail");
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+
+    assert_eq!(diagnostics.latest_tool_name.as_deref(), Some("native.fs.write"));
+    assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
+    assert_eq!(
+        diagnostics.latest_tool_contract_kind.as_deref(),
+        Some("tool_failed")
+    );
+    assert_eq!(diagnostics.latest_tool_not_executed, Some(false));
+    assert!(diagnostics
+        .latest_tool_message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("tool execution failed"));
+
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 struct MetadataTestModel {
     provider: String,
@@ -363,4 +404,10 @@ fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-diagnostics-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
 }

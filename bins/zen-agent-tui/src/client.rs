@@ -151,6 +151,51 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub latest_tool_name: String,
+    pub latest_tool_outcome: String,
+    pub latest_tool_contract_kind: String,
+    pub latest_tool_not_executed: bool,
+    pub latest_tool_message: String,
+}
+
+impl SessionDiagnosticsSnapshot {
+    pub fn empty_for_test() -> Self {
+        Self {
+            session: SessionSnapshot {
+                session_id: String::new(),
+                lifecycle_state: String::new(),
+                workspace_id: String::new(),
+                runtime_event_count: 0,
+                last_event_type: String::new(),
+            },
+            latest_task: None,
+            latest_approval: None,
+            latest_background_job: None,
+            budget_usage: BudgetUsageSnapshot {
+                session_id: String::new(),
+                consumed_tool_units: 0,
+                max_tool_units: 0,
+            },
+            runtime_events: Vec::new(),
+            latest_context_pressure_state: None,
+            latest_context_used_units: None,
+            latest_context_max_units: None,
+            memory_recall_state: None,
+            memory_recall_count: None,
+            memory_write_state: None,
+            recovery_projection_state: None,
+            latest_compression_summary: None,
+            latest_provider_error_category: None,
+            latest_provider_error_message: None,
+            active_provider: None,
+            active_model: None,
+            latest_tool_name: String::new(),
+            latest_tool_outcome: String::new(),
+            latest_tool_contract_kind: String::new(),
+            latest_tool_not_executed: false,
+            latest_tool_message: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +231,11 @@ pub struct ChatWorkflowSnapshot {
     pub latest_provider_error_message: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
+    pub latest_tool_name: String,
+    pub latest_tool_outcome: String,
+    pub latest_tool_contract_kind: String,
+    pub latest_tool_not_executed: bool,
+    pub latest_tool_message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -398,6 +448,11 @@ pub async fn fetch_session_diagnostics(
         latest_provider_error_message: non_empty(reply.latest_provider_error_message),
         active_provider: non_empty(reply.active_provider),
         active_model: non_empty(reply.active_model),
+        latest_tool_name: reply.latest_tool_name,
+        latest_tool_outcome: reply.latest_tool_outcome,
+        latest_tool_contract_kind: reply.latest_tool_contract_kind,
+        latest_tool_not_executed: reply.latest_tool_not_executed,
+        latest_tool_message: reply.latest_tool_message,
     })
 }
 
@@ -438,6 +493,11 @@ pub async fn fetch_chat_workflow_snapshot(
         latest_provider_error_message: diagnostics.latest_provider_error_message,
         active_provider: diagnostics.active_provider,
         active_model: diagnostics.active_model,
+        latest_tool_name: diagnostics.latest_tool_name,
+        latest_tool_outcome: diagnostics.latest_tool_outcome,
+        latest_tool_contract_kind: diagnostics.latest_tool_contract_kind,
+        latest_tool_not_executed: diagnostics.latest_tool_not_executed,
+        latest_tool_message: diagnostics.latest_tool_message,
     })
 }
 
