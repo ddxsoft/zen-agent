@@ -133,7 +133,8 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         })
         .await
         .expect_err("stub-alt should reject tool capability path");
-    assert!(error.to_string().contains("unsupported provider capability"));
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    assert!(error.message().contains("tool calls unsupported for active model"));
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
     let inspected = diagnostics
@@ -149,12 +150,16 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         inspected.latest_provider_error_category,
         "unsupported_capability"
     );
+    assert_eq!(inspected.latest_provider_error_provider, "stub");
+    assert_eq!(inspected.latest_provider_error_model, "stub-alt");
+    assert!(inspected.latest_provider_error_note.contains("requested capability"));
     assert_eq!(inspected.active_model, "stub-alt");
     assert!(inspected.runtime_events.iter().any(|event| {
         event.event_type == "ProviderErrorClassified"
             && event
                 .payload_json
                 .contains("\"category\":\"unsupported_capability\"")
+            && event.payload_json.contains("\"operator_note\"")
     }));
 
     let _ = shutdown_tx.send(());

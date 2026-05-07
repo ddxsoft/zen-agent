@@ -101,10 +101,16 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         .unwrap_or_default();
     let provider_error = match (
         snapshot.latest_provider_error_category.as_deref(),
+        snapshot.latest_provider_error_provider.as_deref(),
+        snapshot.latest_provider_error_model.as_deref(),
         snapshot.latest_provider_error_message.as_deref(),
+        snapshot.latest_provider_error_note.as_deref(),
     ) {
-        (Some(category), Some(message)) => format!("{category} {message}"),
-        (Some(category), None) => category.to_owned(),
+        (Some(category), Some(provider), Some(model), Some(message), Some(note)) => {
+            format!("{category} {provider}/{model} {message} | {note}")
+        }
+        (Some(category), _, _, Some(message), _) => format!("{category} {message}"),
+        (Some(category), _, _, None, _) => category.to_owned(),
         _ => String::new(),
     };
     let active_provider = snapshot.active_provider.clone().unwrap_or_default();

@@ -423,6 +423,25 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn cli_diagnostics_formats_normalized_provider_error_contract() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        latest_provider_error_category: Some("timeout".to_owned()),
+        latest_provider_error_message: Some("provider request timed out".to_owned()),
+        latest_provider_error_provider: Some("openai-compatible".to_owned()),
+        latest_provider_error_model: Some("qwen2.5-coder".to_owned()),
+        latest_provider_error_note: Some(
+            "Retry or increase timeout_secs if the provider is healthy.".to_owned(),
+        ),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+    assert!(rendered.contains("provider_error: timeout"));
+    assert!(rendered.contains("openai-compatible/qwen2.5-coder"));
+    assert!(rendered.contains("timeout_secs"));
+}
+
+#[test]
 fn cli_formats_provider_status_with_normalized_capability_metadata() {
     let rendered = zen_agent_cli::format_provider_status(&zen_agent_cli::client::ProviderStatusSnapshot {
         provider: "stub".to_owned(),

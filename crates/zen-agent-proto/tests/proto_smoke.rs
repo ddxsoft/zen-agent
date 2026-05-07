@@ -245,7 +245,11 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
         recovery_projection_state: "REBUILT".to_owned(),
         latest_compression_summary: "threshold_exceeded through=17".to_owned(),
         latest_provider_error_category: "timeout".to_owned(),
-        latest_provider_error_message: "provider timeout: request timed out".to_owned(),
+        latest_provider_error_message: "provider request timed out".to_owned(),
+        latest_provider_error_provider: "openai-compatible".to_owned(),
+        latest_provider_error_model: "qwen2.5-coder".to_owned(),
+        latest_provider_error_note:
+            "Retry or increase timeout_secs if the provider is healthy.".to_owned(),
         active_provider: "openai-compatible".to_owned(),
         active_model: "qwen2.5-coder".to_owned(),
         latest_tool_name: String::new(),
@@ -258,6 +262,7 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
 
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
+    assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
 }
 
 #[test]

@@ -2,7 +2,8 @@ use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload,
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     AssistantDeltaPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, ProviderErrorClassifiedPayload, RuntimeEventKind,
+    ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
+    RuntimeEventKind,
     SessionInterruptedPayload, SessionResumedPayload, TaskStateChangedPayload,
     ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
@@ -169,11 +170,35 @@ fn provider_error_event_payload_classifies_operator_visible_error() {
         model: "qwen2.5-coder".to_owned(),
         category: "auth_missing".to_owned(),
         message: "missing api key env value for OPENAI_API_KEY".to_owned(),
+        operator_note: "Set the configured api_key_env before starting the service.".to_owned(),
     };
 
     assert_eq!(RuntimeEventKind::ProviderErrorClassified.as_str(), "ProviderErrorClassified");
     assert_eq!(payload.category, "auth_missing");
     assert!(payload.message.contains("OPENAI_API_KEY"));
+}
+
+#[test]
+fn normalized_provider_error_roundtrips_with_operator_note() -> anyhow::Result<()> {
+    let error = NormalizedProviderError::timeout("provider request timed out");
+    assert_eq!(error.category, "timeout");
+    assert_eq!(error.message, "provider request timed out");
+    assert!(error.operator_note.contains("timeout_secs"));
+
+    let payload = ProviderErrorClassifiedPayload {
+        task_id: "task-1".to_owned(),
+        provider: "openai-compatible".to_owned(),
+        model: "qwen2.5-coder".to_owned(),
+        category: error.category.clone(),
+        message: error.message.clone(),
+        operator_note: error.operator_note.clone(),
+    };
+    let encoded = serde_json::to_string(&payload)?;
+    assert!(encoded.contains("\"operator_note\""));
+
+    let decoded: ProviderErrorClassifiedPayload = serde_json::from_str(&encoded)?;
+    assert!(decoded.operator_note.contains("timeout_secs"));
+    Ok(())
 }
 
 #[test]

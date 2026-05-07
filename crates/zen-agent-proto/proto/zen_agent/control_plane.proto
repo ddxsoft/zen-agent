@@ -407,6 +407,9 @@ message GetSessionDiagnosticsReply {
   string active_tool_calls_state = 28;
   optional string active_tool_calls_unsupported_reason = 29;
   optional uint32 active_max_context_units = 30;
+  string latest_provider_error_provider = 31;
+  string latest_provider_error_model = 32;
+  string latest_provider_error_note = 33;
 }
 
 message GetTaskDiagnosticsRequest {

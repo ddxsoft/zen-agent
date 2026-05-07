@@ -549,7 +549,7 @@ pub fn draw_session_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(6),
-        Constraint::Length(8),
+        Constraint::Length(9),
         Constraint::Min(8),
     ])
     .split(frame.area());
@@ -572,11 +572,18 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
             snapshot.active_model.as_deref().unwrap_or(""),
+            format_provider_error(
+                snapshot.latest_provider_error_category.as_deref(),
+                snapshot.latest_provider_error_provider.as_deref(),
+                snapshot.latest_provider_error_model.as_deref(),
+                snapshot.latest_provider_error_message.as_deref(),
+                snapshot.latest_provider_error_note.as_deref(),
+            ),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -778,8 +785,8 @@ pub fn render_task_diagnostics_to_string(
 pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(9),
-        Constraint::Min(10),
-        Constraint::Length(9),
+        Constraint::Length(7),
+        Constraint::Length(10),
         Constraint::Length(4),
     ])
     .split(frame.area());
@@ -836,7 +843,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
+            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -847,6 +854,13 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
                 .active_max_context_units
                 .map(|v| v.to_string())
                 .unwrap_or_default(),
+            format_provider_error(
+                snapshot.latest_provider_error_category.as_deref(),
+                snapshot.latest_provider_error_provider.as_deref(),
+                snapshot.latest_provider_error_model.as_deref(),
+                snapshot.latest_provider_error_message.as_deref(),
+                snapshot.latest_provider_error_note.as_deref(),
+            ),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -1056,6 +1070,23 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_provider_error(
+    category: Option<&str>,
+    provider: Option<&str>,
+    model: Option<&str>,
+    message: Option<&str>,
+    note: Option<&str>,
+) -> String {
+    match (category, provider, model, message, note) {
+        (Some(category), Some(provider), Some(model), Some(message), Some(note)) => {
+            format!("{category} {provider}/{model} {message} | {note}")
+        }
+        (Some(category), _, _, Some(message), _) => format!("{category} {message}"),
+        (Some(category), _, _, None, _) => category.to_owned(),
+        _ => String::new(),
+    }
 }
 
 fn approval_target(approval: &ApprovalRequestSnapshot) -> String {

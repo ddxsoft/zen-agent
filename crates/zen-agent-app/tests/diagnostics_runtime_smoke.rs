@@ -310,6 +310,49 @@ struct MetadataTestModel {
     calls: Arc<AtomicUsize>,
 }
 
+#[derive(Debug, Clone)]
+enum FailureMode {
+    NormalizedTimeout,
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct FailingMetadataTestModel {
+    provider: String,
+    model: String,
+    failure_mode: FailureMode,
+}
+
+#[async_trait]
+impl ChatModelPort for FailingMetadataTestModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        match self.failure_mode {
+            FailureMode::NormalizedTimeout => Err(
+                zen_agent_domain::NormalizedProviderError::timeout(
+                    "provider request timed out",
+                )
+                .into(),
+            ),
+            FailureMode::Unknown => Err(anyhow::anyhow!("socket exploded")),
+        }
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
+        }
+    }
+}
+
 #[async_trait]
 impl ChatModelPort for MetadataTestModel {
     async fn complete(&self, _request: ChatCompletionRequest) -> anyhow::Result<ChatCompletionResult> {
@@ -413,7 +456,11 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         .await
         .expect_err("tool-less model should fail before provider call");
 
-    assert!(error.to_string().contains("unsupported provider capability"));
+    assert!(
+        error
+            .to_string()
+            .contains("tool calls unsupported for active model test-provider/tool-less-model")
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
@@ -430,7 +477,83 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ProviderErrorClassified"
             && event.payload_json.contains("\"category\":\"unsupported_capability\"")
+            && event.payload_json.contains("\"operator_note\"")
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Result<()> {
+    let db_url = temp_db_url("normalized-provider-error");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        FailingMetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "test-model".to_owned(),
+            failure_mode: FailureMode::NormalizedTimeout,
+        },
+    )
+    .await?;
+    let started = service.start_session().await?;
+    let error = service
+        .submit_prompt(started.session_id.clone(), "hello error".to_owned())
+        .await
+        .expect_err("timeout model should fail");
+    assert!(error.to_string().contains("provider request timed out"));
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(snapshot.latest_provider_error_category.as_deref(), Some("timeout"));
+    assert_eq!(
+        snapshot.latest_provider_error_provider.as_deref(),
+        Some("test-provider")
+    );
+    assert_eq!(snapshot.latest_provider_error_model.as_deref(), Some("test-model"));
+    assert!(snapshot
+        .latest_provider_error_note
+        .as_deref()
+        .unwrap_or("")
+        .contains("timeout_secs"));
+    assert!(snapshot.runtime_events.iter().any(|event| {
+        event.event_kind == "ProviderErrorClassified"
+            && event.payload_json.contains("\"operator_note\"")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible() -> Result<()> {
+    let db_url = temp_db_url("unknown-provider-error");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        FailingMetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "test-model".to_owned(),
+            failure_mode: FailureMode::Unknown,
+        },
+    )
+    .await?;
+    let started = service.start_session().await?;
+    let error = service
+        .submit_prompt(started.session_id.clone(), "hello unknown".to_owned())
+        .await
+        .expect_err("unknown provider error should fail");
+    assert!(error.to_string().contains("socket exploded"));
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(
+        snapshot.latest_provider_error_category.as_deref(),
+        Some("unknown_provider_error")
+    );
+    assert!(snapshot
+        .latest_provider_error_message
+        .as_deref()
+        .unwrap_or("")
+        .contains("socket exploded"));
+    assert!(snapshot
+        .latest_provider_error_note
+        .as_deref()
+        .unwrap_or("")
+        .contains("Inspect provider logs"));
     Ok(())
 }
 

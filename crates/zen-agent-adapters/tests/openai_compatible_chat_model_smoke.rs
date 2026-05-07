@@ -5,7 +5,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall, ToolInputSchema,
-    ToolSpec,
+    ToolSpec, NormalizedProviderError,
 };
 use zen_agent_ports::{ChatModelPort, ToolRegistryPort, ToolSpecQuery};
 
@@ -247,7 +247,11 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
         })
         .await
         .expect_err("401 should fail");
-    assert!(auth_err.to_string().contains("provider auth"));
+    let auth_normalized = auth_err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized auth");
+    assert_eq!(auth_normalized.category, "auth_rejected");
+    assert!(auth_err.to_string().contains("http status 401"));
 
     let http_server = TestHttpServer::spawn(
         vec![HttpResponseSpec::json(502, r#"{"error":"upstream down"}"#)],
@@ -267,7 +271,11 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
         })
         .await
         .expect_err("502 should fail");
-    assert!(http_err.to_string().contains("provider http"));
+    let http_normalized = http_err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized http");
+    assert_eq!(http_normalized.category, "http_error");
+    assert!(http_err.to_string().contains("provider returned http status 502"));
 
     let schema_server = TestHttpServer::spawn(
         vec![HttpResponseSpec::json(200, r#"{"choices":[{"message":{"role":"assistant"}}]}"#)],
@@ -287,7 +295,11 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
         })
         .await
         .expect_err("missing content/tool_calls should fail");
-    assert!(schema_err.to_string().contains("provider schema mismatch"));
+    let schema_normalized = schema_err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized schema");
+    assert_eq!(schema_normalized.category, "schema_mismatch");
+    assert!(schema_err.to_string().contains("provider response missing assistant content"));
     Ok(())
 }
 
@@ -318,7 +330,102 @@ async fn openai_compatible_chat_model_classifies_timeout() -> Result<()> {
         .await
         .expect_err("timeout should fail");
 
-    assert!(error.to_string().contains("provider timeout"));
+    let normalized = error
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized timeout");
+    assert_eq!(normalized.category, "timeout");
+    assert!(error.to_string().contains("provider request timed out"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_returns_normalized_auth_error() -> Result<()> {
+    let server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(401, r#"{"error":"bad auth"}"#)],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+
+    let err = model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("401 should fail");
+
+    let normalized = err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized provider error");
+    assert_eq!(normalized.category, "auth_rejected");
+    assert!(normalized.message.contains("401"));
+    assert!(normalized.operator_note.contains("API key"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn openai_compatible_chat_model_returns_normalized_timeout_and_schema_errors() -> Result<()>
+{
+    let timeout_server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::delayed_json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"late"}}]}"#,
+            std::time::Duration::from_millis(150),
+        )],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let timeout_model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        timeout_server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_millis(25),
+    )?;
+    let timeout_err = timeout_model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("timeout should fail");
+    let timeout = timeout_err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized timeout");
+    assert_eq!(timeout.category, "timeout");
+    assert!(timeout.operator_note.contains("timeout_secs"));
+
+    let schema_server = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant"}}]}"#,
+        )],
+        Arc::new(Mutex::new(Vec::new())),
+    )
+    .await?;
+    let schema_model = zen_agent_adapters::OpenAiCompatibleChatModel::new(
+        schema_server.base_url(),
+        "gpt-4.1-mini".to_owned(),
+        "test-key".to_owned(),
+        std::time::Duration::from_secs(5),
+    )?;
+    let schema_err = schema_model
+        .complete(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        })
+        .await
+        .expect_err("schema mismatch should fail");
+    let schema = schema_err
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized schema mismatch");
+    assert_eq!(schema.category, "schema_mismatch");
+    assert!(schema.operator_note.contains("adapter response decoding"));
     Ok(())
 }
 

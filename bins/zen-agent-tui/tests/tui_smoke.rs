@@ -87,6 +87,9 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_compression_summary: None,
         latest_provider_error_category: None,
         latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
         active_provider: None,
         active_model: None,
         active_streaming_state: None,
@@ -138,6 +141,9 @@ fn chat_screen_renders_denied_approval_note() {
         latest_compression_summary: None,
         latest_provider_error_category: None,
         latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
         active_provider: None,
         active_model: None,
         active_streaming_state: None,
@@ -197,6 +203,9 @@ fn tui_approval_safety_smoke() {
         latest_compression_summary: None,
         latest_provider_error_category: None,
         latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
         active_provider: None,
         active_model: None,
         active_streaming_state: None,
@@ -246,6 +255,9 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_compression_summary: None,
         latest_provider_error_category: None,
         latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
         active_provider: None,
         active_model: None,
         active_streaming_state: None,
@@ -331,6 +343,53 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_chat_screen_renders_normalized_provider_error_contract() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "ProviderErrorClassified"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![("user", "hello"), ("assistant", "stub-error")],
+        ),
+        latest_task: Some(task_snapshot("task-1", "FAILED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: Some("timeout".to_owned()),
+        latest_provider_error_message: Some("provider request timed out".to_owned()),
+        latest_provider_error_provider: Some("openai-compatible".to_owned()),
+        latest_provider_error_model: Some("qwen2.5-coder".to_owned()),
+        latest_provider_error_note: Some(
+            "Retry or increase timeout_secs if the provider is healthy.".to_owned(),
+        ),
+        active_provider: Some("openai-compatible".to_owned()),
+        active_model: Some("qwen2.5-coder".to_owned()),
+        active_streaming_state: Some("supported".to_owned()),
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: Some("supported".to_owned()),
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: Some(32_000),
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
+    assert!(rendered.contains("provider_error"));
+    assert!(rendered.contains("qwen2.5-coder"));
+    assert!(rendered.contains("timeout_secs"));
+}
+
+#[test]
 fn tui_chat_state_reduces_tool_completed_contract() {
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
@@ -405,6 +464,9 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
         latest_provider_error_category: None,
         latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
         active_provider: Some("stub".to_owned()),
         active_model: Some("stub".to_owned()),
         active_streaming_state: Some("supported".to_owned()),

@@ -211,6 +211,9 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_compression_summary: Option<String>,
     pub latest_provider_error_category: Option<String>,
     pub latest_provider_error_message: Option<String>,
+    pub latest_provider_error_provider: Option<String>,
+    pub latest_provider_error_model: Option<String>,
+    pub latest_provider_error_note: Option<String>,
     pub active_provider: Option<String>,
     pub active_model: Option<String>,
     pub active_streaming_state: Option<String>,
@@ -984,7 +987,9 @@ where
             .await?;
             let tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
             if !tools.is_empty() && !self.chat_model.supports_tools() {
-                let message = "unsupported provider capability".to_owned();
+                let normalized = zen_agent_domain::NormalizedProviderError::unsupported_capability(
+                    format!("tool calls unsupported for active model {provider}/{model}"),
+                );
                 self.append_runtime_event(
                     &session.session_id,
                     &mut next_sequence_no,
@@ -993,8 +998,9 @@ where
                         task_id: executing_task.task_id.0.to_string(),
                         provider: provider.clone(),
                         model: model.clone(),
-                        category: "unsupported_capability".to_owned(),
-                        message: message.clone(),
+                        category: normalized.category.clone(),
+                        message: normalized.message.clone(),
+                        operator_note: normalized.operator_note.clone(),
                     })?,
                 )
                 .await?;
@@ -1002,11 +1008,11 @@ where
                     .transition_task(
                         executing_task,
                         TaskLifecycleState::Failed,
-                        &message,
+                        &normalized.message,
                         task_events,
                     )
                     .await;
-                return Err(anyhow!(message));
+                return Err(normalized.into());
             }
             let completion = match self
                 .chat_model
@@ -1018,7 +1024,7 @@ where
             {
                 Ok(completion) => completion,
                 Err(error) => {
-                    let classified = classify_provider_error(&error.to_string());
+                    let normalized = normalize_provider_error(&error);
                     self.append_runtime_event(
                         &session.session_id,
                         &mut next_sequence_no,
@@ -1027,8 +1033,9 @@ where
                             task_id: executing_task.task_id.0.to_string(),
                             provider: provider.clone(),
                             model: model.clone(),
-                            category: classified.0.to_owned(),
-                            message: classified.1,
+                            category: normalized.category.clone(),
+                            message: normalized.message.clone(),
+                            operator_note: normalized.operator_note.clone(),
                         })?,
                     )
                     .await?;
@@ -1747,6 +1754,7 @@ where
             .map(|event| event.event_kind.as_str().to_owned());
         let latest_context = latest_context_payload(&all_runtime_events);
         let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
+        let latest_provider_error = latest_provider_error_payload(&all_runtime_events);
         let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
         let latest_projection = self
             .context_projection_store
@@ -1803,9 +1811,18 @@ where
             latest_provider_error_category: latest_provider_error_payload(&all_runtime_events)
                 .as_ref()
                 .map(|payload| payload.category.clone()),
-            latest_provider_error_message: latest_provider_error_payload(&all_runtime_events)
+            latest_provider_error_message: latest_provider_error
                 .as_ref()
                 .map(|payload| payload.message.clone()),
+            latest_provider_error_provider: latest_provider_error
+                .as_ref()
+                .map(|payload| payload.provider.clone()),
+            latest_provider_error_model: latest_provider_error
+                .as_ref()
+                .map(|payload| payload.model.clone()),
+            latest_provider_error_note: latest_provider_error
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.operator_note.clone())),
             active_provider: latest_model_metadata
                 .as_ref()
                 .map(|payload| payload.provider.clone()),
@@ -3866,21 +3883,28 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     }
 }
 
-fn classify_provider_error(message: &str) -> (&'static str, String) {
+fn normalize_provider_error(error: &anyhow::Error) -> zen_agent_domain::NormalizedProviderError {
+    if let Some(normalized) = error.downcast_ref::<zen_agent_domain::NormalizedProviderError>() {
+        return normalized.clone();
+    }
+
+    let message = error.to_string();
     if message.contains("missing api key env value") {
-        ("auth_missing", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::auth_missing(
+            message.rsplit(' ').next().unwrap_or("OPENAI_API_KEY"),
+        )
     } else if message.contains("provider auth:") {
-        ("auth_rejected", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::auth_rejected(401)
     } else if message.contains("provider timeout:") {
-        ("timeout", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::timeout(message)
     } else if message.contains("provider http:") {
-        ("http_error", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::http_error(message)
     } else if message.contains("provider schema mismatch:") {
-        ("schema_mismatch", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::schema_mismatch(message)
     } else if message.contains("unsupported provider capability") {
-        ("unsupported_capability", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::unsupported_capability(message)
     } else {
-        ("unknown_provider_error", message.to_owned())
+        zen_agent_domain::NormalizedProviderError::unknown(message)
     }
 }
 

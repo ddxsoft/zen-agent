@@ -267,6 +267,8 @@ pub struct ProviderErrorClassifiedPayload {
     pub model: String,
     pub category: String,
     pub message: String,
+    #[serde(default)]
+    pub operator_note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

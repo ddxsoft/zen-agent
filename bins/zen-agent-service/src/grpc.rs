@@ -854,6 +854,13 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .latest_provider_error_category
                 .unwrap_or_default(),
             latest_provider_error_message: snapshot.latest_provider_error_message.unwrap_or_default(),
+            latest_provider_error_provider: snapshot
+                .latest_provider_error_provider
+                .unwrap_or_default(),
+            latest_provider_error_model: snapshot
+                .latest_provider_error_model
+                .unwrap_or_default(),
+            latest_provider_error_note: snapshot.latest_provider_error_note.unwrap_or_default(),
             active_provider: snapshot.active_provider.unwrap_or_default(),
             active_model: snapshot.active_model.unwrap_or_default(),
             active_streaming_state: snapshot.active_streaming_state.unwrap_or_default(),
@@ -1048,6 +1055,21 @@ fn internal_error(error: anyhow::Error) -> tonic::Status {
     tonic::Status::internal(error.to_string())
 }
 
+fn map_normalized_provider_status(
+    error: &zen_agent_domain::NormalizedProviderError,
+) -> tonic::Status {
+    match error.category.as_str() {
+        "auth_missing" | "auth_rejected" => tonic::Status::unauthenticated(error.message.clone()),
+        "timeout" => tonic::Status::deadline_exceeded(error.message.clone()),
+        "http_error" => tonic::Status::unavailable(error.message.clone()),
+        "unsupported_capability" => {
+            tonic::Status::failed_precondition(error.message.clone())
+        }
+        "schema_mismatch" => tonic::Status::data_loss(error.message.clone()),
+        _ => tonic::Status::internal(error.message.clone()),
+    }
+}
+
 fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatusSnapshot {
     ProviderStatusSnapshot {
         provider: status.provider,
@@ -1081,6 +1103,10 @@ fn map_model_descriptor(model: ResolvedModelEntry) -> ModelDescriptor {
 }
 
 fn map_submit_prompt_error(error: anyhow::Error) -> tonic::Status {
+    if let Some(normalized) = error.downcast_ref::<zen_agent_domain::NormalizedProviderError>() {
+        return map_normalized_provider_status(normalized);
+    }
+
     match error.to_string().as_str() {
         "session not found" => tonic::Status::not_found("session not found"),
         "session interrupted" => tonic::Status::failed_precondition("session interrupted"),

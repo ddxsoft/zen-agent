@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall, ToolInputField, ToolSpec,
+    ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -70,26 +70,33 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
         let response_text = response
             .text()
             .await
-            .map_err(|error| anyhow!("provider http: failed to read response body: {error}"))?;
+            .map_err(|error| {
+                NormalizedProviderError::http_error(format!(
+                    "failed to read provider response body: {error}"
+                ))
+            })?;
 
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-            return Err(anyhow!("provider auth: http status {}", status.as_u16()));
+            return Err(NormalizedProviderError::auth_rejected(status.as_u16()).into());
         }
         if !status.is_success() {
-            return Err(anyhow!(
-                "provider http: status {} body {}",
+            return Err(NormalizedProviderError::http_error(format!(
+                "provider returned http status {} body {}",
                 status.as_u16(),
                 response_text
-            ));
+            ))
+            .into());
         }
 
         let decoded: OpenAiCompatibleResponse = serde_json::from_str(&response_text)
-            .map_err(|error| anyhow!("provider schema mismatch: {error}"))?;
+            .map_err(|error| NormalizedProviderError::schema_mismatch(error.to_string()))?;
         let message = decoded
             .choices
             .into_iter()
             .next()
-            .ok_or_else(|| anyhow!("provider schema mismatch: missing first choice"))?
+            .ok_or_else(|| {
+                NormalizedProviderError::schema_mismatch("provider response missing first choice")
+            })?
             .message;
 
         if let Some(tool_calls) = message.tool_calls {
@@ -116,17 +123,18 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
             });
         }
 
-        Err(anyhow!(
-            "provider schema mismatch: expected assistant content or tool_calls"
-        ))
+        Err(NormalizedProviderError::schema_mismatch(
+            "provider response missing assistant content and tool_calls",
+        )
+        .into())
     }
 }
 
 fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
     if error.is_timeout() {
-        anyhow!("provider timeout: {error}")
+        NormalizedProviderError::timeout("provider request timed out").into()
     } else {
-        anyhow!("provider http: {error}")
+        NormalizedProviderError::http_error(format!("provider transport failure: {error}")).into()
     }
 }
 
