@@ -569,14 +569,29 @@ async fn cli_operational_workflow_surfaces_resume_and_background_state() -> Resu
         "background:echo operational",
     )
     .await?;
-    sleep(Duration::from_millis(400)).await;
-
-    let task_output = zen_agent_cli::run_task_command(endpoint.clone(), task_id).await?;
+    let mut task_output = String::new();
+    for _ in 0..20 {
+        task_output = zen_agent_cli::run_task_command(endpoint.clone(), task_id.clone()).await?;
+        if task_output.contains("state: COMPLETED")
+            && task_output.contains("latest_background_job_state: SUCCEEDED")
+        {
+            break;
+        }
+        sleep(Duration::from_millis(150)).await;
+    }
     assert!(task_output.contains("background_job_id:"));
     assert!(task_output.contains("latest_background_job_state: SUCCEEDED"));
 
-    let session_output =
-        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 12).await?;
+    let mut session_output = String::new();
+    for _ in 0..20 {
+        session_output =
+            zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 12)
+                .await?;
+        if session_output.contains("latest_background_job_state: SUCCEEDED") {
+            break;
+        }
+        sleep(Duration::from_millis(150)).await;
+    }
     assert!(session_output.contains("latest_background_job_id:"));
     assert!(session_output.contains("latest_background_job_state: SUCCEEDED"));
 

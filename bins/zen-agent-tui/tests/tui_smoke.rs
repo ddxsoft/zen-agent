@@ -531,9 +531,14 @@ async fn reconnecting_tui_task_board_reads_background_completion_from_backend() 
     let session_id = start_session(endpoint.clone()).await?;
     submit_prompt(endpoint.clone(), session_id, "background:echo hello world").await?;
 
-    sleep(Duration::from_millis(400)).await;
-
-    let rendered = zen_agent_tui::run_tasks_once_for_test(endpoint.clone(), 240, 24).await?;
+    let mut rendered = String::new();
+    for _ in 0..20 {
+        rendered = zen_agent_tui::run_tasks_once_for_test(endpoint.clone(), 240, 24).await?;
+        if rendered.contains("COMPLETED") && rendered.contains("SUCCEEDED") {
+            break;
+        }
+        sleep(Duration::from_millis(150)).await;
+    }
 
     assert!(rendered.contains("COMPLETED"));
     assert!(rendered.contains("SUCCEEDED"));
