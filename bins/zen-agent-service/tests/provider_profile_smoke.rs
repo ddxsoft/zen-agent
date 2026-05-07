@@ -25,6 +25,19 @@ async fn provider_control_reports_and_switches_service_owned_model() -> Result<(
 
     let list = client.list_models(ListModelsRequest {}).await?.into_inner();
     assert!(list.models.iter().any(|model| model.model == "stub-alt"));
+    let alt = list
+        .models
+        .iter()
+        .find(|model| model.model == "stub-alt")
+        .expect("stub-alt model");
+    assert_eq!(alt.max_context_units, Some(4_000));
+    assert!(!alt.supports_tools);
+    assert_eq!(alt.tool_calls_state, "unsupported");
+    assert_eq!(
+        alt.tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
+    assert_eq!(alt.streaming_state, "supported");
 
     let switched = client
         .switch_model(SwitchModelRequest {
@@ -33,7 +46,15 @@ async fn provider_control_reports_and_switches_service_owned_model() -> Result<(
         .await?
         .into_inner();
     assert_eq!(switched.previous_model, "stub");
-    assert_eq!(switched.status.expect("status").active_model, "stub-alt");
+    let status = switched.status.expect("status");
+    assert_eq!(status.active_model, "stub-alt");
+    assert_eq!(status.tool_calls_state, "unsupported");
+    assert_eq!(status.streaming_state, "supported");
+    assert_eq!(status.max_context_units, Some(4_000));
+    assert_eq!(
+        status.tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -70,8 +91,21 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
         .await?
         .into_inner();
 
+    assert_eq!(inspected.active_model, "stub-alt");
+    assert_eq!(inspected.active_tool_calls_state, "unsupported");
+    assert_eq!(
+        inspected.active_tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
+    assert_eq!(inspected.active_max_context_units, Some(4_000));
     assert!(inspected.runtime_events.iter().any(|event| {
-        event.event_type == "ModelCallStarted" && event.payload_json.contains("\"model\":\"stub-alt\"")
+        event.event_type == "ModelCallStarted"
+            && event.payload_json.contains("\"model\":\"stub-alt\"")
+            && event.payload_json.contains("\"tool_calls_state\":\"unsupported\"")
+            && event
+                .payload_json
+                .contains("\"tool_calls_unsupported_reason\":\"model_unsupported\"")
+            && event.payload_json.contains("\"max_context_units\":4000")
     }));
 
     let _ = shutdown_tx.send(());
@@ -161,14 +195,18 @@ async fn spawn_provider_profile_service(
         "display_name":"Stub",
         "max_context_units":8000,
         "supports_tools":true,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
       },
       {
         "model":"stub-alt",
         "display_name":"Stub Alt",
         "max_context_units":4000,
         "supports_tools":false,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
       }
     ]
   }
