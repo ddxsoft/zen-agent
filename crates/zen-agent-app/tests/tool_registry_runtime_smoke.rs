@@ -77,7 +77,7 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
         .await
         .expect_err("unknown tool should fail");
 
-    assert!(err.to_string().contains("policy denied tool: unknown.tool"));
+    assert!(err.to_string().contains("policy rejected tool: unknown.tool"));
 
     let session = service
         .get_session(started.session_id.clone())

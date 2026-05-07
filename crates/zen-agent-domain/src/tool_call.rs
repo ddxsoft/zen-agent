@@ -7,6 +7,46 @@ use crate::{session::SessionId, task::TaskId};
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ToolCallId(pub Uuid);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolRuntimeOutcome {
+    Succeeded,
+    Denied,
+    Rejected,
+    Failed,
+}
+
+impl ToolRuntimeOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Succeeded => "SUCCEEDED",
+            Self::Denied => "DENIED",
+            Self::Rejected => "REJECTED",
+            Self::Failed => "FAILED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolRuntimeContractKind {
+    ApprovalDenied,
+    PolicyRejected,
+    SandboxRejected,
+    ToolFailed,
+    ToolSucceeded,
+}
+
+impl ToolRuntimeContractKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ApprovalDenied => "approval_denied",
+            Self::PolicyRejected => "policy_rejected",
+            Self::SandboxRejected => "sandbox_rejected",
+            Self::ToolFailed => "tool_failed",
+            Self::ToolSucceeded => "tool_succeeded",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolCallLifecycleState {
     Requested,

@@ -179,9 +179,9 @@ async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
             "tool:unknown.tool {}".to_owned(),
         )
         .await
-        .expect_err("unknown tool should be denied by policy");
+        .expect_err("unknown tool should be rejected by policy");
 
-    assert!(err.to_string().contains("policy denied tool: unknown.tool"));
+    assert!(err.to_string().contains("policy rejected tool: unknown.tool"));
     let session = service
         .get_session(started.session_id.clone())
         .await?

@@ -157,6 +157,9 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
             "not safe".to_owned(),
         )
         .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
     let transcript = service.get_session_transcript(started.session_id).await?;
 
     assert_eq!(denied.approval_state, "DENIED");
@@ -171,6 +174,21 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
             && item.text.contains("approval denied")
             && item.text.contains("not executed")
     }));
+    let denied_event = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"DENIED\"")
+        })
+        .expect("denied tool completion event");
+    let payload: serde_json::Value = serde_json::from_str(&denied_event.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+
+    assert_eq!(payload["outcome"], "DENIED");
+    assert_eq!(output["contract_kind"], "approval_denied");
+    assert_eq!(output["not_executed"], true);
+    assert_eq!(output["assistant_visible"], true);
+    assert_eq!(output["tool_visible"], true);
+    assert_eq!(output["transcript_visible"], true);
     Ok(())
 }
 
@@ -205,6 +223,118 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
 }
 
 #[tokio::test]
+async fn policy_rejected_tool_records_non_executed_outcome_contract() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let prompt = "tool:unknown.tool {\"value\":\"hello\"}".to_owned();
+
+    let err = service
+        .submit_prompt(started.session_id.clone(), prompt)
+        .await
+        .expect_err("unknown tool should be policy rejected");
+    assert!(err.to_string().contains("policy rejected tool: unknown.tool"));
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let rejected = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("\"REJECTED\"")
+                && event.payload_json.contains("policy_rejected")
+        })
+        .expect("policy rejected tool completion event");
+    let payload: serde_json::Value = serde_json::from_str(&rejected.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+
+    assert_eq!(payload["tool_name"], "unknown.tool");
+    assert_eq!(payload["outcome"], "REJECTED");
+    assert_eq!(output["contract_kind"], "policy_rejected");
+    assert_eq!(output["not_executed"], true);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
+    let workspace = unique_workspace("executor-failed-contract")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"missing/note.txt\",\"content\":\"blocked\"}"
+                .to_owned(),
+        )
+        .await?;
+    let err = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await
+        .expect_err("write without create_dirs should fail");
+    assert!(err.to_string().contains("parent directory does not exist"));
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let failed = events
+        .iter()
+        .find(|event| {
+            event.event_kind == "ToolCallCompleted"
+                && event.payload_json.contains("\"FAILED\"")
+                && event.payload_json.contains("tool_failed")
+        })
+        .expect("failed tool completion event");
+    let payload: serde_json::Value = serde_json::from_str(&failed.payload_json)?;
+    let output: serde_json::Value = serde_json::from_str(payload["output_json"].as_str().unwrap())?;
+
+    assert_eq!(payload["outcome"], "FAILED");
+    assert_eq!(output["contract_kind"], "tool_failed");
+    assert_eq!(output["not_executed"], false);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to echo hello".to_owned(),
+        )
+        .await?;
+    let denied = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "operator denied".to_owned(),
+        )
+        .await?;
+    let transcript = service.get_session_transcript(started.session_id).await?;
+
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+    assert!(transcript.items.iter().any(|item| {
+        item.role == "tool"
+            && item.text.contains("approval_denied")
+            && item.text.contains("\"not_executed\":true")
+    }));
+    assert!(transcript.items.iter().any(|item| {
+        item.role == "assistant" && item.text.contains("stub-approval-denied:")
+    }));
+    assert!(!transcript
+        .items
+        .iter()
+        .any(|item| item.text.contains("approved-tool-finished: hello")));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -223,11 +353,20 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
             "ok".to_owned(),
         )
         .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
     let transcript = service
         .get_session_transcript(started.session_id.clone())
         .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert!(events.iter().any(|event| {
+        event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"SUCCEEDED\"")
+    }));
+    assert!(!events.iter().any(|event| {
+        event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"not_executed\":true")
+    }));
     assert!(transcript
         .items
         .iter()

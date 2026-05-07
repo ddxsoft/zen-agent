@@ -1,4 +1,6 @@
-use zen_agent_domain::{ApprovalRequestState, ToolCallLifecycleState};
+use zen_agent_domain::{
+    ApprovalRequestState, ToolCallLifecycleState, ToolRuntimeContractKind, ToolRuntimeOutcome,
+};
 
 #[test]
 fn tool_and_approval_lifecycle_contracts_hold() {
@@ -28,4 +30,27 @@ fn approval_request_carries_operator_visible_safety_context() {
     assert_eq!(context.sandbox_profile_name, "WORKSPACE_SHELL");
     assert!(context.pattern_key.contains("native.shell.run"));
     assert!(context.operator_explanation.contains("workspace"));
+}
+
+#[test]
+fn tool_runtime_outcome_contract_names_are_stable() {
+    assert_eq!(ToolRuntimeOutcome::Succeeded.as_str(), "SUCCEEDED");
+    assert_eq!(ToolRuntimeOutcome::Denied.as_str(), "DENIED");
+    assert_eq!(ToolRuntimeOutcome::Rejected.as_str(), "REJECTED");
+    assert_eq!(ToolRuntimeOutcome::Failed.as_str(), "FAILED");
+
+    assert_eq!(
+        ToolRuntimeContractKind::ApprovalDenied.as_str(),
+        "approval_denied"
+    );
+    assert_eq!(
+        ToolRuntimeContractKind::PolicyRejected.as_str(),
+        "policy_rejected"
+    );
+    assert_eq!(
+        ToolRuntimeContractKind::SandboxRejected.as_str(),
+        "sandbox_rejected"
+    );
+    assert_eq!(ToolRuntimeContractKind::ToolFailed.as_str(), "tool_failed");
+    assert_eq!(ToolRuntimeContractKind::ToolSucceeded.as_str(), "tool_succeeded");
 }

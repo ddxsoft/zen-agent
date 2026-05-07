@@ -60,7 +60,10 @@ pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
 };
-pub use tool_call::{ToolCallId, ToolCallLifecycleState, ToolCallRecord};
+pub use tool_call::{
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolRuntimeContractKind,
+    ToolRuntimeOutcome,
+};
 pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 

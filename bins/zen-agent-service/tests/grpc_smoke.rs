@@ -396,6 +396,57 @@ async fn grpc_get_session_transcript_returns_backend_projected_messages() -> Res
 }
 
 #[tokio::test]
+async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut approval_client = ApprovalControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let waiting = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "tool:native.fs.write {\"path\":\"note.txt\",\"content\":\"blocked\"}"
+                .to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    let denied = approval_client
+        .respond_approval(RespondApprovalRequest {
+            approval_request_id: waiting.approval_request_id.clone(),
+            decision: "deny".to_owned(),
+            note: "not safe".to_owned(),
+            remember_for_profile: false,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(denied.approval_state, "DENIED");
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+
+    let transcript = session_client
+        .get_session_transcript(GetSessionTranscriptRequest {
+            session_id: started.session_id,
+        })
+        .await?
+        .into_inner();
+
+    assert!(transcript.items.iter().any(|item| {
+        item.role == "tool" && item.text.contains("approval_denied")
+    }));
+    assert!(transcript.items.iter().any(|item| {
+        item.role == "assistant" && item.text.contains("stub-approval-denied:")
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Result<()> {
     use tokio::time::{timeout, Duration};
 

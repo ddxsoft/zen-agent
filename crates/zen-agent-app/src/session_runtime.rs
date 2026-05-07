@@ -23,7 +23,7 @@ use zen_agent_domain::{
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
     ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolPolicyRequest, UserPromptSubmittedPayload,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
@@ -1252,6 +1252,40 @@ where
         Ok(updated)
     }
 
+    async fn append_non_executed_tool_outcome(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        task_id: &TaskId,
+        tool_name: String,
+        outcome: ToolRuntimeOutcome,
+        contract_kind: ToolRuntimeContractKind,
+        error: impl Into<String>,
+        message: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ToolCallCompleted,
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: format!("{}-{}", contract_kind.as_str(), Uuid::new_v4()),
+                task_id: task_id.0.to_string(),
+                tool_name,
+                outcome: outcome.as_str().to_owned(),
+                output_json: tool_runtime_contract_output_json(
+                    contract_kind,
+                    error,
+                    message,
+                    reason,
+                    true,
+                ),
+            })?,
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn execute_model_requested_tool_call(
         &self,
         session: SessionRecord,
@@ -2366,14 +2400,14 @@ where
                             tool_call_id: format!("denied-{}", approval.approval_request_id.0),
                             task_id: task.task_id.0.to_string(),
                             tool_name: action.tool_name,
-                            outcome: "DENIED".to_owned(),
-                            output_json: json!({
-                                "error": "approval denied",
-                                "not_executed": true,
-                                "message": "approval denied; tool not executed",
-                                "reason": approval.resolution_note.clone().unwrap_or_default(),
-                            })
-                            .to_string(),
+                            outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
+                            output_json: tool_runtime_contract_output_json(
+                                ToolRuntimeContractKind::ApprovalDenied,
+                                "approval denied",
+                                "approval denied; tool not executed",
+                                approval.resolution_note.clone().unwrap_or_default(),
+                                true,
+                            ),
                         })?,
                     )
                     .await?;
@@ -2451,19 +2485,34 @@ where
             .await?;
 
         if matches!(policy_decision.outcome, PolicyDecisionOutcome::Deny) {
+            let mut next_sequence_no = sequence_start + 1;
+            self.append_non_executed_tool_outcome(
+                &session.session_id,
+                &mut next_sequence_no,
+                &executing_task.task_id,
+                tool_prompt.requested_tool_name.clone(),
+                ToolRuntimeOutcome::Rejected,
+                ToolRuntimeContractKind::PolicyRejected,
+                "policy rejected",
+                format!("policy rejected tool: {}", tool_prompt.requested_tool_name),
+                policy_decision.reason.clone(),
+            )
+            .await?;
             let _ = self
-                .transition_task(
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
                     executing_task,
                     TaskLifecycleState::Failed,
-                    "policy denied tool",
+                    "policy rejected tool",
                     task_events,
+                    &mut next_sequence_no,
                 )
                 .await;
             return if tool_prompt.requested_tool_name == "echo" {
                 Err(anyhow!(policy_decision.reason))
             } else {
                 Err(anyhow!(
-                    "policy denied tool: {}",
+                    "policy rejected tool: {}",
                     tool_prompt.requested_tool_name
                 ))
             };
@@ -2907,7 +2956,7 @@ where
             Ok(execution) => execution,
             Err(error) => {
                 tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
-                tool_call.output_json = Some(json!({ "error": error.to_string() }).to_string());
+                tool_call.output_json = Some(tool_failed_output_json(error.to_string()));
                 tool_call.updated_at = OffsetDateTime::now_utc();
                 let failed_tool_call = match self.tool_call_store.update_tool_call(tool_call).await {
                     Ok(record) => record,
@@ -2934,7 +2983,7 @@ where
                             tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
                             task_id: waiting_task.task_id.0.to_string(),
                             tool_name: failed_tool_call.tool_name.clone(),
-                            outcome: failed_tool_call.lifecycle_state.as_str().to_owned(),
+                            outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
                             output_json: failed_tool_call.output_json.clone().unwrap_or_default(),
                         })
                         .unwrap_or_else(|_| "{\"error\":\"serialization failed\"}".to_owned()),
@@ -3776,6 +3825,37 @@ fn classify_provider_error(message: &str) -> (&'static str, String) {
     } else {
         ("unknown_provider_error", message.to_owned())
     }
+}
+
+fn tool_runtime_contract_output_json(
+    contract_kind: ToolRuntimeContractKind,
+    error: impl Into<String>,
+    message: impl Into<String>,
+    reason: impl Into<String>,
+    not_executed: bool,
+) -> String {
+    json!({
+        "contract_kind": contract_kind.as_str(),
+        "error": error.into(),
+        "message": message.into(),
+        "reason": reason.into(),
+        "not_executed": not_executed,
+        "tool_visible": true,
+        "transcript_visible": true,
+        "assistant_visible": true,
+    })
+    .to_string()
+}
+
+fn tool_failed_output_json(error: impl Into<String>) -> String {
+    let error = error.into();
+    tool_runtime_contract_output_json(
+        ToolRuntimeContractKind::ToolFailed,
+        error.clone(),
+        "tool execution failed",
+        error,
+        false,
+    )
 }
 
 fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignalEmittedPayload> {
