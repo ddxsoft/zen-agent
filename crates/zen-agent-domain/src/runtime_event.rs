@@ -80,6 +80,16 @@ pub struct ModelCallStartedPayload {
     pub task_id: String,
     pub provider: String,
     pub model: String,
+    #[serde(default)]
+    pub streaming_state: String,
+    #[serde(default)]
+    pub streaming_unsupported_reason: Option<String>,
+    #[serde(default)]
+    pub tool_calls_state: String,
+    #[serde(default)]
+    pub tool_calls_unsupported_reason: Option<String>,
+    #[serde(default)]
+    pub max_context_units: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

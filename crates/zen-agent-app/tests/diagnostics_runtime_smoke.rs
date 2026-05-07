@@ -7,7 +7,7 @@ use std::sync::{
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
 };
-use zen_agent_ports::ChatModelPort;
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
 #[tokio::test]
 async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<()> {
@@ -303,6 +303,10 @@ struct MetadataTestModel {
     provider: String,
     model: String,
     supports_tools: bool,
+    streaming_state: String,
+    tool_calls_state: String,
+    tool_calls_unsupported_reason: Option<String>,
+    max_context_units: Option<u32>,
     calls: Arc<AtomicUsize>,
 }
 
@@ -329,8 +333,20 @@ impl ChatModelPort for MetadataTestModel {
         self.supports_tools
     }
 
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            streaming_state: self.streaming_state.clone(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: self.tool_calls_state.clone(),
+            tool_calls_unsupported_reason: self.tool_calls_unsupported_reason.clone(),
+            max_context_units: self.max_context_units,
+        }
+    }
+
     fn max_context_units(&self) -> Option<u32> {
-        Some(4096)
+        self.max_context_units
     }
 }
 
@@ -343,6 +359,10 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
             provider: "test-provider".to_owned(),
             model: "test-model".to_owned(),
             supports_tools: true,
+            streaming_state: "supported".to_owned(),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
             calls: Arc::new(AtomicUsize::new(0)),
         },
     )
@@ -360,6 +380,8 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
         event.event_kind == "ModelCallStarted"
             && event.payload_json.contains("\"provider\":\"test-provider\"")
             && event.payload_json.contains("\"model\":\"test-model\"")
+            && event.payload_json.contains("\"tool_calls_state\":\"supported\"")
+            && event.payload_json.contains("\"max_context_units\":4096")
     }));
     Ok(())
 }
@@ -374,6 +396,10 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
             provider: "test-provider".to_owned(),
             model: "tool-less-model".to_owned(),
             supports_tools: false,
+            streaming_state: "supported".to_owned(),
+            tool_calls_state: "unsupported".to_owned(),
+            tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+            max_context_units: Some(4096),
             calls: calls.clone(),
         },
     )

@@ -47,6 +47,11 @@ fn assert_runtime_event_domain_smoke() {
         task_id: "task-1".to_owned(),
         provider: "stub".to_owned(),
         model: "stub".to_owned(),
+        streaming_state: String::new(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: String::new(),
+        tool_calls_unsupported_reason: None,
+        max_context_units: None,
     };
     let model_completed = ModelCallCompletedPayload {
         task_id: "task-1".to_owned(),
@@ -106,6 +111,32 @@ fn assert_runtime_event_domain_smoke() {
 #[test]
 fn runtime_event_domain_smoke() {
     assert_runtime_event_domain_smoke();
+}
+
+#[test]
+fn model_call_started_payload_carries_provider_metadata_snapshot() -> anyhow::Result<()> {
+    let payload = ModelCallStartedPayload {
+        task_id: "task-1".to_owned(),
+        provider: "stub".to_owned(),
+        model: "stub-alt".to_owned(),
+        streaming_state: "supported".to_owned(),
+        streaming_unsupported_reason: None,
+        tool_calls_state: "unsupported".to_owned(),
+        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        max_context_units: Some(4_000),
+    };
+
+    let encoded = serde_json::to_string(&payload)?;
+    assert!(encoded.contains("\"tool_calls_state\":\"unsupported\""));
+    assert!(encoded.contains("\"max_context_units\":4000"));
+
+    let decoded: ModelCallStartedPayload = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded.model, "stub-alt");
+    assert_eq!(
+        decoded.tool_calls_unsupported_reason.as_deref(),
+        Some("model_unsupported")
+    );
+    Ok(())
 }
 
 #[test]

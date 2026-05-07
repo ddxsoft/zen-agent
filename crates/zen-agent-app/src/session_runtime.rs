@@ -958,8 +958,9 @@ where
         mut next_sequence_no: i64,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
-            let provider = self.chat_model.provider_label();
-            let model = self.chat_model.model_label();
+            let metadata = self.chat_model.capability_metadata();
+            let provider = metadata.provider.clone();
+            let model = metadata.model.clone();
             self.append_runtime_event(
                 &session.session_id,
                 &mut next_sequence_no,
@@ -968,6 +969,11 @@ where
                     task_id: executing_task.task_id.0.to_string(),
                     provider: provider.clone(),
                     model: model.clone(),
+                    streaming_state: metadata.streaming_state.clone(),
+                    streaming_unsupported_reason: metadata.streaming_unsupported_reason.clone(),
+                    tool_calls_state: metadata.tool_calls_state.clone(),
+                    tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
+                    max_context_units: metadata.max_context_units,
                 })?,
             )
             .await?;
