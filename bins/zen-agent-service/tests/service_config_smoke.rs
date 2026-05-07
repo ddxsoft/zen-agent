@@ -355,7 +355,7 @@ fn model_capabilities_override_provider_defaults_with_stable_reasons() -> anyhow
 }
 
 #[test]
-fn synthesized_active_model_inherits_provider_capability_taxonomy() -> anyhow::Result<()> {
+fn synthesized_active_model_is_allowed_only_without_explicit_models() -> anyhow::Result<()> {
     let _guard = env_lock();
     clear_service_env();
     let temp = tempfile::tempdir()?;
@@ -370,7 +370,7 @@ fn synthesized_active_model_inherits_provider_capability_taxonomy() -> anyhow::R
   "chat_model":{
     "provider":"openai-compatible",
     "base_url":"http://127.0.0.1:11434/v1",
-    "model":"unlisted-active-model",
+    "model":"env-style-active-model",
     "api_key_env":"OPENAI_API_KEY",
     "timeout_secs":30,
     "capabilities":{
@@ -389,12 +389,230 @@ fn synthesized_active_model_inherits_provider_capability_taxonomy() -> anyhow::R
     let status = config.chat_model.provider_status();
 
     assert_eq!(status.models.len(), 1);
-    assert_eq!(status.models[0].model, "unlisted-active-model");
+    assert_eq!(status.models[0].model, "env-style-active-model");
     assert_eq!(status.models[0].tool_calls_state, "unsupported");
     assert_eq!(
         status.models[0].tool_calls_unsupported_reason.as_deref(),
         Some("provider_unsupported")
     );
     assert_eq!(status.models[0].max_context_units, Some(16_000));
+    Ok(())
+}
+
+#[test]
+fn explicit_model_set_rejects_missing_active_model() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"openai-compatible",
+    "base_url":"http://127.0.0.1:11434/v1",
+    "model":"missing-active-model",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":32000,
+      "unsupported_feature_reason":null
+    },
+    "models":[
+      {
+        "model":"configured-model",
+        "display_name":"Configured Model",
+        "max_context_units":32000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("missing active model should fail");
+
+    assert!(error.to_string().contains("active model `missing-active-model`"));
+    assert!(error.to_string().contains("configured models"));
+    Ok(())
+}
+
+#[test]
+fn explicit_model_set_rejects_duplicate_model_ids() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":null,
+  "chat_model":{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "models":[
+      {
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
+      },
+      {
+        "model":"stub",
+        "display_name":"Stub Duplicate",
+        "max_context_units":4000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("duplicate model ids should fail");
+
+    assert!(error.to_string().contains("duplicate configured model `stub`"));
+    Ok(())
+}
+
+#[test]
+fn provider_capability_rejects_supported_state_with_unsupported_reason() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "chat_model":{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "capabilities":{
+      "streaming":true,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":"provider_unsupported"
+    },
+    "models":[]
+  }
+}"#,
+    )?;
+
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("supported provider capabilities should not carry unsupported reason");
+
+    assert!(error.to_string().contains("unsupported_feature_reason"));
+    assert!(error.to_string().contains("supported provider capabilities"));
+    Ok(())
+}
+
+#[test]
+fn model_capability_rejects_supported_state_with_unsupported_reason() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "chat_model":{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "models":[
+      {
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":8000,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("supported model capability should not carry unsupported reason");
+
+    assert!(error.to_string().contains("tool_calls_unsupported_reason"));
+    assert!(error.to_string().contains("supported capability"));
+    Ok(())
+}
+
+#[test]
+fn model_capability_rejects_non_positive_max_context() -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    std::fs::write(
+        &layout.service_config_path,
+        r#"{
+  "bind_address":"127.0.0.1:50111",
+  "database_url":null,
+  "chat_model":{
+    "provider":"stub",
+    "base_url":null,
+    "model":"stub",
+    "api_key_env":"OPENAI_API_KEY",
+    "timeout_secs":30,
+    "models":[
+      {
+        "model":"stub",
+        "display_name":"Stub",
+        "max_context_units":0,
+        "supports_tools":true,
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
+      }
+    ]
+  }
+}"#,
+    )?;
+
+    let error =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
+            .expect_err("zero max context should fail");
+
+    assert!(error.to_string().contains("max_context_units must be greater than 0"));
     Ok(())
 }

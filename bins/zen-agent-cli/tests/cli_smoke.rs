@@ -344,6 +344,32 @@ async fn cli_model_switch_smoke() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn cli_switch_model_surfaces_unconfigured_model_as_provider_profile_error() -> Result<()> {
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-cli-invalid-model-switch-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let addr = reserve_local_addr().await?;
+    write_provider_switch_profile(&layout, addr)?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let endpoint = profile_endpoint(&layout)?;
+
+    let error = zen_agent_cli::run_switch_model_command(endpoint, "not-configured".to_owned())
+        .await
+        .expect_err("unconfigured model switch should fail");
+    let rendered = zen_agent_cli::format_operator_error(&error.to_string());
+
+    assert!(rendered.contains("category: provider/profile"));
+    assert!(rendered.contains("requested model is not configured"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 #[test]
 fn cli_formats_streaming_runtime_events_with_cursor_metadata() {
     let event = zen_agent_cli::client::RuntimeEventSnapshot {

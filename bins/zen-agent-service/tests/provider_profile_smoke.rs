@@ -167,6 +167,33 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn switch_model_rejects_unconfigured_model_without_mutating_active_model() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    let error = provider
+        .switch_model(SwitchModelRequest {
+            model: "not-configured".to_owned(),
+        })
+        .await
+        .expect_err("unconfigured model should fail");
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    assert!(error.message().contains("requested model is not configured"));
+
+    let status = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("status");
+    assert_eq!(status.active_model, "stub");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn spawn_provider_profile_service(
 ) -> Result<(String, oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
     let temp_root = std::env::temp_dir().join(format!(

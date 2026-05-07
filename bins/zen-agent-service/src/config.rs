@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Context, Result};
+use std::collections::HashSet;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -377,7 +378,7 @@ fn resolve_chat_model_config(
         .unwrap_or_else(|| "stub".to_owned());
 
     match provider.as_str() {
-        "stub" => Ok(resolve_stub_chat_model_config(profile)),
+        "stub" => resolve_stub_chat_model_config(profile),
         "openai-compatible" => {
             let base_url = required_chat_model_field(
                 "base_url",
@@ -404,7 +405,7 @@ fn resolve_chat_model_config(
                 .or_else(|| profile.and_then(|config| config.timeout_secs))
                 .unwrap_or(30);
             let (capabilities, models) =
-                resolve_openai_compatible_provider_state(profile, model.as_str());
+                resolve_openai_compatible_provider_state(profile, model.as_str())?;
             Ok(ResolvedChatModelConfig::openai_compatible(
                 base_url,
                 model,
@@ -418,27 +419,30 @@ fn resolve_chat_model_config(
     }
 }
 
-fn resolve_stub_chat_model_config(profile: Option<&ChatModelProfileConfig>) -> ResolvedChatModelConfig {
+fn resolve_stub_chat_model_config(
+    profile: Option<&ChatModelProfileConfig>,
+) -> Result<ResolvedChatModelConfig> {
     let capabilities = profile
         .and_then(|config| config.capabilities.as_ref())
         .map(resolve_provider_capability_from_profile)
+        .transpose()?
         .unwrap_or(ResolvedProviderCapability {
             streaming: true,
             tool_calls: true,
             max_context_units: Some(8_000),
             unsupported_feature_reason: None,
         });
-    let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub");
-    ResolvedChatModelConfig::Stub {
+    let models = resolve_models_from_profile(profile, "stub", &capabilities, "Stub")?;
+    Ok(ResolvedChatModelConfig::Stub {
         capabilities,
         models,
-    }
+    })
 }
 
 fn resolve_openai_compatible_provider_state(
     profile: Option<&ChatModelProfileConfig>,
     active_model: &str,
-) -> (ResolvedProviderCapability, Vec<ResolvedModelEntry>) {
+) -> Result<(ResolvedProviderCapability, Vec<ResolvedModelEntry>)> {
     let fallback_capability = ResolvedProviderCapability {
         streaming: false,
         tool_calls: true,
@@ -447,9 +451,10 @@ fn resolve_openai_compatible_provider_state(
     };
     let profile_capability = profile
         .and_then(|config| config.capabilities.as_ref())
-        .map(resolve_provider_capability_from_profile);
+        .map(resolve_provider_capability_from_profile)
+        .transpose()?;
     let base = profile_capability.unwrap_or(fallback_capability);
-    let mut models = resolve_models_from_profile(profile, active_model, &base, active_model);
+    let mut models = resolve_models_from_profile(profile, active_model, &base, active_model)?;
     let active_entry = models
         .iter()
         .find(|entry| entry.model == active_model)
@@ -483,18 +488,27 @@ fn resolve_openai_compatible_provider_state(
             ),
         });
     }
-    (capabilities, models)
+    Ok((capabilities, models))
 }
 
 fn resolve_provider_capability_from_profile(
     profile: &ProviderCapabilityProfileConfig,
-) -> ResolvedProviderCapability {
-    ResolvedProviderCapability {
+) -> Result<ResolvedProviderCapability> {
+    if profile.streaming && profile.tool_calls && profile.unsupported_feature_reason.is_some() {
+        return Err(anyhow!(
+            "unsupported_feature_reason cannot be set for supported provider capabilities"
+        ));
+    }
+    if matches!(profile.max_context_units, Some(0)) {
+        return Err(anyhow!("provider max_context_units must be greater than 0"));
+    }
+
+    Ok(ResolvedProviderCapability {
         streaming: profile.streaming,
         tool_calls: profile.tool_calls,
         max_context_units: profile.max_context_units,
         unsupported_feature_reason: profile.unsupported_feature_reason.clone(),
-    }
+    })
 }
 
 fn resolve_models_from_profile(
@@ -502,15 +516,17 @@ fn resolve_models_from_profile(
     active_model: &str,
     capabilities: &ResolvedProviderCapability,
     default_display_name: &str,
-) -> Vec<ResolvedModelEntry> {
+) -> Result<Vec<ResolvedModelEntry>> {
+    let explicit_models_configured = profile.map(|config| !config.models.is_empty()).unwrap_or(false);
     let mut models: Vec<ResolvedModelEntry> = profile
         .map(|config| {
             config
                 .models
                 .iter()
                 .map(resolve_model_entry_from_profile)
-                .collect()
+                .collect::<Result<Vec<_>>>()
         })
+        .transpose()?
         .unwrap_or_default();
     if models.is_empty() {
         models.push(ResolvedModelEntry {
@@ -530,30 +546,81 @@ fn resolve_models_from_profile(
                 capabilities.unsupported_feature_reason.clone(),
             ),
         });
-    } else if !models.iter().any(|entry| entry.model == active_model) {
-        models.push(ResolvedModelEntry {
-            model: active_model.to_owned(),
-            display_name: active_model.to_owned(),
-            max_context_units: capabilities.max_context_units.or(Some(8_000)),
-            supports_tools: capabilities.tool_calls,
-            supports_streaming: capabilities.streaming,
-            tool_calls_state: support_state(capabilities.tool_calls),
-            tool_calls_unsupported_reason: unsupported_reason_from_capability(
-                capabilities.tool_calls,
-                capabilities.unsupported_feature_reason.clone(),
-            ),
-            streaming_state: support_state(capabilities.streaming),
-            streaming_unsupported_reason: unsupported_reason_from_capability(
-                capabilities.streaming,
-                capabilities.unsupported_feature_reason.clone(),
-            ),
-        });
     }
-    models
+    validate_configured_model_set(
+        profile.map(|config| config.provider.as_str()).unwrap_or("stub"),
+        active_model,
+        &models,
+        explicit_models_configured,
+    )?;
+    Ok(models)
 }
 
-fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> ResolvedModelEntry {
-    ResolvedModelEntry {
+fn validate_configured_model_set(
+    provider: &str,
+    active_model: &str,
+    models: &[ResolvedModelEntry],
+    explicit_models_configured: bool,
+) -> Result<()> {
+    let mut seen = HashSet::new();
+    for entry in models {
+        if entry.model.trim().is_empty() {
+            return Err(anyhow!("{provider} configured model id must be non-empty"));
+        }
+        if !seen.insert(entry.model.as_str()) {
+            return Err(anyhow!("duplicate configured model `{}`", entry.model));
+        }
+    }
+
+    if explicit_models_configured && !models.iter().any(|entry| entry.model == active_model) {
+        return Err(anyhow!(
+            "{provider} active model `{active_model}` must be present in configured models"
+        ));
+    }
+
+    Ok(())
+}
+
+fn validate_model_capability_reason(
+    model: &str,
+    capability: &str,
+    supported: bool,
+    unsupported_reason: Option<&str>,
+) -> Result<()> {
+    if supported && unsupported_reason.is_some() {
+        return Err(anyhow!(
+            "{capability}_unsupported_reason cannot be set for supported capability on model `{model}`"
+        ));
+    }
+    if !supported && unsupported_reason.map(str::trim).unwrap_or("").is_empty() {
+        return Err(anyhow!(
+            "{capability}_unsupported_reason must be set for unsupported capability on model `{model}`"
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> Result<ResolvedModelEntry> {
+    validate_model_capability_reason(
+        entry.model.as_str(),
+        "tool_calls",
+        entry.supports_tools,
+        entry.tool_calls_unsupported_reason.as_deref(),
+    )?;
+    validate_model_capability_reason(
+        entry.model.as_str(),
+        "streaming",
+        entry.supports_streaming,
+        entry.streaming_unsupported_reason.as_deref(),
+    )?;
+    if matches!(entry.max_context_units, Some(0)) {
+        return Err(anyhow!(
+            "model `{}` max_context_units must be greater than 0",
+            entry.model
+        ));
+    }
+
+    Ok(ResolvedModelEntry {
         model: entry.model.clone(),
         display_name: entry.display_name.clone(),
         max_context_units: entry.max_context_units,
@@ -569,7 +636,7 @@ fn resolve_model_entry_from_profile(entry: &ModelProfileEntry) -> ResolvedModelE
             entry.supports_streaming,
             entry.streaming_unsupported_reason.clone(),
         ),
-    }
+    })
 }
 
 fn support_state(supported: bool) -> String {

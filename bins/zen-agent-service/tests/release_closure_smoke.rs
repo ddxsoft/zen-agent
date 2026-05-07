@@ -286,14 +286,18 @@ fn write_v0_3_profile(layout: &zen_agent_core::LocalProfileLayout, addr: SocketA
         "display_name":"Stub",
         "max_context_units":8000,
         "supports_tools":true,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":null,
+        "streaming_unsupported_reason":null
       }},
       {{
         "model":"stub-alt",
         "display_name":"Stub Alt",
         "max_context_units":4000,
         "supports_tools":false,
-        "supports_streaming":true
+        "supports_streaming":true,
+        "tool_calls_unsupported_reason":"model_unsupported",
+        "streaming_unsupported_reason":null
       }}
     ]
   }}
