@@ -26,7 +26,10 @@ pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
-pub use context_projection::{SessionContextProjectionId, SessionContextProjectionRecord};
+pub use context_projection::{
+    CompressionTriggerReason, ProjectionLifecycleSource, SessionContextProjectionId,
+    SessionContextProjectionRecord,
+};
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
 };

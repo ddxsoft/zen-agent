@@ -27,6 +27,7 @@ use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort, MemoryStorePort, Runt
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
+pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };

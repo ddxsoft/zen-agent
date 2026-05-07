@@ -1,6 +1,85 @@
 use anyhow::Result;
+use async_trait::async_trait;
 use std::path::PathBuf;
 use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_core::ContextCompressionPolicy;
+use zen_agent_domain::{SessionContextProjectionRecord, SessionId};
+use zen_agent_ports::ContextProjectionStorePort;
+
+#[derive(Debug, Clone, Default)]
+struct EmptyProjectionStore;
+
+#[derive(Debug, Clone, Default)]
+struct FailingProjectionStore;
+
+#[async_trait]
+impl ContextProjectionStorePort for EmptyProjectionStore {
+    async fn upsert_latest_session_projection(
+        &self,
+        projection: SessionContextProjectionRecord,
+    ) -> Result<SessionContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_latest_session_projection(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionContextProjectionRecord>> {
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl ContextProjectionStorePort for FailingProjectionStore {
+    async fn upsert_latest_session_projection(
+        &self,
+        projection: SessionContextProjectionRecord,
+    ) -> Result<SessionContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_latest_session_projection(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionContextProjectionRecord>> {
+        anyhow::bail!("projection store read fault injected");
+    }
+}
+
+#[tokio::test]
+async fn recovery_rebuild_exposes_lifecycle_source_range_and_reason() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v031-m1-rebuilt-recovery");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let prompt_context = zen_agent_app::load_or_rebuild_session_prompt_context(
+        &SessionId(Uuid::parse_str(&started.session_id)?),
+        &started.workspace_id,
+        &event_store,
+        &EmptyProjectionStore,
+        &ContextCompressionPolicy::for_p4_m2(),
+    )
+    .await?;
+
+    assert_eq!(prompt_context.projection_source, "rebuilt");
+    assert!(prompt_context.through_sequence_no.is_some());
+    assert_eq!(
+        prompt_context.source_last_sequence_no,
+        prompt_context.through_sequence_no
+    );
+    assert_eq!(prompt_context.source_first_sequence_no, Some(2));
+    assert!(prompt_context.source_event_count > 0);
+    assert_eq!(prompt_context.compression_reason.as_deref(), Some("threshold_exceeded"));
+    Ok(())
+}
 
 #[tokio::test]
 async fn reopened_submit_prefers_persisted_projection_and_replays_only_tail_turns() -> Result<()> {
@@ -94,6 +173,48 @@ async fn resumed_prompt_explains_recovery_inputs_after_projection_reuse() -> Res
     assert!(captured[0].content.contains("projection=persisted"));
     assert!(captured[0].content.contains("memory_blocks=1"));
     assert!(captured[0].content.contains("replay_events="));
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_degrades_to_event_replay_when_projection_store_read_fails() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v031-m1-degraded-recovery");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..3 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let prompt_context = zen_agent_app::load_or_rebuild_session_prompt_context(
+        &session_id,
+        &started.workspace_id,
+        &event_store,
+        &FailingProjectionStore,
+        &ContextCompressionPolicy::for_p4_m2(),
+    )
+    .await?;
+
+    assert_eq!(prompt_context.projection_source, "degraded");
+    assert!(prompt_context.compressed_block.is_none());
+    assert_eq!(prompt_context.through_sequence_no, None);
+    assert_eq!(prompt_context.source_first_sequence_no, None);
+    assert_eq!(prompt_context.source_last_sequence_no, None);
+    assert_eq!(prompt_context.source_event_count, 0);
+    assert_eq!(prompt_context.compression_reason, None);
+    assert!(!prompt_context.replay_events.is_empty());
+    assert_eq!(
+        prompt_context.latest_sequence_no,
+        prompt_context
+            .replay_events
+            .last()
+            .expect("replay events")
+            .sequence_no
+    );
     Ok(())
 }
 

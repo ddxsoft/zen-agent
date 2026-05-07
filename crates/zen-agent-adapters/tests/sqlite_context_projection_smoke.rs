@@ -70,6 +70,52 @@ async fn sqlite_context_projection_roundtrips_compression_metadata() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_projection_store_replaces_latest_projection_lifecycle_metadata() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v031-m1-projection-replace");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let now = OffsetDateTime::now_utc();
+
+    store.create_session(session.clone()).await?;
+    store
+        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+            1,
+            4,
+            4,
+            "threshold_exceeded".to_owned(),
+            "old".to_owned(),
+            now,
+        ))
+        .await?;
+    store
+        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+            5,
+            9,
+            5,
+            "threshold_exceeded".to_owned(),
+            "new".to_owned(),
+            now,
+        ))
+        .await?;
+
+    let loaded = store
+        .get_latest_session_projection(&session.session_id)
+        .await?
+        .expect("projection");
+
+    assert_eq!(loaded.source_first_sequence_no, 5);
+    assert_eq!(loaded.source_last_sequence_no, 9);
+    assert_eq!(loaded.through_sequence_no, 9);
+    assert_eq!(loaded.source_event_count, 5);
+    assert_eq!(loaded.compressed_transcript, "new");
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));

@@ -5,6 +5,38 @@ use uuid::Uuid;
 
 use crate::SessionId;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressionTriggerReason {
+    ThresholdExceeded,
+}
+
+impl CompressionTriggerReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ThresholdExceeded => "threshold_exceeded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectionLifecycleSource {
+    None,
+    Rebuilt,
+    Persisted,
+    Degraded,
+}
+
+impl ProjectionLifecycleSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Rebuilt => "rebuilt",
+            Self::Persisted => "persisted",
+            Self::Degraded => "degraded",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionContextProjectionId(pub Uuid);
 

@@ -2,7 +2,8 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
-    RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
+    CompressionTriggerReason, ProjectionLifecycleSource, RuntimeEventRecord,
+    SessionContextProjectionRecord, SessionId,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 
@@ -33,30 +34,50 @@ where
     E: RuntimeEventStorePort,
     P: ContextProjectionStorePort,
 {
-    if let Some(projection) = projection_store
-        .get_latest_session_projection(session_id)
-        .await?
-    {
-        let replay_events = event_store
-            .list_session_events_after(session_id, projection.through_sequence_no)
-            .await?;
-        let latest_sequence_no = replay_events
-            .last()
-            .map(|event| event.sequence_no)
-            .unwrap_or(projection.through_sequence_no);
+    match projection_store.get_latest_session_projection(session_id).await {
+        Ok(Some(projection)) => {
+            let replay_events = event_store
+                .list_session_events_after(session_id, projection.through_sequence_no)
+                .await?;
+            let latest_sequence_no = replay_events
+                .last()
+                .map(|event| event.sequence_no)
+                .unwrap_or(projection.through_sequence_no);
 
-        return Ok(SessionPromptContext {
-            compressed_block: Some(projection.compressed_transcript),
-            replay_events,
-            through_sequence_no: Some(projection.through_sequence_no),
-            latest_sequence_no,
-            used_persisted_projection: true,
-            projection_source: "persisted".to_owned(),
-            source_first_sequence_no: Some(projection.source_first_sequence_no),
-            source_last_sequence_no: Some(projection.source_last_sequence_no),
-            source_event_count: projection.source_event_count,
-            compression_reason: Some(projection.compression_reason),
-        });
+            return Ok(SessionPromptContext {
+                compressed_block: Some(projection.compressed_transcript),
+                replay_events,
+                through_sequence_no: Some(projection.through_sequence_no),
+                latest_sequence_no,
+                used_persisted_projection: true,
+                projection_source: ProjectionLifecycleSource::Persisted.as_str().to_owned(),
+                source_first_sequence_no: Some(projection.source_first_sequence_no),
+                source_last_sequence_no: Some(projection.source_last_sequence_no),
+                source_event_count: projection.source_event_count,
+                compression_reason: Some(projection.compression_reason),
+            });
+        }
+        Ok(None) => {}
+        Err(_) => {
+            let prior_events = event_store.list_session_events(session_id).await?;
+            let latest_sequence_no = prior_events
+                .last()
+                .map(|event| event.sequence_no)
+                .unwrap_or(0);
+
+            return Ok(SessionPromptContext {
+                compressed_block: None,
+                replay_events: prior_events,
+                through_sequence_no: None,
+                latest_sequence_no,
+                used_persisted_projection: false,
+                projection_source: ProjectionLifecycleSource::Degraded.as_str().to_owned(),
+                source_first_sequence_no: None,
+                source_last_sequence_no: None,
+                source_event_count: 0,
+                compression_reason: None,
+            });
+        }
     }
 
     let prior_events = event_store.list_session_events(session_id).await?;
@@ -82,7 +103,11 @@ where
                 decision
                     .compression_reason
                     .clone()
-                    .unwrap_or_else(|| "threshold_exceeded".to_owned()),
+                    .unwrap_or_else(|| {
+                        CompressionTriggerReason::ThresholdExceeded
+                            .as_str()
+                            .to_owned()
+                    }),
                 compressed_transcript,
                 now,
             ))
@@ -105,9 +130,9 @@ where
         latest_sequence_no,
         used_persisted_projection: false,
         projection_source: if has_compressed_block {
-            "rebuilt".to_owned()
+            ProjectionLifecycleSource::Rebuilt.as_str().to_owned()
         } else {
-            "none".to_owned()
+            ProjectionLifecycleSource::None.as_str().to_owned()
         },
         source_first_sequence_no: decision.source_first_sequence_no,
         source_last_sequence_no: decision.through_sequence_no,
