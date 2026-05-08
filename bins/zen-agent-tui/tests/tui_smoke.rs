@@ -102,6 +102,10 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -156,6 +160,10 @@ fn chat_screen_renders_denied_approval_note() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -218,6 +226,10 @@ fn tui_approval_safety_smoke() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -270,6 +282,10 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -392,6 +408,10 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
         latest_tool_contract_kind: "tool_failed".to_owned(),
         latest_tool_not_executed: false,
         latest_tool_message: "tool execution failed".to_owned(),
+        latest_failure_chain: Some(
+            "latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed"
+                .to_owned(),
+        ),
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
@@ -400,6 +420,27 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
     assert!(rendered.contains("native.fs.write"));
     assert!(rendered.contains("FAILED"));
     assert!(rendered.contains("tool_failed"));
+    assert!(rendered.contains("latest_failure_chain"));
+}
+
+#[test]
+fn tui_task_diagnostics_renders_explainability_summaries() {
+    let snapshot = zen_agent_tui::client::TaskDiagnosticsSnapshot {
+        task: task_snapshot("task-1", "WAITING_APPROVAL"),
+        latest_approval: Some(approval_snapshot("approval-1", "PENDING")),
+        background_jobs: vec![],
+        tool_calls: vec![],
+        task_events: vec![],
+        latest_failure_chain: String::new(),
+        latest_stuck_reason: "latest_stuck_reason: waiting_approval approval_state=PENDING"
+            .to_owned(),
+        latest_recovery_path: String::new(),
+        latest_replay_rebuild_source: String::new(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_task_diagnostics_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("latest_stuck_reason: waiting_approval approval_state=PENDING"));
 }
 
 #[test]
@@ -441,6 +482,13 @@ fn tui_chat_screen_renders_normalized_provider_error_contract() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: Some(
+            "latest_failure_chain: provider_error: timeout provider=openai-compatible model=qwen2.5-coder note=Retry or increase timeout_secs if the provider is healthy."
+                .to_owned(),
+        ),
+        latest_stuck_reason: Some("latest_stuck_reason: task_state=FAILED".to_owned()),
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -522,6 +570,12 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
+        latest_recovery_path: Some(
+            "latest_recovery_path: projection=PERSISTED memory_recall=OK".to_owned(),
+        ),
+        latest_replay_rebuild_source: Some(
+            "latest_replay_rebuild_source: projection=PERSISTED".to_owned(),
+        ),
         latest_provider_error_category: None,
         latest_provider_error_message: None,
         latest_provider_error_provider: None,
@@ -539,6 +593,8 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
     };
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.latest_context_signal = Some("WARN 7200/8000".to_owned());
@@ -552,6 +608,8 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
     assert!(rendered.contains("recovery"));
     assert!(workflow.contains("memory"));
     assert!(workflow.contains("recovery"));
+    assert!(workflow.contains("latest_recovery_path: projection=PERSISTED memory_recall=OK"));
+    assert!(workflow.contains("latest_replay_rebuild_source: projection=PERSISTED"));
 }
 
 #[test]

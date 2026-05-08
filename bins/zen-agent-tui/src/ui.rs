@@ -591,7 +591,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -633,6 +633,12 @@ pub fn draw_session_diagnostics_dashboard(
                 (Some(recovery), None) => recovery.to_owned(),
                 _ => String::new(),
             },
+            format_explainability_summary(
+                snapshot.latest_failure_chain.as_deref(),
+                snapshot.latest_stuck_reason.as_deref(),
+                snapshot.latest_recovery_path.as_deref(),
+                snapshot.latest_replay_rebuild_source.as_deref(),
+            ),
             format_latest_tool_outcome(snapshot),
             snapshot
                 .latest_approval
@@ -708,7 +714,7 @@ pub fn render_session_diagnostics_to_string(
 pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnosticsSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(6),
+        Constraint::Length(7),
         Constraint::Min(8),
     ])
     .split(frame.area());
@@ -724,7 +730,7 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
 
     frame.render_widget(
         Paragraph::new(format!(
-            "latest_approval: {}\napproval_safety: {}\nbackground_jobs: {}\ntool_calls: {}",
+            "latest_approval: {}\napproval_safety: {}\nexplain: {}\nbackground_jobs: {}\ntool_calls: {}",
             snapshot
                 .latest_approval
                 .as_ref()
@@ -735,6 +741,12 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
                 .as_ref()
                 .map(format_approval_safety_summary)
                 .unwrap_or_default(),
+            format_explainability_summary(
+                non_empty_str(&snapshot.latest_failure_chain),
+                non_empty_str(&snapshot.latest_stuck_reason),
+                non_empty_str(&snapshot.latest_recovery_path),
+                non_empty_str(&snapshot.latest_replay_rebuild_source),
+            ),
             snapshot
                 .background_jobs
                 .iter()
@@ -804,8 +816,8 @@ pub fn render_task_diagnostics_to_string(
 pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(10),
-        Constraint::Length(7),
-        Constraint::Length(9),
+        Constraint::Length(5),
+        Constraint::Length(11),
         Constraint::Length(4),
     ])
     .split(frame.area());
@@ -868,7 +880,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nruntime_events:\n{}",
+            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\n{}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -916,6 +928,12 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
                 (Some(recovery), None) => recovery.to_owned(),
                 _ => String::new(),
             },
+            format_explainability_lines(
+                snapshot.latest_failure_chain.as_deref(),
+                snapshot.latest_stuck_reason.as_deref(),
+                snapshot.latest_recovery_path.as_deref(),
+                snapshot.latest_replay_rebuild_source.as_deref(),
+            ),
             snapshot
                 .runtime_events
                 .iter()
@@ -1095,6 +1113,50 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_explainability_summary(
+    latest_failure_chain: Option<&str>,
+    latest_stuck_reason: Option<&str>,
+    latest_recovery_path: Option<&str>,
+    latest_replay_rebuild_source: Option<&str>,
+) -> String {
+    [
+        latest_failure_chain,
+        latest_stuck_reason,
+        latest_recovery_path,
+        latest_replay_rebuild_source,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" | ")
+}
+
+fn format_explainability_lines(
+    latest_failure_chain: Option<&str>,
+    latest_stuck_reason: Option<&str>,
+    latest_recovery_path: Option<&str>,
+    latest_replay_rebuild_source: Option<&str>,
+) -> String {
+    [
+        latest_failure_chain,
+        latest_stuck_reason,
+        latest_recovery_path,
+        latest_replay_rebuild_source,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn non_empty_str(value: &str) -> Option<&str> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn format_provider_error(

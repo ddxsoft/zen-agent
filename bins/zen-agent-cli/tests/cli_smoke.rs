@@ -442,6 +442,12 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
+        latest_recovery_path: Some(
+            "latest_recovery_path: projection=PERSISTED memory_recall=OK".to_owned(),
+        ),
+        latest_replay_rebuild_source: Some(
+            "latest_replay_rebuild_source: projection=PERSISTED".to_owned(),
+        ),
         ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
@@ -451,6 +457,8 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
     assert!(rendered.contains("memory recall: OK 3"));
     assert!(rendered.contains("memory write: DEGRADED"));
     assert!(rendered.contains("recovery: PERSISTED"));
+    assert!(rendered.contains("latest_recovery_path: projection=PERSISTED memory_recall=OK"));
+    assert!(rendered.contains("latest_replay_rebuild_source: projection=PERSISTED"));
 }
 
 #[test]
@@ -461,6 +469,10 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
         latest_tool_contract_kind: "tool_failed".to_owned(),
         latest_tool_not_executed: false,
         latest_tool_message: "tool execution failed".to_owned(),
+        latest_failure_chain: Some(
+            "latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed"
+                .to_owned(),
+        ),
         ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
@@ -469,6 +481,9 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
     assert!(rendered.contains("latest tool: native.fs.write FAILED"));
     assert!(rendered.contains("contract=tool_failed"));
     assert!(rendered.contains("not_executed=false"));
+    assert!(rendered.contains(
+        "latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed"
+    ));
 }
 
 #[test]
@@ -481,6 +496,10 @@ fn cli_diagnostics_formats_normalized_provider_error_contract() {
         latest_provider_error_note: Some(
             "Retry or increase timeout_secs if the provider is healthy.".to_owned(),
         ),
+        latest_failure_chain: Some(
+            "latest_failure_chain: provider_error: timeout provider=openai-compatible model=qwen2.5-coder note=Retry or increase timeout_secs if the provider is healthy."
+                .to_owned(),
+        ),
         ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
@@ -488,6 +507,7 @@ fn cli_diagnostics_formats_normalized_provider_error_contract() {
     assert!(rendered.contains("provider_error: timeout"));
     assert!(rendered.contains("openai-compatible/qwen2.5-coder"));
     assert!(rendered.contains("timeout_secs"));
+    assert!(rendered.contains("latest_failure_chain: provider_error: timeout"));
 }
 
 #[test]

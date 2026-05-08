@@ -151,6 +151,18 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("active_model: {active_model}"));
     lines.push(format!("active_capabilities: {active_capabilities}"));
     lines.push(format!("provider_error: {provider_error}"));
+    if let Some(failure_chain) = snapshot.latest_failure_chain.as_deref() {
+        lines.push(failure_chain.to_owned());
+    }
+    if let Some(stuck_reason) = snapshot.latest_stuck_reason.as_deref() {
+        lines.push(stuck_reason.to_owned());
+    }
+    if let Some(recovery_path) = snapshot.latest_recovery_path.as_deref() {
+        lines.push(recovery_path.to_owned());
+    }
+    if let Some(rebuild_source) = snapshot.latest_replay_rebuild_source.as_deref() {
+        lines.push(rebuild_source.to_owned());
+    }
     if !snapshot.latest_tool_name.is_empty() || !snapshot.latest_tool_outcome.is_empty() {
         lines.push(format!(
             "latest tool: {} {} contract={} not_executed={} message={}",
@@ -1024,6 +1036,10 @@ pub async fn run_inspect_task_command(
             "pattern_key: {latest_approval_pattern_key}\n",
             "operator_explanation: {latest_approval_operator_explanation}\n",
             "remembered_decision_state: {latest_approval_remembered_decision_state}\n",
+            "latest_failure_chain: {latest_failure_chain}\n",
+            "latest_stuck_reason: {latest_stuck_reason}\n",
+            "latest_recovery_path: {latest_recovery_path}\n",
+            "latest_replay_rebuild_source: {latest_replay_rebuild_source}\n",
             "background_jobs:\n{background_jobs}\n",
             "tool_calls:\n{tool_calls}\n",
             "task_events:\n{task_events}\n"
@@ -1041,6 +1057,10 @@ pub async fn run_inspect_task_command(
         latest_approval_pattern_key = latest_approval_pattern_key,
         latest_approval_operator_explanation = latest_approval_operator_explanation,
         latest_approval_remembered_decision_state = latest_approval_remembered_decision_state,
+        latest_failure_chain = snapshot.latest_failure_chain,
+        latest_stuck_reason = snapshot.latest_stuck_reason,
+        latest_recovery_path = snapshot.latest_recovery_path,
+        latest_replay_rebuild_source = snapshot.latest_replay_rebuild_source,
         background_jobs = background_jobs,
         tool_calls = tool_calls,
         task_events = task_events,

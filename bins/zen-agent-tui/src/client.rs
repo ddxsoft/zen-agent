@@ -164,6 +164,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_tool_contract_kind: String,
     pub latest_tool_not_executed: bool,
     pub latest_tool_message: String,
+    pub latest_failure_chain: Option<String>,
+    pub latest_stuck_reason: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -210,6 +214,10 @@ impl SessionDiagnosticsSnapshot {
             latest_tool_contract_kind: String::new(),
             latest_tool_not_executed: false,
             latest_tool_message: String::new(),
+            latest_failure_chain: None,
+            latest_stuck_reason: None,
+            latest_recovery_path: None,
+            latest_replay_rebuild_source: None,
         }
     }
 }
@@ -264,6 +272,10 @@ pub struct ChatWorkflowSnapshot {
     pub latest_tool_contract_kind: String,
     pub latest_tool_not_executed: bool,
     pub latest_tool_message: String,
+    pub latest_failure_chain: Option<String>,
+    pub latest_stuck_reason: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,6 +285,10 @@ pub struct TaskDiagnosticsSnapshot {
     pub background_jobs: Vec<BackgroundJobSnapshot>,
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventSnapshot>,
+    pub latest_failure_chain: String,
+    pub latest_stuck_reason: String,
+    pub latest_recovery_path: String,
+    pub latest_replay_rebuild_source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,6 +505,10 @@ pub async fn fetch_session_diagnostics(
         latest_tool_contract_kind: reply.latest_tool_contract_kind,
         latest_tool_not_executed: reply.latest_tool_not_executed,
         latest_tool_message: reply.latest_tool_message,
+        latest_failure_chain: non_empty(reply.latest_failure_chain),
+        latest_stuck_reason: non_empty(reply.latest_stuck_reason),
+        latest_recovery_path: non_empty(reply.latest_recovery_path),
+        latest_replay_rebuild_source: non_empty(reply.latest_replay_rebuild_source),
     })
 }
 
@@ -542,6 +562,10 @@ pub async fn fetch_chat_workflow_snapshot(
         latest_tool_contract_kind: diagnostics.latest_tool_contract_kind,
         latest_tool_not_executed: diagnostics.latest_tool_not_executed,
         latest_tool_message: diagnostics.latest_tool_message,
+        latest_failure_chain: diagnostics.latest_failure_chain,
+        latest_stuck_reason: diagnostics.latest_stuck_reason,
+        latest_recovery_path: diagnostics.latest_recovery_path,
+        latest_replay_rebuild_source: diagnostics.latest_replay_rebuild_source,
     })
 }
 
@@ -621,6 +645,10 @@ pub async fn fetch_task_diagnostics(
             .into_iter()
             .map(map_task_event_snapshot)
             .collect(),
+        latest_failure_chain: reply.latest_failure_chain,
+        latest_stuck_reason: reply.latest_stuck_reason,
+        latest_recovery_path: reply.latest_recovery_path,
+        latest_replay_rebuild_source: reply.latest_replay_rebuild_source,
     })
 }
 
