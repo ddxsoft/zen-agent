@@ -691,6 +691,134 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
 }
 
 #[tokio::test]
+async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+
+    let started = operator.start_session(StartSessionRequest {}).await?.into_inner();
+    let submitted = operator
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+    assert_eq!(submitted.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(submitted.approval_request_state, "PENDING");
+
+    let cursor_after_approval = submitted.runtime_event_count;
+    operator
+        .interrupt_session(InterruptSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+    operator
+        .resume_session(ResumeSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: cursor_after_approval,
+            replay_limit: 8,
+        })
+        .await?
+        .into_inner();
+
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .expect("interrupted event");
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .expect("resumed event");
+    assert_eq!(first.event_type, "SessionInterrupted");
+    assert_eq!(second.event_type, "SessionResumed");
+    assert_eq!(first.replay_kind, "REPLAY");
+    assert_eq!(second.replay_kind, "REPLAY");
+    drop(stream);
+
+    let fetched = operator
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(fetched.lifecycle_state, "IDLE");
+    assert_eq!(fetched.latest_task_id, submitted.task_id);
+    assert_eq!(fetched.latest_task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(
+        fetched.latest_approval_request_id,
+        submitted.approval_request_id
+    );
+    assert_eq!(fetched.latest_approval_request_state, "PENDING");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut task = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let submitted = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "approval:deploy prod".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    session
+        .interrupt_session(InterruptSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+    let canceled = task
+        .cancel_task(CancelTaskRequest {
+            task_id: submitted.task_id.clone(),
+            note: "operator canceled while interrupted".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .task
+        .expect("task snapshot");
+    let resumed = session
+        .resume_session(ResumeSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+    let fetched = session
+        .get_session(GetSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert_eq!(canceled.latest_approval_request_state, "DENIED");
+    assert_eq!(resumed.lifecycle_state, "IDLE");
+    assert_eq!(fetched.latest_task_lifecycle_state, "CANCELED");
+    assert_eq!(fetched.latest_approval_request_state, "DENIED");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection(
 ) -> Result<()> {
     use tokio::time::{sleep, Duration};

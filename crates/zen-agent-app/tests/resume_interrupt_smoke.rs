@@ -102,6 +102,118 @@ async fn interrupt_and_resume_do_not_clear_pending_approval() -> Result<()> {
 }
 
 #[tokio::test]
+async fn resumed_session_snapshot_preserves_latest_pending_task_and_approval() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
+        .await?;
+
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    service.resume_session(started.session_id.clone()).await?;
+
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let task = service
+        .get_task(waiting.task_id.clone())
+        .await?
+        .expect("task should exist");
+    let approval = service
+        .get_approval_request(
+            waiting
+                .approval_request_id
+                .clone()
+                .expect("approval should exist"),
+        )
+        .await?
+        .expect("approval should exist");
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    assert_eq!(session.lifecycle_state, "IDLE");
+    assert_eq!(session.latest_task_id.as_deref(), Some(waiting.task_id.as_str()));
+    assert_eq!(
+        session.latest_task_lifecycle_state.as_deref(),
+        Some("WAITING_APPROVAL")
+    );
+    assert_eq!(
+        session.latest_approval_request_id.as_deref(),
+        waiting.approval_request_id.as_deref()
+    );
+    assert_eq!(
+        session.latest_approval_request_state.as_deref(),
+        Some("PENDING")
+    );
+    assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(approval.approval_state, "PENDING");
+    assert!(events.iter().any(|event| event.event_kind == "ApprovalRequired"));
+    assert!(events.iter().any(|event| event.event_kind == "SessionInterrupted"));
+    assert!(events.iter().any(|event| event.event_kind == "SessionResumed"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_waiting_approval_task_while_interrupted_resolves_approval_and_survives_resume(
+) -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
+        .await?;
+
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    let canceled = service
+        .cancel_task(
+            waiting.task_id.clone(),
+            "operator canceled while interrupted".to_owned(),
+        )
+        .await?;
+    let resumed = service.resume_session(started.session_id.clone()).await?;
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session should exist");
+    let approval = service
+        .get_approval_request(
+            waiting
+                .approval_request_id
+                .clone()
+                .expect("approval should exist"),
+        )
+        .await?
+        .expect("approval should exist");
+
+    assert_eq!(canceled.lifecycle_state, "CANCELED");
+    assert_eq!(approval.approval_state, "DENIED");
+    assert_eq!(resumed.lifecycle_state, "IDLE");
+    assert_eq!(
+        session.latest_task_lifecycle_state.as_deref(),
+        Some("CANCELED")
+    );
+    assert_eq!(
+        session.latest_approval_request_state.as_deref(),
+        Some("DENIED")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupt_after_background_submission_does_not_cancel_registered_job() -> Result<()> {
     use time::OffsetDateTime;
 

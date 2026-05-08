@@ -122,6 +122,11 @@ impl InteractiveChatState {
                     .map(str::to_owned);
             }
             "ApprovalRequired" => {
+                self.latest_task_id = value
+                    .get("task_id")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned);
+                self.latest_task_state = Some("WAITING_APPROVAL".to_owned());
                 self.latest_approval_request_id = value
                     .get("approval_request_id")
                     .and_then(|text| text.as_str())
@@ -159,6 +164,20 @@ impl InteractiveChatState {
                     .get("estimated_tool_units")
                     .and_then(|item| item.as_u64())
                     .unwrap_or(0) as u32;
+            }
+            "SessionInterrupted" => {
+                let reason = value
+                    .get("reason")
+                    .and_then(|text| text.as_str())
+                    .unwrap_or("operator request");
+                self.status_line = format!("session interrupted: {reason}");
+            }
+            "SessionResumed" => {
+                let resumed_from = value
+                    .get("resumed_from")
+                    .and_then(|text| text.as_str())
+                    .unwrap_or("INTERRUPTED");
+                self.status_line = format!("session resumed from {resumed_from}");
             }
             "ApprovalResolved" => {
                 self.latest_approval_request_id = value
@@ -784,9 +803,9 @@ pub fn render_task_diagnostics_to_string(
 
 pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
     let areas = Layout::vertical([
-        Constraint::Length(9),
-        Constraint::Length(7),
         Constraint::Length(10),
+        Constraint::Length(7),
+        Constraint::Length(9),
         Constraint::Length(4),
     ])
     .split(frame.area());
@@ -796,10 +815,16 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "session: {} | state: {}\nlast_event: {} | latest_task: {} {}\napproval: {} {}\napproval_safety: {}\n{}\n{}\napproval_note: {} | background: {}",
+            "session: {} | state: {}\nlast_event: {} | events: {}\nlatest_task: {} {}\napproval: {} {}\napproval_safety: {}\n{}\n{}\napproval_note: {} | background: {}",
             snapshot.session.session_id,
             snapshot.session.lifecycle_state,
             snapshot.session.last_event_type,
+            snapshot
+                .runtime_events
+                .iter()
+                .map(|event| event.event_type.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             task.map(|task| task.task_id.as_str()).unwrap_or(""),
             task.map(|task| task.lifecycle_state.as_str()).unwrap_or(""),
             approval

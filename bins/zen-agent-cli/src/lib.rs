@@ -1057,10 +1057,12 @@ pub async fn run_cancel_task_command(
         concat!(
             "task_id: {task_id}\n",
             "state: {state}\n",
+            "latest_approval_request_state: {approval_state}\n",
             "latest_background_job_state: {background_state}\n"
         ),
         task_id = task.task_id,
         state = task.lifecycle_state,
+        approval_state = task.latest_approval_request_state,
         background_state = task.latest_background_job_state,
     ))
 }

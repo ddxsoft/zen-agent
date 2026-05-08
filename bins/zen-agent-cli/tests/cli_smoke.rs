@@ -552,6 +552,67 @@ async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<(
 }
 
 #[tokio::test]
+async fn cli_inspect_session_after_resume_preserves_pending_approval_observation() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "approval:deploy prod",
+    )
+    .await?;
+
+    zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
+    zen_agent_cli::run_resume_session_command(endpoint.clone(), session_id.clone()).await?;
+
+    let output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 32).await?;
+
+    assert!(output.contains("state: IDLE"));
+    assert!(output.contains("latest_task_state: WAITING_APPROVAL"));
+    assert!(output.contains("latest_approval_state: PENDING"));
+    assert!(output.contains("SessionInterrupted"));
+    assert!(output.contains("SessionResumed"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_cancel_waiting_approval_while_interrupted_converges_after_resume() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let task_id = submit_prompt_and_return_task(
+        endpoint.clone(),
+        session_id.clone(),
+        "approval:deploy prod",
+    )
+    .await?;
+
+    zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
+    let canceled = zen_agent_cli::run_cancel_task_command(
+        endpoint.clone(),
+        task_id.clone(),
+        "operator canceled while interrupted".to_owned(),
+    )
+    .await?;
+    zen_agent_cli::run_resume_session_command(endpoint.clone(), session_id.clone()).await?;
+    let inspected =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 32).await?;
+
+    assert!(canceled.contains("state: CANCELED"));
+    assert!(canceled.contains("latest_approval_request_state: DENIED"));
+    assert!(inspected.contains("state: IDLE"));
+    assert!(inspected.contains("latest_task_state: CANCELED"));
+    assert!(inspected.contains("latest_approval_state: DENIED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn tasks_command_lists_cross_session_task_states() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let first = start_session(endpoint.clone()).await?;

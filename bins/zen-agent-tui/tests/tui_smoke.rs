@@ -325,6 +325,66 @@ fn tui_chat_state_reduces_streaming_events_into_renderable_state() {
 }
 
 #[test]
+fn tui_chat_state_keeps_pending_approval_and_stream_text_across_interrupt_resume_events() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 2,
+        event_type: "AssistantDelta".to_owned(),
+        payload_json:
+            r#"{"task_id":"task-1","delta_text":"partial","delta_index":0,"is_final_delta":false}"#
+                .to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 5,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 3,
+        event_type: "ApprovalRequired".to_owned(),
+        payload_json: r#"{"approval_request_id":"approval-1","task_id":"task-1","requested_action":"native.fs.write","reason":"requires approval","command":null,"path":"m2.txt","workspace_root":"E:/work","sandbox_profile_name":"WORKSPACE_WRITE","estimated_tool_units":1,"risk_reason":"writes file","pattern_key":"native.fs.write:m2.txt","operator_explanation":"file write requires approval"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 5,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 4,
+        event_type: "SessionInterrupted".to_owned(),
+        payload_json: r#"{"reason":"operator request"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 5,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 5,
+        event_type: "SessionResumed".to_owned(),
+        payload_json: r#"{"resumed_from":"INTERRUPTED"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 5,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+
+    assert_eq!(state.assistant_stream_text, "partial");
+    assert_eq!(state.latest_approval_request_id.as_deref(), Some("approval-1"));
+    assert_eq!(state.latest_approval_state.as_deref(), Some("PENDING"));
+    assert_eq!(state.latest_task_id.as_deref(), Some("task-1"));
+    assert_eq!(state.latest_task_state.as_deref(), Some("WAITING_APPROVAL"));
+    assert_eq!(state.latest_sequence_no, 5);
+    assert!(state.status_line.contains("session resumed"));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         latest_tool_name: "native.fs.write".to_owned(),
@@ -731,6 +791,33 @@ async fn tui_chat_view_renders_live_session_workflow() -> Result<()> {
     assert!(rendered.contains("PENDING"));
     assert!(rendered.contains("approval"));
     assert!(rendered.contains("Composer"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tui_reconnect_after_resume_renders_pending_approval_from_backend_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "approval:deploy prod",
+    )
+    .await?;
+    interrupt_session(endpoint.clone(), session_id.clone()).await?;
+    zen_agent_tui::client::resume_session(endpoint.clone(), session_id.clone()).await?;
+
+    let rendered =
+        zen_agent_tui::run_chat_once_for_test(endpoint.clone(), session_id, 120, 30).await?;
+
+    assert!(rendered.contains("WAITING_APPROVAL"));
+    assert!(rendered.contains("PENDING"));
+    assert!(rendered.contains("ApprovalRequired"));
+    assert!(rendered.contains("SessionResumed") || rendered.contains("IDLE"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
