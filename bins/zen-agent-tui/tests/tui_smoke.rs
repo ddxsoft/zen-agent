@@ -424,6 +424,65 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "ToolCallCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![
+                ("user", "please call a failing tool"),
+                (
+                    "tool",
+                    "{\"contract_kind\":\"tool_failed\",\"not_executed\":false}",
+                ),
+            ],
+        ),
+        latest_task: Some(task_snapshot("task-1", "FAILED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: "native.echo".to_owned(),
+        latest_tool_outcome: "FAILED".to_owned(),
+        latest_tool_contract_kind: "tool_failed".to_owned(),
+        latest_tool_not_executed: false,
+        latest_tool_message: "tool execution failed".to_owned(),
+        latest_failure_chain: Some(
+            "latest_failure_chain: latest tool: native.echo outcome=FAILED contract=tool_failed"
+                .to_owned(),
+        ),
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("latest tool"));
+    assert!(rendered.contains("tool_failed"));
+    assert!(rendered.contains("latest_failure_chain"));
+}
+
+#[test]
 fn tui_task_diagnostics_renders_explainability_summaries() {
     let snapshot = zen_agent_tui::client::TaskDiagnosticsSnapshot {
         task: task_snapshot("task-1", "WAITING_APPROVAL"),

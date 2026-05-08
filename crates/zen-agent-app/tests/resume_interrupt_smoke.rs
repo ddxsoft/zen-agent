@@ -140,7 +140,10 @@ async fn resumed_session_snapshot_preserves_latest_pending_task_and_approval() -
         .await?;
 
     assert_eq!(session.lifecycle_state, "IDLE");
-    assert_eq!(session.latest_task_id.as_deref(), Some(waiting.task_id.as_str()));
+    assert_eq!(
+        session.latest_task_id.as_deref(),
+        Some(waiting.task_id.as_str())
+    );
     assert_eq!(
         session.latest_task_lifecycle_state.as_deref(),
         Some("WAITING_APPROVAL")
@@ -155,9 +158,15 @@ async fn resumed_session_snapshot_preserves_latest_pending_task_and_approval() -
     );
     assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(approval.approval_state, "PENDING");
-    assert!(events.iter().any(|event| event.event_kind == "ApprovalRequired"));
-    assert!(events.iter().any(|event| event.event_kind == "SessionInterrupted"));
-    assert!(events.iter().any(|event| event.event_kind == "SessionResumed"));
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "ApprovalRequired"));
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "SessionInterrupted"));
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "SessionResumed"));
 
     Ok(())
 }
@@ -275,6 +284,54 @@ async fn resumed_session_can_continue_after_reopen_with_persisted_projection() -
 
     assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
     assert!(!captured.iter().any(|item| item.content == "turn-0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_after_terminal_tool_failure_preserves_failed_task_and_diagnostics() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m4-resume-after-failure");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    let _ = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
+        .await
+        .expect_err("failing tool should fail");
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
+    drop(service);
+
+    let reopened =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    reopened.resume_session(started.session_id.clone()).await?;
+    let session = reopened
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task_id = session.latest_task_id.clone().expect("latest task");
+    let task = reopened.get_task(task_id).await?.expect("task");
+    let diagnostics = reopened
+        .inspect_session(started.session_id.clone(), 0, 64)
+        .await?;
+
+    assert_eq!(session.lifecycle_state, "IDLE");
+    assert_eq!(
+        session.latest_task_lifecycle_state.as_deref(),
+        Some("FAILED")
+    );
+    assert_eq!(task.lifecycle_state, "FAILED");
+    assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
+    assert!(diagnostics.latest_stuck_reason.is_none());
+    assert!(diagnostics
+        .latest_failure_chain
+        .as_deref()
+        .unwrap_or_default()
+        .contains("latest tool"));
+
     Ok(())
 }
 

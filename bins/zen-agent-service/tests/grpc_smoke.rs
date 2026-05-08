@@ -1328,6 +1328,79 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let _ = session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "please call a failing tool".to_owned(),
+            skill_names: vec![],
+        })
+        .await
+        .expect_err("failing tool should fail");
+
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+            replay_limit: 64,
+        })
+        .await?
+        .into_inner();
+
+    let mut replayed_events = Vec::new();
+    for _ in 0..32 {
+        match timeout(Duration::from_secs(2), stream.message()).await?? {
+            Some(event) => {
+                let done = event.event_type == "ToolCallCompleted";
+                replayed_events.push(event);
+                if done {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+
+    assert!(replayed_events.iter().any(|event| {
+        event.event_type == "ToolCallCompleted"
+            && event.payload_json.contains("\"FAILED\"")
+            && event.payload_json.contains("tool_failed")
+    }));
+    assert!(replayed_events
+        .iter()
+        .all(|event| event.replay_kind == "REPLAY"));
+
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 64,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(diagnostics.latest_tool_outcome, "FAILED");
+    assert_eq!(diagnostics.latest_tool_contract_kind, "tool_failed");
+    assert!(diagnostics.latest_failure_chain.contains("latest tool"));
+
+    drop(stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
     use tokio::time::{timeout, Duration};
 

@@ -899,6 +899,32 @@ async fn inspect_session_command_renders_latest_tool_outcome_contract() -> Resul
 }
 
 #[tokio::test]
+async fn inspect_session_command_renders_failed_tool_failure_chain_after_reconnect() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+
+    let _ = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "please call a failing tool".to_owned(),
+    )
+    .await
+    .expect_err("failing tool should fail");
+
+    let output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
+
+    assert!(output.contains("latest tool: native.echo FAILED"));
+    assert!(output.contains("contract=tool_failed"));
+    assert!(output.contains("not_executed=false"));
+    assert!(output.contains("latest_failure_chain: latest tool: native.echo"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn inspect_task_command_renders_tool_calls_and_task_events() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;

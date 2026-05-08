@@ -63,8 +63,14 @@ async fn sqlite_context_projection_roundtrips_compression_metadata() -> Result<(
         .await?
         .expect("projection");
 
-    assert_eq!(loaded.source_first_sequence_no, stored.source_first_sequence_no);
-    assert_eq!(loaded.source_last_sequence_no, stored.source_last_sequence_no);
+    assert_eq!(
+        loaded.source_first_sequence_no,
+        stored.source_first_sequence_no
+    );
+    assert_eq!(
+        loaded.source_last_sequence_no,
+        stored.source_last_sequence_no
+    );
     assert_eq!(loaded.source_event_count, stored.source_event_count);
     assert_eq!(loaded.compression_reason, "threshold_exceeded");
     Ok(())
@@ -113,6 +119,42 @@ async fn sqlite_projection_store_replaces_latest_projection_lifecycle_metadata()
     assert_eq!(loaded.through_sequence_no, 9);
     assert_eq!(loaded.source_event_count, 5);
     assert_eq!(loaded.compressed_transcript, "new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_projection_boundaries_survive_reopen_for_tail_replay() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m4-projection-boundaries");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let now = OffsetDateTime::now_utc();
+
+    store.create_session(session.clone()).await?;
+    store
+        .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+            session.session_id.clone(),
+            session.workspace_id.clone(),
+            12,
+            34,
+            23,
+            "threshold_exceeded".to_owned(),
+            "COMPRESSED CONTEXT".to_owned(),
+            now,
+        ))
+        .await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let projection = reopened
+        .get_latest_session_projection(&session.session_id)
+        .await?
+        .expect("projection");
+
+    assert_eq!(projection.through_sequence_no, 34);
+    assert_eq!(projection.source_first_sequence_no, 12);
+    assert_eq!(projection.source_last_sequence_no, 34);
+    assert_eq!(projection.source_event_count, 23);
+
     Ok(())
 }
 

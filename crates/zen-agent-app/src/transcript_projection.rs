@@ -54,11 +54,17 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             }
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
-                if payload.outcome != "SUCCEEDED" {
+                let partial_summary = partial_tool_output_summary(&payload.output_json);
+                let text = if payload.outcome != "SUCCEEDED" {
+                    Some(payload.output_json)
+                } else {
+                    partial_summary
+                };
+                if let Some(text) = text {
                     items.push(TranscriptItem {
                         sequence_no: event.sequence_no,
                         role: TranscriptItemRole::Tool,
-                        text: payload.output_json,
+                        text,
                         source_event_type: event.event_kind.as_str().to_owned(),
                         recorded_at: event.recorded_at,
                     });
@@ -68,4 +74,31 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
     }
 
     Ok(items)
+}
+
+fn partial_tool_output_summary(output_json: &str) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(output_json).ok()?;
+    let truncated = value
+        .get("truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+    let stdout_truncated = value
+        .get("stdout_truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+    let stderr_truncated = value
+        .get("stderr_truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+
+    (truncated || stdout_truncated || stderr_truncated).then(|| {
+        serde_json::json!({
+            "outcome": "SUCCEEDED",
+            "contract_kind": "tool_succeeded",
+            "truncated": truncated,
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated,
+        })
+        .to_string()
+    })
 }

@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
 use uuid::Uuid;
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{SessionContextProjectionRecord, SessionId};
 use zen_agent_ports::ContextProjectionStorePort;
@@ -77,7 +77,10 @@ async fn recovery_rebuild_exposes_lifecycle_source_range_and_reason() -> Result<
     );
     assert_eq!(prompt_context.source_first_sequence_no, Some(2));
     assert!(prompt_context.source_event_count > 0);
-    assert_eq!(prompt_context.compression_reason.as_deref(), Some("threshold_exceeded"));
+    assert_eq!(
+        prompt_context.compression_reason.as_deref(),
+        Some("threshold_exceeded")
+    );
     Ok(())
 }
 
@@ -218,6 +221,102 @@ async fn recovery_degrades_to_event_replay_when_projection_store_read_fails() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn projection_rebuild_preserves_failed_and_partial_tool_semantics() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m4-tool-rebuild");
+    let workspace = unique_workspace("m4-tool-rebuild-workspace")?;
+    std::fs::write(workspace.join("large.txt"), "x".repeat(70_000))?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &db_url,
+            workspace,
+            StubChatModel,
+        )
+        .await?;
+    let started = service.start_session().await?;
+
+    let _ = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
+        .await
+        .expect_err("failing tool should fail");
+    let _ = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
+        )
+        .await?;
+    for turn in 0..5 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("tail-turn-{turn}"))
+            .await?;
+    }
+
+    let event_store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let prompt_context = zen_agent_app::load_or_rebuild_session_prompt_context(
+        &SessionId(Uuid::parse_str(&started.session_id)?),
+        &started.workspace_id,
+        &event_store,
+        &EmptyProjectionStore,
+        &ContextCompressionPolicy::for_p4_m2(),
+    )
+    .await?;
+
+    let rebuilt = prompt_context
+        .compressed_block
+        .as_deref()
+        .unwrap_or_default();
+    assert_eq!(prompt_context.projection_source, "rebuilt");
+    assert!(rebuilt.contains("tool_failed"));
+    assert!(rebuilt.contains("not_executed"));
+    assert!(rebuilt.contains("truncated"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn latest_projection_reuse_replays_tail_tool_failure_after_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m4-tail-tool-failure");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+    drop(service);
+
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let _ = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
+        .await
+        .expect_err("tail tool failure should fail");
+    drop(service);
+
+    let reopened =
+        zen_agent_app::build_projection_read_test_service_with_database_url(&db_url).await?;
+    let captured = reopened
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    assert!(captured[0].content.contains("COMPRESSED CONTEXT"));
+    assert!(captured[0].content.contains("projection=persisted"));
+    assert!(captured
+        .iter()
+        .any(|item| item.content.contains("tool_failed")));
+    assert!(captured
+        .iter()
+        .any(|item| item.content.contains("not_executed")));
+
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -227,4 +326,10 @@ fn temp_sqlite_database_url(name: &str) -> String {
 fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
 }

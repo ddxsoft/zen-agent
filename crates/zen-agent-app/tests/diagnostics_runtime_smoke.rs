@@ -348,6 +348,50 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn reopened_session_preserves_failed_tool_diagnostics_and_transcript() -> Result<()> {
+    let db_url = temp_db_url("m4-reopen-failed-tool");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    let _ = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
+        .await
+        .expect_err("failing tool should fail");
+    drop(service);
+
+    let reopened =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let diagnostics = reopened
+        .inspect_session(started.session_id.clone(), 0, 64)
+        .await?;
+    let transcript = reopened
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+
+    assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
+    assert_eq!(
+        diagnostics.latest_tool_contract_kind.as_deref(),
+        Some("tool_failed")
+    );
+    assert_eq!(diagnostics.latest_tool_not_executed, Some(false));
+    assert!(diagnostics
+        .latest_failure_chain
+        .as_deref()
+        .unwrap_or_default()
+        .contains("contract=tool_failed"));
+    assert!(transcript.items.iter().any(|item| {
+        item.role.as_str() == "tool"
+            && item.text.contains("tool_failed")
+            && item.text.contains("not_executed")
+    }));
+
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 struct MetadataTestModel {
     provider: String,

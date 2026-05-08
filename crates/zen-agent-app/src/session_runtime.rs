@@ -4138,7 +4138,6 @@ fn build_latest_stuck_reason(
     }
     latest_task.and_then(|task| match task.lifecycle_state.as_str() {
         "CANCELED" => Some("latest_stuck_reason: task_state=CANCELED".to_owned()),
-        "FAILED" => Some("latest_stuck_reason: task_state=FAILED".to_owned()),
         _ => None,
     })
 }

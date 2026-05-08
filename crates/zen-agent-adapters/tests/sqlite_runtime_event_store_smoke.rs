@@ -186,6 +186,57 @@ async fn sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empt
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_runtime_event_store_round_trips_tool_outcome_payload_after_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m4-tool-outcome-event");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let output_json = serde_json::json!({
+        "contract_kind": "tool_failed",
+        "not_executed": false,
+        "message": "tool execution failed"
+    })
+    .to_string();
+    store
+        .append_event(RuntimeEventRecord {
+            event_id: RuntimeEventId(Uuid::new_v4()),
+            session_id: session_id.clone(),
+            sequence_no: 1,
+            event_kind: RuntimeEventKind::ToolCallCompleted,
+            payload_json: serde_json::to_string(&zen_agent_domain::ToolCallCompletedPayload {
+                task_id: "task-1".to_owned(),
+                tool_call_id: "tool-call-1".to_owned(),
+                tool_name: "native.fs.write".to_owned(),
+                outcome: "FAILED".to_owned(),
+                output_json,
+            })?,
+            recorded_at: now,
+        })
+        .await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let events = reopened.list_session_events_after(&session_id, 0).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_kind, RuntimeEventKind::ToolCallCompleted);
+    assert!(events[0].payload_json.contains("\"FAILED\""));
+    assert!(events[0].payload_json.contains("tool_failed"));
+    assert!(events[0].payload_json.contains("not_executed"));
+
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
