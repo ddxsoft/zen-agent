@@ -68,3 +68,34 @@ fn v0_3_1_release_closure_links_evidence_limitations_and_contracts() {
     assert!(limitations.contains("latest_tool_*"));
     assert!(limitations.contains("semantic/vector memory recall"));
 }
+
+#[test]
+fn v0_3_3_release_closure_links_resilience_evidence_limitations_and_contracts() {
+    let closure =
+        read_workspace_file("docs/architecture/v0.3/2026-05-08-zen-agent-v0.3.3-release-closure.md");
+    let roadmap = read_workspace_file(
+        "docs/architecture/v0.3/2026-05-07-zen-agent-v0.3.3-development-milestones.md",
+    );
+    let design = read_workspace_file("docs/architecture/v0.3/2026-05-06-zen-agent-v0.3-design.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-05-07-zen-agent-v0.3-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-07-zen-agent-v0.3-known-limitations.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    assert!(closure.contains("V0.3.3-M1"));
+    assert!(closure.contains("V0.3.3-M4"));
+    assert!(closure.contains("latest_failure_chain"));
+    assert!(closure.contains("latest_replay_rebuild_source"));
+    assert!(closure.contains("sandbox_rejected"));
+    assert!(roadmap.contains(
+        "2026-05-08-v0-3-3-m5-release-closure-runtime-resilience-observability-implementation-plan.md"
+    ));
+    assert!(roadmap.contains("2026-05-08-zen-agent-v0.3.3-release-closure.md"));
+    assert!(design.contains("v0.3.3` closure freezes"));
+    assert!(operator.contains("v0.3.3 Runtime Resilience Evidence"));
+    assert!(operator.contains("latest tool:"));
+    assert!(limitations.contains("v0.3.3"));
+    assert!(limitations.contains("client-side recovery owner"));
+}
