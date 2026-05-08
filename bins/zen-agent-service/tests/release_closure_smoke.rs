@@ -241,6 +241,50 @@ async fn v0_3_2_release_validation_freezes_provider_contract() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_3_3_release_validation_covers_resilience_diagnostics_and_degradation() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_v0_3_profile(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+
+    let _ = zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "please call a failing tool".to_owned(),
+    )
+    .await
+    .expect_err("failing tool should fail during release validation");
+
+    let diagnostics =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 64)
+            .await?;
+    assert!(diagnostics.contains("latest_failure_chain"));
+    assert!(diagnostics.contains("latest tool:"));
+    assert!(diagnostics.contains("FAILED"));
+    assert!(diagnostics.contains("contract=tool_failed"));
+    assert!(diagnostics.contains("not_executed=false"));
+
+    let watch =
+        zen_agent_cli::run_watch_events_command(endpoint.clone(), session_id.clone(), 0, 64, 64)
+            .await?;
+    assert!(watch.contains("ToolCallCompleted"));
+    assert!(watch.contains("tool_failed"));
+
+    let resumed = zen_agent_cli::run_resume_session_command(endpoint, session_id).await?;
+    assert!(resumed.contains("lifecycle_state: IDLE"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
