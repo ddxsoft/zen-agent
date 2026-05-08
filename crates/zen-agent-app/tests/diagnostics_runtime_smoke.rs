@@ -21,7 +21,9 @@ async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<(
         )
         .await?;
 
-    let snapshot = service.inspect_session(started.session_id.clone(), 1, 8).await?;
+    let snapshot = service
+        .inspect_session(started.session_id.clone(), 1, 8)
+        .await?;
 
     assert_eq!(snapshot.session.session_id, started.session_id);
     assert_eq!(
@@ -41,7 +43,10 @@ async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;
     let waiting = service
-        .submit_prompt(started.session_id.clone(), "tool:legacy.echo hello".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:legacy.echo hello".to_owned(),
+        )
         .await?;
 
     let snapshot = service.inspect_task(waiting.task_id.clone(), 0, 8).await?;
@@ -73,7 +78,9 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
         )
         .await?;
 
-    let snapshot = service.inspect_task(completed.task_id.clone(), 0, 8).await?;
+    let snapshot = service
+        .inspect_task(completed.task_id.clone(), 0, 8)
+        .await?;
 
     assert_eq!(snapshot.task.task_id, completed.task_id);
     assert!(snapshot
@@ -89,7 +96,10 @@ async fn inspect_session_surfaces_denied_approval_resolution_note() -> Result<()
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;
     let waiting = service
-        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
 
     service
@@ -146,6 +156,27 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
 }
 
 #[tokio::test]
+async fn task_diagnostics_explain_waiting_approval_as_stuck_reason() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:legacy.echo hello".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service.inspect_task(waiting.task_id, 0, 8).await?;
+
+    assert_eq!(
+        snapshot.latest_stuck_reason.as_deref(),
+        Some("latest_stuck_reason: waiting_approval approval_state=PENDING")
+    );
+    assert_eq!(snapshot.latest_failure_chain, None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -194,7 +225,9 @@ async fn memory_write_failure_is_visible_in_diagnostics_without_blocking_turn() 
         event.event_kind == "ContextSignalEmitted"
             && event.payload_json.contains("memory_write=degraded")
             && event.payload_json.contains("memory_write_error=unknown")
-            && event.payload_json.contains("memory_write_note=write_failed_non_terminal")
+            && event
+                .payload_json
+                .contains("memory_write_note=write_failed_non_terminal")
     }));
     Ok(())
 }
@@ -244,16 +277,26 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
 
     let snapshot = service.inspect_session(started.session_id, 0, 32).await?;
 
-    assert_eq!(snapshot.latest_context_pressure_state.as_deref(), Some("OK"));
+    assert_eq!(
+        snapshot.latest_context_pressure_state.as_deref(),
+        Some("OK")
+    );
     assert!(snapshot.latest_context_used_units.unwrap_or_default() > 0);
     assert_eq!(snapshot.memory_recall_state.as_deref(), Some("OK"));
     assert!(snapshot.memory_recall_count.unwrap_or_default() >= 1);
-    assert_eq!(snapshot.recovery_projection_state.as_deref(), Some("PERSISTED"));
+    assert_eq!(
+        snapshot.recovery_projection_state.as_deref(),
+        Some("PERSISTED")
+    );
     assert!(snapshot
         .latest_compression_summary
         .as_deref()
         .unwrap_or("")
         .contains("threshold_exceeded"));
+    assert_eq!(
+        snapshot.latest_recovery_path.as_deref(),
+        Some("latest_recovery_path: projection=PERSISTED memory_recall=OK")
+    );
     Ok(())
 }
 
@@ -282,7 +325,10 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
 
     let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
 
-    assert_eq!(diagnostics.latest_tool_name.as_deref(), Some("native.fs.write"));
+    assert_eq!(
+        diagnostics.latest_tool_name.as_deref(),
+        Some("native.fs.write")
+    );
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
     assert_eq!(
         diagnostics.latest_tool_contract_kind.as_deref(),
@@ -294,6 +340,10 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
         .as_deref()
         .unwrap_or_default()
         .contains("tool execution failed"));
+    assert_eq!(
+        diagnostics.latest_failure_chain.as_deref(),
+        Some("latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed")
+    );
 
     Ok(())
 }
@@ -331,10 +381,8 @@ impl ChatModelPort for FailingMetadataTestModel {
     ) -> anyhow::Result<ChatCompletionResult> {
         match self.failure_mode {
             FailureMode::NormalizedTimeout => Err(
-                zen_agent_domain::NormalizedProviderError::timeout(
-                    "provider request timed out",
-                )
-                .into(),
+                zen_agent_domain::NormalizedProviderError::timeout("provider request timed out")
+                    .into(),
             ),
             FailureMode::Unknown => Err(anyhow::anyhow!("socket exploded")),
         }
@@ -355,7 +403,10 @@ impl ChatModelPort for FailingMetadataTestModel {
 
 #[async_trait]
 impl ChatModelPort for MetadataTestModel {
-    async fn complete(&self, _request: ChatCompletionRequest) -> anyhow::Result<ChatCompletionResult> {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
@@ -419,14 +470,24 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
 
     assert_eq!(snapshot.active_provider.as_deref(), Some("test-provider"));
     assert_eq!(snapshot.active_model.as_deref(), Some("test-model"));
-    assert_eq!(snapshot.active_tool_calls_state.as_deref(), Some("supported"));
-    assert_eq!(snapshot.active_streaming_state.as_deref(), Some("supported"));
+    assert_eq!(
+        snapshot.active_tool_calls_state.as_deref(),
+        Some("supported")
+    );
+    assert_eq!(
+        snapshot.active_streaming_state.as_deref(),
+        Some("supported")
+    );
     assert_eq!(snapshot.active_max_context_units, Some(4096));
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ModelCallStarted"
-            && event.payload_json.contains("\"provider\":\"test-provider\"")
+            && event
+                .payload_json
+                .contains("\"provider\":\"test-provider\"")
             && event.payload_json.contains("\"model\":\"test-model\"")
-            && event.payload_json.contains("\"tool_calls_state\":\"supported\"")
+            && event
+                .payload_json
+                .contains("\"tool_calls_state\":\"supported\"")
             && event.payload_json.contains("\"max_context_units\":4096")
     }));
     Ok(())
@@ -456,11 +517,9 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         .await
         .expect_err("tool-less model should fail before provider call");
 
-    assert!(
-        error
-            .to_string()
-            .contains("tool calls unsupported for active model test-provider/tool-less-model")
-    );
+    assert!(error
+        .to_string()
+        .contains("tool calls unsupported for active model test-provider/tool-less-model"));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
@@ -469,14 +528,19 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         Some("unsupported_capability")
     );
     assert_eq!(snapshot.active_model.as_deref(), Some("tool-less-model"));
-    assert_eq!(snapshot.active_tool_calls_state.as_deref(), Some("unsupported"));
+    assert_eq!(
+        snapshot.active_tool_calls_state.as_deref(),
+        Some("unsupported")
+    );
     assert_eq!(
         snapshot.active_tool_calls_unsupported_reason.as_deref(),
         Some("model_unsupported")
     );
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ProviderErrorClassified"
-            && event.payload_json.contains("\"category\":\"unsupported_capability\"")
+            && event
+                .payload_json
+                .contains("\"category\":\"unsupported_capability\"")
             && event.payload_json.contains("\"operator_note\"")
     }));
     Ok(())
@@ -502,12 +566,18 @@ async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Resul
     assert!(error.to_string().contains("provider request timed out"));
 
     let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
-    assert_eq!(snapshot.latest_provider_error_category.as_deref(), Some("timeout"));
+    assert_eq!(
+        snapshot.latest_provider_error_category.as_deref(),
+        Some("timeout")
+    );
     assert_eq!(
         snapshot.latest_provider_error_provider.as_deref(),
         Some("test-provider")
     );
-    assert_eq!(snapshot.latest_provider_error_model.as_deref(), Some("test-model"));
+    assert_eq!(
+        snapshot.latest_provider_error_model.as_deref(),
+        Some("test-model")
+    );
     assert!(snapshot
         .latest_provider_error_note
         .as_deref()
@@ -517,6 +587,10 @@ async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Resul
         event.event_kind == "ProviderErrorClassified"
             && event.payload_json.contains("\"operator_note\"")
     }));
+    assert_eq!(
+        snapshot.latest_failure_chain.as_deref(),
+        Some("latest_failure_chain: provider_error: timeout provider=test-provider model=test-model note=Retry or increase timeout_secs if the provider is healthy.")
+    );
     Ok(())
 }
 
@@ -559,7 +633,10 @@ async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible()
 
 fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
-    path.push(format!("zen-agent-diagnostics-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    path.push(format!(
+        "zen-agent-diagnostics-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
 

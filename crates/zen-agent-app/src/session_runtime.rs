@@ -8,38 +8,36 @@ use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload,
-    BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ChatCompletionOutcome,
-    ChatCompletionRequest, ContextSignalEmittedPayload, GatewayIngressReceivedPayload,
-    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
-    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
-    PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillContextAttachedPayload, SkillContextBlock, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
+    BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ContextSignalEmittedPayload,
+    GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillContextAttachedPayload,
+    SkillContextBlock, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind,
+    ToolRuntimeOutcome, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort,
-    ToolSpecQuery,
+    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
-    build_bootstrap_workspace, context_recovery::load_or_rebuild_session_prompt_context,
+    build_bootstrap_workspace,
+    context_recovery::load_or_rebuild_session_prompt_context,
     memory_context::CapturedMessagesPort,
     prompt_assembly::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
-        PromptAssemblyTrace,
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
     transcript_projection::project_transcript,
 };
@@ -226,6 +224,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_tool_contract_kind: Option<String>,
     pub latest_tool_not_executed: Option<bool>,
     pub latest_tool_message: Option<String>,
+    pub latest_failure_chain: Option<String>,
+    pub latest_stuck_reason: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,6 +296,10 @@ pub struct TaskDiagnosticsSnapshot {
     pub background_jobs: Vec<BackgroundJobSnapshot>,
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventDeltaSnapshot>,
+    pub latest_failure_chain: Option<String>,
+    pub latest_stuck_reason: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1197,7 +1203,12 @@ where
         )
         .await?;
         let completed_task = self
-            .transition_task(task, TaskLifecycleState::Completed, completion_reason, task_events)
+            .transition_task(
+                task,
+                TaskLifecycleState::Completed,
+                completion_reason,
+                task_events,
+            )
             .await?;
         self.append_task_state_changed_event(
             session_id,
@@ -1271,7 +1282,9 @@ where
         next_sequence_no: &mut i64,
     ) -> Result<TaskRecord> {
         let previous = task.lifecycle_state.as_str().to_owned();
-        let updated = self.transition_task(task, next, reason, task_events).await?;
+        let updated = self
+            .transition_task(task, next, reason, task_events)
+            .await?;
         self.append_task_state_changed_event(
             session_id,
             next_sequence_no,
@@ -1337,7 +1350,9 @@ where
                     "model requested invalid tool call: missing tool name",
                 )
                 .await?;
-            return Err(anyhow!("model requested invalid tool call: missing tool name"));
+            return Err(anyhow!(
+                "model requested invalid tool call: missing tool name"
+            ));
         }
 
         self.execute_registered_tool_request(
@@ -1497,14 +1512,15 @@ where
             content,
             OffsetDateTime::now_utc(),
         );
-        let (write_state, write_note, write_error) = match self.memory_store.create_memory(record).await {
-            Ok(_) => (MemoryRuntimeState::Ok, "written".to_owned(), None),
-            Err(error) => (
-                MemoryRuntimeState::Degraded,
-                "write_failed_non_terminal".to_owned(),
-                Some(classify_memory_error_category(&error.to_string())),
-            ),
-        };
+        let (write_state, write_note, write_error) =
+            match self.memory_store.create_memory(record).await {
+                Ok(_) => (MemoryRuntimeState::Ok, "written".to_owned(), None),
+                Err(error) => (
+                    MemoryRuntimeState::Degraded,
+                    "write_failed_non_terminal".to_owned(),
+                    Some(classify_memory_error_category(&error.to_string())),
+                ),
+            };
         let events = self
             .runtime_event_store
             .list_session_events(&session_id)
@@ -1760,6 +1776,47 @@ where
             .context_projection_store
             .get_latest_session_projection(&session_id_value)
             .await?;
+        let memory_recall_state = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "memory_recall="))
+            .map(|value| value.to_ascii_uppercase());
+        let memory_recall_count = latest_context
+            .as_ref()
+            .and_then(|payload| {
+                parse_note_token(&payload.note, "memory_recall_count=")
+                    .or_else(|| parse_note_token(&payload.note, "memory="))
+            })
+            .and_then(|value| value.parse::<u32>().ok());
+        let memory_write_state = all_runtime_events
+            .iter()
+            .rev()
+            .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
+            .filter_map(|event| {
+                serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+            })
+            .find_map(|payload| {
+                parse_note_token(&payload.note, "memory_write=")
+                    .map(|value| value.to_ascii_uppercase())
+            });
+        let recovery_projection_state = latest_context
+            .as_ref()
+            .and_then(|payload| parse_projection_state(&payload.note));
+        let latest_replay_rebuild_source =
+            build_latest_replay_rebuild_source(recovery_projection_state.as_deref());
+        let latest_recovery_path = build_latest_recovery_path(
+            recovery_projection_state.as_deref(),
+            memory_recall_state.as_deref(),
+            memory_write_state.as_deref(),
+        );
+        let latest_failure_chain = build_latest_failure_chain(
+            latest_provider_error.as_ref(),
+            latest_tool_outcome.as_ref(),
+        );
+        let latest_stuck_reason = build_latest_stuck_reason(
+            latest_approval.as_ref(),
+            latest_task.as_ref(),
+            latest_background_job.as_ref(),
+        );
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -1779,29 +1836,10 @@ where
             latest_context_max_units: latest_context
                 .as_ref()
                 .map(|payload| payload.max_context_units),
-            memory_recall_state: latest_context
-                .as_ref()
-                .and_then(|payload| parse_note_token(&payload.note, "memory_recall="))
-                .map(|value| value.to_ascii_uppercase()),
-            memory_recall_count: latest_context
-                .as_ref()
-                .and_then(|payload| {
-                    parse_note_token(&payload.note, "memory_recall_count=")
-                        .or_else(|| parse_note_token(&payload.note, "memory="))
-                })
-                .and_then(|value| value.parse::<u32>().ok()),
-            memory_write_state: all_runtime_events
-                .iter()
-                .rev()
-                .filter(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
-                .filter_map(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
-                .find_map(|payload| {
-                    parse_note_token(&payload.note, "memory_write=")
-                        .map(|value| value.to_ascii_uppercase())
-                }),
-            recovery_projection_state: latest_context
-                .as_ref()
-                .and_then(|payload| parse_projection_state(&payload.note)),
+            memory_recall_state,
+            memory_recall_count,
+            memory_write_state,
+            recovery_projection_state,
             latest_compression_summary: latest_projection.map(|projection| {
                 format!(
                     "{} through={}",
@@ -1859,6 +1897,10 @@ where
             latest_tool_message: latest_tool_outcome
                 .as_ref()
                 .and_then(|item| item.message.clone()),
+            latest_failure_chain,
+            latest_stuck_reason,
+            latest_recovery_path,
+            latest_replay_rebuild_source,
         })
     }
 
@@ -1956,6 +1998,9 @@ where
             .into_iter()
             .take(limit)
             .collect();
+        let latest_failure_chain = build_task_latest_failure_chain(&task, &tool_calls);
+        let latest_stuck_reason =
+            build_latest_stuck_reason(latest_approval.as_ref(), Some(&task), None);
 
         Ok(TaskDiagnosticsSnapshot {
             task,
@@ -1963,6 +2008,10 @@ where
             background_jobs,
             tool_calls,
             task_events,
+            latest_failure_chain,
+            latest_stuck_reason,
+            latest_recovery_path: None,
+            latest_replay_rebuild_source: None,
         })
     }
 
@@ -2077,15 +2126,9 @@ where
             .collect()
     }
 
-    pub async fn revoke_remembered_approval(
-        &self,
-        remembered_approval_id: String,
-    ) -> Result<bool> {
+    pub async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool> {
         self.approval_request_store
-            .revoke_remembered_approval_decision(
-                LOCAL_APPROVAL_PROFILE_ID,
-                &remembered_approval_id,
-            )
+            .revoke_remembered_approval_decision(LOCAL_APPROVAL_PROFILE_ID, &remembered_approval_id)
             .await
     }
 
@@ -2150,13 +2193,13 @@ where
                     self.append_runtime_event(
                         &session_id,
                         &mut next_sequence_no,
-            RuntimeEventKind::ApprovalResolved,
-            serde_json::to_string(&ApprovalResolvedPayload {
-                approval_request_id: approval.approval_request_id.0.to_string(),
-                task_id: task.task_id.0.to_string(),
-                decision: approval.approval_state.as_str().to_owned(),
-                note: note.clone(),
-            })?,
+                        RuntimeEventKind::ApprovalResolved,
+                        serde_json::to_string(&ApprovalResolvedPayload {
+                            approval_request_id: approval.approval_request_id.0.to_string(),
+                            task_id: task.task_id.0.to_string(),
+                            decision: approval.approval_state.as_str().to_owned(),
+                            note: note.clone(),
+                        })?,
                     )
                     .await?;
                 }
@@ -2322,7 +2365,8 @@ where
                         .await?;
                     if action.completion_mode == "model_turn_loop" {
                         next_sequence_no = outcome.next_sequence_no;
-                        let Some(session) = self.session_store.get_session(&session_id).await? else {
+                        let Some(session) = self.session_store.get_session(&session_id).await?
+                        else {
                             return Err(anyhow!("session not found"));
                         };
                         let prompt_context = load_or_rebuild_session_prompt_context(
@@ -2333,7 +2377,12 @@ where
                             &ContextCompressionPolicy::for_p4_m2(),
                         )
                         .await?;
-                        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
+                        let (
+                            memories,
+                            memory_recall_state,
+                            memory_recall_error,
+                            memory_recall_note,
+                        ) = match self
                             .memory_store
                             .list_memories_for_context(
                                 &session.workspace_id,
@@ -2392,17 +2441,17 @@ where
                         .await?;
                         let continued = self
                             .execute_model_turn_loop(
-                            session,
-                            outcome.task,
-                            &mut task_events,
-                            messages,
-                            next_sequence_no,
-                        )
-                        .await?;
-                        let continued_task_id =
-                            TaskId(Uuid::parse_str(&continued.task_id).map_err(|error| {
-                                anyhow!("invalid continued task id: {error}")
-                            })?);
+                                session,
+                                outcome.task,
+                                &mut task_events,
+                                messages,
+                                next_sequence_no,
+                            )
+                            .await?;
+                        let continued_task_id = TaskId(
+                            Uuid::parse_str(&continued.task_id)
+                                .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
+                        );
                         self.task_store
                             .get_task(&continued_task_id)
                             .await?
@@ -2465,7 +2514,8 @@ where
                 }
             }
             ApprovalRequestState::Denied => {
-                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)? {
+                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)?
+                {
                     self.append_runtime_event(
                         &session_id,
                         &mut next_sequence_no,
@@ -3032,7 +3082,8 @@ where
                 tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
                 tool_call.output_json = Some(tool_failed_output_json(error.to_string()));
                 tool_call.updated_at = OffsetDateTime::now_utc();
-                let failed_tool_call = match self.tool_call_store.update_tool_call(tool_call).await {
+                let failed_tool_call = match self.tool_call_store.update_tool_call(tool_call).await
+                {
                     Ok(record) => record,
                     Err(_) => {
                         let _ = self
@@ -3339,9 +3390,7 @@ where
                     &running_job.session_id,
                     &mut next_sequence_no,
                     RuntimeEventKind::AssistantTurnCompleted,
-                    serde_json::to_string(&AssistantTurnCompletedPayload {
-                        assistant_text,
-                    })?,
+                    serde_json::to_string(&AssistantTurnCompletedPayload { assistant_text })?,
                 )
                 .await?;
 
@@ -3748,18 +3797,18 @@ fn parse_policy_tool_approval_action(
         .get("estimated_tool_units")
         .and_then(|item| item.as_u64())
         .ok_or_else(|| anyhow!("policy tool approval missing estimated_tool_units"))?;
-        let sandbox_profile_name = value
-            .get("sandbox_profile_name")
-            .and_then(|item| item.as_str())
-            .ok_or_else(|| anyhow!("policy tool approval missing sandbox_profile_name"))?;
-        let completion_mode = value
-            .get("completion_mode")
-            .and_then(|item| item.as_str())
-            .unwrap_or("tool_prompt");
-        let provider_tool_call_id = value
-            .get("provider_tool_call_id")
-            .and_then(|item| item.as_str())
-            .map(ToOwned::to_owned);
+    let sandbox_profile_name = value
+        .get("sandbox_profile_name")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing sandbox_profile_name"))?;
+    let completion_mode = value
+        .get("completion_mode")
+        .and_then(|item| item.as_str())
+        .unwrap_or("tool_prompt");
+    let provider_tool_call_id = value
+        .get("provider_tool_call_id")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
 
     Ok(Some(PolicyToolApprovalAction {
         tool_name: tool_name.to_owned(),
@@ -3777,8 +3826,8 @@ fn build_approval_pattern_key(
     sandbox_profile_name: &str,
     input_json: &str,
 ) -> String {
-    let value = serde_json::from_str::<serde_json::Value>(input_json)
-        .unwrap_or(serde_json::Value::Null);
+    let value =
+        serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
     let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
     let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
     format!(
@@ -3789,7 +3838,12 @@ fn build_approval_pattern_key(
 fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(input_json)
         .ok()
-        .and_then(|value| value.get(field_name).and_then(|item| item.as_str()).map(ToOwned::to_owned))
+        .and_then(|value| {
+            value
+                .get(field_name)
+                .and_then(|item| item.as_str())
+                .map(ToOwned::to_owned)
+        })
 }
 
 fn build_operator_explanation(tool_name: &str, sandbox_profile_name: &str) -> String {
@@ -3797,9 +3851,7 @@ fn build_operator_explanation(tool_name: &str, sandbox_profile_name: &str) -> St
         "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
         "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),
         "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
-        _ => format!(
-            "Runs {tool_name} inside sandbox profile {sandbox_profile_name}."
-        ),
+        _ => format!("Runs {tool_name} inside sandbox profile {sandbox_profile_name}."),
     }
 }
 
@@ -3944,10 +3996,14 @@ fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignal
         .iter()
         .rev()
         .find(|event| event.event_kind == RuntimeEventKind::ContextSignalEmitted)
-        .and_then(|event| serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok())
+        .and_then(|event| {
+            serde_json::from_str::<ContextSignalEmittedPayload>(&event.payload_json).ok()
+        })
 }
 
-fn latest_model_call_started_payload(events: &[RuntimeEventRecord]) -> Option<ModelCallStartedPayload> {
+fn latest_model_call_started_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ModelCallStartedPayload> {
     events
         .iter()
         .rev()
@@ -3955,7 +4011,9 @@ fn latest_model_call_started_payload(events: &[RuntimeEventRecord]) -> Option<Mo
         .and_then(|event| serde_json::from_str::<ModelCallStartedPayload>(&event.payload_json).ok())
 }
 
-fn latest_provider_error_payload(events: &[RuntimeEventRecord]) -> Option<ProviderErrorClassifiedPayload> {
+fn latest_provider_error_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ProviderErrorClassifiedPayload> {
     events
         .iter()
         .rev()
@@ -3972,7 +4030,9 @@ fn latest_tool_outcome_projection(
         .iter()
         .rev()
         .find(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
-        .and_then(|event| serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok())
+        .and_then(|event| {
+            serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
+        })
         .map(|payload| {
             let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok();
             LatestToolOutcomeProjection {
@@ -3994,6 +4054,114 @@ fn latest_tool_outcome_projection(
                     .map(ToOwned::to_owned),
             }
         })
+}
+
+fn build_latest_failure_chain(
+    provider_error: Option<&ProviderErrorClassifiedPayload>,
+    latest_tool: Option<&LatestToolOutcomeProjection>,
+) -> Option<String> {
+    let provider_segment = provider_error.map(|error| {
+        let note = non_empty_string(error.operator_note.clone())
+            .map(|note| format!(" note={note}"))
+            .unwrap_or_default();
+        format!(
+            "provider_error: {} provider={} model={}{}",
+            error.category, error.provider, error.model, note
+        )
+    });
+    let tool_segment = latest_tool
+        .filter(|tool| {
+            tool.outcome.eq_ignore_ascii_case("FAILED")
+                || tool.contract_kind.as_deref() == Some("tool_failed")
+        })
+        .map(format_latest_tool_failure_segment);
+
+    match (provider_segment, tool_segment) {
+        (Some(provider), Some(tool)) => Some(format!("latest_failure_chain: {provider} -> {tool}")),
+        (Some(provider), None) => Some(format!("latest_failure_chain: {provider}")),
+        (None, Some(tool)) => Some(format!("latest_failure_chain: {tool}")),
+        (None, None) => None,
+    }
+}
+
+fn format_latest_tool_failure_segment(tool: &LatestToolOutcomeProjection) -> String {
+    let contract = tool
+        .contract_kind
+        .as_deref()
+        .map(|kind| format!(" contract={kind}"))
+        .unwrap_or_default();
+    format!(
+        "latest tool: {} outcome={}{}",
+        tool.tool_name, tool.outcome, contract
+    )
+}
+
+fn build_task_latest_failure_chain(
+    task: &TaskRuntimeSnapshot,
+    tool_calls: &[ToolCallSnapshot],
+) -> Option<String> {
+    tool_calls
+        .iter()
+        .rev()
+        .find(|call| call.lifecycle_state == "FAILED")
+        .map(|call| {
+            format!(
+                "latest_failure_chain: latest tool: {} outcome=FAILED",
+                call.tool_name
+            )
+        })
+        .or_else(|| {
+            (task.lifecycle_state == "FAILED")
+                .then(|| "latest_failure_chain: task_state=FAILED".to_owned())
+        })
+}
+
+fn build_latest_stuck_reason(
+    latest_approval: Option<&ApprovalRequestSnapshot>,
+    latest_task: Option<&TaskRuntimeSnapshot>,
+    latest_background_job: Option<&BackgroundJobSnapshot>,
+) -> Option<String> {
+    if let Some(approval) = latest_approval.filter(|approval| approval.approval_state == "PENDING")
+    {
+        return Some(format!(
+            "latest_stuck_reason: waiting_approval approval_state={}",
+            approval.approval_state
+        ));
+    }
+    if let Some(job) = latest_background_job
+        .filter(|job| matches!(job.lifecycle_state.as_str(), "SCHEDULED" | "RUNNING"))
+    {
+        return Some(format!(
+            "latest_stuck_reason: background_job job_state={}",
+            job.lifecycle_state
+        ));
+    }
+    latest_task.and_then(|task| match task.lifecycle_state.as_str() {
+        "CANCELED" => Some("latest_stuck_reason: task_state=CANCELED".to_owned()),
+        "FAILED" => Some("latest_stuck_reason: task_state=FAILED".to_owned()),
+        _ => None,
+    })
+}
+
+fn build_latest_recovery_path(
+    recovery_projection_state: Option<&str>,
+    memory_recall_state: Option<&str>,
+    memory_write_state: Option<&str>,
+) -> Option<String> {
+    if let Some(projection) = recovery_projection_state {
+        let memory = memory_recall_state.unwrap_or("UNKNOWN");
+        return Some(format!(
+            "latest_recovery_path: projection={projection} memory_recall={memory}"
+        ));
+    }
+    memory_write_state
+        .filter(|state| *state == "DEGRADED")
+        .map(|state| format!("latest_recovery_path: memory_write={state}"))
+}
+
+fn build_latest_replay_rebuild_source(recovery_projection_state: Option<&str>) -> Option<String> {
+    recovery_projection_state
+        .map(|state| format!("latest_replay_rebuild_source: projection={state}"))
 }
 
 fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {
