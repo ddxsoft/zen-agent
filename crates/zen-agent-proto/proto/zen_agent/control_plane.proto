@@ -410,6 +410,10 @@ message GetSessionDiagnosticsReply {
   string latest_provider_error_provider = 31;
   string latest_provider_error_model = 32;
   string latest_provider_error_note = 33;
+  string latest_failure_chain = 34;
+  string latest_stuck_reason = 35;
+  string latest_recovery_path = 36;
+  string latest_replay_rebuild_source = 37;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -424,6 +428,10 @@ message GetTaskDiagnosticsReply {
   repeated BackgroundJobSnapshot background_jobs = 3;
   repeated ToolCallSnapshot tool_calls = 4;
   repeated TaskEventSnapshot task_events = 5;
+  string latest_failure_chain = 6;
+  string latest_stuck_reason = 7;
+  string latest_recovery_path = 8;
+  string latest_replay_rebuild_source = 9;
 }
 
 message ListCompatibilityRequest {}

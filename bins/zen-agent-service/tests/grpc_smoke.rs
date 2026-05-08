@@ -1268,6 +1268,20 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
     assert_eq!(reply.memory_recall_state, "SKIPPED");
     assert!(!reply.latest_context_pressure_state.is_empty());
     assert!(!reply.recovery_projection_state.is_empty());
+    assert_eq!(
+        reply.latest_recovery_path,
+        format!(
+            "latest_recovery_path: projection={} memory_recall=SKIPPED",
+            reply.recovery_projection_state
+        )
+    );
+    assert_eq!(
+        reply.latest_replay_rebuild_source,
+        format!(
+            "latest_replay_rebuild_source: projection={}",
+            reply.recovery_projection_state
+        )
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1307,6 +1321,7 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
     assert_eq!(inspected.latest_tool_outcome, "REJECTED");
     assert_eq!(inspected.latest_tool_contract_kind, "policy_rejected");
     assert!(inspected.latest_tool_not_executed);
+    assert!(inspected.latest_failure_chain.is_empty());
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1392,6 +1407,11 @@ async fn grpc_task_diagnostics_returns_tool_calls_and_latest_approval() -> Resul
         .into_inner();
 
     assert!(reply.latest_approval.is_some());
+    assert_eq!(
+        reply.latest_stuck_reason,
+        "latest_stuck_reason: waiting_approval approval_state=PENDING"
+    );
+    assert!(reply.latest_failure_chain.is_empty());
     assert!(reply.task_events.len() >= 2);
 
     let _ = shutdown_tx.send(());

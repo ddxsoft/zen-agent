@@ -898,6 +898,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_tool_contract_kind: snapshot.latest_tool_contract_kind.unwrap_or_default(),
             latest_tool_not_executed: snapshot.latest_tool_not_executed.unwrap_or_default(),
             latest_tool_message: snapshot.latest_tool_message.unwrap_or_default(),
+            latest_failure_chain: snapshot.latest_failure_chain.unwrap_or_default(),
+            latest_stuck_reason: snapshot.latest_stuck_reason.unwrap_or_default(),
+            latest_recovery_path: snapshot.latest_recovery_path.unwrap_or_default(),
+            latest_replay_rebuild_source: snapshot
+                .latest_replay_rebuild_source
+                .unwrap_or_default(),
         }))
     }
 
@@ -934,6 +940,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .into_iter()
                 .map(map_task_event_snapshot)
                 .collect(),
+            latest_failure_chain: snapshot.latest_failure_chain.unwrap_or_default(),
+            latest_stuck_reason: snapshot.latest_stuck_reason.unwrap_or_default(),
+            latest_recovery_path: snapshot.latest_recovery_path.unwrap_or_default(),
+            latest_replay_rebuild_source: snapshot
+                .latest_replay_rebuild_source
+                .unwrap_or_default(),
         }))
     }
 }
