@@ -215,6 +215,10 @@ fn proto_exposes_phase5_diagnostics_contract() {
         background_jobs: vec![],
         tool_calls: vec![],
         task_events: vec![],
+        latest_failure_chain: String::new(),
+        latest_stuck_reason: String::new(),
+        latest_recovery_path: String::new(),
+        latest_replay_rebuild_source: String::new(),
     };
 
     assert!(session.runtime_events.is_empty());
@@ -257,12 +261,23 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
         latest_tool_contract_kind: String::new(),
         latest_tool_not_executed: false,
         latest_tool_message: String::new(),
+        latest_failure_chain:
+            "latest_failure_chain: provider_error: timeout provider=openai-compatible model=qwen2.5-coder note=Retry or increase timeout_secs if the provider is healthy."
+                .to_owned(),
+        latest_stuck_reason: String::new(),
+        latest_recovery_path: "latest_recovery_path: projection=REBUILT memory_recall=OK"
+            .to_owned(),
+        latest_replay_rebuild_source: "latest_replay_rebuild_source: projection=REBUILT"
+            .to_owned(),
         ..Default::default()
     };
 
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
+    assert!(reply.latest_failure_chain.contains("provider_error: timeout"));
+    assert!(reply.latest_recovery_path.contains("projection=REBUILT"));
+    assert!(reply.latest_replay_rebuild_source.contains("projection=REBUILT"));
 }
 
 #[test]
