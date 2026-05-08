@@ -25,3 +25,32 @@ async fn get_session_returns_same_backend_state_created_by_start_session() -> Re
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_exclusive(
+) -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "hello bounded replay".to_owned())
+        .await?;
+
+    let first = service
+        .list_runtime_events_after_bounded(started.session_id.clone(), 1, 1)
+        .await?;
+    assert_eq!(first.len(), 1);
+    assert!(first[0].sequence_no > 1);
+
+    let latest = service.get_session(started.session_id.clone()).await?.unwrap();
+    let empty = service
+        .list_runtime_events_after_bounded(
+            started.session_id.clone(),
+            latest.runtime_event_count as i64,
+            16,
+        )
+        .await?;
+    assert!(empty.is_empty());
+
+    Ok(())
+}

@@ -966,6 +966,124 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
 }
 
 #[tokio::test]
+async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_latest() -> Result<()>
+{
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = client.start_session(StartSessionRequest {}).await?.into_inner();
+
+    let mut stream = client
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: started.runtime_event_count + 99,
+            replay_limit: 8,
+        })
+        .await?
+        .into_inner();
+
+    let terminal = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .expect("terminal cursor marker");
+
+    assert_eq!(terminal.event_type, "WatchCursorOutOfRange");
+    assert_eq!(terminal.replay_kind, "CURSOR_OUT_OF_RANGE");
+    assert!(terminal.stream_terminal);
+    assert_eq!(terminal.latest_sequence_no, started.runtime_event_count);
+    assert_eq!(terminal.sequence_no, started.runtime_event_count);
+    assert_eq!(
+        terminal.requested_after_sequence_no,
+        started.runtime_event_count + 99
+    );
+    assert!(terminal
+        .payload_json
+        .contains("requested cursor is beyond latest"));
+
+    match timeout(Duration::from_millis(250), stream.message()).await {
+        Ok(reply) => assert!(reply?.is_none()),
+        Err(_) => {}
+    }
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplicate_cursor(
+) -> Result<()> {
+    use tokio::time::{timeout, Duration};
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = operator.start_session(StartSessionRequest {}).await?.into_inner();
+
+    operator
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello replay metadata".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: 1,
+            replay_limit: 2,
+        })
+        .await?
+        .into_inner();
+
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    assert_eq!(first.replay_kind, "REPLAY");
+    assert_eq!(second.replay_kind, "REPLAY");
+    assert_eq!(first.requested_after_sequence_no, 1);
+    assert!(second.sequence_no > first.sequence_no);
+
+    drop(stream);
+    let last_seen = second.sequence_no;
+
+    operator
+        .interrupt_session(InterruptSessionRequest {
+            session_id: started.session_id.clone(),
+        })
+        .await?;
+
+    let mut reconnect_stream = watcher
+        .watch_session_events(WatchSessionEventsRequest {
+            session_id: started.session_id.clone(),
+            after_sequence_no: last_seen,
+            replay_limit: 2,
+        })
+        .await?
+        .into_inner();
+
+    let live_or_replay = timeout(Duration::from_secs(2), reconnect_stream.message())
+        .await??
+        .unwrap();
+    assert!(live_or_replay.sequence_no > last_seen);
+    assert_eq!(live_or_replay.requested_after_sequence_no, last_seen);
+    assert!(!live_or_replay.stream_terminal);
+    assert!(matches!(
+        live_or_replay.replay_kind.as_str(),
+        "REPLAY" | "LIVE"
+    ));
+
+    drop(reconnect_stream);
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;

@@ -12,14 +12,28 @@ pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String
     } else {
         event.replay_kind.as_str()
     };
+    let terminal = if event.stream_terminal {
+        " terminal"
+    } else {
+        ""
+    };
     format!(
-        "{}/{} {} {} {}",
-        event.sequence_no, event.latest_sequence_no, replay, event.event_type, summary
+        "{}/{} {}{} {} {}",
+        event.sequence_no, event.latest_sequence_no, replay, terminal, event.event_type, summary
     )
 }
 
 fn runtime_event_summary(event: &client::RuntimeEventSnapshot) -> String {
     match event.event_type.as_str() {
+        "WatchCursorOutOfRange" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("reason")
+                    .and_then(|text| text.as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| event.payload_json.clone()),
         "AssistantDelta" => serde_json::from_str::<serde_json::Value>(&event.payload_json)
             .ok()
             .and_then(|value| {

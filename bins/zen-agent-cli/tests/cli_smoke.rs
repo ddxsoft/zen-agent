@@ -395,6 +395,29 @@ fn cli_formats_streaming_runtime_events_with_cursor_metadata() {
 }
 
 #[test]
+fn cli_formats_terminal_watch_cursor_marker() {
+    let event = zen_agent_cli::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 4,
+        event_type: "WatchCursorOutOfRange".to_owned(),
+        payload_json: r#"{"requested_after_sequence_no":9,"latest_sequence_no":4,"reason":"requested cursor is beyond latest session runtime event"}"#.to_owned(),
+        recorded_at: "2026-05-08T00:00:00Z".to_owned(),
+        requested_after_sequence_no: 9,
+        latest_sequence_no: 4,
+        replay_kind: "CURSOR_OUT_OF_RANGE".to_owned(),
+        stream_terminal: true,
+    };
+
+    let line = zen_agent_cli::format_runtime_event_line(&event);
+
+    assert!(line.contains("4/4"));
+    assert!(line.contains("CURSOR_OUT_OF_RANGE"));
+    assert!(line.contains("terminal"));
+    assert!(line.contains("WatchCursorOutOfRange"));
+    assert!(line.contains("requested cursor is beyond latest"));
+}
+
+#[test]
 fn cli_formats_control_plane_errors_with_operator_category() {
     let provider =
         zen_agent_cli::format_operator_error("missing api key env value for OPENAI_API_KEY");

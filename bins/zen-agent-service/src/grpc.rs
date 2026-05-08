@@ -623,11 +623,36 @@ impl SessionControl for ControlPlaneGrpc {
             (request.replay_limit as usize).clamp(1, 512)
         };
 
-        self.session_runtime
+        let snapshot = self
+            .session_runtime
             .get_session(session_id.clone())
             .await
             .map_err(map_session_runtime_error)?
             .ok_or_else(|| tonic::Status::not_found("session not found"))?;
+
+        if requested_after_sequence_no > snapshot.runtime_event_count as u64 {
+            let payload_json = format!(
+                "{{\"requested_after_sequence_no\":{},\"latest_sequence_no\":{},\"reason\":\"requested cursor is beyond latest session runtime event\"}}",
+                requested_after_sequence_no, snapshot.runtime_event_count
+            );
+            let reply = WatchSessionEventsReply {
+                session_id,
+                sequence_no: snapshot.runtime_event_count as u64,
+                event_type: "WatchCursorOutOfRange".to_owned(),
+                payload_json,
+                recorded_at: OffsetDateTime::now_utc()
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .map_err(|error| internal_error(error.into()))?,
+                requested_after_sequence_no,
+                latest_sequence_no: snapshot.runtime_event_count as u64,
+                replay_kind: "CURSOR_OUT_OF_RANGE".to_owned(),
+                stream_terminal: true,
+            };
+            return Ok(tonic::Response::new(Box::pin(tokio_stream::iter(vec![
+                Ok(reply),
+            ]))
+                as Self::WatchSessionEventsStream));
+        }
 
         let runtime = self.session_runtime.clone();
         let (tx, rx) = mpsc::channel(16);

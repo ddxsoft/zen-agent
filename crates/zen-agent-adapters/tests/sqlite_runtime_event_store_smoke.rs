@@ -132,6 +132,60 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_runtime_events_after_cursor_are_ordered_empty_at_latest_and_empty_beyond_latest(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("runtime-events-cursor-contract");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session_id = SessionId(Uuid::new_v4());
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-1".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    for sequence_no in 1..=3 {
+        store
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no,
+                event_kind: RuntimeEventKind::AssistantDelta,
+                payload_json: "{}".to_owned(),
+                recorded_at: now,
+            })
+            .await?;
+    }
+
+    let replayed = store
+        .list_session_events_after_bounded(&session_id, 1, 8)
+        .await?;
+    assert_eq!(
+        replayed
+            .iter()
+            .map(|event| event.sequence_no)
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+
+    let at_latest = store
+        .list_session_events_after_bounded(&session_id, 3, 8)
+        .await?;
+    assert!(at_latest.is_empty());
+
+    let beyond_latest = store
+        .list_session_events_after_bounded(&session_id, 99, 8)
+        .await?;
+    assert!(beyond_latest.is_empty());
+
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
