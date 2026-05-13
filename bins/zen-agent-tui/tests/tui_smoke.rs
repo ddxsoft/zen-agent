@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
 #[test]
@@ -197,8 +197,9 @@ fn tui_approval_safety_smoke() {
             sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
             estimated_tool_units: 3,
             risk_reason: "shell command can read workspace state".to_owned(),
-            pattern_key: "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
-                .to_owned(),
+            pattern_key:
+                "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q"
+                    .to_owned(),
             operator_explanation: "Runs a shell command inside the configured workspace."
                 .to_owned(),
             remembered_decision_state: "NONE".to_owned(),
@@ -322,8 +323,9 @@ fn tui_chat_state_reduces_streaming_events_into_renderable_state() {
         session_id: "session-1".to_owned(),
         sequence_no: 3,
         event_type: "AssistantDelta".to_owned(),
-        payload_json: r#"{"task_id":"task-1","delta_text":"hello","delta_index":0,"is_final_delta":false}"#
-            .to_owned(),
+        payload_json:
+            r#"{"task_id":"task-1","delta_text":"hello","delta_index":0,"is_final_delta":false}"#
+                .to_owned(),
         recorded_at: "now".to_owned(),
         requested_after_sequence_no: 1,
         latest_sequence_no: 4,
@@ -334,8 +336,9 @@ fn tui_chat_state_reduces_streaming_events_into_renderable_state() {
         session_id: "session-1".to_owned(),
         sequence_no: 4,
         event_type: "TaskStateChanged".to_owned(),
-        payload_json: r#"{"task_id":"task-1","from_state":"RUNNING","to_state":"COMPLETED","reason":"done"}"#
-            .to_owned(),
+        payload_json:
+            r#"{"task_id":"task-1","from_state":"RUNNING","to_state":"COMPLETED","reason":"done"}"#
+                .to_owned(),
         recorded_at: "now".to_owned(),
         requested_after_sequence_no: 1,
         latest_sequence_no: 4,
@@ -400,7 +403,10 @@ fn tui_chat_state_keeps_pending_approval_and_stream_text_across_interrupt_resume
     });
 
     assert_eq!(state.assistant_stream_text, "partial");
-    assert_eq!(state.latest_approval_request_id.as_deref(), Some("approval-1"));
+    assert_eq!(
+        state.latest_approval_request_id.as_deref(),
+        Some("approval-1")
+    );
     assert_eq!(state.latest_approval_state.as_deref(), Some("PENDING"));
     assert_eq!(state.latest_task_id.as_deref(), Some("task-1"));
     assert_eq!(state.latest_task_state.as_deref(), Some("WAITING_APPROVAL"));
@@ -443,6 +449,29 @@ fn tui_renders_channel_status_panel() {
     let rendered = zen_agent_tui::ui::render_channel_status_for_test(&channels);
     assert!(rendered.contains("email.default"));
     assert!(rendered.contains("DISABLED"));
+}
+
+#[test]
+fn tui_renders_stewardship_status_panel() {
+    let goals = vec![zen_agent_tui::client::StewardshipGoalSnapshot {
+        goal_id: "goal-1".to_owned(),
+        title: "Track reply".to_owned(),
+        state: "ACTIVE".to_owned(),
+        success_criteria: "Draft after reply.".to_owned(),
+        stewardship_scope: "Draft only.".to_owned(),
+    }];
+    let follow_ups = vec![zen_agent_tui::client::FollowUpTaskSnapshot {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        action_summary: "Prepare draft".to_owned(),
+        state: "READY".to_owned(),
+        ready_reason: "TIME trigger fired".to_owned(),
+        cancel_reason: String::new(),
+    }];
+    let rendered = zen_agent_tui::ui::render_stewardship_status_for_test(&goals, &follow_ups);
+    assert!(rendered.contains("Track reply"));
+    assert!(rendered.contains("READY"));
 }
 
 #[test]
@@ -732,10 +761,12 @@ fn tui_chat_state_reduces_tool_completed_contract() {
         stream_terminal: false,
     });
 
-    assert!(state
-        .latest_tool_activity
-        .iter()
-        .any(|line| line.contains("native.fs.write FAILED tool_failed")));
+    assert!(
+        state
+            .latest_tool_activity
+            .iter()
+            .any(|line| line.contains("native.fs.write FAILED tool_failed"))
+    );
 }
 
 #[test]
@@ -753,7 +784,8 @@ fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
     state.latest_recovery_signal = Some("PERSISTED threshold_exceeded through=17".to_owned());
     state.consumed_tool_units = 1;
     state.max_tool_units = 12;
-    state.latest_tool_activity
+    state
+        .latest_tool_activity
         .push("ToolCallStarted native.echo".to_owned());
 
     let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 32);
@@ -916,7 +948,7 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
 #[tokio::test]
 async fn tui_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1082,12 +1114,7 @@ async fn tui_reconnect_after_resume_renders_pending_approval_from_backend_snapsh
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
 
-    submit_prompt(
-        endpoint.clone(),
-        session_id.clone(),
-        "approval:deploy prod",
-    )
-    .await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "approval:deploy prod").await?;
     interrupt_session(endpoint.clone(), session_id.clone()).await?;
     zen_agent_tui::client::resume_session(endpoint.clone(), session_id.clone()).await?;
 
@@ -1128,7 +1155,11 @@ async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> 
     .await?;
 
     assert_eq!(reply.assistant_text, "stub-echo: hello tui client");
-    assert!(events.iter().any(|event| event.event_type == "AssistantDelta"));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.event_type == "AssistantDelta")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1178,7 +1209,9 @@ async fn tui_interactive_chat_script_handles_approval_interrupt_resume_and_cance
             ),
             zen_agent_tui::InteractiveChatTestAction::Submit,
             zen_agent_tui::InteractiveChatTestAction::WaitForEvent("ApprovalRequired".to_owned()),
-            zen_agent_tui::InteractiveChatTestAction::Approve("approved from tui script".to_owned()),
+            zen_agent_tui::InteractiveChatTestAction::Approve(
+                "approved from tui script".to_owned(),
+            ),
             zen_agent_tui::InteractiveChatTestAction::Interrupt,
             zen_agent_tui::InteractiveChatTestAction::Resume,
         ],
@@ -1274,7 +1307,7 @@ async fn tui_streaming_render_smoke() -> Result<()> {
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, StartSessionRequest,
+        StartSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1287,7 +1320,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1303,7 +1336,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
 
 async fn interrupt_session(endpoint: String, session_id: String) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, InterruptSessionRequest,
+        InterruptSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1325,7 +1358,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1367,8 +1400,11 @@ async fn spawn_test_server() -> Result<(
 async fn spawn_profile_service(
     profile_dir: &std::path::Path,
 ) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
@@ -1389,7 +1425,10 @@ async fn reserve_local_addr() -> Result<std::net::SocketAddr> {
     Ok(listener.local_addr()?)
 }
 
-fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: std::net::SocketAddr) -> Result<()> {
+fn write_profile_endpoints(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: std::net::SocketAddr,
+) -> Result<()> {
     std::fs::write(
         &layout.service_config_path,
         format!(
@@ -1437,13 +1476,15 @@ fn transcript_snapshot(
         items: items
             .into_iter()
             .enumerate()
-            .map(|(index, (role, text))| zen_agent_tui::client::TranscriptItemSnapshot {
-                sequence_no: index as u64 + 1,
-                role: role.to_owned(),
-                text: text.to_owned(),
-                source_event_type: "TranscriptProjected".to_owned(),
-                recorded_at: "2026-05-06T00:00:00Z".to_owned(),
-            })
+            .map(
+                |(index, (role, text))| zen_agent_tui::client::TranscriptItemSnapshot {
+                    sequence_no: index as u64 + 1,
+                    role: role.to_owned(),
+                    text: text.to_owned(),
+                    source_event_type: "TranscriptProjected".to_owned(),
+                    recorded_at: "2026-05-06T00:00:00Z".to_owned(),
+                },
+            )
             .collect(),
         runtime_event_count: 2,
         last_event_type: "AssistantTurnCompleted".to_owned(),
@@ -1503,8 +1544,9 @@ fn denied_approval_snapshot(
         sandbox_profile_name: "WORKSPACE_SHELL".to_owned(),
         estimated_tool_units: 3,
         risk_reason: "shell command can mutate deployment target".to_owned(),
-        pattern_key: "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:deploy prod"
-            .to_owned(),
+        pattern_key:
+            "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:deploy prod"
+                .to_owned(),
         operator_explanation: "Runs a shell command inside the configured workspace.".to_owned(),
         remembered_decision_state: "NONE".to_owned(),
     }

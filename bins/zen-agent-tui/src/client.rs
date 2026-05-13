@@ -1,37 +1,38 @@
 use anyhow::Result;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient,
-    channel_control_client::ChannelControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    profile_control_client::ProfileControlClient,
-    provider_control_client::ProviderControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    session_control_client::SessionControlClient, task_control_client::TaskControlClient,
-    ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    ActivateSkillVersionRequest, CancelTaskRequest,
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
-    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetProviderStatusRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
-    ImportSkillCandidateRequest,
-    GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
-    ListChannelDeliveryAttemptsRequest, ListChannelThreadBindingsRequest, ListChannelsRequest,
-    ListProfileFactsRequest,
-    ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest,
-    RespondApprovalRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
-    ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, SubmitPromptRequest,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
+    ImportSkillCandidateRequest, InterruptSessionRequest, ListChannelDeliveryAttemptsRequest,
+    ListChannelThreadBindingsRequest, ListChannelsRequest, ListFollowUpsRequest,
+    ListGoalMemoryLinksRequest, ListProfileFactsRequest, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListWatchTriggersRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
+    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
-    WatchSessionEventsRequest,
+    WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    health_control_client::HealthControlClient, profile_control_client::ProfileControlClient,
+    provider_control_client::ProviderControlClient, runtime_control_client::RuntimeControlClient,
+    session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +350,47 @@ pub struct ChannelDeliveryAttemptSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StewardshipGoalSnapshot {
+    pub goal_id: String,
+    pub title: String,
+    pub state: String,
+    pub success_criteria: String,
+    pub stewardship_scope: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUpTaskSnapshot {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub session_id: String,
+    pub action_summary: String,
+    pub state: String,
+    pub ready_reason: String,
+    pub cancel_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchTriggerSnapshot {
+    pub watch_trigger_id: String,
+    pub goal_id: String,
+    pub follow_up_task_id: String,
+    pub kind: String,
+    pub state: String,
+    pub due_at: String,
+    pub fire_reason: String,
+    pub cancel_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalMemoryLinkSnapshot {
+    pub goal_memory_link_id: String,
+    pub goal_id: String,
+    pub kind: String,
+    pub source_id: String,
+    pub source_description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatWorkflowSnapshot {
     pub session: SessionSnapshot,
     pub transcript: SessionTranscriptSnapshot,
@@ -642,7 +684,11 @@ pub async fn fetch_channels(endpoint: String) -> Result<Vec<ChannelSnapshot>> {
         .list_channels(ListChannelsRequest {})
         .await?
         .into_inner();
-    Ok(reply.channels.into_iter().map(map_channel_snapshot).collect())
+    Ok(reply
+        .channels
+        .into_iter()
+        .map(map_channel_snapshot)
+        .collect())
 }
 
 pub async fn fetch_channel_thread_bindings(
@@ -681,11 +727,92 @@ pub async fn fetch_channel_delivery_attempts(
         .collect())
 }
 
+pub async fn fetch_stewardship_goals(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<StewardshipGoalSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_stewardship_goals(ListStewardshipGoalsRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .goals
+        .into_iter()
+        .map(map_stewardship_goal_snapshot)
+        .collect())
+}
+
+pub async fn fetch_follow_ups(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_follow_ups(ListFollowUpsRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .follow_ups
+        .into_iter()
+        .map(map_follow_up_snapshot)
+        .collect())
+}
+
+pub async fn fetch_watch_triggers(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_watch_triggers(ListWatchTriggersRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .triggers
+        .into_iter()
+        .map(map_watch_trigger_snapshot)
+        .collect())
+}
+
+pub async fn fetch_goal_memory_links(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<GoalMemoryLinkSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_goal_memory_links(ListGoalMemoryLinksRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .links
+        .into_iter()
+        .map(map_goal_memory_link_snapshot)
+        .collect())
+}
+
 pub async fn fetch_chat_workflow_snapshot(
     endpoint: String,
     session_id: String,
 ) -> Result<ChatWorkflowSnapshot> {
-    let diagnostics = fetch_session_diagnostics(endpoint.clone(), session_id.clone(), 0, 12).await?;
+    let diagnostics =
+        fetch_session_diagnostics(endpoint.clone(), session_id.clone(), 0, 12).await?;
     let transcript = fetch_session_transcript(endpoint, session_id).await?;
 
     Ok(ChatWorkflowSnapshot {
@@ -1165,6 +1292,51 @@ fn map_channel_delivery_attempt_snapshot(
     }
 }
 
+fn map_stewardship_goal_snapshot(goal: ProtoStewardshipGoalSnapshot) -> StewardshipGoalSnapshot {
+    StewardshipGoalSnapshot {
+        goal_id: goal.goal_id,
+        title: goal.title,
+        state: goal.state,
+        success_criteria: goal.success_criteria,
+        stewardship_scope: goal.stewardship_scope,
+    }
+}
+
+fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> FollowUpTaskSnapshot {
+    FollowUpTaskSnapshot {
+        follow_up_task_id: follow_up.follow_up_task_id,
+        goal_id: follow_up.goal_id,
+        session_id: follow_up.session_id,
+        action_summary: follow_up.action_summary,
+        state: follow_up.state,
+        ready_reason: follow_up.ready_reason,
+        cancel_reason: follow_up.cancel_reason,
+    }
+}
+
+fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTriggerSnapshot {
+    WatchTriggerSnapshot {
+        watch_trigger_id: trigger.watch_trigger_id,
+        goal_id: trigger.goal_id,
+        follow_up_task_id: trigger.follow_up_task_id,
+        kind: trigger.kind,
+        state: trigger.state,
+        due_at: trigger.due_at,
+        fire_reason: trigger.fire_reason,
+        cancel_reason: trigger.cancel_reason,
+    }
+}
+
+fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
+    GoalMemoryLinkSnapshot {
+        goal_memory_link_id: link.goal_memory_link_id,
+        goal_id: link.goal_id,
+        kind: link.kind,
+        source_id: link.source_id,
+        source_description: link.source_description,
+    }
+}
+
 fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
     ProfileFactSnapshot {
         profile_fact_id: fact.profile_fact_id,
@@ -1240,17 +1412,9 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if value == 0 { None } else { Some(value) }
 }

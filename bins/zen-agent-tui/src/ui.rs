@@ -1,22 +1,22 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph},
-    Terminal,
 };
-use std::io::{stdout, Stdout};
+use std::io::{Stdout, stdout};
 
 use crate::client::{
-    ApprovalRequestSnapshot, ChannelSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
-    ProfileFactSnapshot, ProviderStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-    TaskDiagnosticsSnapshot, TaskSnapshot,
+    ApprovalRequestSnapshot, ChannelSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
+    FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +89,11 @@ impl InteractiveChatState {
             "UserPromptSubmitted" => {
                 if let Some(prompt_text) = value.get("prompt_text").and_then(|text| text.as_str()) {
                     let line = format!("user: {prompt_text}");
-                    if !self.transcript_lines.iter().any(|existing| existing == &line) {
+                    if !self
+                        .transcript_lines
+                        .iter()
+                        .any(|existing| existing == &line)
+                    {
                         self.transcript_lines.push(line);
                     }
                 }
@@ -98,18 +102,26 @@ impl InteractiveChatState {
                 if let Some(delta_text) = value.get("delta_text").and_then(|text| text.as_str()) {
                     self.assistant_stream_text.push_str(delta_text);
                 } else {
-                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                    self.status_line =
+                        format!("event payload parse degraded: {}", event.event_type);
                 }
             }
             "AssistantTurnCompleted" => {
-                if let Some(assistant_text) = value.get("assistant_text").and_then(|text| text.as_str()) {
+                if let Some(assistant_text) =
+                    value.get("assistant_text").and_then(|text| text.as_str())
+                {
                     let line = format!("assistant: {assistant_text}");
-                    if !self.transcript_lines.iter().any(|existing| existing == &line) {
+                    if !self
+                        .transcript_lines
+                        .iter()
+                        .any(|existing| existing == &line)
+                    {
                         self.transcript_lines.push(line);
                     }
                     self.assistant_stream_text.clear();
                 } else {
-                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                    self.status_line =
+                        format!("event payload parse degraded: {}", event.event_type);
                 }
             }
             "TaskStateChanged" => {
@@ -164,7 +176,8 @@ impl InteractiveChatState {
                 self.latest_approval_estimated_tool_units = value
                     .get("estimated_tool_units")
                     .and_then(|item| item.as_u64())
-                    .unwrap_or(0) as u32;
+                    .unwrap_or(0)
+                    as u32;
             }
             "SessionInterrupted" => {
                 let reason = value
@@ -192,7 +205,10 @@ impl InteractiveChatState {
             }
             "ToolCallCompleted" => {
                 if let Some(tool_name) = value.get("tool_name").and_then(|text| text.as_str()) {
-                    let outcome = value.get("outcome").and_then(|text| text.as_str()).unwrap_or("");
+                    let outcome = value
+                        .get("outcome")
+                        .and_then(|text| text.as_str())
+                        .unwrap_or("");
                     let output = value
                         .get("output_json")
                         .and_then(|text| text.as_str())
@@ -207,7 +223,8 @@ impl InteractiveChatState {
                         event.event_type
                     ));
                 } else {
-                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                    self.status_line =
+                        format!("event payload parse degraded: {}", event.event_type);
                 }
             }
             "ToolCallRequested" | "ToolCallStarted" => {
@@ -215,7 +232,8 @@ impl InteractiveChatState {
                     self.latest_tool_activity
                         .push(format!("{} {}", event.event_type, tool_name));
                 } else {
-                    self.status_line = format!("event payload parse degraded: {}", event.event_type);
+                    self.status_line =
+                        format!("event payload parse degraded: {}", event.event_type);
                 }
             }
             "ContextSignalEmitted" => {
@@ -231,7 +249,10 @@ impl InteractiveChatState {
                     .get("max_context_units")
                     .and_then(|item| item.as_u64())
                     .unwrap_or(0);
-                let note = value.get("note").and_then(|text| text.as_str()).unwrap_or("");
+                let note = value
+                    .get("note")
+                    .and_then(|text| text.as_str())
+                    .unwrap_or("");
                 self.latest_context_signal = if pressure.is_empty() {
                     None
                 } else if used > 0 && max > 0 {
@@ -254,7 +275,10 @@ impl InteractiveChatState {
             .iter()
             .map(|item| format!("{}: {}", item.role, item.text))
             .collect();
-        self.latest_task_id = snapshot.latest_task.as_ref().map(|task| task.task_id.clone());
+        self.latest_task_id = snapshot
+            .latest_task
+            .as_ref()
+            .map(|task| task.task_id.clone());
         self.latest_task_state = snapshot
             .latest_task
             .as_ref()
@@ -272,13 +296,14 @@ impl InteractiveChatState {
             .latest_approval
             .as_ref()
             .and_then(|approval| approval.workspace_root.clone());
-        self.latest_approval_sandbox_profile = snapshot.latest_approval.as_ref().and_then(|approval| {
-            if approval.sandbox_profile_name.is_empty() {
-                None
-            } else {
-                Some(approval.sandbox_profile_name.clone())
-            }
-        });
+        self.latest_approval_sandbox_profile =
+            snapshot.latest_approval.as_ref().and_then(|approval| {
+                if approval.sandbox_profile_name.is_empty() {
+                    None
+                } else {
+                    Some(approval.sandbox_profile_name.clone())
+                }
+            });
         self.latest_approval_risk_reason = snapshot.latest_approval.as_ref().and_then(|approval| {
             if approval.risk_reason.is_empty() {
                 None
@@ -611,8 +636,11 @@ pub fn render_skill_lifecycle_to_string(
                     .join("\n")
             };
             frame.render_widget(
-                Paragraph::new(body)
-                    .block(Block::default().title("Skill lifecycle").borders(Borders::ALL)),
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Skill lifecycle")
+                        .borders(Borders::ALL),
+                ),
                 frame.area(),
             );
         })
@@ -825,14 +853,16 @@ pub fn draw_session_diagnostics_dashboard(
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
-        .block(Block::default().title("Runtime Events").borders(Borders::ALL)),
+        .block(
+            Block::default()
+                .title("Runtime Events")
+                .borders(Borders::ALL),
+        ),
         areas[2],
     );
 }
 
-pub fn render_session_diagnostics_to_terminal(
-    snapshot: &SessionDiagnosticsSnapshot,
-) -> Result<()> {
+pub fn render_session_diagnostics_to_terminal(snapshot: &SessionDiagnosticsSnapshot) -> Result<()> {
     let mut stdout: Stdout = stdout();
     enable_raw_mode()?;
     execute!(stdout, EnterAlternateScreen)?;
@@ -1107,7 +1137,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new("composer: ")
-        .block(Block::default().title("Composer").borders(Borders::ALL)),
+            .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],
     );
 }
@@ -1298,6 +1328,66 @@ pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
         .join("")
 }
 
+pub fn render_stewardship_status_for_test(
+    goals: &[StewardshipGoalSnapshot],
+    follow_ups: &[FollowUpTaskSnapshot],
+) -> String {
+    let backend = TestBackend::new(140, 16);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let goal_lines = goals
+        .iter()
+        .map(|goal| {
+            format!(
+                "{} | {} | {} | {}",
+                goal.goal_id, goal.state, goal.title, goal.stewardship_scope
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let follow_up_lines = follow_ups
+        .iter()
+        .map(|follow_up| {
+            format!(
+                "{} | {} | {} | {} | {}",
+                follow_up.follow_up_task_id,
+                follow_up.goal_id,
+                follow_up.state,
+                follow_up.action_summary,
+                follow_up.ready_reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            let areas =
+                Layout::vertical([Constraint::Length(7), Constraint::Min(5)]).split(frame.area());
+            frame.render_widget(
+                Paragraph::new(goal_lines).block(
+                    Block::default()
+                        .title("Stewardship Goals")
+                        .borders(Borders::ALL),
+                ),
+                areas[0],
+            );
+            frame.render_widget(
+                Paragraph::new(follow_up_lines)
+                    .block(Block::default().title("Follow-Ups").borders(Borders::ALL)),
+                areas[1],
+            );
+        })
+        .expect("draw stewardship status");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
     if snapshot.latest_tool_name.is_empty() && snapshot.latest_tool_outcome.is_empty() {
         return String::new();
@@ -1349,11 +1439,7 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn format_provider_error(
@@ -1512,7 +1598,9 @@ fn parse_memory_signal(note: &str) -> Option<String> {
         .find_map(|part| part.strip_prefix("memory_write="))
         .map(str::to_owned);
     match (recall, count, write) {
-        (Some(recall), Some(count), Some(write)) => Some(format!("recall {recall} {count} | write {write}")),
+        (Some(recall), Some(count), Some(write)) => {
+            Some(format!("recall {recall} {count} | write {write}"))
+        }
         (Some(recall), Some(count), None) => Some(format!("recall {recall} {count}")),
         (Some(recall), None, Some(write)) => Some(format!("recall {recall} | write {write}")),
         (None, None, Some(write)) => Some(format!("write {write}")),
