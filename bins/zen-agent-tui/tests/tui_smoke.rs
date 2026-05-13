@@ -475,6 +475,34 @@ fn tui_renders_stewardship_status_panel() {
 }
 
 #[test]
+fn tui_renders_autonomy_status_panel() {
+    let scopes = vec![zen_agent_tui::client::DelegationScopeSnapshot {
+        delegation_scope_id: "scope-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+        allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+        allowed_tools: vec![],
+        allowed_channels: vec!["email".to_owned()],
+        state: "ACTIVE".to_owned(),
+        grant_reason: "operator grant".to_owned(),
+        revoke_reason: String::new(),
+    }];
+    let audits = vec![zen_agent_tui::client::AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: "audit-1".to_owned(),
+        event_kind: "DECISION_RECORDED".to_owned(),
+        decision_kind: "ALLOWED".to_owned(),
+        action_kind: "DRAFT_RESPONSE".to_owned(),
+        reason: "scope matched".to_owned(),
+        evidence: "goal=goal-1".to_owned(),
+    }];
+    let rendered =
+        zen_agent_tui::ui::render_autonomy_status_for_test("SCOPED_AUTO_ACTION", &scopes, &audits);
+    assert!(rendered.contains("SCOPED_AUTO_ACTION"));
+    assert!(rendered.contains("DECISION_RECORDED"));
+}
+
+#[test]
 fn tui_renders_skill_candidate_review_queue() {
     let rendered = zen_agent_tui::ui::render_skill_candidate_queue_to_string(
         &[zen_agent_tui::client::SkillCandidateSnapshot {

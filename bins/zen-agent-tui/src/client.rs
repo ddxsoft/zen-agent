@@ -2,17 +2,21 @@ use anyhow::Result;
 use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
     ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetProviderStatusRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAutonomyLevelRequest,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
     GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
-    ImportSkillCandidateRequest, InterruptSessionRequest, ListChannelDeliveryAttemptsRequest,
-    ListChannelThreadBindingsRequest, ListChannelsRequest, ListFollowUpsRequest,
+    ImportSkillCandidateRequest, InterruptSessionRequest, ListAutonomyAuditEventsRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelThreadBindingsRequest, ListChannelsRequest,
+    ListDelegationScopesRequest, ListFollowUpsRequest,
     ListGoalMemoryLinksRequest, ListProfileFactsRequest, ListSkillCandidatesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
     ListWatchTriggersRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
@@ -25,7 +29,8 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient, runtime_control_client::RuntimeControlClient,
@@ -347,6 +352,36 @@ pub struct ChannelDeliveryAttemptSnapshot {
     pub egress_event_id: String,
     pub state: String,
     pub details: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyLevelSnapshot {
+    pub workspace_id: String,
+    pub level: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationScopeSnapshot {
+    pub delegation_scope_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub autonomy_level: String,
+    pub allowed_actions: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub allowed_channels: Vec<String>,
+    pub state: String,
+    pub grant_reason: String,
+    pub revoke_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyAuditEventSnapshot {
+    pub autonomy_audit_event_id: String,
+    pub event_kind: String,
+    pub decision_kind: String,
+    pub action_kind: String,
+    pub reason: String,
+    pub evidence: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -724,6 +759,62 @@ pub async fn fetch_channel_delivery_attempts(
         .attempts
         .into_iter()
         .map(map_channel_delivery_attempt_snapshot)
+        .collect())
+}
+
+pub async fn fetch_autonomy_level(
+    endpoint: String,
+    workspace_id: String,
+) -> Result<AutonomyLevelSnapshot> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .get_autonomy_level(GetAutonomyLevelRequest { workspace_id })
+        .await?
+        .into_inner();
+    Ok(map_autonomy_level_snapshot(
+        reply.level.expect("autonomy level should exist"),
+    ))
+}
+
+pub async fn fetch_delegation_scopes(
+    endpoint: String,
+    workspace_id: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<DelegationScopeSnapshot>> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .list_delegation_scopes(ListDelegationScopesRequest {
+            workspace_id,
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .scopes
+        .into_iter()
+        .map(map_delegation_scope_snapshot)
+        .collect())
+}
+
+pub async fn fetch_autonomy_audit_events(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<Vec<AutonomyAuditEventSnapshot>> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .list_autonomy_audit_events(ListAutonomyAuditEventsRequest {
+            workspace_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .events
+        .into_iter()
+        .map(map_autonomy_audit_event_snapshot)
         .collect())
 }
 
@@ -1289,6 +1380,41 @@ fn map_channel_delivery_attempt_snapshot(
         egress_event_id: attempt.egress_event_id,
         state: attempt.state,
         details: attempt.details,
+    }
+}
+
+fn map_autonomy_level_snapshot(level: ProtoAutonomyLevelSnapshot) -> AutonomyLevelSnapshot {
+    AutonomyLevelSnapshot {
+        workspace_id: level.workspace_id,
+        level: level.level,
+    }
+}
+
+fn map_delegation_scope_snapshot(scope: ProtoDelegationScopeSnapshot) -> DelegationScopeSnapshot {
+    DelegationScopeSnapshot {
+        delegation_scope_id: scope.delegation_scope_id,
+        workspace_id: scope.workspace_id,
+        goal_id: scope.goal_id,
+        autonomy_level: scope.autonomy_level,
+        allowed_actions: scope.allowed_actions,
+        allowed_tools: scope.allowed_tools,
+        allowed_channels: scope.allowed_channels,
+        state: scope.state,
+        grant_reason: scope.grant_reason,
+        revoke_reason: scope.revoke_reason,
+    }
+}
+
+fn map_autonomy_audit_event_snapshot(
+    event: ProtoAutonomyAuditEventSnapshot,
+) -> AutonomyAuditEventSnapshot {
+    AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: event.autonomy_audit_event_id,
+        event_kind: event.event_kind,
+        decision_kind: event.decision_kind,
+        action_kind: event.action_kind,
+        reason: event.reason,
+        evidence: event.evidence,
     }
 }
 

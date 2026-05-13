@@ -13,10 +13,11 @@ use ratatui::{
 use std::io::{Stdout, stdout};
 
 use crate::client::{
-    ApprovalRequestSnapshot, ChannelSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
-    FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelSnapshot, ChatWorkflowSnapshot,
+    ControlPlaneStatusSnapshot, DelegationScopeSnapshot, FollowUpTaskSnapshot, ProfileFactSnapshot,
+    ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -374,7 +375,7 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
 
     let areas = Layout::vertical([
         Constraint::Length(4),
-        Constraint::Length(5),
+        Constraint::Length(3),
         Constraint::Min(3),
     ])
     .split(frame.area());
@@ -390,7 +391,7 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
 
     frame.render_widget(
         Paragraph::new(format!(
-            "phase: {}\nprotocol: {}\ncrate: {}",
+            "phase: {} | protocol: {} | crate: {}",
             snapshot.phase, snapshot.protocol_version, snapshot.crate_version
         ))
         .block(Block::default().title("Version").borders(Borders::ALL)),
@@ -1318,6 +1319,85 @@ pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
             )
         })
         .expect("draw channel status");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_autonomy_status_for_test(
+    level: &str,
+    scopes: &[DelegationScopeSnapshot],
+    audits: &[AutonomyAuditEventSnapshot],
+) -> String {
+    let backend = TestBackend::new(150, 18);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let scope_lines = scopes
+        .iter()
+        .map(|scope| {
+            format!(
+                "{} | {} | {} | {} | actions={} | tools={} | channels={} | grant={} | revoke={}",
+                scope.delegation_scope_id,
+                scope.workspace_id,
+                scope.goal_id,
+                scope.state,
+                scope.allowed_actions.join(","),
+                scope.allowed_tools.join(","),
+                scope.allowed_channels.join(","),
+                scope.grant_reason,
+                scope.revoke_reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let audit_lines = audits
+        .iter()
+        .map(|event| {
+            format!(
+                "{} | {} | {} | {} | {} | {}",
+                event.autonomy_audit_event_id,
+                event.event_kind,
+                event.decision_kind,
+                event.action_kind,
+                event.reason,
+                event.evidence
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            let areas = Layout::vertical([
+                Constraint::Length(4),
+                Constraint::Length(7),
+                Constraint::Min(5),
+            ])
+            .split(frame.area());
+            frame.render_widget(
+                Paragraph::new(format!("level: {level}"))
+                    .block(Block::default().title("Autonomy").borders(Borders::ALL)),
+                areas[0],
+            );
+            frame.render_widget(
+                Paragraph::new(scope_lines).block(
+                    Block::default()
+                        .title("Delegation Scopes")
+                        .borders(Borders::ALL),
+                ),
+                areas[1],
+            );
+            frame.render_widget(
+                Paragraph::new(audit_lines)
+                    .block(Block::default().title("Autonomy Audit").borders(Borders::ALL)),
+                areas[2],
+            );
+        })
+        .expect("draw autonomy status");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

@@ -75,6 +75,21 @@ pub async fn run_provider_status_once_for_test(endpoint: String) -> Result<Strin
     Ok(ui::render_provider_status_for_test(&snapshot))
 }
 
+pub async fn run_autonomy_status_once_for_test(
+    endpoint: String,
+    workspace_id: String,
+) -> Result<String> {
+    let level = client::fetch_autonomy_level(endpoint.clone(), workspace_id.clone()).await?;
+    let scopes =
+        client::fetch_delegation_scopes(endpoint.clone(), workspace_id.clone(), None, 20).await?;
+    let audits = client::fetch_autonomy_audit_events(endpoint, workspace_id, 20).await?;
+    Ok(ui::render_autonomy_status_for_test(
+        &level.level,
+        &scopes,
+        &audits,
+    ))
+}
+
 pub async fn run_session_diagnostics_once_for_test(
     endpoint: String,
     session_id: String,
