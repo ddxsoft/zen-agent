@@ -3,28 +3,26 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient,
-    profile_control_client::ProfileControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    task_control_client::TaskControlClient, CancelTaskRequest, DisableProfileFactRequest,
+    ActivateSkillVersionRequest, CancelTaskRequest, DisableProfileFactRequest,
     ExplainProfileFactRequest, GetProfileFactRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
-    ActivateSkillVersionRequest, ImportSkillCandidateRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListTasksRequest,
-    ListSkillRegistryEntriesRequest,
-    ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
-    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest,
-    StartSessionRequest,
-    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest,
+    ImportSkillCandidateRequest, InterruptSessionRequest, ListExtensionsRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesRequest, ListTasksRequest, ResetProfileFactsRequest,
+    RespondApprovalRequest, ResumeSessionRequest, ReviewSkillCandidateRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, StartSessionRequest,
+    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
+    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    profile_control_client::ProfileControlClient, runtime_control_client::RuntimeControlClient,
+    session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    task_control_client::TaskControlClient,
 };
 
 #[tokio::test]
@@ -87,7 +85,10 @@ async fn list_extensions_includes_filesystem_skill_titles_from_profile() -> Resu
         .iter()
         .find(|skill| skill.name == "skill.workspace-research")
         .expect("filesystem skill should be listed");
-    assert_eq!(skill.description, "Bias toward workspace-grounded reasoning.");
+    assert_eq!(
+        skill.description,
+        "Bias toward workspace-grounded reasoning."
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -104,26 +105,35 @@ async fn grpc_list_compatibility_returns_retirement_matrix() -> Result<()> {
         .await?
         .into_inner();
 
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.echo_alias" && entry.status == "RETIRED"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.native.fs.read" && entry.status == "SUPPORTED_BASELINE"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.native.fs.write" && entry.status == "SUPPORTED_BASELINE"));
-    assert!(reply
-        .entries
-        .iter()
-        .any(|entry| entry.entry_id == "tool.native.shell.run" && entry.status == "SUPPORTED_BASELINE"));
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.echo_alias" && entry.status == "RETIRED")
+    );
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.legacy.echo" && entry.status == "RETAINED_COMPAT")
+    );
+    assert!(reply.entries.iter().any(
+        |entry| entry.entry_id == "tool.native.fs.read" && entry.status == "SUPPORTED_BASELINE"
+    ));
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.native.fs.write"
+                && entry.status == "SUPPORTED_BASELINE")
+    );
+    assert!(
+        reply
+            .entries
+            .iter()
+            .any(|entry| entry.entry_id == "tool.native.shell.run"
+                && entry.status == "SUPPORTED_BASELINE")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -172,10 +182,11 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
         .list_channels(zen_agent_proto::control::ListChannelsRequest {})
         .await?
         .into_inner();
-    assert!(list
-        .channels
-        .iter()
-        .any(|channel| channel.adapter_id == "feishu.default"));
+    assert!(
+        list.channels
+            .iter()
+            .any(|channel| channel.adapter_id == "feishu.default")
+    );
 
     let enabled = client
         .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
@@ -208,6 +219,68 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
         .into_inner();
     assert!(submit.created_session);
     assert!(!submit.session_id.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_stewardship_control_lists_explains_and_cancels_followups() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut sessions =
+        zen_agent_proto::control::session_control_client::SessionControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let session = sessions
+        .start_session(zen_agent_proto::control::StartSessionRequest {})
+        .await?
+        .into_inner();
+
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let goal = stewardship
+        .create_stewardship_goal(zen_agent_proto::control::CreateStewardshipGoalRequest {
+            title: "Track reply".to_owned(),
+            success_criteria: "Draft after reply.".to_owned(),
+            stewardship_scope: "Draft only.".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .goal
+        .expect("goal");
+    let follow_up = stewardship
+        .create_follow_up(zen_agent_proto::control::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Prepare draft".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .follow_up
+        .expect("follow-up");
+    let explanation = stewardship
+        .explain_follow_up(zen_agent_proto::control::ExplainFollowUpRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert!(explanation.explanation.contains("Track reply"));
+
+    let canceled = stewardship
+        .cancel_follow_up(zen_agent_proto::control::CancelFollowUpRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            reason: "operator canceled".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .follow_up
+        .expect("canceled");
+    assert_eq!(canceled.state, "CANCELED");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -249,6 +322,20 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ListChannelThreadBindings".to_owned(),
             "ListChannelDeliveryAttempts".to_owned(),
             "ListCompatibility".to_owned(),
+            "CreateStewardshipGoal".to_owned(),
+            "ListStewardshipGoals".to_owned(),
+            "GetStewardshipGoal".to_owned(),
+            "CloseStewardshipGoal".to_owned(),
+            "CreateFollowUp".to_owned(),
+            "ListFollowUps".to_owned(),
+            "GetFollowUp".to_owned(),
+            "CancelFollowUp".to_owned(),
+            "ExplainFollowUp".to_owned(),
+            "CreateWatchTrigger".to_owned(),
+            "ListWatchTriggers".to_owned(),
+            "EvaluateFollowUpTriggers".to_owned(),
+            "ManualResumeFollowUp".to_owned(),
+            "ListGoalMemoryLinks".to_owned(),
             "GetProviderStatus".to_owned(),
             "ListModels".to_owned(),
             "SwitchModel".to_owned(),
@@ -368,10 +455,12 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
         })
         .await?
         .into_inner();
-    assert!(disabled_list
-        .facts
-        .iter()
-        .any(|entry| entry.profile_fact_id == fact.profile_fact_id));
+    assert!(
+        disabled_list
+            .facts
+            .iter()
+            .any(|entry| entry.profile_fact_id == fact.profile_fact_id)
+    );
 
     let reset = profile_client
         .reset_profile_facts(ResetProfileFactsRequest {})
@@ -629,11 +718,16 @@ async fn grpc_submit_prompt_applies_selected_skill_context() -> Result<()> {
         .await?
         .into_inner();
 
-    assert_eq!(reply.applied_skills, vec!["skill.safe-execution".to_owned()]);
-    assert!(diagnostics
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "SkillContextAttached"));
+    assert_eq!(
+        reply.applied_skills,
+        vec!["skill.safe-execution".to_owned()]
+    );
+    assert!(
+        diagnostics
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "SkillContextAttached")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -764,12 +858,17 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
         .await?
         .into_inner();
 
-    assert!(transcript.items.iter().any(|item| {
-        item.role == "tool" && item.text.contains("approval_denied")
-    }));
-    assert!(transcript.items.iter().any(|item| {
-        item.role == "assistant" && item.text.contains("stub-approval-denied:")
-    }));
+    assert!(
+        transcript
+            .items
+            .iter()
+            .any(|item| { item.role == "tool" && item.text.contains("approval_denied") })
+    );
+    assert!(
+        transcript.items.iter().any(|item| {
+            item.role == "assistant" && item.text.contains("stub-approval-denied:")
+        })
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -778,7 +877,7 @@ async fn grpc_denied_tool_approval_returns_contract_visible_transcript() -> Resu
 
 #[tokio::test]
 async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -827,7 +926,7 @@ async fn grpc_watch_session_events_streams_new_persisted_runtime_events() -> Res
 
 #[tokio::test]
 async fn grpc_submit_prompt_streams_tool_activity_for_tool_prompt() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -962,9 +1061,9 @@ async fn grpc_interrupt_session_blocks_submit_until_resume() -> Result<()> {
 }
 
 #[tokio::test]
-async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence_cursor(
-) -> Result<()> {
-    use tokio::time::{timeout, Duration};
+async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence_cursor()
+-> Result<()> {
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
@@ -1022,13 +1121,16 @@ async fn grpc_reconnect_replays_missed_interrupt_and_resume_events_from_sequence
 
 #[tokio::test]
 async fn grpc_reconnect_after_resume_preserves_pending_approval_snapshot() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
 
-    let started = operator.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = operator
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     let submitted = operator
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
@@ -1100,7 +1202,10 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let mut task = TaskControlClient::connect(endpoint.clone()).await?;
 
-    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     let submitted = session
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
@@ -1149,9 +1254,9 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
 }
 
 #[tokio::test]
-async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection(
-) -> Result<()> {
-    use tokio::time::{sleep, Duration};
+async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_connection()
+-> Result<()> {
+    use tokio::time::{Duration, sleep};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -1193,7 +1298,7 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
 
 #[tokio::test]
 async fn grpc_watch_session_events_streams_background_job_progress() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
@@ -1307,10 +1412,12 @@ async fn grpc_session_diagnostics_returns_budget_and_recent_runtime_events() -> 
         .into_inner();
 
     assert!(reply.budget_usage.is_some());
-    assert!(reply
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "ToolCallCompleted"));
+    assert!(
+        reply
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "ToolCallCompleted")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1348,7 +1455,13 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
     let latest_approval = diagnostics.latest_approval.expect("latest approval");
     assert_eq!(latest_approval.sandbox_profile_name, "WORKSPACE_SHELL");
     assert_eq!(latest_approval.command.as_deref(), Some("echo hello"));
-    assert!(!latest_approval.workspace_root.as_deref().unwrap_or("").is_empty());
+    assert!(
+        !latest_approval
+            .workspace_root
+            .as_deref()
+            .unwrap_or("")
+            .is_empty()
+    );
     assert!(latest_approval.risk_reason.contains("shell"));
     assert!(latest_approval.pattern_key.contains("native.shell.run"));
     assert_eq!(latest_approval.remembered_decision_state, "NONE");
@@ -1369,7 +1482,11 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
         .await?
         .into_inner();
     assert_eq!(remembered.decisions.len(), 1);
-    assert!(remembered.decisions[0].pattern_key.contains("native.shell.run"));
+    assert!(
+        remembered.decisions[0]
+            .pattern_key
+            .contains("native.shell.run")
+    );
 
     let revoked = approval_client
         .revoke_remembered_approval(RevokeRememberedApprovalRequest {
@@ -1386,11 +1503,14 @@ async fn grpc_approval_safety_and_remembered_approvals_smoke() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
-    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     session
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
@@ -1408,8 +1528,12 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
         .await?
         .into_inner();
 
-    let first = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
-    let second = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
+    let first = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
+    let second = timeout(Duration::from_secs(2), stream.message())
+        .await??
+        .unwrap();
 
     assert_eq!(first.replay_kind, "REPLAY");
     assert_eq!(second.replay_kind, "REPLAY");
@@ -1426,11 +1550,14 @@ async fn grpc_watch_session_events_replays_with_limit_and_cursor_metadata() -> R
 #[tokio::test]
 async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_latest() -> Result<()>
 {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = SessionControlClient::connect(endpoint.clone()).await?;
-    let started = client.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
 
     let mut stream = client
         .watch_session_events(WatchSessionEventsRequest {
@@ -1454,9 +1581,11 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
         terminal.requested_after_sequence_no,
         started.runtime_event_count + 99
     );
-    assert!(terminal
-        .payload_json
-        .contains("requested cursor is beyond latest"));
+    assert!(
+        terminal
+            .payload_json
+            .contains("requested cursor is beyond latest")
+    );
 
     match timeout(Duration::from_millis(250), stream.message()).await {
         Ok(reply) => assert!(reply?.is_none()),
@@ -1469,14 +1598,17 @@ async fn grpc_watch_session_events_returns_terminal_marker_for_cursor_beyond_lat
 }
 
 #[tokio::test]
-async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplicate_cursor(
-) -> Result<()> {
-    use tokio::time::{timeout, Duration};
+async fn grpc_watch_session_events_marks_bounded_replay_then_live_without_duplicate_cursor()
+-> Result<()> {
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut operator = SessionControlClient::connect(endpoint.clone()).await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
-    let started = operator.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = operator
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
 
     operator
         .submit_prompt(SubmitPromptRequest {
@@ -1564,10 +1696,12 @@ async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()>
 
     assert!(reply.latest_runtime_sequence_no > 1);
     assert!(!reply.latest_streaming_event_type.is_empty());
-    assert!(reply
-        .runtime_events
-        .iter()
-        .any(|event| event.event_type == "AssistantDelta"));
+    assert!(
+        reply
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "AssistantDelta")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1578,12 +1712,7 @@ async fn grpc_session_diagnostics_reports_streaming_cursor_state() -> Result<()>
 async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
-    submit_prompt(
-        endpoint.clone(),
-        session_id.clone(),
-        "hello m3 diagnostics",
-    )
-    .await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "hello m3 diagnostics").await?;
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
     let reply = diagnostics
@@ -1660,7 +1789,7 @@ async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Resu
 
 #[tokio::test]
 async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -1708,9 +1837,11 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
             && event.payload_json.contains("\"FAILED\"")
             && event.payload_json.contains("tool_failed")
     }));
-    assert!(replayed_events
-        .iter()
-        .all(|event| event.replay_kind == "REPLAY"));
+    assert!(
+        replayed_events
+            .iter()
+            .all(|event| event.replay_kind == "REPLAY")
+    );
 
     let diagnostics = diagnostics_client
         .get_session_diagnostics(GetSessionDiagnosticsRequest {
@@ -1732,13 +1863,16 @@ async fn grpc_reconnect_replays_failed_tool_degradation_and_diagnostics() -> Res
 }
 
 async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut watcher = SessionControlClient::connect(endpoint.clone()).await?;
     let mut submitter = SessionControlClient::connect(endpoint.clone()).await?;
 
-    let started = submitter.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = submitter
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     let mut stream = watcher
         .watch_session_events(WatchSessionEventsRequest {
             session_id: started.session_id.clone(),
@@ -1758,7 +1892,9 @@ async fn assert_grpc_streaming_runtime_contract_smoke() -> Result<()> {
 
     let mut seen = Vec::new();
     for _ in 0..12 {
-        let event = timeout(Duration::from_secs(2), stream.message()).await??.unwrap();
+        let event = timeout(Duration::from_secs(2), stream.message())
+            .await??
+            .unwrap();
         seen.push(event.event_type);
         if seen.iter().any(|kind| kind == "AssistantTurnCompleted")
             && seen.iter().any(|kind| kind == "TaskStateChanged")
@@ -1824,7 +1960,7 @@ async fn grpc_task_diagnostics_returns_tool_calls_and_latest_approval() -> Resul
 
 #[tokio::test]
 async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
-    use tokio::time::{sleep, Duration, Instant};
+    use tokio::time::{Duration, Instant, sleep};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
@@ -1859,10 +1995,12 @@ async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() 
         sleep(Duration::from_millis(100)).await;
     };
 
-    assert!(reply
-        .background_jobs
-        .iter()
-        .any(|job| job.lifecycle_state == "SUCCEEDED"));
+    assert!(
+        reply
+            .background_jobs
+            .iter()
+            .any(|job| job.lifecycle_state == "SUCCEEDED")
+    );
     assert!(reply.task_events.len() >= 3);
 
     let _ = shutdown_tx.send(());
@@ -1946,7 +2084,7 @@ async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::{Duration, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -1995,7 +2133,7 @@ async fn grpc_watch_task_events_streams_incremental_task_deltas() -> Result<()> 
 
 #[tokio::test]
 async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() -> Result<()> {
-    use tokio::time::{sleep, timeout, Duration};
+    use tokio::time::{Duration, sleep, timeout};
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
@@ -2162,9 +2300,16 @@ async fn spawn_test_server() -> Result<(
 
 async fn spawn_profile_service(
     profile_dir: &std::path::Path,
-) -> Result<(String, oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -2216,10 +2361,12 @@ async fn submit_prompt_and_return_task(
     Ok(reply.task_id)
 }
 
-
 fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
     std::fs::write(
-        layout.profile_dir.join("skills").join("safe-execution.json"),
+        layout
+            .profile_dir
+            .join("skills")
+            .join("safe-execution.json"),
         r#"{
   "name":"skill.safe-execution",
   "description":"Keep work aligned with policy, approval, and sandbox boundaries.",

@@ -8,24 +8,68 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use tokio_stream::{
-    wrappers::{ReceiverStream, TcpListenerStream},
     Stream,
+    wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
     FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     ChannelIngressRequest, CompatibilityAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog,
-    ServiceShellAppService,
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
 };
-use zen_agent_ports::ChatModelPort;
 use zen_agent_ports::ChatModelCapabilityMetadata;
+use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot, BackgroundJobSnapshot,
+    BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelTaskReply,
+    CancelTaskRequest, ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
+    CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
+    CreateWatchTriggerRequest, DeliveryAttemptSnapshot, DisableProfileFactReply,
+    DisableProfileFactRequest, DisableSkillRegistryEntryRequest, EvaluateFollowUpTriggersReply,
+    EvaluateFollowUpTriggersRequest, ExplainFollowUpReply, ExplainFollowUpRequest,
+    ExplainProfileFactReply, ExplainProfileFactRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetFollowUpReply, GetFollowUpRequest,
+    GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
+    GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckReply, HealthCheckRequest,
+    ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
+    InterruptSessionRequest, ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
+    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
+    ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
+    ListGoalMemoryLinksRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
+    ListProfileFactsRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
+    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, ModelDescriptor,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
+    RememberedApprovalDecisionSnapshot, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot, SetChannelEnabledReply,
+    SetChannelEnabledRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
+    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest, ToolCallSnapshot,
+    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     channel_control_server::{ChannelControl, ChannelControlServer},
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
@@ -38,44 +82,8 @@ use zen_agent_proto::control::{
     session_control_server::{SessionControl, SessionControlServer},
     skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
     skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
-    ActivateSkillVersionRequest, ApprovalRequestSnapshot, BackgroundJobSnapshot,
-    BudgetUsageSnapshot, CancelTaskReply,
-    CancelTaskRequest, DisableProfileFactReply, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest,
-    ChannelSnapshot as ProtoChannelSnapshot, DeliveryAttemptSnapshot,
-    ExplainProfileFactReply, ExplainProfileFactRequest, GetProfileFactReply,
-    GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
-    GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
-    InterruptSessionRequest, ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
-    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
-    ListChannelsRequest, ListCompatibilityReply,
-    ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
-    ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
-    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
-    ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ListTasksRequest,
-    ModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
-    RememberedApprovalDecisionSnapshot, ResetProfileFactsReply, ResetProfileFactsRequest,
-    RetireSkillRegistryEntryRequest, RollbackSkillRegistryEntryRequest,
-    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RuntimeEventSnapshot, SkillCandidateContentBlock,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
-    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
-    SetChannelEnabledReply, SetChannelEnabledRequest, SubmitChannelIngressReply,
-    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
-    SubmitPromptReply, SubmitPromptRequest, TestChannelReply, TestChannelRequest,
-    SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot,
-    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -179,8 +187,10 @@ impl ChatModelPort for SwitchableChatModel {
 #[derive(Debug, Clone)]
 pub struct ControlPlaneGrpc {
     shell: ServiceShellAppService,
-    session_runtime:
-        ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<SwitchableChatModel, FilesystemSkillCatalog>,
+    session_runtime: ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
+        SwitchableChatModel,
+        FilesystemSkillCatalog,
+    >,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
 }
@@ -408,13 +418,15 @@ impl ChannelControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(ListChannelThreadBindingsReply {
             bindings: bindings
                 .into_iter()
-                .map(|binding| zen_agent_proto::control::ChannelThreadBindingSnapshot {
-                    thread_binding_id: binding.thread_binding_id,
-                    adapter_id: binding.adapter_id,
-                    external_thread_id: binding.external_thread_id,
-                    session_id: binding.session_id,
-                    state: binding.state,
-                })
+                .map(
+                    |binding| zen_agent_proto::control::ChannelThreadBindingSnapshot {
+                        thread_binding_id: binding.thread_binding_id,
+                        adapter_id: binding.adapter_id,
+                        external_thread_id: binding.external_thread_id,
+                        session_id: binding.session_id,
+                        state: binding.state,
+                    },
+                )
                 .collect(),
         }))
     }
@@ -473,6 +485,253 @@ impl CompatibilityControl for ControlPlaneGrpc {
 }
 
 #[tonic::async_trait]
+impl StewardshipControl for ControlPlaneGrpc {
+    async fn create_stewardship_goal(
+        &self,
+        request: tonic::Request<CreateStewardshipGoalRequest>,
+    ) -> Result<tonic::Response<CreateStewardshipGoalReply>, tonic::Status> {
+        let request = request.into_inner();
+        let goal = self
+            .session_runtime
+            .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+                title: request.title,
+                success_criteria: request.success_criteria,
+                stewardship_scope: request.stewardship_scope,
+            })
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(CreateStewardshipGoalReply {
+            goal: Some(map_stewardship_goal_snapshot(goal)),
+        }))
+    }
+
+    async fn list_stewardship_goals(
+        &self,
+        request: tonic::Request<ListStewardshipGoalsRequest>,
+    ) -> Result<tonic::Response<ListStewardshipGoalsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let goals = self
+            .session_runtime
+            .list_stewardship_goals(
+                (!request.state.is_empty()).then_some(request.state),
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ListStewardshipGoalsReply {
+            goals: goals
+                .into_iter()
+                .map(map_stewardship_goal_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn get_stewardship_goal(
+        &self,
+        request: tonic::Request<GetStewardshipGoalRequest>,
+    ) -> Result<tonic::Response<GetStewardshipGoalReply>, tonic::Status> {
+        let goal = self
+            .session_runtime
+            .get_stewardship_goal(&request.into_inner().goal_id)
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_stewardship_goal_snapshot);
+        Ok(tonic::Response::new(GetStewardshipGoalReply { goal }))
+    }
+
+    async fn close_stewardship_goal(
+        &self,
+        request: tonic::Request<CloseStewardshipGoalRequest>,
+    ) -> Result<tonic::Response<CloseStewardshipGoalReply>, tonic::Status> {
+        let request = request.into_inner();
+        let goal = self
+            .session_runtime
+            .close_stewardship_goal(&request.goal_id, request.reason)
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_stewardship_goal_snapshot);
+        Ok(tonic::Response::new(CloseStewardshipGoalReply { goal }))
+    }
+
+    async fn create_follow_up(
+        &self,
+        request: tonic::Request<CreateFollowUpRequest>,
+    ) -> Result<tonic::Response<CreateFollowUpReply>, tonic::Status> {
+        let request = request.into_inner();
+        let follow_up = self
+            .session_runtime
+            .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+                goal_id: request.goal_id,
+                session_id: request.session_id,
+                action_summary: request.action_summary,
+            })
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(CreateFollowUpReply {
+            follow_up: Some(map_follow_up_snapshot(follow_up)),
+        }))
+    }
+
+    async fn list_follow_ups(
+        &self,
+        request: tonic::Request<ListFollowUpsRequest>,
+    ) -> Result<tonic::Response<ListFollowUpsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let follow_ups = self
+            .session_runtime
+            .list_follow_ups_for_goal(&request.goal_id, limit_or_default(request.limit, 20))
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ListFollowUpsReply {
+            follow_ups: follow_ups.into_iter().map(map_follow_up_snapshot).collect(),
+        }))
+    }
+
+    async fn get_follow_up(
+        &self,
+        request: tonic::Request<GetFollowUpRequest>,
+    ) -> Result<tonic::Response<GetFollowUpReply>, tonic::Status> {
+        let follow_up = self
+            .session_runtime
+            .get_follow_up(&request.into_inner().follow_up_task_id)
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_follow_up_snapshot);
+        Ok(tonic::Response::new(GetFollowUpReply { follow_up }))
+    }
+
+    async fn cancel_follow_up(
+        &self,
+        request: tonic::Request<CancelFollowUpRequest>,
+    ) -> Result<tonic::Response<CancelFollowUpReply>, tonic::Status> {
+        let request = request.into_inner();
+        let follow_up = self
+            .session_runtime
+            .cancel_follow_up(&request.follow_up_task_id, request.reason)
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(CancelFollowUpReply {
+            follow_up: Some(map_follow_up_snapshot(follow_up)),
+        }))
+    }
+
+    async fn explain_follow_up(
+        &self,
+        request: tonic::Request<ExplainFollowUpRequest>,
+    ) -> Result<tonic::Response<ExplainFollowUpReply>, tonic::Status> {
+        let follow_up_task_id = request.into_inner().follow_up_task_id;
+        let explanation = self
+            .session_runtime
+            .explain_follow_up(&follow_up_task_id)
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ExplainFollowUpReply {
+            follow_up_task_id,
+            explanation,
+        }))
+    }
+
+    async fn create_watch_trigger(
+        &self,
+        request: tonic::Request<CreateWatchTriggerRequest>,
+    ) -> Result<tonic::Response<CreateWatchTriggerReply>, tonic::Status> {
+        let request = request.into_inner();
+        let due_at = if request.due_at.trim().is_empty() {
+            None
+        } else {
+            Some(parse_rfc3339(&request.due_at).map_err(map_stewardship_error)?)
+        };
+        let trigger = self
+            .session_runtime
+            .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
+                goal_id: request.goal_id,
+                follow_up_task_id: request.follow_up_task_id,
+                kind: request.kind,
+                due_at,
+                channel_adapter_id: (!request.channel_adapter_id.is_empty())
+                    .then_some(request.channel_adapter_id),
+                external_thread_id: (!request.external_thread_id.is_empty())
+                    .then_some(request.external_thread_id),
+                task_id: (!request.task_id.is_empty()).then_some(request.task_id),
+            })
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(CreateWatchTriggerReply {
+            trigger: Some(map_watch_trigger_snapshot(trigger)),
+        }))
+    }
+
+    async fn list_watch_triggers(
+        &self,
+        request: tonic::Request<ListWatchTriggersRequest>,
+    ) -> Result<tonic::Response<ListWatchTriggersReply>, tonic::Status> {
+        let request = request.into_inner();
+        let triggers = self
+            .session_runtime
+            .list_watch_triggers_for_goal(&request.goal_id, limit_or_default(request.limit, 20))
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ListWatchTriggersReply {
+            triggers: triggers
+                .into_iter()
+                .map(map_watch_trigger_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn evaluate_follow_up_triggers(
+        &self,
+        request: tonic::Request<EvaluateFollowUpTriggersRequest>,
+    ) -> Result<tonic::Response<EvaluateFollowUpTriggersReply>, tonic::Status> {
+        let result = self
+            .session_runtime
+            .evaluate_follow_up_triggers(
+                OffsetDateTime::now_utc(),
+                limit_or_default(request.into_inner().limit, 20),
+            )
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(EvaluateFollowUpTriggersReply {
+            fired_trigger_count: result.fired_trigger_count as u64,
+            ready_follow_up_count: result.ready_follow_up_count as u64,
+        }))
+    }
+
+    async fn manual_resume_follow_up(
+        &self,
+        request: tonic::Request<ManualResumeFollowUpRequest>,
+    ) -> Result<tonic::Response<ManualResumeFollowUpReply>, tonic::Status> {
+        let request = request.into_inner();
+        let follow_up = self
+            .session_runtime
+            .manual_resume_follow_up(&request.follow_up_task_id, request.reason)
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ManualResumeFollowUpReply {
+            follow_up: Some(map_follow_up_snapshot(follow_up)),
+        }))
+    }
+
+    async fn list_goal_memory_links(
+        &self,
+        request: tonic::Request<ListGoalMemoryLinksRequest>,
+    ) -> Result<tonic::Response<ListGoalMemoryLinksReply>, tonic::Status> {
+        let request = request.into_inner();
+        let links = self
+            .session_runtime
+            .list_goal_memory_links(&request.goal_id, limit_or_default(request.limit, 20))
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ListGoalMemoryLinksReply {
+            links: links
+                .into_iter()
+                .map(map_goal_memory_link_snapshot)
+                .collect(),
+        }))
+    }
+}
+
+#[tonic::async_trait]
 impl ProviderControl for ControlPlaneGrpc {
     async fn get_provider_status(
         &self,
@@ -490,7 +749,11 @@ impl ProviderControl for ControlPlaneGrpc {
         let status = self.provider_status()?;
         Ok(tonic::Response::new(ListModelsReply {
             active_model: status.active_model,
-            models: status.models.into_iter().map(map_model_descriptor).collect(),
+            models: status
+                .models
+                .into_iter()
+                .map(map_model_descriptor)
+                .collect(),
         }))
     }
 
@@ -594,7 +857,9 @@ impl ApprovalControl for ControlPlaneGrpc {
             .revoke_remembered_approval(request.into_inner().remembered_approval_id)
             .await
             .map_err(map_approval_error)?;
-        Ok(tonic::Response::new(RevokeRememberedApprovalReply { revoked }))
+        Ok(tonic::Response::new(RevokeRememberedApprovalReply {
+            revoked,
+        }))
     }
 }
 
@@ -829,22 +1094,25 @@ impl SkillCandidateControl for ControlPlaneGrpc {
     ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
         let request = request.into_inner();
         let candidate = match request.decision.as_str() {
-            "ACCEPTED" => self
-                .session_runtime
-                .accept_skill_candidate(request.skill_candidate_id, request.operator_note)
-                .await,
-            "REJECTED" => self
-                .session_runtime
-                .reject_skill_candidate(request.skill_candidate_id, request.operator_note)
-                .await,
-            "ARCHIVED" => self
-                .session_runtime
-                .archive_skill_candidate(request.skill_candidate_id, request.operator_note)
-                .await,
+            "ACCEPTED" => {
+                self.session_runtime
+                    .accept_skill_candidate(request.skill_candidate_id, request.operator_note)
+                    .await
+            }
+            "REJECTED" => {
+                self.session_runtime
+                    .reject_skill_candidate(request.skill_candidate_id, request.operator_note)
+                    .await
+            }
+            "ARCHIVED" => {
+                self.session_runtime
+                    .archive_skill_candidate(request.skill_candidate_id, request.operator_note)
+                    .await
+            }
             other => {
                 return Err(tonic::Status::invalid_argument(format!(
                     "unsupported skill candidate review decision: {other}"
-                )))
+                )));
             }
         }
         .map_err(internal_error)?;
@@ -1056,10 +1324,9 @@ impl SessionControl for ControlPlaneGrpc {
                 replay_kind: "CURSOR_OUT_OF_RANGE".to_owned(),
                 stream_terminal: true,
             };
-            return Ok(tonic::Response::new(Box::pin(tokio_stream::iter(vec![
-                Ok(reply),
-            ]))
-                as Self::WatchSessionEventsStream));
+            return Ok(tonic::Response::new(
+                Box::pin(tokio_stream::iter(vec![Ok(reply)])) as Self::WatchSessionEventsStream,
+            ));
         }
 
         let runtime = self.session_runtime.clone();
@@ -1073,7 +1340,9 @@ impl SessionControl for ControlPlaneGrpc {
                 let latest_sequence_no = match runtime.get_session(session_id.clone()).await {
                     Ok(Some(session)) => session.runtime_event_count as u64,
                     Ok(None) => {
-                        let _ = tx.send(Err(tonic::Status::not_found("session not found"))).await;
+                        let _ = tx
+                            .send(Err(tonic::Status::not_found("session not found")))
+                            .await;
                         return;
                     }
                     Err(error) => {
@@ -1286,13 +1555,13 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_provider_error_category: snapshot
                 .latest_provider_error_category
                 .unwrap_or_default(),
-            latest_provider_error_message: snapshot.latest_provider_error_message.unwrap_or_default(),
+            latest_provider_error_message: snapshot
+                .latest_provider_error_message
+                .unwrap_or_default(),
             latest_provider_error_provider: snapshot
                 .latest_provider_error_provider
                 .unwrap_or_default(),
-            latest_provider_error_model: snapshot
-                .latest_provider_error_model
-                .unwrap_or_default(),
+            latest_provider_error_model: snapshot.latest_provider_error_model.unwrap_or_default(),
             latest_provider_error_note: snapshot.latest_provider_error_note.unwrap_or_default(),
             active_provider: snapshot.active_provider.unwrap_or_default(),
             active_model: snapshot.active_model.unwrap_or_default(),
@@ -1309,9 +1578,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_failure_chain: snapshot.latest_failure_chain.unwrap_or_default(),
             latest_stuck_reason: snapshot.latest_stuck_reason.unwrap_or_default(),
             latest_recovery_path: snapshot.latest_recovery_path.unwrap_or_default(),
-            latest_replay_rebuild_source: snapshot
-                .latest_replay_rebuild_source
-                .unwrap_or_default(),
+            latest_replay_rebuild_source: snapshot.latest_replay_rebuild_source.unwrap_or_default(),
             latest_experience_id: snapshot.latest_experience_id.unwrap_or_default(),
             latest_experience_outcome: snapshot.latest_experience_outcome.unwrap_or_default(),
             latest_experience_extraction_status: snapshot
@@ -1362,9 +1629,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_failure_chain: snapshot.latest_failure_chain.unwrap_or_default(),
             latest_stuck_reason: snapshot.latest_stuck_reason.unwrap_or_default(),
             latest_recovery_path: snapshot.latest_recovery_path.unwrap_or_default(),
-            latest_replay_rebuild_source: snapshot
-                .latest_replay_rebuild_source
-                .unwrap_or_default(),
+            latest_replay_rebuild_source: snapshot.latest_replay_rebuild_source.unwrap_or_default(),
         }))
     }
 }
@@ -1413,6 +1678,7 @@ where
         .add_service(ExtensionControlServer::new(grpc.clone()))
         .add_service(ChannelControlServer::new(grpc.clone()))
         .add_service(CompatibilityControlServer::new(grpc.clone()))
+        .add_service(StewardshipControlServer::new(grpc.clone()))
         .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(ProfileControlServer::new(grpc.clone()))
@@ -1463,7 +1729,9 @@ fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatMo
     }
 }
 
-fn build_chat_model_from_provider_status(status: &ResolvedProviderStatus) -> Result<ConfiguredChatModel> {
+fn build_chat_model_from_provider_status(
+    status: &ResolvedProviderStatus,
+) -> Result<ConfiguredChatModel> {
     match status.provider.as_str() {
         "stub" => Ok(ConfiguredChatModel::Stub(StubChatModel)),
         "openai-compatible" => {
@@ -1522,9 +1790,7 @@ fn map_normalized_provider_status(
         "auth_missing" | "auth_rejected" => tonic::Status::unauthenticated(error.message.clone()),
         "timeout" => tonic::Status::deadline_exceeded(error.message.clone()),
         "http_error" => tonic::Status::unavailable(error.message.clone()),
-        "unsupported_capability" => {
-            tonic::Status::failed_precondition(error.message.clone())
-        }
+        "unsupported_capability" => tonic::Status::failed_precondition(error.message.clone()),
         "schema_mismatch" => tonic::Status::data_loss(error.message.clone()),
         _ => tonic::Status::internal(error.message.clone()),
     }
@@ -1582,6 +1848,33 @@ fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
+    match error.to_string().as_str() {
+        "stewardship goal not found" => tonic::Status::not_found("stewardship goal not found"),
+        "follow-up task not found" => tonic::Status::not_found("follow-up task not found"),
+        "session not found" => tonic::Status::not_found("session not found"),
+        "task not found" => tonic::Status::not_found("task not found"),
+        "stewardship goal is not active" => {
+            tonic::Status::failed_precondition("stewardship goal is not active")
+        }
+        "follow-up does not belong to stewardship goal" => {
+            tonic::Status::invalid_argument("follow-up does not belong to stewardship goal")
+        }
+        _ => internal_error(error),
+    }
+}
+
+fn limit_or_default(limit: u32, default: usize) -> usize {
+    if limit == 0 { default } else { limit as usize }
+}
+
+fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
+    Ok(OffsetDateTime::parse(
+        value,
+        &time::format_description::well_known::Rfc3339,
+    )?)
+}
+
 fn map_approval_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
         "approval request not found" => tonic::Status::not_found("approval request not found"),
@@ -1634,6 +1927,71 @@ fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannel
         state: channel.state,
         risk_class: channel.risk_class,
         capabilities: channel.capabilities,
+    }
+}
+
+fn map_stewardship_goal_snapshot(
+    goal: zen_agent_app::StewardshipGoalSnapshot,
+) -> ProtoStewardshipGoalSnapshot {
+    ProtoStewardshipGoalSnapshot {
+        goal_id: goal.goal_id,
+        workspace_id: goal.workspace_id,
+        title: goal.title,
+        success_criteria: goal.success_criteria,
+        stewardship_scope: goal.stewardship_scope,
+        state: goal.state,
+        close_reason: goal.close_reason,
+        created_at: goal.created_at,
+        updated_at: goal.updated_at,
+    }
+}
+
+fn map_follow_up_snapshot(
+    follow_up: zen_agent_app::FollowUpTaskSnapshot,
+) -> ProtoFollowUpTaskSnapshot {
+    ProtoFollowUpTaskSnapshot {
+        follow_up_task_id: follow_up.follow_up_task_id,
+        goal_id: follow_up.goal_id,
+        session_id: follow_up.session_id,
+        action_summary: follow_up.action_summary,
+        state: follow_up.state,
+        ready_reason: follow_up.ready_reason,
+        cancel_reason: follow_up.cancel_reason,
+        created_at: follow_up.created_at,
+        updated_at: follow_up.updated_at,
+    }
+}
+
+fn map_watch_trigger_snapshot(
+    trigger: zen_agent_app::WatchTriggerSnapshot,
+) -> ProtoWatchTriggerSnapshot {
+    ProtoWatchTriggerSnapshot {
+        watch_trigger_id: trigger.watch_trigger_id,
+        goal_id: trigger.goal_id,
+        follow_up_task_id: trigger.follow_up_task_id,
+        kind: trigger.kind,
+        state: trigger.state,
+        due_at: trigger.due_at.unwrap_or_default(),
+        channel_adapter_id: trigger.channel_adapter_id,
+        external_thread_id: trigger.external_thread_id,
+        task_id: trigger.task_id.unwrap_or_default(),
+        fire_reason: trigger.fire_reason,
+        cancel_reason: trigger.cancel_reason,
+        created_at: trigger.created_at,
+        updated_at: trigger.updated_at,
+    }
+}
+
+fn map_goal_memory_link_snapshot(
+    link: zen_agent_app::GoalMemoryLinkSnapshot,
+) -> ProtoGoalMemoryLinkSnapshot {
+    ProtoGoalMemoryLinkSnapshot {
+        goal_memory_link_id: link.goal_memory_link_id,
+        goal_id: link.goal_id,
+        kind: link.kind,
+        source_id: link.source_id,
+        source_description: link.source_description,
+        created_at: link.created_at,
     }
 }
 

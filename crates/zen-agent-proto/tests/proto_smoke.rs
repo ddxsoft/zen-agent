@@ -1,25 +1,24 @@
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient,
-    profile_control_client::ProfileControlClient,
-    provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
     CancelTaskReply, ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply,
     GetProviderStatusRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
     GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
     GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
     GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
     HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListProfileFactsReply, ListModelsReply, ListModelsRequest,
+    ListExtensionsRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
     ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ModelDescriptor,
-    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, ResumeSessionReply,
-    ResumeSessionRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
-    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
-    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, TaskSnapshot, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply, approval_control_client::ApprovalControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[test]
@@ -65,7 +64,10 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
     assert_eq!(submit.approval_request_state, "PENDING");
     assert_eq!(approval.approval_state, "APPROVED");
     assert_eq!(session.latest_approval_request_state, "PENDING");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p5-m1-extension-ingress"
+    );
 }
 
 #[test]
@@ -84,7 +86,10 @@ fn proto_exposes_phase3_background_job_contract() {
 
     assert_eq!(submit.background_job_state, "PENDING");
     assert_eq!(session.latest_background_job_state, "SUCCEEDED");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p5-m1-extension-ingress"
+    );
 }
 
 #[test]
@@ -125,7 +130,10 @@ fn proto_exposes_phase3_task_control_contract() {
         "CANCELED"
     );
     assert_eq!(watched.event_type, "TaskTransitioned");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p5-m1-extension-ingress"
+    );
 }
 
 #[test]
@@ -157,7 +165,10 @@ fn proto_exposes_phase5_extension_ingress_contract() {
 
     assert_eq!(catalog.gateways[0].name, "gateway.loopback");
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
-    assert_eq!(zen_agent_proto::PROTO_BOUNDARY_PHASE, "p5-m1-extension-ingress");
+    assert_eq!(
+        zen_agent_proto::PROTO_BOUNDARY_PHASE,
+        "p5-m1-extension-ingress"
+    );
 }
 
 #[test]
@@ -173,7 +184,10 @@ fn proto_exposes_direct_prompt_skill_injection_contract() {
     };
 
     assert_eq!(submit.skill_names, vec!["skill.safe-execution".to_owned()]);
-    assert_eq!(reply.applied_skills, vec!["skill.safe-execution".to_owned()]);
+    assert_eq!(
+        reply.applied_skills,
+        vec!["skill.safe-execution".to_owned()]
+    );
 }
 
 #[test]
@@ -280,9 +294,17 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
-    assert!(reply.latest_failure_chain.contains("provider_error: timeout"));
+    assert!(
+        reply
+            .latest_failure_chain
+            .contains("provider_error: timeout")
+    );
     assert!(reply.latest_recovery_path.contains("projection=REBUILT"));
-    assert!(reply.latest_replay_rebuild_source.contains("projection=REBUILT"));
+    assert!(
+        reply
+            .latest_replay_rebuild_source
+            .contains("projection=REBUILT")
+    );
 }
 
 #[test]
@@ -318,6 +340,59 @@ fn proto_exposes_phase5_compatibility_contract() {
 
     assert_eq!(reply.entries[0].status, "RETIRED");
     let _ = zen_agent_proto::control::ListCompatibilityRequest {};
+}
+
+#[test]
+fn proto_exposes_m2_stewardship_control_contract() {
+    let _client = std::any::type_name::<StewardshipControlClient<tonic::transport::Channel>>();
+    let goal = zen_agent_proto::control::StewardshipGoalSnapshot {
+        goal_id: "goal-1".to_owned(),
+        title: "Track reply".to_owned(),
+        state: "ACTIVE".to_owned(),
+        success_criteria: "Draft after reply.".to_owned(),
+        stewardship_scope: "Draft only.".to_owned(),
+        ..Default::default()
+    };
+    let follow_up = zen_agent_proto::control::FollowUpTaskSnapshot {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: goal.goal_id.clone(),
+        state: "READY".to_owned(),
+        ready_reason: "TIME trigger fired".to_owned(),
+        ..Default::default()
+    };
+    let trigger = zen_agent_proto::control::WatchTriggerSnapshot {
+        watch_trigger_id: "trigger-1".to_owned(),
+        goal_id: goal.goal_id.clone(),
+        follow_up_task_id: follow_up.follow_up_task_id.clone(),
+        kind: "TIME".to_owned(),
+        state: "FIRED".to_owned(),
+        ..Default::default()
+    };
+    let link = zen_agent_proto::control::GoalMemoryLinkSnapshot {
+        goal_memory_link_id: "link-1".to_owned(),
+        goal_id: goal.goal_id.clone(),
+        kind: "TASK".to_owned(),
+        source_id: "task-1".to_owned(),
+        source_description: "completed task".to_owned(),
+        ..Default::default()
+    };
+
+    let created = zen_agent_proto::control::CreateStewardshipGoalReply {
+        goal: Some(goal.clone()),
+    };
+    let listed = zen_agent_proto::control::ListFollowUpsReply {
+        follow_ups: vec![follow_up],
+    };
+    let tick = zen_agent_proto::control::EvaluateFollowUpTriggersReply {
+        fired_trigger_count: 1,
+        ready_follow_up_count: 1,
+    };
+
+    assert_eq!(created.goal.expect("goal").state, "ACTIVE");
+    assert_eq!(listed.follow_ups[0].state, "READY");
+    assert_eq!(trigger.kind, "TIME");
+    assert_eq!(link.kind, "TASK");
+    assert_eq!(tick.ready_follow_up_count, 1);
 }
 
 #[test]
@@ -553,11 +628,7 @@ fn proto_exposes_skill_candidate_review_messages() {
         "NEEDS_REVIEW"
     );
     assert_eq!(
-        reviewed
-            .candidate
-            .as_ref()
-            .expect("candidate")
-            .risk_label,
+        reviewed.candidate.as_ref().expect("candidate").risk_label,
         "LOW"
     );
 }
