@@ -5,6 +5,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
+    AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision,
+    AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId,
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
@@ -32,16 +34,22 @@ use zen_agent_domain::{
     WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
-    SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolRegistryPort, ToolSpecQuery,
+    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort,
+    PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
+    autonomy_policy::{
+        AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
+        AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
+        build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
+        build_level_snapshot,
+    },
     build_bootstrap_workspace,
     channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot},
     channel_ingress::{
@@ -523,6 +531,7 @@ pub struct SessionRuntimeAppService<
     skill_registry_store: L,
     gateway_binding_store: G,
     stewardship_store: U,
+    autonomy_store: U,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
@@ -553,6 +562,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         skill_registry_store: L,
         gateway_binding_store: G,
         stewardship_store: U,
+        autonomy_store: U,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
@@ -579,6 +589,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             skill_registry_store,
             gateway_binding_store,
             stewardship_store,
+            autonomy_store,
             workspace_root,
             session_tool_budget_limit,
         }
@@ -609,7 +620,7 @@ where
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
     G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
 {
     async fn emit_context_signal(
         &self,
@@ -816,6 +827,235 @@ where
         );
         follow_up.validate()?;
         build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+    }
+
+    pub async fn set_workspace_autonomy_level(
+        &self,
+        workspace_id: &str,
+        level: &str,
+    ) -> Result<AutonomyLevelSnapshot> {
+        let level = AutonomyLevel::from_str(level)?;
+        let persisted = self
+            .autonomy_store
+            .set_workspace_autonomy_level(workspace_id, level.clone())
+            .await?;
+        let mut audit = AutonomyAuditEvent::new(
+            Uuid::new_v4(),
+            AutonomyAuditEventKind::LevelSet,
+            None,
+            None,
+            format!("workspace={workspace_id}; level={}", persisted.as_str()),
+            OffsetDateTime::now_utc(),
+        );
+        audit.workspace_id = workspace_id.to_owned();
+        self.autonomy_store
+            .record_autonomy_audit_event(audit)
+            .await?;
+        Ok(build_level_snapshot(workspace_id, persisted))
+    }
+
+    pub async fn get_workspace_autonomy_level(
+        &self,
+        workspace_id: &str,
+    ) -> Result<AutonomyLevelSnapshot> {
+        let level = self
+            .autonomy_store
+            .get_workspace_autonomy_level(workspace_id)
+            .await?;
+        Ok(build_level_snapshot(workspace_id, level))
+    }
+
+    pub async fn grant_delegation_scope(
+        &self,
+        request: GrantDelegationScopeRequest,
+    ) -> Result<DelegationScopeSnapshot> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
+        let allowed_actions = request
+            .allowed_actions
+            .iter()
+            .map(|action| AutonomyActionKind::from_str(action))
+            .collect::<Result<Vec<_>>>()?;
+        let scope = DelegationScope::new(
+            DelegationScopeId(Uuid::new_v4()),
+            request.workspace_id.clone(),
+            goal_id,
+            AutonomyLevel::from_str(&request.autonomy_level)?,
+            allowed_actions,
+            request.allowed_tools,
+            request.allowed_channels,
+            request.starts_at,
+            request.expires_at,
+            request.grant_reason,
+        );
+        let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
+        let mut audit = AutonomyAuditEvent::new(
+            Uuid::new_v4(),
+            AutonomyAuditEventKind::DelegationGranted,
+            Some(persisted.delegation_scope_id.clone()),
+            None,
+            format!(
+                "workspace={}; goal={}; grant_reason={}",
+                persisted.workspace_id, persisted.goal_id.0, persisted.grant_reason
+            ),
+            OffsetDateTime::now_utc(),
+        );
+        audit.workspace_id = persisted.workspace_id.clone();
+        self.autonomy_store
+            .record_autonomy_audit_event(audit)
+            .await?;
+        build_delegation_scope_snapshot(persisted)
+    }
+
+    pub async fn revoke_delegation_scope(
+        &self,
+        scope_id: &str,
+        reason: String,
+    ) -> Result<Option<DelegationScopeSnapshot>> {
+        let scope_id = DelegationScopeId(Uuid::parse_str(scope_id)?);
+        let Some(mut scope) = self.autonomy_store.get_delegation_scope(&scope_id).await? else {
+            return Ok(None);
+        };
+        scope.revoke(reason, OffsetDateTime::now_utc());
+        let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
+        let mut audit = AutonomyAuditEvent::new(
+            Uuid::new_v4(),
+            AutonomyAuditEventKind::DelegationRevoked,
+            Some(persisted.delegation_scope_id.clone()),
+            None,
+            format!(
+                "workspace={}; goal={}; revoke_reason={}",
+                persisted.workspace_id, persisted.goal_id.0, persisted.revoke_reason
+            ),
+            OffsetDateTime::now_utc(),
+        );
+        audit.workspace_id = persisted.workspace_id.clone();
+        self.autonomy_store
+            .record_autonomy_audit_event(audit)
+            .await?;
+        build_delegation_scope_snapshot(persisted).map(Some)
+    }
+
+    pub async fn list_delegation_scopes(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<DelegationScopeSnapshot>> {
+        let scopes = self
+            .autonomy_store
+            .list_delegation_scopes(workspace_id, state.as_deref(), limit)
+            .await?;
+        scopes
+            .into_iter()
+            .map(build_delegation_scope_snapshot)
+            .collect()
+    }
+
+    pub async fn decide_autonomy(
+        &self,
+        request: AutonomyDecisionRequest,
+    ) -> Result<AutonomyDecisionSnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let action_kind = AutonomyActionKind::from_str(&request.action_kind)?;
+        let level = self
+            .autonomy_store
+            .get_workspace_autonomy_level(&request.workspace_id)
+            .await?;
+        let scopes = if let Some(goal_id) = &request.goal_id {
+            self.autonomy_store
+                .list_active_delegations_for_goal(&StewardshipGoalId(Uuid::parse_str(goal_id)?), now)
+                .await?
+        } else {
+            Vec::new()
+        };
+
+        let matching_scope = scopes.iter().find(|scope| {
+            scope.covers_action(
+                &action_kind,
+                request.channel_adapter_id.as_deref(),
+                request.tool_name.as_deref(),
+                now,
+            )
+        });
+        let decision = match level {
+            AutonomyLevel::ObserveOnly => AutonomyDecision::blocked(
+                action_kind,
+                "workspace autonomy is OBSERVE_ONLY",
+                now,
+            ),
+            AutonomyLevel::DraftOnly => {
+                if action_kind == AutonomyActionKind::DraftResponse {
+                    AutonomyDecision::draft_only(action_kind, "draft generation only", now)
+                } else {
+                    AutonomyDecision::blocked(
+                        action_kind,
+                        "workspace autonomy is DRAFT_ONLY",
+                        now,
+                    )
+                }
+            }
+            AutonomyLevel::AskBeforeAction => AutonomyDecision::requires_approval(
+                action_kind,
+                "workspace autonomy requires approval before action",
+                now,
+            ),
+            AutonomyLevel::ScopedAutoAction => {
+                if matching_scope.is_some() {
+                    AutonomyDecision::allowed(action_kind, "active delegation scope matched", now)
+                } else {
+                    AutonomyDecision::blocked(
+                        action_kind,
+                        "no active matching delegation scope; delegation may be missing, revoked, or expired",
+                        now,
+                    )
+                }
+            }
+        };
+
+        let event_kind = match decision.kind {
+            AutonomyDecisionKind::Allowed | AutonomyDecisionKind::DraftOnly => {
+                AutonomyAuditEventKind::DecisionRecorded
+            }
+            AutonomyDecisionKind::RequiresApproval => AutonomyAuditEventKind::ApprovalEscalated,
+            AutonomyDecisionKind::Blocked => AutonomyAuditEventKind::ActionBlocked,
+        };
+        let mut audit = AutonomyAuditEvent::new(
+            Uuid::new_v4(),
+            event_kind,
+            matching_scope.map(|scope| scope.delegation_scope_id.clone()),
+            Some(decision.clone()),
+            format!(
+                "workspace={}; goal={}; session={}; channel={}; tool={}; request_reason={}",
+                request.workspace_id,
+                request.goal_id.as_deref().unwrap_or(""),
+                request.session_id.as_deref().unwrap_or(""),
+                request.channel_adapter_id.as_deref().unwrap_or(""),
+                request.tool_name.as_deref().unwrap_or(""),
+                request.reason
+            ),
+            now,
+        );
+        audit.workspace_id = request.workspace_id;
+        if let Err(error) = self.autonomy_store.record_autonomy_audit_event(audit).await {
+            return build_decision_snapshot(AutonomyDecision::blocked(
+                decision.action_kind,
+                format!("autonomy audit write failed: {error}"),
+                now,
+            ));
+        }
+        build_decision_snapshot(decision)
+    }
+
+    pub async fn list_autonomy_audit_events(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AutonomyAuditEventSnapshot>> {
+        let events = self
+            .autonomy_store
+            .list_autonomy_audit_events(workspace_id, limit)
+            .await?;
+        events.into_iter().map(build_audit_event_snapshot).collect()
     }
 
     pub async fn list_follow_ups_for_goal(
@@ -5194,7 +5434,7 @@ where
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
     G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
         &self,
