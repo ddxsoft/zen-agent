@@ -1,4 +1,5 @@
 mod approval;
+mod autonomy;
 mod background_job;
 mod budget;
 mod channel;
@@ -27,6 +28,11 @@ mod transcript;
 pub use approval::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalSafetyContext,
     RememberedApprovalDecision,
+};
+pub use autonomy::{
+    AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventId, AutonomyAuditEventKind,
+    AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId,
+    DelegationScopeState,
 };
 pub use background_job::{BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord};
 pub use budget::{
