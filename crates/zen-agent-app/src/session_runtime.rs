@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::json;
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
@@ -13,29 +13,30 @@ use zen_agent_domain::{
     BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel,
     ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
     ChannelState, ChannelThreadBinding, ChatCompletionOutcome, ChatCompletionRequest,
-    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord,
-    GatewayIngressReceivedPayload, IngressEvent, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
-    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId,
-    SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord,
-    TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord, FollowUpTask,
+    FollowUpTaskId, GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind,
+    IngressEvent, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProfileFact, ProfileFactId, ProfileFactState, ProviderErrorClassifiedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort,
     ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
-    SkillCandidateStorePort, SkillRegistryStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort, ToolSpecQuery,
 };
 
@@ -50,9 +51,14 @@ use crate::{
     memory_context::CapturedMessagesPort,
     profile_projection::derive_profile_fact_update,
     prompt_assembly::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+        PromptAssemblyTrace, assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
     },
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
+    stewardship::{
+        CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
+        GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, build_follow_up_snapshot,
+        build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
+    },
     transcript_projection::project_transcript,
 };
 
@@ -490,6 +496,7 @@ pub struct SessionRuntimeAppService<
     J,
     L,
     G,
+    U,
 > {
     session_store: S,
     runtime_event_store: E,
@@ -512,12 +519,13 @@ pub struct SessionRuntimeAppService<
     skill_candidate_store: J,
     skill_registry_store: L,
     gateway_binding_store: G,
+    stewardship_store: U,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
     pub fn new(
         session_store: S,
@@ -541,6 +549,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
         skill_candidate_store: J,
         skill_registry_store: L,
         gateway_binding_store: G,
+        stewardship_store: U,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
@@ -566,14 +575,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
             skill_candidate_store,
             skill_registry_store,
             gateway_binding_store,
+            stewardship_store,
             workspace_root,
             session_tool_budget_limit,
         }
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -596,6 +606,7 @@ where
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
     G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort,
 {
     async fn emit_context_signal(
         &self,
@@ -718,6 +729,157 @@ where
             latest_approval.as_ref(),
             latest_background_job.as_ref(),
         )))
+    }
+
+    pub async fn create_stewardship_goal(
+        &self,
+        request: CreateStewardshipGoalRequest,
+    ) -> Result<StewardshipGoalSnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let goal = StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            build_bootstrap_workspace().0,
+            request.title,
+            request.success_criteria,
+            request.stewardship_scope,
+            now,
+        );
+        goal.validate()?;
+        build_stewardship_goal_snapshot(self.stewardship_store.upsert_goal(goal).await?)
+    }
+
+    pub async fn list_stewardship_goals(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<StewardshipGoalSnapshot>> {
+        let goals = self
+            .stewardship_store
+            .list_goals(state.as_deref(), limit)
+            .await?;
+        goals
+            .into_iter()
+            .map(build_stewardship_goal_snapshot)
+            .collect()
+    }
+
+    pub async fn get_stewardship_goal(
+        &self,
+        goal_id: &str,
+    ) -> Result<Option<StewardshipGoalSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        self.stewardship_store
+            .get_goal(&goal_id)
+            .await?
+            .map(build_stewardship_goal_snapshot)
+            .transpose()
+    }
+
+    pub async fn close_stewardship_goal(
+        &self,
+        goal_id: &str,
+        reason: String,
+    ) -> Result<Option<StewardshipGoalSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let Some(mut goal) = self.stewardship_store.get_goal(&goal_id).await? else {
+            return Ok(None);
+        };
+        goal.close(reason, OffsetDateTime::now_utc());
+        build_stewardship_goal_snapshot(self.stewardship_store.upsert_goal(goal).await?).map(Some)
+    }
+
+    pub async fn create_follow_up(
+        &self,
+        request: CreateFollowUpRequest,
+    ) -> Result<FollowUpTaskSnapshot> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
+        let Some(goal) = self.stewardship_store.get_goal(&goal_id).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        if goal.state.as_str() != "ACTIVE" {
+            return Err(anyhow!("stewardship goal is not active"));
+        }
+        let session_id = SessionId(Uuid::parse_str(&request.session_id)?);
+        if self.session_store.get_session(&session_id).await?.is_none() {
+            return Err(anyhow!("session not found"));
+        }
+        let now = OffsetDateTime::now_utc();
+        let follow_up = FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal_id,
+            session_id,
+            request.action_summary,
+            now,
+        );
+        follow_up.validate()?;
+        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+    }
+
+    pub async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<FollowUpTaskSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let follow_ups = self
+            .stewardship_store
+            .list_follow_ups_for_goal(&goal_id, limit)
+            .await?;
+        follow_ups
+            .into_iter()
+            .map(build_follow_up_snapshot)
+            .collect()
+    }
+
+    pub async fn get_follow_up(
+        &self,
+        follow_up_task_id: &str,
+    ) -> Result<Option<FollowUpTaskSnapshot>> {
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
+        self.stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+            .map(build_follow_up_snapshot)
+            .transpose()
+    }
+
+    pub async fn cancel_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<FollowUpTaskSnapshot> {
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
+        let Some(mut follow_up) = self
+            .stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+        else {
+            return Err(anyhow!("follow-up task not found"));
+        };
+        follow_up.cancel(reason, OffsetDateTime::now_utc());
+        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+    }
+
+    pub async fn explain_follow_up(&self, follow_up_task_id: &str) -> Result<String> {
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
+        let Some(follow_up) = self
+            .stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+        else {
+            return Err(anyhow!("follow-up task not found"));
+        };
+        let Some(goal) = self.stewardship_store.get_goal(&follow_up.goal_id).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        Ok(format!(
+            "Goal: {}. Success criteria: {}. Stewardship scope: {}. Follow-up: {}. State: {}.",
+            goal.title,
+            goal.success_criteria,
+            goal.stewardship_scope,
+            follow_up.action_summary,
+            follow_up.state.as_str()
+        ))
     }
 
     pub async fn submit_prompt(
@@ -4708,8 +4870,8 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -4732,6 +4894,7 @@ where
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
     G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
         &self,
@@ -5560,11 +5723,7 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {

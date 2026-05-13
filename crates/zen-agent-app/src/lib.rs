@@ -10,15 +10,16 @@ mod service_shell;
 mod session_runtime;
 mod skill_candidate_pipeline;
 mod skill_context;
+mod stewardship;
 mod transcript_projection;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use zen_agent_adapters::{
     NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
@@ -42,7 +43,7 @@ pub use channel_ingress::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
-pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
+pub use context_recovery::{SessionPromptContext, load_or_rebuild_session_prompt_context};
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
@@ -58,6 +59,10 @@ pub use session_runtime::{
     TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
+pub use stewardship::{
+    CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
+    GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
+};
 
 #[derive(Debug, Clone)]
 pub struct ProjectionReadSpyRuntimeEventStore {
@@ -254,6 +259,7 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -272,6 +278,7 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -300,6 +307,7 @@ pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRunt
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -318,6 +326,7 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -346,6 +355,7 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type RecallFailingTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -364,6 +374,7 @@ pub type RecallFailingTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -390,6 +401,7 @@ pub type ProfileRecallFailingTestAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
     FaultInjectingProfileFactStore,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -482,6 +494,7 @@ where
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -535,6 +548,7 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         store,
         workspace_root,
         PersonalBudgetLimit::session_tool_units(max_tool_units),
@@ -580,6 +594,7 @@ pub async fn build_memory_aware_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -615,13 +630,14 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
 }
 
-pub async fn build_memory_recall_failing_test_service(
-) -> anyhow::Result<RecallFailingTestAppService> {
+pub async fn build_memory_recall_failing_test_service()
+-> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-recall-failing-app-{}.sqlite3",
@@ -656,6 +672,7 @@ pub async fn build_memory_recall_failing_test_service_with_database_url(
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),
@@ -701,13 +718,14 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
 }
 
-pub async fn build_profile_recall_failing_test_service(
-) -> anyhow::Result<ProfileRecallFailingTestAppService> {
+pub async fn build_profile_recall_failing_test_service()
+-> anyhow::Result<ProfileRecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-profile-recall-failing-app-{}.sqlite3",
@@ -738,6 +756,7 @@ pub async fn build_profile_recall_failing_test_service(
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
         profile_store,
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),
