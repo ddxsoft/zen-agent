@@ -1001,7 +1001,49 @@ where
             ),
             AutonomyLevel::ScopedAutoAction => {
                 if matching_scope.is_some() {
-                    AutonomyDecision::allowed(action_kind, "active delegation scope matched", now)
+                    if action_kind == AutonomyActionKind::ToolExecution {
+                        let Some(tool_name) = request.tool_name.as_deref() else {
+                            return build_decision_snapshot(AutonomyDecision::blocked(
+                                action_kind,
+                                "autonomous tool execution requires tool name evidence",
+                                now,
+                            ));
+                        };
+                        let policy_decision = self
+                            .policy_evaluator
+                            .evaluate_tool_request(ToolPolicyRequest::for_tool(
+                                request.workspace_id.clone(),
+                                request.session_id.as_deref().unwrap_or("autonomy"),
+                                "autonomy",
+                                tool_name,
+                                1,
+                            ))
+                            .await?;
+                        match policy_decision.outcome {
+                            PolicyDecisionOutcome::Allow => AutonomyDecision::allowed(
+                                action_kind,
+                                "active delegation scope matched and tool policy allowed",
+                                now,
+                            ),
+                            PolicyDecisionOutcome::RequireApproval => {
+                                AutonomyDecision::requires_approval(
+                                    action_kind,
+                                    format!(
+                                        "tool policy requires approval: {}",
+                                        policy_decision.reason
+                                    ),
+                                    now,
+                                )
+                            }
+                            PolicyDecisionOutcome::Deny => AutonomyDecision::blocked(
+                                action_kind,
+                                format!("tool policy denied action: {}", policy_decision.reason),
+                                now,
+                            ),
+                        }
+                    } else {
+                        AutonomyDecision::allowed(action_kind, "active delegation scope matched", now)
+                    }
                 } else {
                     AutonomyDecision::blocked(
                         action_kind,
