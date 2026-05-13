@@ -17,6 +17,7 @@ mod sandbox;
 mod session;
 mod skill_candidate;
 mod skill_lifecycle;
+mod stewardship;
 mod task;
 mod task_event;
 mod tool_call;
@@ -33,10 +34,10 @@ pub use budget::{
 };
 pub use channel::{
     Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    IngressEvent, IngressEventId, IngressEventKind,
+    ChannelIdentityBindingState, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
+    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, IngressEvent,
+    IngressEventId, IngressEventKind,
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
@@ -55,9 +56,7 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
 };
-pub use memory::{
-    MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope,
-};
+pub use memory::{MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope};
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
@@ -70,21 +69,26 @@ pub use runtime_event::{
     BackgroundJobStartedPayload, BudgetChargedPayload, ContextSignalEmittedPayload,
     GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
     PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, UserPromptSubmittedPayload,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
+    SessionResumedPayload, SkillContextAttachedPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
 pub use skill_candidate::{
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
-    SkillCandidateReviewDecision, SkillCandidateRiskLabel, SkillCandidateSourceKind,
-    SkillCandidateSourceLink, SkillCandidateState,
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateReviewDecision,
+    SkillCandidateRiskLabel, SkillCandidateSourceKind, SkillCandidateSourceLink,
+    SkillCandidateState,
 };
 pub use skill_lifecycle::{
     SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
     SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+};
+pub use stewardship::{
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
+    GoalMemoryLinkKind, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{
