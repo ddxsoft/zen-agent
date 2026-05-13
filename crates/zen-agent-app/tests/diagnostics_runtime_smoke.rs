@@ -675,6 +675,28 @@ async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible()
     Ok(())
 }
 
+#[tokio::test]
+async fn inspect_session_surfaces_latest_experience_extraction_status() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello learning diagnostics".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+
+    assert_eq!(
+        snapshot.latest_experience_extraction_status.as_deref(),
+        Some("EXTRACTED")
+    );
+    assert_eq!(snapshot.latest_experience_outcome.as_deref(), Some("SUCCEEDED"));
+    assert!(snapshot.latest_experience_summary.is_some());
+    Ok(())
+}
+
 fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!(

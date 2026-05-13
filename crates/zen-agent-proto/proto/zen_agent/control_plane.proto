@@ -414,6 +414,10 @@ message GetSessionDiagnosticsReply {
   string latest_stuck_reason = 35;
   string latest_recovery_path = 36;
   string latest_replay_rebuild_source = 37;
+  string latest_experience_id = 38;
+  string latest_experience_outcome = 39;
+  string latest_experience_extraction_status = 40;
+  string latest_experience_summary = 41;
 }
 
 message GetTaskDiagnosticsRequest {

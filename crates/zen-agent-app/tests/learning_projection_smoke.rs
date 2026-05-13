@@ -1,0 +1,118 @@
+use anyhow::Result;
+
+#[tokio::test]
+async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id.clone(), "hello learning".to_owned())
+        .await?;
+
+    let experience = service
+        .get_experience_record_for_task(submitted.task_id.clone())
+        .await?
+        .expect("experience record");
+
+    assert_eq!(experience.task_id, submitted.task_id);
+    assert_eq!(experience.session_id, started.session_id);
+    assert_eq!(experience.outcome, "SUCCEEDED");
+    assert_eq!(experience.extraction_status, "EXTRACTED");
+    assert!(experience.source_first_sequence_no >= 1);
+    assert!(experience.source_last_sequence_no >= experience.source_first_sequence_no);
+    assert!(experience.summary.contains("SUCCEEDED"));
+    assert!(experience.signals.iter().any(|signal| signal == "task_succeeded"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure(
+) -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
+        .await
+        .expect_err("tool failure should still be returned to caller");
+    assert!(err.to_string().contains("missing field"));
+
+    let session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session");
+    let task_id = session.latest_task_id.expect("latest task");
+    let experience = service
+        .get_experience_record_for_task(task_id.clone())
+        .await?
+        .expect("experience record");
+
+    assert_eq!(experience.task_id, task_id);
+    assert_eq!(experience.outcome, "FAILED");
+    assert_eq!(experience.extraction_status, "EXTRACTED");
+    assert!(experience.signals.iter().any(|signal| signal == "task_failed"));
+    assert!(experience.signals.iter().any(|signal| signal == "tool_failed"));
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello idempotent learning".to_owned(),
+        )
+        .await?;
+
+    let first = service
+        .get_experience_record_for_task(submitted.task_id.clone())
+        .await?;
+    service.inspect_session(started.session_id.clone(), 0, 16).await?;
+    let second = service
+        .get_experience_record_for_task(submitted.task_id.clone())
+        .await?;
+
+    assert_eq!(first, second);
+    let records = service
+        .list_experience_records_for_session(started.session_id, 8)
+        .await?;
+    assert_eq!(records.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
+        .await?;
+
+    service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+
+    let experience = service
+        .get_experience_record_for_task(waiting.task_id)
+        .await?
+        .expect("experience record");
+    assert_eq!(experience.outcome, "ABANDONED");
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "approval_denied"));
+    Ok(())
+}

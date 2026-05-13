@@ -94,6 +94,32 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS experience_records (
+            experience_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL UNIQUE,
+            outcome TEXT NOT NULL,
+            extraction_status TEXT NOT NULL,
+            source_first_sequence_no INTEGER NOT NULL,
+            source_last_sequence_no INTEGER NOT NULL,
+            summary TEXT NOT NULL,
+            signals_json TEXT NOT NULL,
+            confidence INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            FOREIGN KEY(task_id) REFERENCES tasks(task_id),
+            CHECK (source_first_sequence_no >= 1),
+            CHECK (source_last_sequence_no >= source_first_sequence_no),
+            CHECK (confidence >= 0 AND confidence <= 100)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tool_calls (
             tool_call_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -418,6 +444,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_task_events_task_sequence
         ON task_events(task_id, sequence_no);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_experience_records_session_updated
+        ON experience_records(session_id, updated_at DESC, experience_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_experience_records_source_range
+        ON experience_records(session_id, source_first_sequence_no, source_last_sequence_no);
         "#,
     )
     .execute(pool)

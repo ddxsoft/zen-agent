@@ -1740,6 +1740,42 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
     Ok(())
 }
 
+#[tokio::test]
+async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    session_client
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "hello learning diagnostics".to_owned(),
+            skill_names: Vec::new(),
+        })
+        .await?;
+
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 16,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(diagnostics.latest_experience_extraction_status, "EXTRACTED");
+    assert_eq!(diagnostics.latest_experience_outcome, "SUCCEEDED");
+    assert!(diagnostics.latest_experience_summary.contains("SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
 async fn spawn_test_server() -> Result<(
     String,
     oneshot::Sender<()>,

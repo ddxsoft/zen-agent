@@ -11,7 +11,7 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
     BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
-    ChatCompletionOutcome, ChatCompletionRequest, ContextSignalEmittedPayload,
+    ChatCompletionOutcome, ChatCompletionRequest, ContextSignalEmittedPayload, ExperienceRecord,
     GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
@@ -27,14 +27,16 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
-    ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort, ToolSpecQuery,
+    ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
     build_bootstrap_workspace,
     context_recovery::load_or_rebuild_session_prompt_context,
+    learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
     prompt_assembly::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
@@ -137,6 +139,20 @@ pub struct MemorySnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExperienceRecordSnapshot {
+    pub experience_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub outcome: String,
+    pub extraction_status: String,
+    pub source_first_sequence_no: i64,
+    pub source_last_sequence_no: i64,
+    pub summary: String,
+    pub signals: Vec<String>,
+    pub confidence: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RememberedApprovalDecisionSnapshot {
     pub remembered_approval_id: String,
     pub profile_id: String,
@@ -228,6 +244,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub latest_experience_id: Option<String>,
+    pub latest_experience_outcome: Option<String>,
+    pub latest_experience_extraction_status: Option<String>,
+    pub latest_experience_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,7 +373,7 @@ struct SkillAttachment {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -370,13 +390,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     budget_ledger: Z,
     sandbox_profile_catalog: Q,
     extension_catalog: K,
+    experience_record_store: H,
     gateway_binding_store: G,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
 {
     pub fn new(
         session_store: S,
@@ -395,6 +416,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
         budget_ledger: Z,
         sandbox_profile_catalog: Q,
         extension_catalog: K,
+        experience_record_store: H,
         gateway_binding_store: G,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
@@ -416,6 +438,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
             budget_ledger,
             sandbox_profile_catalog,
             extension_catalog,
+            experience_record_store,
             gateway_binding_store,
             workspace_root,
             session_tool_budget_limit,
@@ -423,8 +446,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -442,6 +465,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort,
     G: GatewayBindingStorePort,
 {
     async fn emit_context_signal(
@@ -1817,6 +1841,14 @@ where
             latest_task.as_ref(),
             latest_background_job.as_ref(),
         );
+        let latest_experience = match self
+            .experience_record_store
+            .list_experience_records_for_session(&session_id_value, 1)
+            .await
+        {
+            Ok(mut records) => records.pop(),
+            Err(_) => None,
+        };
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -1901,7 +1933,44 @@ where
             latest_stuck_reason,
             latest_recovery_path,
             latest_replay_rebuild_source,
+            latest_experience_id: latest_experience
+                .as_ref()
+                .map(|record| record.experience_id.0.to_string()),
+            latest_experience_outcome: latest_experience
+                .as_ref()
+                .map(|record| record.outcome.as_str().to_owned()),
+            latest_experience_extraction_status: latest_experience
+                .as_ref()
+                .map(|record| record.extraction_status.as_str().to_owned()),
+            latest_experience_summary: latest_experience
+                .as_ref()
+                .map(|record| record.summary.clone()),
         })
+    }
+
+    pub async fn get_experience_record_for_task(
+        &self,
+        task_id: String,
+    ) -> Result<Option<ExperienceRecordSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        Ok(self
+            .experience_record_store
+            .get_experience_record_for_task(&task_id)
+            .await?
+            .map(build_experience_snapshot))
+    }
+
+    pub async fn list_experience_records_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> Result<Vec<ExperienceRecordSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let records = self
+            .experience_record_store
+            .list_experience_records_for_session(&session_id, limit)
+            .await?;
+        Ok(records.into_iter().map(build_experience_snapshot).collect())
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -3524,12 +3593,51 @@ where
             })
             .await?;
         task_events.push(event);
+        if is_terminal_task_state(&updated.lifecycle_state) {
+            let _ = self.project_terminal_experience_for_task(&updated).await;
+        }
         Ok(updated)
+    }
+
+    async fn project_terminal_experience_for_task(&self, task: &TaskRecord) -> Result<()> {
+        if self
+            .experience_record_store
+            .get_experience_record_for_task(&task.task_id)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+
+        let runtime_events = self
+            .runtime_event_store
+            .list_session_events(&task.session_id)
+            .await?;
+        let latest_tool_outcome_projection = latest_tool_outcome_projection(&runtime_events);
+        let latest_tool_outcome = latest_tool_outcome_projection
+            .as_ref()
+            .map(|item| item.outcome.as_str());
+        let latest_provider_error = latest_provider_error_payload(&runtime_events);
+        let latest_provider_error_category = latest_provider_error
+            .as_ref()
+            .map(|item| item.category.as_str());
+        let experience = build_experience_record_from_terminal_task(
+            task.session_id.clone(),
+            task,
+            &runtime_events,
+            latest_tool_outcome,
+            latest_provider_error_category,
+            OffsetDateTime::now_utc(),
+        )?;
+        self.experience_record_store
+            .create_experience_record(experience)
+            .await?;
+        Ok(())
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -3547,6 +3655,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort,
     G: GatewayBindingStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
@@ -3605,6 +3714,25 @@ fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
         source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
         title: memory.title,
         content: memory.content,
+    }
+}
+
+fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapshot {
+    ExperienceRecordSnapshot {
+        experience_id: record.experience_id.0.to_string(),
+        session_id: record.session_id.0.to_string(),
+        task_id: record.task_id.0.to_string(),
+        outcome: record.outcome.as_str().to_owned(),
+        extraction_status: record.extraction_status.as_str().to_owned(),
+        source_first_sequence_no: record.source_first_sequence_no,
+        source_last_sequence_no: record.source_last_sequence_no,
+        summary: record.summary,
+        signals: record
+            .signals
+            .into_iter()
+            .map(|signal| signal.kind.as_str().to_owned())
+            .collect(),
+        confidence: record.confidence,
     }
 }
 
@@ -4179,6 +4307,13 @@ fn non_empty_string(value: String) -> Option<String> {
     } else {
         Some(value)
     }
+}
+
+fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
+    matches!(
+        state,
+        TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
+    )
 }
 
 #[cfg(test)]

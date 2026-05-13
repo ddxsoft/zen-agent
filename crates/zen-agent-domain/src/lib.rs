@@ -5,6 +5,7 @@ mod compatibility;
 mod context_projection;
 mod extensions;
 mod gateway;
+mod learning;
 mod llm;
 mod memory;
 mod policy;
@@ -35,6 +36,10 @@ pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
 };
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
+pub use learning::{
+    ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
+    LearningSignal, LearningSignalKind,
+};
 pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,

@@ -904,6 +904,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_replay_rebuild_source: snapshot
                 .latest_replay_rebuild_source
                 .unwrap_or_default(),
+            latest_experience_id: snapshot.latest_experience_id.unwrap_or_default(),
+            latest_experience_outcome: snapshot.latest_experience_outcome.unwrap_or_default(),
+            latest_experience_extraction_status: snapshot
+                .latest_experience_extraction_status
+                .unwrap_or_default(),
+            latest_experience_summary: snapshot.latest_experience_summary.unwrap_or_default(),
         }))
     }
 
