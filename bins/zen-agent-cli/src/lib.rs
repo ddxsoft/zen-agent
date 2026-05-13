@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -529,6 +529,112 @@ pub fn format_channel_ingress_submit(result: &client::ChannelIngressSubmitSnapsh
     )
 }
 
+pub fn format_stewardship_goals(goals: &[client::StewardshipGoalSnapshot]) -> String {
+    goals
+        .iter()
+        .map(|goal| {
+            format!(
+                concat!(
+                    "goal_id: {goal_id}\n",
+                    "title: {title}\n",
+                    "state: {state}\n",
+                    "success_criteria: {success_criteria}\n",
+                    "stewardship_scope: {stewardship_scope}\n"
+                ),
+                goal_id = goal.goal_id,
+                title = goal.title,
+                state = goal.state,
+                success_criteria = goal.success_criteria,
+                stewardship_scope = goal.stewardship_scope,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_follow_ups(follow_ups: &[client::FollowUpTaskSnapshot]) -> String {
+    follow_ups
+        .iter()
+        .map(|follow_up| {
+            format!(
+                concat!(
+                    "follow_up_task_id: {follow_up_task_id}\n",
+                    "goal_id: {goal_id}\n",
+                    "session_id: {session_id}\n",
+                    "state: {state}\n",
+                    "action_summary: {action_summary}\n",
+                    "ready_reason: {ready_reason}\n",
+                    "cancel_reason: {cancel_reason}\n"
+                ),
+                follow_up_task_id = follow_up.follow_up_task_id,
+                goal_id = follow_up.goal_id,
+                session_id = follow_up.session_id,
+                state = follow_up.state,
+                action_summary = follow_up.action_summary,
+                ready_reason = follow_up.ready_reason,
+                cancel_reason = follow_up.cancel_reason,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> String {
+    triggers
+        .iter()
+        .map(|trigger| {
+            format!(
+                concat!(
+                    "watch_trigger_id: {watch_trigger_id}\n",
+                    "goal_id: {goal_id}\n",
+                    "follow_up_task_id: {follow_up_task_id}\n",
+                    "kind: {kind}\n",
+                    "state: {state}\n",
+                    "due_at: {due_at}\n",
+                    "fire_reason: {fire_reason}\n",
+                    "cancel_reason: {cancel_reason}\n"
+                ),
+                watch_trigger_id = trigger.watch_trigger_id,
+                goal_id = trigger.goal_id,
+                follow_up_task_id = trigger.follow_up_task_id,
+                kind = trigger.kind,
+                state = trigger.state,
+                due_at = trigger.due_at,
+                fire_reason = trigger.fire_reason,
+                cancel_reason = trigger.cancel_reason,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> String {
+    links
+        .iter()
+        .map(|link| {
+            format!(
+                concat!(
+                    "goal_memory_link_id: {goal_memory_link_id}\n",
+                    "goal_id: {goal_id}\n",
+                    "kind: {kind}\n",
+                    "source_id: {source_id}\n",
+                    "source_description: {source_description}\n"
+                ),
+                goal_memory_link_id = link.goal_memory_link_id,
+                goal_id = link.goal_id,
+                kind = link.kind,
+                source_id = link.source_id,
+                source_description = link.source_description,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
+    format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
+}
+
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(format!(
@@ -671,6 +777,160 @@ pub async fn run_channel_threads_command(
 pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Result<String> {
     let attempts = client::list_channel_delivery_attempts(endpoint, limit).await?;
     Ok(format_channel_delivery_attempts(&attempts))
+}
+
+pub async fn run_stewardship_goal_create_command(
+    endpoint: String,
+    title: String,
+    success_criteria: String,
+    stewardship_scope: String,
+) -> Result<String> {
+    let goal =
+        client::create_stewardship_goal(endpoint, title, success_criteria, stewardship_scope)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("stewardship goal not created"))?;
+    Ok(format_stewardship_goals(&[goal]))
+}
+
+pub async fn run_stewardship_goal_list_command(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let goals = client::list_stewardship_goals(endpoint, state, limit).await?;
+    Ok(format_stewardship_goals(&goals))
+}
+
+pub async fn run_stewardship_goal_inspect_command(
+    endpoint: String,
+    goal_id: String,
+) -> Result<String> {
+    let goal = client::get_stewardship_goal(endpoint, goal_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("stewardship goal not found"))?;
+    Ok(format_stewardship_goals(&[goal]))
+}
+
+pub async fn run_stewardship_goal_close_command(
+    endpoint: String,
+    goal_id: String,
+    reason: String,
+) -> Result<String> {
+    let goal = client::close_stewardship_goal(endpoint, goal_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("stewardship goal not found"))?;
+    Ok(format_stewardship_goals(&[goal]))
+}
+
+pub async fn run_follow_up_create_command(
+    endpoint: String,
+    goal_id: String,
+    session_id: String,
+    action_summary: String,
+) -> Result<String> {
+    let follow_up = client::create_follow_up(endpoint, goal_id, session_id, action_summary)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("follow-up not created"))?;
+    Ok(format_follow_ups(&[follow_up]))
+}
+
+pub async fn run_follow_up_list_command(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<String> {
+    let follow_ups = client::list_follow_ups(endpoint, goal_id, limit).await?;
+    Ok(format_follow_ups(&follow_ups))
+}
+
+pub async fn run_follow_up_inspect_command(
+    endpoint: String,
+    follow_up_task_id: String,
+) -> Result<String> {
+    let follow_up = client::get_follow_up(endpoint, follow_up_task_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("follow-up not found"))?;
+    Ok(format_follow_ups(&[follow_up]))
+}
+
+pub async fn run_follow_up_cancel_command(
+    endpoint: String,
+    follow_up_task_id: String,
+    reason: String,
+) -> Result<String> {
+    let follow_up = client::cancel_follow_up(endpoint, follow_up_task_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("follow-up not found"))?;
+    Ok(format_follow_ups(&[follow_up]))
+}
+
+pub async fn run_follow_up_explain_command(
+    endpoint: String,
+    follow_up_task_id: String,
+) -> Result<String> {
+    let explanation = client::explain_follow_up(endpoint, follow_up_task_id.clone()).await?;
+    Ok(format_follow_up_explanation(
+        &follow_up_task_id,
+        &explanation,
+    ))
+}
+
+pub async fn run_trigger_create_time_command(
+    endpoint: String,
+    goal_id: String,
+    follow_up_task_id: String,
+    due_at: String,
+) -> Result<String> {
+    let trigger = client::create_watch_trigger(
+        endpoint,
+        goal_id,
+        follow_up_task_id,
+        "TIME".to_owned(),
+        due_at,
+        String::new(),
+        String::new(),
+        String::new(),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("watch trigger not created"))?;
+    Ok(format_watch_triggers(&[trigger]))
+}
+
+pub async fn run_trigger_list_command(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<String> {
+    let triggers = client::list_watch_triggers(endpoint, goal_id, limit).await?;
+    Ok(format_watch_triggers(&triggers))
+}
+
+pub async fn run_trigger_tick_command(endpoint: String, limit: usize) -> Result<String> {
+    let evaluated = client::evaluate_follow_up_triggers(endpoint, limit).await?;
+    Ok(format!(
+        "fired_trigger_count: {}\nready_follow_up_count: {}\n",
+        evaluated.fired_trigger_count, evaluated.ready_follow_up_count
+    ))
+}
+
+pub async fn run_trigger_resume_command(
+    endpoint: String,
+    follow_up_task_id: String,
+    reason: String,
+) -> Result<String> {
+    let follow_up = client::manual_resume_follow_up(endpoint, follow_up_task_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("follow-up not found"))?;
+    Ok(format_follow_ups(&[follow_up]))
+}
+
+pub async fn run_goal_memory_list_command(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<String> {
+    let links = client::list_goal_memory_links(endpoint, goal_id, limit).await?;
+    Ok(format_goal_memory_links(&links))
 }
 
 pub async fn run_start_session_command(endpoint: String) -> Result<String> {

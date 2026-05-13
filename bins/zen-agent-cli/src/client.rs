@@ -1,31 +1,27 @@
 use anyhow::Result;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    task_control_client::TaskControlClient, ActivateSkillVersionRequest,
-    ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelFollowUpRequest, CancelTaskRequest,
     ChannelSnapshot as ProtoChannelSnapshot,
-    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
-    CompatibilityEntry as ProtoCompatibilityEntry,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
+    CompatibilityEntry as ProtoCompatibilityEntry, CreateFollowUpRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest, ExplainProfileFactRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
-    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
+    DisableSkillRegistryEntryRequest, EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest,
+    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
     ImportSkillCandidateRequest, InterruptSessionRequest, ListChannelDeliveryAttemptsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
-    ListExtensionsRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
-    ListTasksRequest, ModelDescriptor as ProtoModelDescriptor,
+    ListExtensionsRequest, ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListModelsRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListWatchTriggersRequest, ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
@@ -35,9 +31,20 @@ use zen_agent_proto::control::{
     SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
-    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
-    SwitchModelRequest, TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
+    TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -425,6 +432,53 @@ pub struct ChannelIngressSubmitSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StewardshipGoalSnapshot {
+    pub goal_id: String,
+    pub title: String,
+    pub state: String,
+    pub success_criteria: String,
+    pub stewardship_scope: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUpTaskSnapshot {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub session_id: String,
+    pub action_summary: String,
+    pub state: String,
+    pub ready_reason: String,
+    pub cancel_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchTriggerSnapshot {
+    pub watch_trigger_id: String,
+    pub goal_id: String,
+    pub follow_up_task_id: String,
+    pub kind: String,
+    pub state: String,
+    pub due_at: String,
+    pub fire_reason: String,
+    pub cancel_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalMemoryLinkSnapshot {
+    pub goal_memory_link_id: String,
+    pub goal_id: String,
+    pub kind: String,
+    pub source_id: String,
+    pub source_description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TriggerEvaluationSnapshot {
+    pub fired_trigger_count: u64,
+    pub ready_follow_up_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RememberedApprovalDecisionSnapshot {
     pub remembered_approval_id: String,
     pub profile_id: String,
@@ -791,6 +845,243 @@ pub async fn list_channel_delivery_attempts(
         .attempts
         .into_iter()
         .map(map_channel_delivery_attempt_snapshot)
+        .collect())
+}
+
+pub async fn create_stewardship_goal(
+    endpoint: String,
+    title: String,
+    success_criteria: String,
+    stewardship_scope: String,
+) -> Result<Option<StewardshipGoalSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title,
+            success_criteria,
+            stewardship_scope,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.goal.map(map_stewardship_goal_snapshot))
+}
+
+pub async fn list_stewardship_goals(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<StewardshipGoalSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_stewardship_goals(ListStewardshipGoalsRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .goals
+        .into_iter()
+        .map(map_stewardship_goal_snapshot)
+        .collect())
+}
+
+pub async fn get_stewardship_goal(
+    endpoint: String,
+    goal_id: String,
+) -> Result<Option<StewardshipGoalSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .get_stewardship_goal(GetStewardshipGoalRequest { goal_id })
+        .await?
+        .into_inner();
+    Ok(reply.goal.map(map_stewardship_goal_snapshot))
+}
+
+pub async fn close_stewardship_goal(
+    endpoint: String,
+    goal_id: String,
+    reason: String,
+) -> Result<Option<StewardshipGoalSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .close_stewardship_goal(CloseStewardshipGoalRequest { goal_id, reason })
+        .await?
+        .into_inner();
+    Ok(reply.goal.map(map_stewardship_goal_snapshot))
+}
+
+pub async fn create_follow_up(
+    endpoint: String,
+    goal_id: String,
+    session_id: String,
+    action_summary: String,
+) -> Result<Option<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id,
+            session_id,
+            action_summary,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.follow_up.map(map_follow_up_snapshot))
+}
+
+pub async fn list_follow_ups(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_follow_ups(ListFollowUpsRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .follow_ups
+        .into_iter()
+        .map(map_follow_up_snapshot)
+        .collect())
+}
+
+pub async fn get_follow_up(
+    endpoint: String,
+    follow_up_task_id: String,
+) -> Result<Option<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .get_follow_up(GetFollowUpRequest { follow_up_task_id })
+        .await?
+        .into_inner();
+    Ok(reply.follow_up.map(map_follow_up_snapshot))
+}
+
+pub async fn cancel_follow_up(
+    endpoint: String,
+    follow_up_task_id: String,
+    reason: String,
+) -> Result<Option<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .cancel_follow_up(CancelFollowUpRequest {
+            follow_up_task_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.follow_up.map(map_follow_up_snapshot))
+}
+
+pub async fn explain_follow_up(endpoint: String, follow_up_task_id: String) -> Result<String> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .explain_follow_up(ExplainFollowUpRequest { follow_up_task_id })
+        .await?
+        .into_inner();
+    Ok(reply.explanation)
+}
+
+pub async fn create_watch_trigger(
+    endpoint: String,
+    goal_id: String,
+    follow_up_task_id: String,
+    kind: String,
+    due_at: String,
+    channel_adapter_id: String,
+    external_thread_id: String,
+    task_id: String,
+) -> Result<Option<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id,
+            follow_up_task_id,
+            kind,
+            due_at,
+            channel_adapter_id,
+            external_thread_id,
+            task_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.trigger.map(map_watch_trigger_snapshot))
+}
+
+pub async fn list_watch_triggers(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_watch_triggers(ListWatchTriggersRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .triggers
+        .into_iter()
+        .map(map_watch_trigger_snapshot)
+        .collect())
+}
+
+pub async fn evaluate_follow_up_triggers(
+    endpoint: String,
+    limit: usize,
+) -> Result<TriggerEvaluationSnapshot> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .evaluate_follow_up_triggers(EvaluateFollowUpTriggersRequest {
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(TriggerEvaluationSnapshot {
+        fired_trigger_count: reply.fired_trigger_count,
+        ready_follow_up_count: reply.ready_follow_up_count,
+    })
+}
+
+pub async fn manual_resume_follow_up(
+    endpoint: String,
+    follow_up_task_id: String,
+    reason: String,
+) -> Result<Option<FollowUpTaskSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .manual_resume_follow_up(ManualResumeFollowUpRequest {
+            follow_up_task_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.follow_up.map(map_follow_up_snapshot))
+}
+
+pub async fn list_goal_memory_links(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<GoalMemoryLinkSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_goal_memory_links(ListGoalMemoryLinksRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .links
+        .into_iter()
+        .map(map_goal_memory_link_snapshot)
         .collect())
 }
 
@@ -1552,6 +1843,51 @@ fn map_channel_delivery_attempt_snapshot(
     }
 }
 
+fn map_stewardship_goal_snapshot(goal: ProtoStewardshipGoalSnapshot) -> StewardshipGoalSnapshot {
+    StewardshipGoalSnapshot {
+        goal_id: goal.goal_id,
+        title: goal.title,
+        state: goal.state,
+        success_criteria: goal.success_criteria,
+        stewardship_scope: goal.stewardship_scope,
+    }
+}
+
+fn map_follow_up_snapshot(follow_up: ProtoFollowUpTaskSnapshot) -> FollowUpTaskSnapshot {
+    FollowUpTaskSnapshot {
+        follow_up_task_id: follow_up.follow_up_task_id,
+        goal_id: follow_up.goal_id,
+        session_id: follow_up.session_id,
+        action_summary: follow_up.action_summary,
+        state: follow_up.state,
+        ready_reason: follow_up.ready_reason,
+        cancel_reason: follow_up.cancel_reason,
+    }
+}
+
+fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTriggerSnapshot {
+    WatchTriggerSnapshot {
+        watch_trigger_id: trigger.watch_trigger_id,
+        goal_id: trigger.goal_id,
+        follow_up_task_id: trigger.follow_up_task_id,
+        kind: trigger.kind,
+        state: trigger.state,
+        due_at: trigger.due_at,
+        fire_reason: trigger.fire_reason,
+        cancel_reason: trigger.cancel_reason,
+    }
+}
+
+fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
+    GoalMemoryLinkSnapshot {
+        goal_memory_link_id: link.goal_memory_link_id,
+        goal_id: link.goal_id,
+        kind: link.kind,
+        source_id: link.source_id,
+        source_description: link.source_description,
+    }
+}
+
 fn map_remembered_approval_snapshot(
     decision: ProtoRememberedApprovalDecisionSnapshot,
 ) -> RememberedApprovalDecisionSnapshot {
@@ -1647,17 +1983,9 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if value == 0 { None } else { Some(value) }
 }

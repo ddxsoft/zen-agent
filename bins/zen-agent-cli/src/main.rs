@@ -55,6 +55,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ChannelCommand,
     },
+    Stewardship {
+        #[command(subcommand)]
+        command: StewardshipCommand,
+    },
     Tasks,
     InspectSession {
         session_id: String,
@@ -226,10 +230,111 @@ pub(crate) enum ChannelCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum StewardshipCommand {
+    Goal {
+        #[command(subcommand)]
+        command: StewardshipGoalCommand,
+    },
+    FollowUp {
+        #[command(subcommand)]
+        command: FollowUpCommand,
+    },
+    Trigger {
+        #[command(subcommand)]
+        command: TriggerCommand,
+    },
+    Memory {
+        #[command(subcommand)]
+        command: MemoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum StewardshipGoalCommand {
+    Create {
+        title: String,
+        success_criteria: String,
+        scope: String,
+    },
+    List {
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Inspect {
+        goal_id: String,
+    },
+    Close {
+        goal_id: String,
+        #[arg(long, default_value = "operator closed")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum FollowUpCommand {
+    Create {
+        goal_id: String,
+        session_id: String,
+        action_summary: String,
+    },
+    List {
+        goal_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Inspect {
+        follow_up_id: String,
+    },
+    Cancel {
+        follow_up_id: String,
+        #[arg(long, default_value = "operator canceled")]
+        reason: String,
+    },
+    Explain {
+        follow_up_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum TriggerCommand {
+    CreateTime {
+        goal_id: String,
+        follow_up_id: String,
+        due_at_rfc3339: String,
+    },
+    List {
+        goal_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Tick {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Resume {
+        follow_up_id: String,
+        #[arg(long, default_value = "operator resumed")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum MemoryCommand {
+    List {
+        goal_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         ChannelCommand, Cli, Command, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand,
+        StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -475,6 +580,34 @@ mod tests {
             } => assert_eq!(adapter_id, "feishu.default"),
             other => panic!("unexpected command: {other:?}"),
         }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "stewardship",
+            "goal",
+            "create",
+            "Track reply",
+            "Draft after reply.",
+            "Draft only.",
+        ]);
+        match cli.command {
+            Command::Stewardship {
+                command:
+                    StewardshipCommand::Goal {
+                        command:
+                            StewardshipGoalCommand::Create {
+                                title,
+                                success_criteria,
+                                scope,
+                            },
+                    },
+            } => {
+                assert_eq!(title, "Track reply");
+                assert_eq!(success_criteria, "Draft after reply.");
+                assert_eq!(scope, "Draft only.");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
 
@@ -658,6 +791,150 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_channel_delivery_command(endpoint, limit).await?
                 );
             }
+        },
+        Command::Stewardship { command } => match command {
+            StewardshipCommand::Goal { command } => match command {
+                StewardshipGoalCommand::Create {
+                    title,
+                    success_criteria,
+                    scope,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_stewardship_goal_create_command(
+                            endpoint,
+                            title,
+                            success_criteria,
+                            scope,
+                        )
+                        .await?
+                    );
+                }
+                StewardshipGoalCommand::List { state, limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_stewardship_goal_list_command(endpoint, state, limit)
+                            .await?
+                    );
+                }
+                StewardshipGoalCommand::Inspect { goal_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_stewardship_goal_inspect_command(endpoint, goal_id)
+                            .await?
+                    );
+                }
+                StewardshipGoalCommand::Close { goal_id, reason } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_stewardship_goal_close_command(
+                            endpoint, goal_id, reason,
+                        )
+                        .await?
+                    );
+                }
+            },
+            StewardshipCommand::FollowUp { command } => match command {
+                FollowUpCommand::Create {
+                    goal_id,
+                    session_id,
+                    action_summary,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_create_command(
+                            endpoint,
+                            goal_id,
+                            session_id,
+                            action_summary,
+                        )
+                        .await?
+                    );
+                }
+                FollowUpCommand::List { goal_id, limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_list_command(endpoint, goal_id, limit).await?
+                    );
+                }
+                FollowUpCommand::Inspect { follow_up_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_inspect_command(endpoint, follow_up_id)
+                            .await?
+                    );
+                }
+                FollowUpCommand::Cancel {
+                    follow_up_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_cancel_command(
+                            endpoint,
+                            follow_up_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                FollowUpCommand::Explain { follow_up_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_explain_command(endpoint, follow_up_id)
+                            .await?
+                    );
+                }
+            },
+            StewardshipCommand::Trigger { command } => match command {
+                TriggerCommand::CreateTime {
+                    goal_id,
+                    follow_up_id,
+                    due_at_rfc3339,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_trigger_create_time_command(
+                            endpoint,
+                            goal_id,
+                            follow_up_id,
+                            due_at_rfc3339,
+                        )
+                        .await?
+                    );
+                }
+                TriggerCommand::List { goal_id, limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_trigger_list_command(endpoint, goal_id, limit).await?
+                    );
+                }
+                TriggerCommand::Tick { limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_trigger_tick_command(endpoint, limit).await?
+                    );
+                }
+                TriggerCommand::Resume {
+                    follow_up_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_trigger_resume_command(endpoint, follow_up_id, reason)
+                            .await?
+                    );
+                }
+            },
+            StewardshipCommand::Memory { command } => match command {
+                MemoryCommand::List { goal_id, limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_goal_memory_list_command(endpoint, goal_id, limit)
+                            .await?
+                    );
+                }
+            },
         },
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);

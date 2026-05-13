@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -219,7 +219,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -477,6 +477,29 @@ fn cli_formats_channel_list_and_delivery_attempts() {
         details: "".to_owned(),
     }];
     assert!(zen_agent_cli::format_channel_delivery_attempts(&attempts).contains("QUEUED"));
+}
+
+#[test]
+fn cli_formats_stewardship_goals_followups_and_triggers() {
+    let goals = vec![zen_agent_cli::client::StewardshipGoalSnapshot {
+        goal_id: "goal-1".to_owned(),
+        title: "Track reply".to_owned(),
+        state: "ACTIVE".to_owned(),
+        success_criteria: "Draft after reply.".to_owned(),
+        stewardship_scope: "Draft only.".to_owned(),
+    }];
+    assert!(zen_agent_cli::format_stewardship_goals(&goals).contains("Track reply"));
+
+    let follow_ups = vec![zen_agent_cli::client::FollowUpTaskSnapshot {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        session_id: "session-1".to_owned(),
+        action_summary: "Prepare draft".to_owned(),
+        state: "READY".to_owned(),
+        ready_reason: "TIME trigger fired".to_owned(),
+        cancel_reason: String::new(),
+    }];
+    assert!(zen_agent_cli::format_follow_ups(&follow_ups).contains("READY"));
 }
 
 #[test]
@@ -1094,7 +1117,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, StartSessionRequest,
+        StartSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1107,7 +1130,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1127,7 +1150,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
