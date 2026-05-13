@@ -1,3 +1,4 @@
+mod channels;
 mod compatibility;
 mod extensions;
 mod llm;
@@ -10,6 +11,7 @@ use zen_agent_ports::WorkspacePort;
 mod sqlite;
 
 pub struct InMemoryWorkspacePort;
+pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
