@@ -13,23 +13,23 @@ use zen_agent_domain::{
     BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel,
     ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
     ChannelState, ChannelThreadBinding, ChatCompletionOutcome, ChatCompletionRequest,
-    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord, FollowUpTask,
-    FollowUpTaskId, GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind,
-    IngressEvent, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, ProfileFactState, ProviderErrorClassifiedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
-    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord,
+    ExperienceRecordId, FollowUpTask, FollowUpTaskId, GatewayIngressReceivedPayload,
+    GoalMemoryLink, GoalMemoryLinkKind, IngressEvent, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
+    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId,
+    SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
+    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
@@ -1042,6 +1042,144 @@ where
             .into_iter()
             .map(build_follow_up_snapshot)
             .collect()
+    }
+
+    pub async fn link_task_to_goal_memory(
+        &self,
+        goal_id: &str,
+        task_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let task_id = TaskId(Uuid::parse_str(task_id)?);
+        if self.task_store.get_task(&task_id).await?.is_none() {
+            return Err(anyhow!("task not found"));
+        }
+        self.record_goal_memory_link(
+            goal_id,
+            GoalMemoryLinkKind::Task,
+            task_id.0,
+            source_description,
+        )
+        .await
+    }
+
+    pub async fn link_experience_to_goal_memory(
+        &self,
+        goal_id: &str,
+        experience_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let experience_id = ExperienceRecordId(Uuid::parse_str(experience_id)?);
+        if self
+            .experience_record_store
+            .get_experience_record(&experience_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("experience record not found"));
+        }
+        self.record_goal_memory_link(
+            goal_id,
+            GoalMemoryLinkKind::ExperienceRecord,
+            experience_id.0,
+            source_description,
+        )
+        .await
+    }
+
+    pub async fn link_profile_fact_to_goal_memory(
+        &self,
+        goal_id: &str,
+        profile_fact_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let profile_fact_id = ProfileFactId(Uuid::parse_str(profile_fact_id)?);
+        if self
+            .profile_fact_store
+            .get_profile_fact(&profile_fact_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("profile fact not found"));
+        }
+        self.record_goal_memory_link(
+            goal_id,
+            GoalMemoryLinkKind::ProfileFact,
+            profile_fact_id.0,
+            source_description,
+        )
+        .await
+    }
+
+    pub async fn link_skill_version_to_goal_memory(
+        &self,
+        goal_id: &str,
+        skill_version_id: &str,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id = self.require_stewardship_goal(goal_id).await?;
+        let skill_version_id = SkillVersionId(Uuid::parse_str(skill_version_id)?);
+        if self
+            .skill_registry_store
+            .get_skill_version(&skill_version_id)
+            .await?
+            .is_none()
+        {
+            return Err(anyhow!("skill version not found"));
+        }
+        self.record_goal_memory_link(
+            goal_id,
+            GoalMemoryLinkKind::SkillVersion,
+            skill_version_id.0,
+            source_description,
+        )
+        .await
+    }
+
+    pub async fn list_goal_memory_links(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLinkSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let links = self
+            .stewardship_store
+            .list_goal_memory_links(&goal_id, limit)
+            .await?;
+        links
+            .into_iter()
+            .map(build_goal_memory_link_snapshot)
+            .collect()
+    }
+
+    async fn require_stewardship_goal(&self, goal_id: &str) -> Result<StewardshipGoalId> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        if self.stewardship_store.get_goal(&goal_id).await?.is_none() {
+            return Err(anyhow!("stewardship goal not found"));
+        }
+        Ok(goal_id)
+    }
+
+    async fn record_goal_memory_link(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: Uuid,
+        source_description: String,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let link = GoalMemoryLink::new(
+            Uuid::new_v4(),
+            goal_id,
+            kind,
+            source_id,
+            source_description,
+            OffsetDateTime::now_utc(),
+        );
+        link.validate()?;
+        build_goal_memory_link_snapshot(self.stewardship_store.record_goal_memory_link(link).await?)
     }
 
     pub async fn submit_prompt(
