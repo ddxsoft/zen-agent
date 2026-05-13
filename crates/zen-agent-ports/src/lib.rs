@@ -17,6 +17,7 @@ mod sandbox_profile;
 mod session_store;
 mod skill_candidate_store;
 mod skill_registry_store;
+mod stewardship_store;
 mod task_event_store;
 mod task_store;
 mod tool_call_store;
@@ -29,8 +30,7 @@ pub use approval_request_store::ApprovalRequestStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use channel_adapter::{
-    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound,
-    OutboundChannelMessage,
+    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound, OutboundChannelMessage,
 };
 pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
@@ -47,6 +47,7 @@ pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::SessionStorePort;
 pub use skill_candidate_store::SkillCandidateStorePort;
 pub use skill_registry_store::SkillRegistryStorePort;
+pub use stewardship_store::StewardshipStorePort;
 pub use task_event_store::TaskEventStorePort;
 pub use task_store::TaskStorePort;
 pub use tool_call_store::ToolCallStorePort;

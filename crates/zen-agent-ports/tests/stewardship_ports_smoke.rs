@@ -1,0 +1,110 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    WatchTriggerId,
+};
+use zen_agent_ports::StewardshipStorePort;
+
+#[tokio::test]
+async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links() -> Result<()> {
+    struct PlaceholderStore;
+
+    #[async_trait]
+    impl StewardshipStorePort for PlaceholderStore {
+        async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal> {
+            Ok(goal)
+        }
+
+        async fn get_goal(&self, _goal_id: &StewardshipGoalId) -> Result<Option<StewardshipGoal>> {
+            Ok(None)
+        }
+
+        async fn list_goals(
+            &self,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<StewardshipGoal>> {
+            Ok(vec![])
+        }
+
+        async fn upsert_follow_up(&self, follow_up: FollowUpTask) -> Result<FollowUpTask> {
+            Ok(follow_up)
+        }
+
+        async fn get_follow_up(
+            &self,
+            _follow_up_task_id: &FollowUpTaskId,
+        ) -> Result<Option<FollowUpTask>> {
+            Ok(None)
+        }
+
+        async fn list_follow_ups_for_goal(
+            &self,
+            _goal_id: &StewardshipGoalId,
+            _limit: usize,
+        ) -> Result<Vec<FollowUpTask>> {
+            Ok(vec![])
+        }
+
+        async fn list_ready_follow_ups(&self, _limit: usize) -> Result<Vec<FollowUpTask>> {
+            Ok(vec![])
+        }
+
+        async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger> {
+            Ok(trigger)
+        }
+
+        async fn get_watch_trigger(
+            &self,
+            _watch_trigger_id: &WatchTriggerId,
+        ) -> Result<Option<WatchTrigger>> {
+            Ok(None)
+        }
+
+        async fn list_active_watch_triggers_due_before(
+            &self,
+            _now: OffsetDateTime,
+            _limit: usize,
+        ) -> Result<Vec<WatchTrigger>> {
+            Ok(vec![])
+        }
+
+        async fn list_watch_triggers_for_goal(
+            &self,
+            _goal_id: &StewardshipGoalId,
+            _limit: usize,
+        ) -> Result<Vec<WatchTrigger>> {
+            Ok(vec![])
+        }
+
+        async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
+            Ok(link)
+        }
+
+        async fn list_goal_memory_links(
+            &self,
+            _goal_id: &StewardshipGoalId,
+            _limit: usize,
+        ) -> Result<Vec<GoalMemoryLink>> {
+            Ok(vec![])
+        }
+    }
+
+    fn assert_port<T: StewardshipStorePort>() {}
+    assert_port::<PlaceholderStore>();
+
+    let now = OffsetDateTime::now_utc();
+    let goal = StewardshipGoal::new(
+        StewardshipGoalId(Uuid::new_v4()),
+        "default",
+        "Track reply",
+        "Wait for reply.",
+        "Draft only.",
+        now,
+    );
+    assert_eq!(goal.workspace_id, "default");
+    Ok(())
+}

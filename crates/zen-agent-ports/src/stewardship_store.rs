@@ -1,0 +1,49 @@
+use anyhow::Result;
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use zen_agent_domain::{
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    WatchTriggerId,
+};
+
+#[async_trait]
+pub trait StewardshipStorePort: Send + Sync {
+    async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal>;
+    async fn get_goal(&self, goal_id: &StewardshipGoalId) -> Result<Option<StewardshipGoal>>;
+    async fn list_goals(&self, state: Option<&str>, limit: usize) -> Result<Vec<StewardshipGoal>>;
+
+    async fn upsert_follow_up(&self, follow_up: FollowUpTask) -> Result<FollowUpTask>;
+    async fn get_follow_up(
+        &self,
+        follow_up_task_id: &FollowUpTaskId,
+    ) -> Result<Option<FollowUpTask>>;
+    async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<FollowUpTask>>;
+    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTask>>;
+
+    async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger>;
+    async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &WatchTriggerId,
+    ) -> Result<Option<WatchTrigger>>;
+    async fn list_active_watch_triggers_due_before(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>>;
+    async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>>;
+
+    async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink>;
+    async fn list_goal_memory_links(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLink>>;
+}
