@@ -2253,17 +2253,24 @@ async fn grpc_disconnect_then_reconnect_recovers_task_and_background_progress() 
     drop(tasks);
     drop(session);
 
-    sleep(Duration::from_millis(400)).await;
-
     let mut recovered_tasks = TaskControlClient::connect(endpoint.clone()).await?;
-    let fetched = recovered_tasks
-        .get_task(GetTaskRequest {
-            task_id: submitted.task_id.clone(),
-        })
-        .await?
-        .into_inner()
-        .task
-        .expect("task");
+    let mut fetched = None;
+    for _ in 0..10 {
+        let task = recovered_tasks
+            .get_task(GetTaskRequest {
+                task_id: submitted.task_id.clone(),
+            })
+            .await?
+            .into_inner()
+            .task
+            .expect("task");
+        if task.lifecycle_state == "COMPLETED" && task.latest_background_job_state == "SUCCEEDED" {
+            fetched = Some(task);
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    let fetched = fetched.unwrap_or_else(|| panic!("task did not converge to completed background success"));
     assert_eq!(fetched.lifecycle_state, "COMPLETED");
     assert_eq!(fetched.latest_background_job_state, "SUCCEEDED");
 
