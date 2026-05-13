@@ -1,6 +1,8 @@
 mod approval_request_store;
 mod background_job_store;
 mod budget;
+mod channel_adapter;
+mod channel_store;
 mod chat_model;
 mod compatibility;
 mod context_projection_store;
@@ -26,6 +28,11 @@ use zen_agent_domain::WorkspaceId;
 pub use approval_request_store::ApprovalRequestStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
+pub use channel_adapter::{
+    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound,
+    OutboundChannelMessage,
+};
+pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
