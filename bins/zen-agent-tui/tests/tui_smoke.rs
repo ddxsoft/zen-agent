@@ -106,6 +106,8 @@ fn chat_screen_renders_transcript_task_and_approval_state() {
         latest_stuck_reason: None,
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -164,6 +166,8 @@ fn chat_screen_renders_denied_approval_note() {
         latest_stuck_reason: None,
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -230,6 +234,8 @@ fn tui_approval_safety_smoke() {
         latest_stuck_reason: None,
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -286,6 +292,8 @@ fn chat_screen_renders_background_job_identity_and_state() {
         latest_stuck_reason: None,
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
@@ -473,6 +481,8 @@ fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
         latest_stuck_reason: None,
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -480,6 +490,82 @@ fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
     assert!(rendered.contains("latest tool"));
     assert!(rendered.contains("tool_failed"));
     assert!(rendered.contains("latest_failure_chain"));
+}
+
+#[test]
+fn tui_profile_dashboard_renders_active_profile_fact() {
+    let rendered = zen_agent_tui::ui::render_profile_dashboard_to_string(
+        &[zen_agent_tui::client::ProfileFactSnapshot {
+            profile_fact_id: "profile-1".to_owned(),
+            profile_key: "preference.output.concise_plans".to_owned(),
+            workspace_id: None,
+            kind: "PREFERENCE".to_owned(),
+            scope: "USER".to_owned(),
+            state: "ACTIVE".to_owned(),
+            value: "Prefer concise implementation plans.".to_owned(),
+            explanation: "Derived from repeated concise plan requests.".to_owned(),
+            confidence: 75,
+            stable_evidence_count: 2,
+            source_experience_ids: vec!["experience-1".to_owned(), "experience-2".to_owned()],
+            disabled_reason: None,
+        }],
+        120,
+        20,
+    );
+
+    assert!(rendered.contains("Profile"));
+    assert!(rendered.contains("preference.output.concise_plans"));
+    assert!(rendered.contains("ACTIVE"));
+}
+
+#[test]
+fn tui_chat_workflow_renders_profile_context_signal() {
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![("user", "hello"), ("assistant", "stub-echo: hello")],
+        ),
+        latest_task: Some(task_snapshot("task-1", "COMPLETED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: Some("OK".to_owned()),
+        profile_context_count: Some(1),
+    };
+
+    let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 120, 30);
+
+    assert!(rendered.contains("profile: OK 1"));
 }
 
 #[test]
@@ -548,6 +634,8 @@ fn tui_chat_screen_renders_normalized_provider_error_contract() {
         latest_stuck_reason: Some("latest_stuck_reason: task_state=FAILED".to_owned()),
         latest_recovery_path: None,
         latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
 
     let rendered = zen_agent_tui::ui::render_chat_workflow_to_string(&snapshot, 160, 30);
@@ -654,6 +742,8 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
         latest_tool_message: String::new(),
         latest_failure_chain: None,
         latest_stuck_reason: None,
+        profile_context_state: None,
+        profile_context_count: None,
     };
     let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
     state.latest_context_signal = Some("WARN 7200/8000".to_owned());

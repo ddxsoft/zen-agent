@@ -487,6 +487,55 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn cli_formats_profile_facts_with_confidence_and_source_count() {
+    let rendered = zen_agent_cli::format_profile_facts(&[zen_agent_cli::client::ProfileFactSnapshot {
+        profile_fact_id: "profile-1".to_owned(),
+        profile_key: "preference.output.concise_plans".to_owned(),
+        workspace_id: None,
+        kind: "PREFERENCE".to_owned(),
+        scope: "USER".to_owned(),
+        state: "ACTIVE".to_owned(),
+        value: "Prefer concise implementation plans.".to_owned(),
+        explanation: "Derived from repeated concise plan requests.".to_owned(),
+        confidence: 75,
+        stable_evidence_count: 2,
+        source_experience_ids: vec!["experience-1".to_owned(), "experience-2".to_owned()],
+        disabled_reason: None,
+    }]);
+
+    assert!(rendered.contains("profile_key: preference.output.concise_plans"));
+    assert!(rendered.contains("state: ACTIVE"));
+    assert!(rendered.contains("confidence: 75"));
+    assert!(rendered.contains("source_count: 2"));
+}
+
+#[test]
+fn cli_formats_profile_explanation_with_source_experience_ids() {
+    let rendered = zen_agent_cli::format_profile_explanation(
+        "profile-1",
+        "Derived from repeated concise plan requests.",
+        &["experience-1".to_owned(), "experience-2".to_owned()],
+    );
+
+    assert!(rendered.contains("profile_fact_id: profile-1"));
+    assert!(rendered.contains("explanation: Derived from repeated concise plan requests."));
+    assert!(rendered.contains("source_experience_ids: experience-1,experience-2"));
+}
+
+#[test]
+fn cli_diagnostics_formats_profile_context_state() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        profile_context_state: Some("OK".to_owned()),
+        profile_context_count: Some(1),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("profile context: OK 1"));
+}
+
+#[test]
 fn cli_diagnostics_formats_normalized_provider_error_contract() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_provider_error_category: Some("timeout".to_owned()),

@@ -2,6 +2,7 @@ mod compatibility;
 mod context_recovery;
 mod learning_projection;
 mod memory_context;
+mod profile_projection;
 mod prompt_assembly;
 mod service_shell;
 mod session_runtime;
@@ -21,9 +22,15 @@ use zen_agent_adapters::{
     StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
-use zen_agent_domain::{MemoryId, MemoryRecord, PersonalBudgetLimit, WorkspaceId};
+use zen_agent_domain::{
+    MemoryId, MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
+    WorkspaceId,
+};
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
-use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort, MemoryStorePort, RuntimeEventStorePort};
+use zen_agent_ports::{
+    ChatModelPort, ExtensionCatalogPort, MemoryStorePort, ProfileFactStorePort,
+    RuntimeEventStorePort,
+};
 
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -36,6 +43,7 @@ pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
     ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySubmitPromptResult,
     GatewaySnapshot, PluginSnapshot, InterruptSessionResult, MemorySnapshot,
+    ProfileFactSnapshot,
     RememberedApprovalDecisionSnapshot, RespondApprovalOptions, ResumeSessionResult,
     RuntimeEventDeltaSnapshot,
     SchedulerTickResult, SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot,
@@ -158,6 +166,60 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct FaultInjectingProfileFactStore {
+    inner: SqliteRuntimeStateStore,
+}
+
+impl FaultInjectingProfileFactStore {
+    fn recall_failing(inner: SqliteRuntimeStateStore) -> Self {
+        Self { inner }
+    }
+}
+
+#[async_trait]
+impl ProfileFactStorePort for FaultInjectingProfileFactStore {
+    async fn upsert_profile_fact(&self, fact: ProfileFact) -> Result<ProfileFact> {
+        self.inner.upsert_profile_fact(fact).await
+    }
+
+    async fn get_profile_fact(&self, profile_fact_id: &ProfileFactId) -> Result<Option<ProfileFact>> {
+        self.inner.get_profile_fact(profile_fact_id).await
+    }
+
+    async fn get_profile_fact_by_key(&self, profile_key: &str) -> Result<Option<ProfileFact>> {
+        self.inner.get_profile_fact_by_key(profile_key).await
+    }
+
+    async fn list_profile_facts(
+        &self,
+        state: Option<ProfileFactState>,
+        limit: usize,
+    ) -> Result<Vec<ProfileFact>> {
+        self.inner.list_profile_facts(state, limit).await
+    }
+
+    async fn list_active_profile_facts_for_context(
+        &self,
+        _workspace_id: &str,
+        _limit: usize,
+    ) -> Result<Vec<ProfileFact>> {
+        Err(anyhow!("profile recall fault injected"))
+    }
+
+    async fn disable_profile_fact(
+        &self,
+        profile_fact_id: &ProfileFactId,
+        reason: String,
+    ) -> Result<Option<ProfileFact>> {
+        self.inner.disable_profile_fact(profile_fact_id, reason).await
+    }
+
+    async fn reset_profile_facts(&self) -> Result<u64> {
+        self.inner.reset_profile_facts().await
+    }
+}
+
 pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -175,6 +237,7 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
@@ -197,6 +260,7 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -215,6 +279,7 @@ pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRunt
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     K,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
@@ -237,6 +302,7 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -255,6 +321,7 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
@@ -277,8 +344,30 @@ pub type RecallFailingTestAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type WriteFailingTestAppService = RecallFailingTestAppService;
+pub type ProfileRecallFailingTestAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
+    RecordingChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
+    StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
+    FaultInjectingProfileFactStore,
+    SqliteRuntimeStateStore,
+>;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
     let mut path = std::env::temp_dir();
@@ -361,6 +450,7 @@ where
         extension_catalog,
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -411,6 +501,7 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
+        store.clone(),
         store,
         workspace_root,
         PersonalBudgetLimit::session_tool_units(max_tool_units),
@@ -453,6 +544,7 @@ pub async fn build_memory_aware_test_service_with_database_url(
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -483,6 +575,7 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
         store.clone(),
         store.clone(),
         workspace_root,
@@ -527,6 +620,7 @@ pub async fn build_memory_recall_failing_test_service_with_database_url(
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -562,6 +656,45 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_profile_recall_failing_test_service(
+) -> anyhow::Result<ProfileRecallFailingTestAppService> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-profile-recall-failing-app-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-profile-recall-failing-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
+    let profile_store = FaultInjectingProfileFactStore::recall_failing(store.clone());
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        profile_store,
         store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),

@@ -9,6 +9,7 @@ mod learning;
 mod llm;
 mod memory;
 mod policy;
+mod profile;
 mod provider_error;
 mod runtime_event;
 mod sandbox;
@@ -48,6 +49,9 @@ pub use memory::{
     MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope,
 };
 pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
+pub use profile::{
+    ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
+};
 pub use provider_error::NormalizedProviderError;
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,

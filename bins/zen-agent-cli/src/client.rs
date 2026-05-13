@@ -6,18 +6,22 @@ use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
+    profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
+    DisableProfileFactRequest, ExplainProfileFactRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest,
-    ListRememberedApprovalsRequest, ListTasksRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListTasksRequest,
     ListModelsRequest, ModelDescriptor as ProtoModelDescriptor, ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
+    ResetProfileFactsRequest,
     RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, StartSessionRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
@@ -206,6 +210,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub profile_context_state: Option<String>,
+    pub profile_context_count: Option<u32>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -256,6 +262,8 @@ impl SessionDiagnosticsSnapshot {
             latest_stuck_reason: None,
             latest_recovery_path: None,
             latest_replay_rebuild_source: None,
+            profile_context_state: None,
+            profile_context_count: None,
         }
     }
 }
@@ -357,6 +365,29 @@ pub struct RememberedApprovalDecisionSnapshot {
     pub decision: String,
     pub note: String,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileFactSnapshot {
+    pub profile_fact_id: String,
+    pub profile_key: String,
+    pub workspace_id: Option<String>,
+    pub kind: String,
+    pub scope: String,
+    pub state: String,
+    pub value: String,
+    pub explanation: String,
+    pub confidence: u32,
+    pub stable_evidence_count: u32,
+    pub source_experience_ids: Vec<String>,
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileExplanationSnapshot {
+    pub profile_fact_id: String,
+    pub explanation: String,
+    pub source_experience_ids: Vec<String>,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -691,6 +722,8 @@ pub async fn get_session_diagnostics(
         latest_stuck_reason: non_empty(reply.latest_stuck_reason),
         latest_recovery_path: non_empty(reply.latest_recovery_path),
         latest_replay_rebuild_source: non_empty(reply.latest_replay_rebuild_source),
+        profile_context_state: non_empty(reply.profile_context_state),
+        profile_context_count: non_zero(reply.profile_context_count),
     })
 }
 
@@ -721,6 +754,79 @@ pub async fn revoke_remembered_approval(
         .await?
         .into_inner();
     Ok(reply.revoked)
+}
+
+pub async fn list_profile_facts(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<ProfileFactSnapshot>> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .list_profile_facts(ListProfileFactsRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .facts
+        .into_iter()
+        .map(map_profile_fact_snapshot)
+        .collect())
+}
+
+pub async fn get_profile_fact(
+    endpoint: String,
+    profile_fact_id: String,
+) -> Result<Option<ProfileFactSnapshot>> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .get_profile_fact(GetProfileFactRequest { profile_fact_id })
+        .await?
+        .into_inner();
+    Ok(reply.fact.map(map_profile_fact_snapshot))
+}
+
+pub async fn explain_profile_fact(
+    endpoint: String,
+    profile_fact_id: String,
+) -> Result<ProfileExplanationSnapshot> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .explain_profile_fact(ExplainProfileFactRequest { profile_fact_id })
+        .await?
+        .into_inner();
+    Ok(ProfileExplanationSnapshot {
+        profile_fact_id: reply.profile_fact_id,
+        explanation: reply.explanation,
+        source_experience_ids: reply.source_experience_ids,
+    })
+}
+
+pub async fn disable_profile_fact(
+    endpoint: String,
+    profile_fact_id: String,
+    reason: String,
+) -> Result<Option<ProfileFactSnapshot>> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .disable_profile_fact(DisableProfileFactRequest {
+            profile_fact_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.fact.map(map_profile_fact_snapshot))
+}
+
+pub async fn reset_profile_facts(endpoint: String) -> Result<u64> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .reset_profile_facts(ResetProfileFactsRequest {})
+        .await?
+        .into_inner();
+    Ok(reply.reset_count)
 }
 
 pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
@@ -1034,6 +1140,23 @@ fn map_remembered_approval_snapshot(
         decision: decision.decision,
         note: decision.note,
         created_at: decision.created_at,
+    }
+}
+
+fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
+    ProfileFactSnapshot {
+        profile_fact_id: fact.profile_fact_id,
+        profile_key: fact.profile_key,
+        workspace_id: non_empty(fact.workspace_id),
+        kind: fact.kind,
+        scope: fact.scope,
+        state: fact.state,
+        value: fact.value,
+        explanation: fact.explanation,
+        confidence: fact.confidence,
+        stable_evidence_count: fact.stable_evidence_count,
+        source_experience_ids: fact.source_experience_ids,
+        disabled_reason: non_empty(fact.disabled_reason),
     }
 }
 

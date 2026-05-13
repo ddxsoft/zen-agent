@@ -1,0 +1,137 @@
+use anyhow::Result;
+
+#[tokio::test]
+async fn first_matching_experience_creates_candidate_profile_fact() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please produce a concise implementation plan".to_owned(),
+        )
+        .await?;
+
+    let facts = service.list_profile_facts(None, 16).await?;
+    assert!(facts.iter().any(|fact| {
+        fact.profile_key == "preference.output.concise_plans"
+            && fact.state == "CANDIDATE"
+            && fact.stable_evidence_count == 1
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please produce a concise implementation plan".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "another concise implementation plan please".to_owned(),
+        )
+        .await?;
+
+    let facts = service
+        .list_profile_facts(Some("ACTIVE".to_owned()), 16)
+        .await?;
+    let fact = facts
+        .iter()
+        .find(|fact| fact.profile_key == "preference.output.concise_plans")
+        .expect("active concise plan profile");
+    assert_eq!(fact.kind, "PREFERENCE");
+    assert_eq!(fact.scope, "USER");
+    assert!(fact.confidence >= 70);
+    assert_eq!(fact.stable_evidence_count, 2);
+    assert!(fact.explanation.contains("source experience"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+    let approval_id = submitted.approval_request_id.expect("approval id");
+
+    service
+        .respond_approval(approval_id, "deny".to_owned(), "too risky".to_owned())
+        .await?;
+
+    let facts = service.list_profile_facts(None, 16).await?;
+    assert!(facts
+        .iter()
+        .any(|fact| fact.kind == "RISK" && fact.state == "CANDIDATE"));
+    assert!(service.list_remembered_approvals().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn disabled_profile_fact_stays_excluded_after_another_matching_experience() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please produce a concise implementation plan".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "another concise implementation plan please".to_owned(),
+        )
+        .await?;
+
+    let fact = service
+        .list_profile_facts(Some("ACTIVE".to_owned()), 16)
+        .await?
+        .into_iter()
+        .find(|fact| fact.profile_key == "preference.output.concise_plans")
+        .expect("active fact");
+    service
+        .disable_profile_fact(fact.profile_fact_id, "operator disabled".to_owned())
+        .await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "yet another concise implementation plan please".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "use my preferences".to_owned(),
+        )
+        .await?;
+    assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> Result<()> {
+    let service = zen_agent_app::build_profile_recall_failing_test_service().await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(started.session_id.clone(), "hello degraded profile".to_owned())
+        .await?;
+    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(diagnostics.profile_context_state.as_deref(), Some("DEGRADED"));
+    assert_eq!(diagnostics.profile_context_count, Some(0));
+    Ok(())
+}

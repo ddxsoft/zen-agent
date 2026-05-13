@@ -109,6 +109,14 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         .recovery_projection_state
         .clone()
         .unwrap_or_default();
+    let profile_context = match (
+        snapshot.profile_context_state.as_deref(),
+        snapshot.profile_context_count,
+    ) {
+        (Some(state), Some(count)) => format!("{state} {count}"),
+        (Some(state), None) => state.to_owned(),
+        _ => String::new(),
+    };
     let compression = snapshot
         .latest_compression_summary
         .clone()
@@ -143,6 +151,7 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         _ => String::new(),
     };
     lines.push(format!("context: {context}"));
+    lines.push(format!("profile context: {profile_context}"));
     lines.push(format!("memory recall: {memory_recall}"));
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));
@@ -174,6 +183,57 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         ));
     }
     lines.join("\n") + "\n"
+}
+
+pub fn format_profile_facts(facts: &[client::ProfileFactSnapshot]) -> String {
+    facts.iter()
+        .map(|fact| {
+            format!(
+                concat!(
+                    "profile_fact_id: {profile_fact_id}\n",
+                    "profile_key: {profile_key}\n",
+                    "kind: {kind}\n",
+                    "scope: {scope}\n",
+                    "state: {state}\n",
+                    "confidence: {confidence}\n",
+                    "stable_evidence_count: {stable_evidence_count}\n",
+                    "source_count: {source_count}\n",
+                    "workspace_id: {workspace_id}\n",
+                    "value: {value}\n",
+                    "disabled_reason: {disabled_reason}\n"
+                ),
+                profile_fact_id = fact.profile_fact_id,
+                profile_key = fact.profile_key,
+                kind = fact.kind,
+                scope = fact.scope,
+                state = fact.state,
+                confidence = fact.confidence,
+                stable_evidence_count = fact.stable_evidence_count,
+                source_count = fact.source_experience_ids.len(),
+                workspace_id = fact.workspace_id.clone().unwrap_or_default(),
+                value = fact.value,
+                disabled_reason = fact.disabled_reason.clone().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_profile_explanation(
+    profile_fact_id: &str,
+    explanation: &str,
+    source_experience_ids: &[String],
+) -> String {
+    format!(
+        concat!(
+            "profile_fact_id: {profile_fact_id}\n",
+            "explanation: {explanation}\n",
+            "source_experience_ids: {source_experience_ids}\n"
+        ),
+        profile_fact_id = profile_fact_id,
+        explanation = explanation,
+        source_experience_ids = source_experience_ids.join(","),
+    )
 }
 
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
@@ -845,6 +905,50 @@ pub async fn run_remembered_approvals_command(endpoint: String) -> Result<String
         })
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+pub async fn run_profile_list_command(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let facts = client::list_profile_facts(endpoint, state, limit).await?;
+    Ok(format_profile_facts(&facts))
+}
+
+pub async fn run_profile_get_command(endpoint: String, profile_fact_id: String) -> Result<String> {
+    let fact = client::get_profile_fact(endpoint, profile_fact_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("profile fact not found"))?;
+    Ok(format_profile_facts(&[fact]))
+}
+
+pub async fn run_profile_explain_command(
+    endpoint: String,
+    profile_fact_id: String,
+) -> Result<String> {
+    let explanation = client::explain_profile_fact(endpoint, profile_fact_id).await?;
+    Ok(format_profile_explanation(
+        &explanation.profile_fact_id,
+        &explanation.explanation,
+        &explanation.source_experience_ids,
+    ))
+}
+
+pub async fn run_profile_disable_command(
+    endpoint: String,
+    profile_fact_id: String,
+    reason: String,
+) -> Result<String> {
+    let fact = client::disable_profile_fact(endpoint, profile_fact_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("profile fact not found"))?;
+    Ok(format_profile_facts(&[fact]))
+}
+
+pub async fn run_profile_reset_command(endpoint: String) -> Result<String> {
+    let reset_count = client::reset_profile_facts(endpoint).await?;
+    Ok(format!("reset_count: {reset_count}\n"))
 }
 
 pub async fn run_revoke_remembered_approval_command(

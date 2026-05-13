@@ -14,8 +14,8 @@ use std::io::{stdout, Stdout};
 
 use crate::client::{
     ApprovalRequestSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
-    SessionDiagnosticsSnapshot, ProviderStatusSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
-    TaskDiagnosticsSnapshot, TaskSnapshot,
+    ProfileFactSnapshot, SessionDiagnosticsSnapshot, ProviderStatusSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,6 +474,49 @@ pub fn render_task_board_to_string(tasks: &[TaskSnapshot], width: u16, height: u
         .join("")
 }
 
+pub fn draw_profile_dashboard(frame: &mut Frame, facts: &[ProfileFactSnapshot]) {
+    let body = facts
+        .iter()
+        .map(|fact| {
+            format!(
+                "{} | {} | {} | confidence={} | evidence={}",
+                fact.profile_key,
+                fact.kind,
+                fact.state,
+                fact.confidence,
+                fact.stable_evidence_count
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    frame.render_widget(
+        Paragraph::new(body).block(Block::default().title("Profile").borders(Borders::ALL)),
+        frame.area(),
+    );
+}
+
+pub fn render_profile_dashboard_to_string(
+    facts: &[ProfileFactSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_profile_dashboard(frame, facts))
+        .expect("draw profile dashboard");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 pub fn draw_transcript_dashboard(frame: &mut Frame, snapshot: &SessionTranscriptSnapshot) {
     frame.render_widget(
         Paragraph::new(
@@ -591,7 +634,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -612,6 +655,10 @@ pub fn draw_session_diagnostics_dashboard(
                 (Some(state), _, _) => state.to_owned(),
                 _ => String::new(),
             },
+            format_profile_context(
+                snapshot.profile_context_state.as_deref(),
+                snapshot.profile_context_count,
+            ),
             match (
                 snapshot.memory_recall_state.as_deref(),
                 snapshot.memory_recall_count,
@@ -880,7 +927,7 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\nprovider_error: {}\ncontext: {}\nmemory: {}\nrecovery: {}\n{}\nruntime_events:\n{}",
+            "tool_budget: {}/{}\nprovider/model: {}/{} | streaming={} | tool_calls={} | max_context={}\nprovider_error: {}\ncontext: {}\nprofile: {}\nmemory: {}\nrecovery: {}\n{}\nruntime_events:\n{}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -907,6 +954,10 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
                 (Some(state), _, _) => state.to_owned(),
                 _ => String::new(),
             },
+            format_profile_context(
+                snapshot.profile_context_state.as_deref(),
+                snapshot.profile_context_count,
+            ),
             match (
                 snapshot.memory_recall_state.as_deref(),
                 snapshot.memory_recall_count,
@@ -1172,6 +1223,14 @@ fn format_provider_error(
         }
         (Some(category), _, _, Some(message), _) => format!("{category} {message}"),
         (Some(category), _, _, None, _) => category.to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn format_profile_context(state: Option<&str>, count: Option<u32>) -> String {
+    match (state, count) {
+        (Some(state), Some(count)) => format!("{state} {count}"),
+        (Some(state), None) => state.to_owned(),
         _ => String::new(),
     }
 }

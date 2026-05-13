@@ -7,14 +7,17 @@ use zen_agent_proto::control::{
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
+    profile_control_client::ProfileControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    task_control_client::TaskControlClient, CancelTaskRequest, GetSessionDiagnosticsRequest,
+    task_control_client::TaskControlClient, CancelTaskRequest, DisableProfileFactRequest,
+    ExplainProfileFactRequest, GetProfileFactRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListRememberedApprovalsRequest,
-    ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
-    RevokeRememberedApprovalRequest, StartSessionRequest, SubmitGatewayPromptRequest,
-    SubmitPromptRequest, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListTasksRequest, ResetProfileFactsRequest,
+    RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
+    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -195,6 +198,11 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "RespondApproval".to_owned(),
             "ListRememberedApprovals".to_owned(),
             "RevokeRememberedApproval".to_owned(),
+            "ListProfileFacts".to_owned(),
+            "GetProfileFact".to_owned(),
+            "ExplainProfileFact".to_owned(),
+            "DisableProfileFact".to_owned(),
+            "ResetProfileFacts".to_owned(),
             "ListTasks".to_owned(),
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
@@ -203,6 +211,110 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetTaskDiagnostics".to_owned(),
         ]
     );
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut profile_client = ProfileControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+
+    for prompt_text in [
+        "please keep the implementation plan concise",
+        "give me another concise plan for this task",
+    ] {
+        session_client
+            .submit_prompt(SubmitPromptRequest {
+                session_id: started.session_id.clone(),
+                prompt_text: prompt_text.to_owned(),
+                skill_names: vec![],
+            })
+            .await?;
+    }
+
+    let listed = profile_client
+        .list_profile_facts(ListProfileFactsRequest {
+            state: "ACTIVE".to_owned(),
+            limit: 16,
+        })
+        .await?
+        .into_inner();
+    let fact = listed
+        .facts
+        .iter()
+        .find(|fact| fact.profile_key == "preference.output.concise_plans")
+        .cloned()
+        .expect("active concise plan preference");
+
+    assert_eq!(fact.state, "ACTIVE");
+    assert!(fact.stable_evidence_count >= 2);
+
+    let fetched = profile_client
+        .get_profile_fact(GetProfileFactRequest {
+            profile_fact_id: fact.profile_fact_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .fact
+        .expect("profile fact");
+    assert_eq!(fetched.profile_key, "preference.output.concise_plans");
+
+    let explained = profile_client
+        .explain_profile_fact(ExplainProfileFactRequest {
+            profile_fact_id: fact.profile_fact_id.clone(),
+        })
+        .await?
+        .into_inner();
+    assert!(explained.explanation.contains("concise"));
+    assert!(explained.source_experience_ids.len() >= 2);
+
+    let disabled = profile_client
+        .disable_profile_fact(DisableProfileFactRequest {
+            profile_fact_id: fact.profile_fact_id.clone(),
+            reason: "operator override".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .fact
+        .expect("disabled profile fact");
+    assert_eq!(disabled.state, "DISABLED");
+    assert_eq!(disabled.disabled_reason, "operator override");
+
+    let disabled_list = profile_client
+        .list_profile_facts(ListProfileFactsRequest {
+            state: "DISABLED".to_owned(),
+            limit: 16,
+        })
+        .await?
+        .into_inner();
+    assert!(disabled_list
+        .facts
+        .iter()
+        .any(|entry| entry.profile_fact_id == fact.profile_fact_id));
+
+    let reset = profile_client
+        .reset_profile_facts(ResetProfileFactsRequest {})
+        .await?
+        .into_inner();
+    assert!(reset.reset_count >= 1);
+
+    let empty = profile_client
+        .list_profile_facts(ListProfileFactsRequest {
+            state: "ACTIVE".to_owned(),
+            limit: 16,
+        })
+        .await?
+        .into_inner();
+    assert!(empty.facts.is_empty());
+
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
@@ -1770,6 +1882,48 @@ async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() 
     assert_eq!(diagnostics.latest_experience_extraction_status, "EXTRACTED");
     assert_eq!(diagnostics.latest_experience_outcome, "SUCCEEDED");
     assert!(diagnostics.latest_experience_summary.contains("SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_session_diagnostics_surfaces_profile_context_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics_client = DiagnosticsControlClient::connect(endpoint).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+
+    for prompt_text in [
+        "please keep the implementation plan concise",
+        "give me another concise plan for this task",
+        "hello with active profile context",
+    ] {
+        session_client
+            .submit_prompt(SubmitPromptRequest {
+                session_id: started.session_id.clone(),
+                prompt_text: prompt_text.to_owned(),
+                skill_names: vec![],
+            })
+            .await?;
+    }
+
+    let diagnostics = diagnostics_client
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 24,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(diagnostics.profile_context_state, "OK");
+    assert!(diagnostics.profile_context_count >= 1);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

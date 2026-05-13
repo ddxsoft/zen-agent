@@ -1,7 +1,7 @@
 use crate::{memory_context::render_memory_context, skill_context::render_skill_context};
 use anyhow::Result;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, MemoryRecord, ModelMessage, RuntimeEventKind,
+    AssistantTurnCompletedPayload, MemoryRecord, ModelMessage, ProfileFact, RuntimeEventKind,
     RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
@@ -15,10 +15,12 @@ pub struct PromptAssemblyTrace {
     pub max_context_units: u32,
     pub pressure_state: String,
     pub memory_count: usize,
+    pub profile_fact_count: usize,
     pub skill_block_count: usize,
     pub replay_event_count: usize,
     pub used_compressed_projection: bool,
     pub projection_through_sequence_no: Option<i64>,
+    pub profile_context_state: String,
     pub recovery_note: String,
 }
 
@@ -37,6 +39,7 @@ pub struct RecoveryPromptInputs<'a> {
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -45,6 +48,7 @@ pub fn assemble_turn_messages(
     let (mut messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        profile_facts,
         skill_blocks,
         compressed_context,
         replay_events,
@@ -65,6 +69,7 @@ pub fn assemble_turn_messages(
 pub fn assemble_turn_messages_with_trace(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -79,6 +84,7 @@ pub fn assemble_turn_messages_with_trace(
     let (mut messages, mut trace) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        profile_facts,
         skill_blocks,
         compressed_context,
         replay_events,
@@ -101,6 +107,7 @@ pub fn assemble_turn_messages_with_trace(
 pub fn assemble_replay_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -108,6 +115,7 @@ pub fn assemble_replay_messages(
     let (messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        profile_facts,
         skill_blocks,
         compressed_context,
         replay_events,
@@ -127,6 +135,7 @@ pub fn assemble_replay_messages(
 pub fn assemble_replay_messages_with_trace(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -142,6 +151,7 @@ pub fn assemble_replay_messages_with_trace(
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
     let mut system = format!("You are zen-agent operating in workspace `{workspace_id}`.");
     system.push_str(&render_memory_context(memories));
+    system.push_str(&render_profile_context(profile_facts));
     system.push_str(&render_skill_context(skill_blocks));
     if let Some(block) = compressed_context {
         system.push_str("\n\n");
@@ -221,13 +231,36 @@ pub fn assemble_replay_messages_with_trace(
                 M3_DEFAULT_MAX_CONTEXT_UNITS,
             ),
             memory_count,
+            profile_fact_count: profile_facts.len(),
             skill_block_count,
             replay_event_count,
             used_compressed_projection,
             projection_through_sequence_no,
+            profile_context_state: String::new(),
             recovery_note,
         },
     ))
+}
+
+fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
+    if profile_facts.is_empty() {
+        return String::new();
+    }
+
+    let lines = profile_facts
+        .iter()
+        .map(|fact| {
+            format!(
+                "- [{}:{} confidence={}] {}",
+                fact.kind.as_str(),
+                fact.profile_key,
+                fact.confidence,
+                fact.value
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("\n\nACTIVE PROFILE FACTS\n{lines}")
 }
 
 fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {

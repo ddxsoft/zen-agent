@@ -5,6 +5,7 @@ mod context_projection_store;
 mod gateway_binding_store;
 mod learning_store;
 mod memory_store;
+mod profile_store;
 mod runtime_event_store;
 mod schema;
 mod session_store;

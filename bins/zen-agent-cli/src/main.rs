@@ -87,6 +87,10 @@ pub(crate) enum Command {
     RevokeRememberedApproval {
         remembered_approval_id: String,
     },
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     WatchEvents {
         session_id: String,
         #[arg(long, default_value_t = 1)]
@@ -103,9 +107,31 @@ pub(crate) enum Command {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum ProfileCommand {
+    List {
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 16)]
+        limit: u32,
+    },
+    Get {
+        profile_fact_id: String,
+    },
+    Explain {
+        profile_fact_id: String,
+    },
+    Disable {
+        profile_fact_id: String,
+        #[arg(long, default_value = "operator disabled")]
+        reason: String,
+    },
+    Reset,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command};
+    use super::{Cli, Command, ProfileCommand};
     use clap::Parser;
 
     #[test]
@@ -283,6 +309,18 @@ mod tests {
             } => {
                 assert_eq!(remembered_approval_id, "remembered-1");
             }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "profile", "list", "--state", "ACTIVE"]);
+        match cli.command {
+            Command::Profile { command } => match command {
+                ProfileCommand::List { state, limit } => {
+                    assert_eq!(state.as_deref(), Some("ACTIVE"));
+                    assert_eq!(limit, 16);
+                }
+                other => panic!("unexpected profile command: {other:?}"),
+            },
             other => panic!("unexpected command: {other:?}"),
         }
     }
@@ -474,6 +512,39 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .await?
             );
         }
+        Command::Profile { command } => match command {
+            ProfileCommand::List { state, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_profile_list_command(endpoint, state, limit as usize).await?
+                );
+            }
+            ProfileCommand::Get { profile_fact_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_profile_get_command(endpoint, profile_fact_id).await?
+                );
+            }
+            ProfileCommand::Explain { profile_fact_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_profile_explain_command(endpoint, profile_fact_id).await?
+                );
+            }
+            ProfileCommand::Disable {
+                profile_fact_id,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_profile_disable_command(endpoint, profile_fact_id, reason)
+                        .await?
+                );
+            }
+            ProfileCommand::Reset => {
+                print!("{}", zen_agent_cli::run_profile_reset_command(endpoint).await?);
+            }
+        },
         Command::WatchEvents {
             session_id,
             after_sequence_no,

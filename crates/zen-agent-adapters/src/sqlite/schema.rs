@@ -120,6 +120,39 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS profile_facts (
+            profile_fact_id TEXT PRIMARY KEY,
+            profile_key TEXT NOT NULL UNIQUE,
+            workspace_id TEXT,
+            kind TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            state TEXT NOT NULL,
+            value TEXT NOT NULL,
+            explanation TEXT NOT NULL,
+            confidence INTEGER NOT NULL,
+            stable_evidence_count INTEGER NOT NULL,
+            source_experience_ids_json TEXT NOT NULL,
+            disabled_reason TEXT,
+            reset_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (kind IN ('PREFERENCE', 'RISK', 'WORKSPACE')),
+            CHECK (scope IN ('USER', 'WORKSPACE')),
+            CHECK (state IN ('CANDIDATE', 'ACTIVE', 'DISABLED', 'RESET')),
+            CHECK (confidence >= 0 AND confidence <= 100),
+            CHECK (stable_evidence_count >= 1),
+            CHECK (
+                (scope = 'USER' AND workspace_id IS NULL) OR
+                (scope = 'WORKSPACE' AND workspace_id IS NOT NULL)
+            )
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tool_calls (
             tool_call_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -462,6 +495,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_experience_records_source_range
         ON experience_records(session_id, source_first_sequence_no, source_last_sequence_no);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_profile_facts_state_updated
+        ON profile_facts(state, updated_at DESC, profile_fact_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_profile_facts_workspace_state_updated
+        ON profile_facts(workspace_id, state, updated_at DESC, profile_fact_id DESC);
         "#,
     )
     .execute(pool)

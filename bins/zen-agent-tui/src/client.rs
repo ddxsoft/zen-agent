@@ -4,6 +4,7 @@ use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
+    profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
@@ -11,7 +12,8 @@ use zen_agent_proto::control::{
     CancelTaskRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetVersionRequest, HealthCheckRequest,
     InterruptSessionRequest, ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
-    SubmitPromptRequest,
+    SubmitPromptRequest, ListProfileFactsRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest,
@@ -124,6 +126,22 @@ pub struct RuntimeEventSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileFactSnapshot {
+    pub profile_fact_id: String,
+    pub profile_key: String,
+    pub workspace_id: Option<String>,
+    pub kind: String,
+    pub scope: String,
+    pub state: String,
+    pub value: String,
+    pub explanation: String,
+    pub confidence: u32,
+    pub stable_evidence_count: u32,
+    pub source_experience_ids: Vec<String>,
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskEventSnapshot {
     pub sequence_no: u64,
     pub event_type: String,
@@ -168,6 +186,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub profile_context_state: Option<String>,
+    pub profile_context_count: Option<u32>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -218,6 +238,8 @@ impl SessionDiagnosticsSnapshot {
             latest_stuck_reason: None,
             latest_recovery_path: None,
             latest_replay_rebuild_source: None,
+            profile_context_state: None,
+            profile_context_count: None,
         }
     }
 }
@@ -276,6 +298,8 @@ pub struct ChatWorkflowSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub profile_context_state: Option<String>,
+    pub profile_context_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,6 +533,8 @@ pub async fn fetch_session_diagnostics(
         latest_stuck_reason: non_empty(reply.latest_stuck_reason),
         latest_recovery_path: non_empty(reply.latest_recovery_path),
         latest_replay_rebuild_source: non_empty(reply.latest_replay_rebuild_source),
+        profile_context_state: non_empty(reply.profile_context_state),
+        profile_context_count: non_zero(reply.profile_context_count),
     })
 }
 
@@ -566,7 +592,29 @@ pub async fn fetch_chat_workflow_snapshot(
         latest_stuck_reason: diagnostics.latest_stuck_reason,
         latest_recovery_path: diagnostics.latest_recovery_path,
         latest_replay_rebuild_source: diagnostics.latest_replay_rebuild_source,
+        profile_context_state: diagnostics.profile_context_state,
+        profile_context_count: diagnostics.profile_context_count,
     })
+}
+
+pub async fn fetch_profile_facts(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<ProfileFactSnapshot>> {
+    let mut profile = ProfileControlClient::connect(endpoint).await?;
+    let reply = profile
+        .list_profile_facts(ListProfileFactsRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .facts
+        .into_iter()
+        .map(map_profile_fact_snapshot)
+        .collect())
 }
 
 pub async fn watch_session_events_until(
@@ -803,6 +851,23 @@ fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> Provider
         streaming_unsupported_reason: status.streaming_unsupported_reason,
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+    }
+}
+
+fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnapshot {
+    ProfileFactSnapshot {
+        profile_fact_id: fact.profile_fact_id,
+        profile_key: fact.profile_key,
+        workspace_id: non_empty(fact.workspace_id),
+        kind: fact.kind,
+        scope: fact.scope,
+        state: fact.state,
+        value: fact.value,
+        explanation: fact.explanation,
+        confidence: fact.confidence,
+        stable_evidence_count: fact.stable_evidence_count,
+        source_experience_ids: fact.source_experience_ids,
+        disabled_reason: non_empty(fact.disabled_reason),
     }
 }
 

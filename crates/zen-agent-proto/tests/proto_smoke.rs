@@ -3,18 +3,20 @@ use zen_agent_proto::control::{
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
+    profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient, task_control_client::TaskControlClient,
-    CancelTaskReply, GetProviderStatusReply, GetProviderStatusRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListModelsReply, ListModelsRequest, ListTasksReply, ModelDescriptor,
-    ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
-    StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest,
-    SwitchModelReply, SwitchModelRequest, TaskSnapshot, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    CancelTaskReply, ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply,
+    GetProviderStatusRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
+    GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
+    GetTaskReply, GetVersionRequest, HealthCheckRequest, InterruptSessionReply,
+    InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
+    ListProfileFactsReply, ListModelsReply, ListModelsRequest, ListTasksReply, ModelDescriptor,
+    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
+    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -449,4 +451,48 @@ fn proto_exposes_m5_approval_safety_contract() {
 
     assert_eq!(approval.estimated_tool_units, 3);
     assert!(remember.remember_for_profile);
+}
+
+#[test]
+fn proto_exposes_m2_profile_control_contract() {
+    let _client = std::any::type_name::<ProfileControlClient<tonic::transport::Channel>>();
+    let fact = ProfileFactSnapshot {
+        profile_fact_id: "profile-1".to_owned(),
+        profile_key: "preference.output.concise_plans".to_owned(),
+        workspace_id: "workspace-1".to_owned(),
+        kind: "PREFERENCE".to_owned(),
+        scope: "USER".to_owned(),
+        state: "ACTIVE".to_owned(),
+        value: "Prefer concise implementation plans.".to_owned(),
+        explanation: "Derived from repeated concise plan requests.".to_owned(),
+        confidence: 75,
+        stable_evidence_count: 2,
+        source_experience_ids: vec!["experience-1".to_owned(), "experience-2".to_owned()],
+        disabled_reason: String::new(),
+    };
+    let listed = ListProfileFactsReply {
+        facts: vec![fact.clone()],
+    };
+    let fetched = GetProfileFactReply {
+        fact: Some(fact.clone()),
+    };
+    let explained = ExplainProfileFactReply {
+        profile_fact_id: fact.profile_fact_id.clone(),
+        explanation: fact.explanation.clone(),
+        source_experience_ids: fact.source_experience_ids.clone(),
+    };
+    let diagnostics = GetSessionDiagnosticsReply {
+        profile_context_state: "OK".to_owned(),
+        profile_context_count: 1,
+        ..Default::default()
+    };
+
+    assert_eq!(listed.facts[0].state, "ACTIVE");
+    assert_eq!(
+        fetched.fact.as_ref().expect("profile fact").profile_key,
+        "preference.output.concise_plans"
+    );
+    assert_eq!(explained.source_experience_ids.len(), 2);
+    assert_eq!(diagnostics.profile_context_state, "OK");
+    assert_eq!(diagnostics.profile_context_count, 1);
 }

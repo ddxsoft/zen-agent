@@ -283,6 +283,21 @@ message RememberedApprovalDecisionSnapshot {
   string created_at = 6;
 }
 
+message ProfileFactSnapshot {
+  string profile_fact_id = 1;
+  string profile_key = 2;
+  string workspace_id = 3;
+  string kind = 4;
+  string scope = 5;
+  string state = 6;
+  string value = 7;
+  string explanation = 8;
+  uint32 confidence = 9;
+  uint32 stable_evidence_count = 10;
+  repeated string source_experience_ids = 11;
+  string disabled_reason = 12;
+}
+
 message ListRememberedApprovalsRequest {}
 
 message ListRememberedApprovalsReply {
@@ -295,6 +310,48 @@ message RevokeRememberedApprovalRequest {
 
 message RevokeRememberedApprovalReply {
   bool revoked = 1;
+}
+
+message ListProfileFactsRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListProfileFactsReply {
+  repeated ProfileFactSnapshot facts = 1;
+}
+
+message GetProfileFactRequest {
+  string profile_fact_id = 1;
+}
+
+message GetProfileFactReply {
+  optional ProfileFactSnapshot fact = 1;
+}
+
+message ExplainProfileFactRequest {
+  string profile_fact_id = 1;
+}
+
+message ExplainProfileFactReply {
+  string profile_fact_id = 1;
+  string explanation = 2;
+  repeated string source_experience_ids = 3;
+}
+
+message DisableProfileFactRequest {
+  string profile_fact_id = 1;
+  string reason = 2;
+}
+
+message DisableProfileFactReply {
+  optional ProfileFactSnapshot fact = 1;
+}
+
+message ResetProfileFactsRequest {}
+
+message ResetProfileFactsReply {
+  uint64 reset_count = 1;
 }
 
 message BackgroundJobSnapshot {
@@ -418,6 +475,8 @@ message GetSessionDiagnosticsReply {
   string latest_experience_outcome = 39;
   string latest_experience_extraction_status = 40;
   string latest_experience_summary = 41;
+  string profile_context_state = 42;
+  uint32 profile_context_count = 43;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -491,6 +550,14 @@ service ApprovalControl {
   rpc RespondApproval(RespondApprovalRequest) returns (RespondApprovalReply);
   rpc ListRememberedApprovals(ListRememberedApprovalsRequest) returns (ListRememberedApprovalsReply);
   rpc RevokeRememberedApproval(RevokeRememberedApprovalRequest) returns (RevokeRememberedApprovalReply);
+}
+
+service ProfileControl {
+  rpc ListProfileFacts(ListProfileFactsRequest) returns (ListProfileFactsReply);
+  rpc GetProfileFact(GetProfileFactRequest) returns (GetProfileFactReply);
+  rpc ExplainProfileFact(ExplainProfileFactRequest) returns (ExplainProfileFactReply);
+  rpc DisableProfileFact(DisableProfileFactRequest) returns (DisableProfileFactReply);
+  rpc ResetProfileFacts(ResetProfileFactsRequest) returns (ResetProfileFactsReply);
 }
 
 service TaskControl {

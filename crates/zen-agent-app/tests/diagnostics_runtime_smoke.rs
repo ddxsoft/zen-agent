@@ -697,6 +697,32 @@ async fn inspect_session_surfaces_latest_experience_extraction_status() -> Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn inspect_session_surfaces_profile_context_evidence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "concise implementation plan".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "another concise implementation plan".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(started.session_id.clone(), "use profile".to_owned())
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    assert_eq!(diagnostics.profile_context_state.as_deref(), Some("OK"));
+    assert_eq!(diagnostics.profile_context_count, Some(1));
+    Ok(())
+}
+
 fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!(

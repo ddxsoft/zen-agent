@@ -15,6 +15,7 @@ use zen_agent_domain::{
     GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProfileFact, ProfileFactId, ProfileFactState,
     ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillContextAttachedPayload,
@@ -27,7 +28,8 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
-    ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, RuntimeEventStorePort,
+    ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort, ToolSpecQuery,
@@ -38,6 +40,7 @@ use crate::{
     context_recovery::load_or_rebuild_session_prompt_context,
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
+    profile_projection::derive_profile_fact_update,
     prompt_assembly::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
@@ -163,6 +166,22 @@ pub struct RememberedApprovalDecisionSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileFactSnapshot {
+    pub profile_fact_id: String,
+    pub profile_key: String,
+    pub workspace_id: Option<String>,
+    pub kind: String,
+    pub scope: String,
+    pub state: String,
+    pub value: String,
+    pub explanation: String,
+    pub confidence: u8,
+    pub stable_evidence_count: u32,
+    pub source_experience_ids: Vec<String>,
+    pub disabled_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptSessionResult {
     pub session_id: String,
     pub lifecycle_state: String,
@@ -220,6 +239,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_max_units: Option<u32>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
+    pub profile_context_state: Option<String>,
+    pub profile_context_count: Option<u32>,
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
@@ -373,7 +394,7 @@ struct SkillAttachment {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -391,13 +412,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     sandbox_profile_catalog: Q,
     extension_catalog: K,
     experience_record_store: H,
+    profile_fact_store: I,
     gateway_binding_store: G,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
 {
     pub fn new(
         session_store: S,
@@ -417,6 +439,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
         sandbox_profile_catalog: Q,
         extension_catalog: K,
         experience_record_store: H,
+        profile_fact_store: I,
         gateway_binding_store: G,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
@@ -439,6 +462,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
             sandbox_profile_catalog,
             extension_catalog,
             experience_record_store,
+            profile_fact_store,
             gateway_binding_store,
             workspace_root,
             session_tool_budget_limit,
@@ -446,8 +470,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -466,6 +490,7 @@ where
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
     H: ExperienceRecordStorePort,
+    I: ProfileFactStorePort,
     G: GatewayBindingStorePort,
 {
     async fn emit_context_signal(
@@ -489,15 +514,20 @@ where
             (false, None) => "projection=none".to_owned(),
         };
         let mut note = format!(
-            "context pressure {}: {}/{} units; memory={} skill_blocks={} {} replay_events={}",
+            "context pressure {}: {}/{} units; memory={} profile_facts={} skill_blocks={} {} replay_events={}",
             trace.pressure_state,
             trace.used_context_units,
             trace.max_context_units,
             trace.memory_count,
+            trace.profile_fact_count,
             trace.skill_block_count,
             projection_label,
             trace.replay_event_count
         );
+        if !trace.profile_context_state.is_empty() {
+            note.push_str(" profile_context=");
+            note.push_str(&trace.profile_context_state);
+        }
         if !trace.recovery_note.is_empty() {
             note.push_str(" recovery=");
             note.push_str(&trace.recovery_note);
@@ -765,6 +795,23 @@ where
                 "fallback_without_memory".to_owned(),
             ),
         };
+        let (profile_facts, profile_context_state, profile_context_note) = match self
+            .profile_fact_store
+            .list_active_profile_facts_for_context(&session.workspace_id, 16)
+            .await
+        {
+            Ok(profile_facts) if profile_facts.is_empty() => (
+                profile_facts,
+                "skipped".to_owned(),
+                "no_profile_facts".to_owned(),
+            ),
+            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
+            Err(_) => (
+                Vec::new(),
+                "degraded".to_owned(),
+                "fallback_without_profile".to_owned(),
+            ),
+        };
 
         let now = OffsetDateTime::now_utc();
         let created_task = self
@@ -929,16 +976,23 @@ where
             .iter()
             .flat_map(|attachment| attachment.blocks.clone())
             .collect();
-        let recovery_note = build_recovery_note(
+        let mut recovery_note = build_recovery_note(
             &prompt_context,
             &memory_recall_state,
             memories.len(),
             &memory_recall_note,
             memory_recall_error,
         );
+        recovery_note.push_str(" profile_context=");
+        recovery_note.push_str(&profile_context_state);
+        recovery_note.push_str(" profile_facts=");
+        recovery_note.push_str(&profile_facts.len().to_string());
+        recovery_note.push_str(" profile_context_note=");
+        recovery_note.push_str(&profile_context_note);
         let (messages, prompt_trace) = assemble_turn_messages_with_trace(
             &session.workspace_id,
             &memories,
+            &profile_facts,
             &skill_blocks,
             prompt_context.compressed_block.as_deref(),
             &prompt_context.replay_events,
@@ -950,6 +1004,8 @@ where
             prompt_context.compression_reason.as_deref(),
             recovery_note,
         )?;
+        let mut prompt_trace = prompt_trace;
+        prompt_trace.profile_context_state = profile_context_state.to_ascii_uppercase();
         self.emit_context_signal(
             &session.session_id,
             &mut next_sequence_no,
@@ -1811,6 +1867,14 @@ where
                     .or_else(|| parse_note_token(&payload.note, "memory="))
             })
             .and_then(|value| value.parse::<u32>().ok());
+        let profile_context_state = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "profile_context="))
+            .map(|value| value.to_ascii_uppercase());
+        let profile_context_count = latest_context
+            .as_ref()
+            .and_then(|payload| parse_note_token(&payload.note, "profile_facts="))
+            .and_then(|value| value.parse::<u32>().ok());
         let memory_write_state = all_runtime_events
             .iter()
             .rev()
@@ -1870,6 +1934,8 @@ where
                 .map(|payload| payload.max_context_units),
             memory_recall_state,
             memory_recall_count,
+            profile_context_state,
+            profile_context_count,
             memory_write_state,
             recovery_projection_state,
             latest_compression_summary: latest_projection.map(|projection| {
@@ -1971,6 +2037,59 @@ where
             .list_experience_records_for_session(&session_id, limit)
             .await?;
         Ok(records.into_iter().map(build_experience_snapshot).collect())
+    }
+
+    pub async fn list_profile_facts(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ProfileFactSnapshot>> {
+        let parsed_state = state
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(parse_profile_fact_state_value)
+            .transpose()?;
+        let records = self
+            .profile_fact_store
+            .list_profile_facts(parsed_state, limit)
+            .await?;
+        Ok(records.into_iter().map(build_profile_fact_snapshot).collect())
+    }
+
+    pub async fn get_profile_fact(
+        &self,
+        profile_fact_id: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
+        let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
+        Ok(self
+            .profile_fact_store
+            .get_profile_fact(&profile_fact_id)
+            .await?
+            .map(build_profile_fact_snapshot))
+    }
+
+    pub async fn explain_profile_fact(&self, profile_fact_id: String) -> Result<Option<String>> {
+        Ok(self
+            .get_profile_fact(profile_fact_id)
+            .await?
+            .map(|fact| fact.explanation))
+    }
+
+    pub async fn disable_profile_fact(
+        &self,
+        profile_fact_id: String,
+        reason: String,
+    ) -> Result<Option<ProfileFactSnapshot>> {
+        let profile_fact_id = ProfileFactId(Uuid::parse_str(&profile_fact_id)?);
+        Ok(self
+            .profile_fact_store
+            .disable_profile_fact(&profile_fact_id, reason)
+            .await?
+            .map(build_profile_fact_snapshot))
+    }
+
+    pub async fn reset_profile_facts(&self) -> Result<u64> {
+        self.profile_fact_store.reset_profile_facts().await
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -2478,16 +2597,42 @@ where
                                 "fallback_without_memory".to_owned(),
                             ),
                         };
-                        let recovery_note = build_recovery_note(
+                        let (profile_facts, profile_context_state, profile_context_note) = match self
+                            .profile_fact_store
+                            .list_active_profile_facts_for_context(&session.workspace_id, 16)
+                            .await
+                        {
+                            Ok(profile_facts) if profile_facts.is_empty() => (
+                                profile_facts,
+                                "skipped".to_owned(),
+                                "no_profile_facts".to_owned(),
+                            ),
+                            Ok(profile_facts) => {
+                                (profile_facts, "ok".to_owned(), "used".to_owned())
+                            }
+                            Err(_) => (
+                                Vec::new(),
+                                "degraded".to_owned(),
+                                "fallback_without_profile".to_owned(),
+                            ),
+                        };
+                        let mut recovery_note = build_recovery_note(
                             &prompt_context,
                             &memory_recall_state,
                             memories.len(),
                             &memory_recall_note,
                             memory_recall_error,
                         );
+                        recovery_note.push_str(" profile_context=");
+                        recovery_note.push_str(&profile_context_state);
+                        recovery_note.push_str(" profile_facts=");
+                        recovery_note.push_str(&profile_facts.len().to_string());
+                        recovery_note.push_str(" profile_context_note=");
+                        recovery_note.push_str(&profile_context_note);
                         let (messages, prompt_trace) = assemble_replay_messages_with_trace(
                             &session.workspace_id,
                             &memories,
+                            &profile_facts,
                             &[],
                             prompt_context.compressed_block.as_deref(),
                             &prompt_context.replay_events,
@@ -2501,6 +2646,9 @@ where
                             prompt_context.replay_events.len(),
                             recovery_note,
                         )?;
+                        let mut prompt_trace = prompt_trace;
+                        prompt_trace.profile_context_state =
+                            profile_context_state.to_ascii_uppercase();
                         self.emit_context_signal(
                             &session.session_id,
                             &mut next_sequence_no,
@@ -3629,15 +3777,44 @@ where
             latest_provider_error_category,
             OffsetDateTime::now_utc(),
         )?;
-        self.experience_record_store
+        let experience = self
+            .experience_record_store
             .create_experience_record(experience)
             .await?;
+        self.project_profile_for_experience(task, &experience).await?;
+        Ok(())
+    }
+
+    async fn project_profile_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> Result<()> {
+        let profile_key = derive_profile_key(experience, &task.input_text);
+        let existing = match profile_key.as_deref() {
+            Some(profile_key) => {
+                self.profile_fact_store
+                    .get_profile_fact_by_key(profile_key)
+                    .await?
+            }
+            None => None,
+        };
+        let Some(update) = derive_profile_fact_update(
+            &task.workspace_id,
+            existing,
+            experience,
+            &task.input_text,
+            OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        self.profile_fact_store.upsert_profile_fact(update).await?;
         Ok(())
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -3656,6 +3833,7 @@ where
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
     H: ExperienceRecordStorePort,
+    I: ProfileFactStorePort,
     G: GatewayBindingStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
@@ -3733,6 +3911,57 @@ fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapsh
             .map(|signal| signal.kind.as_str().to_owned())
             .collect(),
         confidence: record.confidence,
+    }
+}
+
+fn build_profile_fact_snapshot(fact: ProfileFact) -> ProfileFactSnapshot {
+    ProfileFactSnapshot {
+        profile_fact_id: fact.profile_fact_id.0.to_string(),
+        profile_key: fact.profile_key,
+        workspace_id: fact.workspace_id,
+        kind: fact.kind.as_str().to_owned(),
+        scope: fact.scope.as_str().to_owned(),
+        state: fact.state.as_str().to_owned(),
+        value: fact.value,
+        explanation: fact.explanation,
+        confidence: fact.confidence,
+        stable_evidence_count: fact.stable_evidence_count,
+        source_experience_ids: fact
+            .source_experience_ids
+            .into_iter()
+            .map(|id| id.0.to_string())
+            .collect(),
+        disabled_reason: fact.disabled_reason,
+    }
+}
+
+fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> Option<String> {
+    let lower = task_input_text.to_ascii_lowercase();
+    if lower.contains("concise") && lower.contains("plan") {
+        Some("preference.output.concise_plans".to_owned())
+    } else if experience
+        .signals
+        .iter()
+        .any(|signal| signal.kind.as_str() == "approval_denied")
+    {
+        Some("risk.approval.denied_actions".to_owned())
+    } else if lower.contains("cargo test")
+        || lower.contains("pytest")
+        || lower.contains("workspace")
+    {
+        Some("workspace.default.validation_commands".to_owned())
+    } else {
+        None
+    }
+}
+
+fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
+    match value {
+        "CANDIDATE" => Ok(ProfileFactState::Candidate),
+        "ACTIVE" => Ok(ProfileFactState::Active),
+        "DISABLED" => Ok(ProfileFactState::Disabled),
+        "RESET" => Ok(ProfileFactState::Reset),
+        _ => Err(anyhow!("unknown profile fact state: {value}")),
     }
 }
 

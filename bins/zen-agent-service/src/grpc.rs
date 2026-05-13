@@ -30,21 +30,26 @@ use zen_agent_proto::control::{
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
     health_control_server::{HealthControl, HealthControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
     provider_control_server::{ProviderControl, ProviderControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ApprovalRequestSnapshot, BackgroundJobSnapshot, BudgetUsageSnapshot, CancelTaskReply,
-    CancelTaskRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    CancelTaskRequest, DisableProfileFactReply, DisableProfileFactRequest,
+    ExplainProfileFactReply, ExplainProfileFactRequest, GetProfileFactReply,
+    GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
     GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
     ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
-    ListModelsRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListTasksReply, ListTasksRequest, ModelDescriptor, ProviderStatusSnapshot,
-    RememberedApprovalDecisionSnapshot, RespondApprovalReply, RespondApprovalRequest,
+    ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
+    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListTasksReply,
+    ListTasksRequest, ModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderStatusSnapshot, RememberedApprovalDecisionSnapshot, ResetProfileFactsReply,
+    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
     ResumeSessionReply, ResumeSessionRequest, RevokeRememberedApprovalReply,
     RevokeRememberedApprovalRequest, RuntimeEventSnapshot, StartSessionReply,
     StartSessionRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply,
@@ -443,6 +448,90 @@ impl ApprovalControl for ControlPlaneGrpc {
             .await
             .map_err(map_approval_error)?;
         Ok(tonic::Response::new(RevokeRememberedApprovalReply { revoked }))
+    }
+}
+
+#[tonic::async_trait]
+impl ProfileControl for ControlPlaneGrpc {
+    async fn list_profile_facts(
+        &self,
+        request: tonic::Request<ListProfileFactsRequest>,
+    ) -> Result<tonic::Response<ListProfileFactsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let state = if request.state.is_empty() {
+            None
+        } else {
+            Some(request.state)
+        };
+        let facts = self
+            .session_runtime
+            .list_profile_facts(state, request.limit as usize)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(ListProfileFactsReply {
+            facts: facts.into_iter().map(map_profile_fact_snapshot).collect(),
+        }))
+    }
+
+    async fn get_profile_fact(
+        &self,
+        request: tonic::Request<GetProfileFactRequest>,
+    ) -> Result<tonic::Response<GetProfileFactReply>, tonic::Status> {
+        let fact = self
+            .session_runtime
+            .get_profile_fact(request.into_inner().profile_fact_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(GetProfileFactReply {
+            fact: fact.map(map_profile_fact_snapshot),
+        }))
+    }
+
+    async fn explain_profile_fact(
+        &self,
+        request: tonic::Request<ExplainProfileFactRequest>,
+    ) -> Result<tonic::Response<ExplainProfileFactReply>, tonic::Status> {
+        let profile_fact_id = request.into_inner().profile_fact_id;
+        let fact = self
+            .session_runtime
+            .get_profile_fact(profile_fact_id.clone())
+            .await
+            .map_err(internal_error)?;
+        let Some(fact) = fact else {
+            return Err(tonic::Status::not_found("profile fact not found"));
+        };
+        Ok(tonic::Response::new(ExplainProfileFactReply {
+            profile_fact_id,
+            explanation: fact.explanation,
+            source_experience_ids: fact.source_experience_ids,
+        }))
+    }
+
+    async fn disable_profile_fact(
+        &self,
+        request: tonic::Request<DisableProfileFactRequest>,
+    ) -> Result<tonic::Response<DisableProfileFactReply>, tonic::Status> {
+        let request = request.into_inner();
+        let fact = self
+            .session_runtime
+            .disable_profile_fact(request.profile_fact_id, request.reason)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(DisableProfileFactReply {
+            fact: fact.map(map_profile_fact_snapshot),
+        }))
+    }
+
+    async fn reset_profile_facts(
+        &self,
+        _request: tonic::Request<ResetProfileFactsRequest>,
+    ) -> Result<tonic::Response<ResetProfileFactsReply>, tonic::Status> {
+        let reset_count = self
+            .session_runtime
+            .reset_profile_facts()
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(ResetProfileFactsReply { reset_count }))
     }
 }
 
@@ -910,6 +999,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .latest_experience_extraction_status
                 .unwrap_or_default(),
             latest_experience_summary: snapshot.latest_experience_summary.unwrap_or_default(),
+            profile_context_state: snapshot.profile_context_state.unwrap_or_default(),
+            profile_context_count: snapshot.profile_context_count.unwrap_or_default(),
         }))
     }
 
@@ -1001,6 +1092,7 @@ where
         .add_service(CompatibilityControlServer::new(grpc.clone()))
         .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
+        .add_service(ProfileControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
@@ -1215,6 +1307,23 @@ fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> B
         session_id: budget.session_id,
         consumed_tool_units: budget.consumed_tool_units,
         max_tool_units: budget.max_tool_units,
+    }
+}
+
+fn map_profile_fact_snapshot(fact: zen_agent_app::ProfileFactSnapshot) -> ProtoProfileFactSnapshot {
+    ProtoProfileFactSnapshot {
+        profile_fact_id: fact.profile_fact_id,
+        profile_key: fact.profile_key,
+        workspace_id: fact.workspace_id.unwrap_or_default(),
+        kind: fact.kind,
+        scope: fact.scope,
+        state: fact.state,
+        value: fact.value,
+        explanation: fact.explanation,
+        confidence: fact.confidence as u32,
+        stable_evidence_count: fact.stable_evidence_count,
+        source_experience_ids: fact.source_experience_ids,
+        disabled_reason: fact.disabled_reason.unwrap_or_default(),
     }
 }
 

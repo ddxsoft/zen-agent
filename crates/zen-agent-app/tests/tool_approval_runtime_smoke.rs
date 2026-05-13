@@ -590,6 +590,44 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
     Ok(())
 }
 
+#[tokio::test]
+async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    for _ in 0..2 {
+        let waiting = service
+            .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+            .await?;
+        service
+            .respond_approval(
+                waiting.approval_request_id.expect("approval id"),
+                "deny".to_owned(),
+                "too risky".to_owned(),
+            )
+            .await?;
+    }
+
+    let facts = service
+        .list_profile_facts(Some("ACTIVE".to_owned()), 16)
+        .await?;
+    assert!(facts.iter().any(|fact| {
+        fact.kind == "RISK" && fact.profile_key == "risk.approval.denied_actions"
+    }));
+
+    let waiting = service
+        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .await?;
+
+    assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
+    let transcript = service.get_session_transcript(started.session_id).await?;
+    assert!(!transcript
+        .items
+        .iter()
+        .any(|item| item.text.contains("approved-tool-finished")));
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
