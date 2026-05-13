@@ -19,13 +19,15 @@ use zen_agent_adapters::{
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
-    CompatibilityAppService, ConfiguredSqliteSessionRuntimeAppServiceWithCatalog,
+    ChannelIngressRequest, CompatibilityAppService,
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog,
     ServiceShellAppService,
 };
 use zen_agent_ports::ChatModelPort;
 use zen_agent_ports::ChatModelCapabilityMetadata;
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
     extension_control_server::{ExtensionControl, ExtensionControlServer},
@@ -41,6 +43,7 @@ use zen_agent_proto::control::{
     BudgetUsageSnapshot, CancelTaskReply,
     CancelTaskRequest, DisableProfileFactReply, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
+    ChannelSnapshot as ProtoChannelSnapshot, DeliveryAttemptSnapshot,
     ExplainProfileFactReply, ExplainProfileFactRequest, GetProfileFactReply,
     GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
@@ -49,7 +52,9 @@ use zen_agent_proto::control::{
     GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
     GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
-    InterruptSessionRequest, ListCompatibilityReply,
+    InterruptSessionRequest, ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
+    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
+    ListChannelsRequest, ListCompatibilityReply,
     ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
     ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
     ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
@@ -65,7 +70,9 @@ use zen_agent_proto::control::{
     SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
+    SetChannelEnabledReply, SetChannelEnabledRequest, SubmitChannelIngressReply,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitPromptReply, SubmitPromptRequest, TestChannelReply, TestChannelRequest,
     SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot,
     TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
     WatchTaskEventsRequest,
@@ -305,6 +312,133 @@ impl ExtensionControl for ControlPlaneGrpc {
             task_lifecycle_state: reply.task_lifecycle_state,
             created_session: reply.created_session,
             applied_skills: reply.applied_skills,
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl ChannelControl for ControlPlaneGrpc {
+    async fn list_channels(
+        &self,
+        _request: tonic::Request<ListChannelsRequest>,
+    ) -> Result<tonic::Response<ListChannelsReply>, tonic::Status> {
+        let channels = self
+            .session_runtime
+            .ensure_builtin_channel_seeds()
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelsReply {
+            channels: channels.into_iter().map(map_channel_snapshot).collect(),
+        }))
+    }
+
+    async fn set_channel_enabled(
+        &self,
+        request: tonic::Request<SetChannelEnabledRequest>,
+    ) -> Result<tonic::Response<SetChannelEnabledReply>, tonic::Status> {
+        let request = request.into_inner();
+        let channel = if request.enabled {
+            self.session_runtime
+                .enable_channel_by_adapter_id(&request.adapter_id)
+                .await
+        } else {
+            self.session_runtime
+                .disable_channel_by_adapter_id(&request.adapter_id)
+                .await
+        }
+        .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(SetChannelEnabledReply {
+            channel: Some(map_channel_snapshot(channel)),
+        }))
+    }
+
+    async fn test_channel(
+        &self,
+        request: tonic::Request<TestChannelRequest>,
+    ) -> Result<tonic::Response<TestChannelReply>, tonic::Status> {
+        let adapter_id = request.into_inner().adapter_id;
+        self.session_runtime
+            .ensure_builtin_channel_seeds()
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(TestChannelReply {
+            adapter_id,
+            status: "CONTRACT_READY".to_owned(),
+            details: "no-network channel adapter contract ready".to_owned(),
+        }))
+    }
+
+    async fn submit_channel_ingress(
+        &self,
+        request: tonic::Request<SubmitChannelIngressRequest>,
+    ) -> Result<tonic::Response<SubmitChannelIngressReply>, tonic::Status> {
+        let request = request.into_inner();
+        let result = self
+            .session_runtime
+            .submit_channel_ingress(ChannelIngressRequest {
+                adapter_id: request.adapter_id,
+                external_message_id: request.external_message_id,
+                external_thread_id: request.external_thread_id,
+                external_user_id: request.external_user_id,
+                text: request.text,
+                attachments_json: request.attachments_json,
+                skill_names: request.skill_names,
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(SubmitChannelIngressReply {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session: result.created_session,
+            duplicate_ingress: result.duplicate_ingress,
+        }))
+    }
+
+    async fn list_channel_thread_bindings(
+        &self,
+        request: tonic::Request<ListChannelThreadBindingsRequest>,
+    ) -> Result<tonic::Response<ListChannelThreadBindingsReply>, tonic::Status> {
+        let adapter_id = request.into_inner().adapter_id;
+        let bindings = self
+            .session_runtime
+            .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelThreadBindingsReply {
+            bindings: bindings
+                .into_iter()
+                .map(|binding| zen_agent_proto::control::ChannelThreadBindingSnapshot {
+                    thread_binding_id: binding.thread_binding_id,
+                    adapter_id: binding.adapter_id,
+                    external_thread_id: binding.external_thread_id,
+                    session_id: binding.session_id,
+                    state: binding.state,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn list_channel_delivery_attempts(
+        &self,
+        request: tonic::Request<ListChannelDeliveryAttemptsRequest>,
+    ) -> Result<tonic::Response<ListChannelDeliveryAttemptsReply>, tonic::Status> {
+        let limit = request.into_inner().limit;
+        let attempts = self
+            .session_runtime
+            .list_channel_delivery_attempts(if limit == 0 { 20 } else { limit as usize })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelDeliveryAttemptsReply {
+            attempts: attempts
+                .into_iter()
+                .map(|attempt| DeliveryAttemptSnapshot {
+                    delivery_attempt_id: attempt.delivery_attempt_id,
+                    egress_event_id: attempt.egress_event_id,
+                    state: attempt.state,
+                    details: attempt.details,
+                })
+                .collect(),
         }))
     }
 }
@@ -1277,6 +1411,7 @@ where
         .add_service(HealthControlServer::new(grpc.clone()))
         .add_service(RuntimeControlServer::new(grpc.clone()))
         .add_service(ExtensionControlServer::new(grpc.clone()))
+        .add_service(ChannelControlServer::new(grpc.clone()))
         .add_service(CompatibilityControlServer::new(grpc.clone()))
         .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
@@ -1489,6 +1624,16 @@ fn map_session_snapshot(session: zen_agent_app::SessionRuntimeSnapshot) -> GetSe
         latest_approval_request_state: session.latest_approval_request_state.unwrap_or_default(),
         latest_background_job_id: session.latest_background_job_id.unwrap_or_default(),
         latest_background_job_state: session.latest_background_job_state.unwrap_or_default(),
+    }
+}
+
+fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannelSnapshot {
+    ProtoChannelSnapshot {
+        adapter_id: channel.adapter_id,
+        kind: channel.kind,
+        state: channel.state,
+        risk_class: channel.risk_class,
+        capabilities: channel.capabilities,
     }
 }
 

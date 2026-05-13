@@ -4,6 +4,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, health_control_client::HealthControlClient,
+    channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient,
@@ -22,7 +23,7 @@ use zen_agent_proto::control::{
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest,
     StartSessionRequest,
-    SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
+    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
     WatchTaskEventsRequest,
 };
 
@@ -163,6 +164,57 @@ async fn grpc_gateway_submit_reuses_session_binding() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+
+    let list = client
+        .list_channels(zen_agent_proto::control::ListChannelsRequest {})
+        .await?
+        .into_inner();
+    assert!(list
+        .channels
+        .iter()
+        .any(|channel| channel.adapter_id == "feishu.default"));
+
+    let enabled = client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "feishu.default".to_owned(),
+            enabled: true,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(enabled.channel.unwrap().state, "ENABLED");
+
+    let test = client
+        .test_channel(zen_agent_proto::control::TestChannelRequest {
+            adapter_id: "feishu.default".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(test.status, "CONTRACT_READY");
+
+    let submit = client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "m1".to_owned(),
+            external_thread_id: "thread-1".to_owned(),
+            external_user_id: "user-1".to_owned(),
+            text: "hello via grpc channel".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+    assert!(submit.created_session);
+    assert!(!submit.session_id.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
@@ -190,6 +242,12 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetSessionShell".to_owned(),
             "ListExtensions".to_owned(),
             "SubmitGatewayPrompt".to_owned(),
+            "ListChannels".to_owned(),
+            "SetChannelEnabled".to_owned(),
+            "TestChannel".to_owned(),
+            "SubmitChannelIngress".to_owned(),
+            "ListChannelThreadBindings".to_owned(),
+            "ListChannelDeliveryAttempts".to_owned(),
             "ListCompatibility".to_owned(),
             "GetProviderStatus".to_owned(),
             "ListModels".to_owned(),

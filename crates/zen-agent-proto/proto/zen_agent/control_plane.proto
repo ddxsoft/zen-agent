@@ -192,6 +192,95 @@ message SubmitGatewayPromptReply {
   repeated string applied_skills = 5;
 }
 
+message ChannelSnapshot {
+  string adapter_id = 1;
+  string kind = 2;
+  string state = 3;
+  string risk_class = 4;
+  repeated string capabilities = 5;
+}
+
+message ChannelIdentityBindingSnapshot {
+  string identity_binding_id = 1;
+  string adapter_id = 2;
+  string external_user_id = 3;
+  string state = 4;
+}
+
+message ChannelThreadBindingSnapshot {
+  string thread_binding_id = 1;
+  string adapter_id = 2;
+  string external_thread_id = 3;
+  string session_id = 4;
+  string state = 5;
+}
+
+message DeliveryAttemptSnapshot {
+  string delivery_attempt_id = 1;
+  string egress_event_id = 2;
+  string state = 3;
+  string details = 4;
+}
+
+message ListChannelsRequest {}
+
+message ListChannelsReply {
+  repeated ChannelSnapshot channels = 1;
+}
+
+message SetChannelEnabledRequest {
+  string adapter_id = 1;
+  bool enabled = 2;
+}
+
+message SetChannelEnabledReply {
+  optional ChannelSnapshot channel = 1;
+}
+
+message TestChannelRequest {
+  string adapter_id = 1;
+}
+
+message TestChannelReply {
+  string adapter_id = 1;
+  string status = 2;
+  string details = 3;
+}
+
+message SubmitChannelIngressRequest {
+  string adapter_id = 1;
+  string external_message_id = 2;
+  string external_thread_id = 3;
+  string external_user_id = 4;
+  string text = 5;
+  string attachments_json = 6;
+  repeated string skill_names = 7;
+}
+
+message SubmitChannelIngressReply {
+  string session_id = 1;
+  string task_id = 2;
+  string task_lifecycle_state = 3;
+  bool created_session = 4;
+  bool duplicate_ingress = 5;
+}
+
+message ListChannelThreadBindingsRequest {
+  string adapter_id = 1;
+}
+
+message ListChannelThreadBindingsReply {
+  repeated ChannelThreadBindingSnapshot bindings = 1;
+}
+
+message ListChannelDeliveryAttemptsRequest {
+  uint32 limit = 1;
+}
+
+message ListChannelDeliveryAttemptsReply {
+  repeated DeliveryAttemptSnapshot attempts = 1;
+}
+
 message TaskSnapshot {
   string task_id = 1;
   string session_id = 2;
@@ -641,6 +730,15 @@ service RuntimeControl {
 service ExtensionControl {
   rpc ListExtensions(ListExtensionsRequest) returns (ListExtensionsReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
+}
+
+service ChannelControl {
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsReply);
+  rpc SetChannelEnabled(SetChannelEnabledRequest) returns (SetChannelEnabledReply);
+  rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
+  rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
+  rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
 }
 
 service CompatibilityControl {
