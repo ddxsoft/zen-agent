@@ -24,7 +24,9 @@
 | user profile | service-owned profile facts | Narrow local replacement in v0.4 | Use `profile list/inspect/explain/disable/reset`; do not edit SQLite directly | `crates/zen-agent-app/tests/profile_projection_smoke.rs` |
 | skill candidate generation | service-owned review queue | Narrow local replacement in v0.4 | Review candidates through gRPC/CLI/TUI; acceptance is not activation | `crates/zen-agent-app/tests/skill_candidate_pipeline_smoke.rs` |
 | dynamic skill lifecycle | versioned skill lifecycle registry | Narrow local replacement in v0.4 | Import accepted candidates, then explicitly activate/disable/rollback versions | `crates/zen-agent-app/tests/skill_lifecycle_smoke.rs` |
-| multi-platform assistant | deferred v0.5 multi-channel ingress | Deferred | Do not claim Hermes parity from v0.4 learning runtime | `docs/architecture/v0.4/2026-05-07-zen-agent-gap-analysis-and-v0.4-v0.5-roadmap.md` |
+| multi-platform assistant | Feishu/Email multi-channel ingress, thread binding, and delivery diagnostics | Narrow local replacement in v0.5 | Use service-owned channel controls; do not claim broad Hermes connector parity | `crates/zen-agent-app/tests/channel_ingress_smoke.rs` |
+| active task stewardship | explicit goal/follow-up/watch-trigger substrate | Narrow local replacement in v0.5 | Use service-owned stewardship controls; no unbounded autonomous scheduler | `crates/zen-agent-app/tests/stewardship_smoke.rs` |
+| safe autonomy contract | autonomy level + delegation scope + revocation + audit trail | Narrow local replacement in v0.5 | Use bounded delegation and audit-backed action checks; do not claim unrestricted autonomy | `crates/zen-agent-app/tests/autonomy_policy_smoke.rs` |
 | `cli.py` | `zen-agent-cli` | Replaced | 使用 profile-aware CLI commands | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
 | `ui-tui/` | `zen-agent-tui` | Replaced | 使用 Rust TUI 连接 gRPC service | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
 | `tui_gateway/` | `zen-agent-service` + gRPC | Replaced | 不再通过 Python bridge 路由 TUI 请求 | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
@@ -42,4 +44,5 @@
 - accepted skill candidate is not active skill behavior; explicit lifecycle activation is still required
 - `v0.3` 只声明 personal local runtime subset，不声明 Hermes v0.3 parity
 - `v0.4` 只声明 local learning runtime subset，不声明 Hermes parity 或 multi-platform assistant parity
+- `v0.5` 只声明 bounded multi-channel ingress、active stewardship 和 safe autonomy baseline，不声明 browser/voice/ACP/MCP 或 unrestricted autonomy parity
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目

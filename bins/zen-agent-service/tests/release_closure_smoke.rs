@@ -377,6 +377,168 @@ async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surfaces() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let status =
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
+    assert!(status.contains("ListChannels"));
+    assert!(status.contains("CreateStewardshipGoal"));
+    assert!(status.contains("SetAutonomyLevel"));
+
+    let channels = zen_agent_cli::run_channel_list_command(endpoint.clone()).await?;
+    assert!(channels.contains("adapter_id: feishu.default"));
+    assert!(channels.contains("adapter_id: email.default"));
+
+    let test = zen_agent_cli::run_channel_test_command(endpoint.clone(), "feishu.default".to_owned())
+        .await?;
+    assert!(test.contains("status: CONTRACT_READY"));
+
+    let enabled = zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(enabled.contains("adapter_id: feishu.default"));
+    assert!(enabled.contains("state: ENABLED"));
+
+    let submit = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "msg-1".to_owned(),
+        "thread-1".to_owned(),
+        "user-1".to_owned(),
+        "hello from release validation".to_owned(),
+    )
+    .await?;
+    let session_id = extract_field(&submit, "session_id");
+    assert!(submit.contains("created_session: true"));
+
+    let threads = zen_agent_cli::run_channel_threads_command(endpoint.clone(), None).await?;
+    assert!(threads.contains("adapter_id: feishu.default"));
+    assert!(threads.contains(&session_id));
+
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "Track reply".to_owned(),
+        "Draft after follow-up".to_owned(),
+        "Draft only".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+    assert!(goal.contains("state: ACTIVE"));
+
+    let follow_up = zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id.clone(),
+        session_id.clone(),
+        "Prepare draft".to_owned(),
+    )
+    .await?;
+    let follow_up_id = extract_field(&follow_up, "follow_up_task_id");
+    assert!(follow_up.contains("state: PENDING"));
+
+    let explain =
+        zen_agent_cli::run_follow_up_explain_command(endpoint.clone(), follow_up_id.clone()).await?;
+    assert!(explain.contains("follow_up_task_id:"));
+
+    let trigger = zen_agent_cli::run_trigger_create_time_command(
+        endpoint.clone(),
+        goal_id.clone(),
+        follow_up_id.clone(),
+        "2026-05-14T09:00:00Z".to_owned(),
+    )
+    .await?;
+    assert!(trigger.contains("kind: TIME"));
+
+    let tick = zen_agent_cli::run_trigger_tick_command(endpoint.clone(), 20).await?;
+    assert!(tick.contains("fired_trigger_count:"));
+    assert!(tick.contains("ready_follow_up_count:"));
+
+    let resumed = zen_agent_cli::run_trigger_resume_command(
+        endpoint.clone(),
+        follow_up_id.clone(),
+        "operator resumed".to_owned(),
+    )
+    .await?;
+    assert!(resumed.contains("state: READY"));
+
+    let level = zen_agent_cli::run_autonomy_level_set_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        "ASK_BEFORE_ACTION".to_owned(),
+    )
+    .await?;
+    assert!(level.contains("level: ASK_BEFORE_ACTION"));
+
+    let granted = zen_agent_cli::run_delegation_grant_command(
+        endpoint.clone(),
+        zen_agent_cli::client::GrantDelegationScopeCommand {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["feishu.default".to_owned()],
+            starts_at: String::new(),
+            expires_at: "2026-05-14T10:00:00Z".to_owned(),
+            grant_reason: "bounded draft delegation".to_owned(),
+        },
+    )
+    .await?;
+    let delegation_scope_id = extract_field(&granted, "delegation_scope_id");
+    assert!(granted.contains("autonomy_level: SCOPED_AUTO_ACTION"));
+
+    let decision = zen_agent_cli::run_autonomy_decide_command(
+        endpoint.clone(),
+        zen_agent_cli::client::DecideAutonomyCommand {
+            workspace_id: "default".to_owned(),
+            action_kind: "DRAFT_RESPONSE".to_owned(),
+            goal_id: Some(goal_id),
+            session_id: Some(session_id),
+            channel_adapter_id: Some("feishu.default".to_owned()),
+            tool_name: None,
+            reason: "release validation".to_owned(),
+        },
+    )
+    .await?;
+    assert!(decision.contains("decision_kind:"));
+    assert!(decision.contains("action_kind: DRAFT_RESPONSE"));
+
+    let tui =
+        zen_agent_tui::run_autonomy_status_once_for_test(endpoint.clone(), "default".to_owned())
+            .await?;
+    assert!(tui.contains("ASK_BEFORE_ACTION"));
+
+    let audit =
+        zen_agent_cli::run_autonomy_audit_list_command(endpoint.clone(), "default".to_owned(), 20)
+            .await?;
+    assert!(audit.contains("event_kind: LEVEL_SET"));
+    assert!(audit.contains("event_kind: DELEGATION_GRANTED"));
+
+    let revoked = zen_agent_cli::run_delegation_revoke_command(
+        endpoint,
+        delegation_scope_id,
+        "operator revoked".to_owned(),
+    )
+    .await?;
+    assert!(revoked.contains("state: REVOKED"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

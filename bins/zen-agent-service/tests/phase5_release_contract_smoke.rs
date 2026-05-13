@@ -142,3 +142,41 @@ fn v0_4_release_closure_links_learning_profile_skill_evidence_limitations_and_co
     assert!(matrix.contains("continuous learning"));
     assert!(matrix.contains("dynamic skill lifecycle"));
 }
+
+#[test]
+fn v0_5_release_closure_links_channel_stewardship_autonomy_evidence_limitations_and_contracts() {
+    let closure =
+        read_workspace_file("docs/architecture/v0.5/2026-05-14-zen-agent-v0.5-release-closure.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/2026-05-13-zen-agent-v0.5-development-milestones.md",
+    );
+    let design = read_workspace_file("docs/architecture/v0.5/2026-05-13-zen-agent-v0.5-design.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5-known-limitations.md");
+    let matrix =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    assert!(closure.contains("V0.5-M1"));
+    assert!(closure.contains("V0.5-M4"));
+    assert!(closure.contains("channel"));
+    assert!(closure.contains("stewardship"));
+    assert!(closure.contains("autonomy"));
+    assert!(closure.contains("v0.6 Entry Criteria"));
+    assert!(milestones.contains(
+        "2026-05-14-v0-5-m4-release-closure-multi-channel-stewardship-autonomy-implementation-plan.md"
+    ));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5-release-closure.md"));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5-operator-guide.md"));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5-known-limitations.md"));
+    assert!(design.contains("release closure"));
+    assert!(operator.contains("## Channel Control"));
+    assert!(operator.contains("## Stewardship Control"));
+    assert!(operator.contains("## Autonomy Control"));
+    assert!(limitations.contains("browser, voice, ACP, MCP"));
+    assert!(matrix.contains("active task stewardship"));
+    assert!(matrix.contains("safe autonomy contract"));
+}
