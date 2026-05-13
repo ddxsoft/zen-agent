@@ -1,6 +1,7 @@
 mod approval_request_store;
 mod background_job_store;
 mod budget_ledger;
+mod channel_store;
 mod context_projection_store;
 mod gateway_binding_store;
 mod learning_store;

@@ -334,6 +334,122 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS channels (
+            channel_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            adapter_id TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL,
+            risk_class TEXT NOT NULL,
+            capabilities_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (kind IN ('FEISHU', 'EMAIL')),
+            CHECK (state IN ('DISABLED', 'ENABLED')),
+            CHECK (risk_class IN ('TEAM_COLLABORATION', 'ASYNC_PERSONAL'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_identity_bindings (
+            identity_binding_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            UNIQUE(channel_id, external_user_id),
+            CHECK (state IN ('ACTIVE', 'RESET'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_thread_bindings (
+            thread_binding_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id),
+            UNIQUE(channel_id, external_thread_id),
+            CHECK (state IN ('ACTIVE', 'CLOSED'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_ingress_events (
+            ingress_event_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            external_message_id TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            attachments_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            UNIQUE(channel_id, external_message_id),
+            CHECK (kind IN ('MESSAGE_RECEIVED'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_egress_events (
+            egress_event_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            thread_binding_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            body_text TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            FOREIGN KEY(thread_binding_id) REFERENCES channel_thread_bindings(thread_binding_id),
+            CHECK (kind IN ('ASSISTANT_RESPONSE'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_delivery_attempts (
+            delivery_attempt_id TEXT PRIMARY KEY,
+            egress_event_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            details TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(egress_event_id) REFERENCES channel_egress_events(egress_event_id),
+            CHECK (state IN ('QUEUED', 'SENT', 'FAILED'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS memories (
             memory_id TEXT PRIMARY KEY,
             workspace_id TEXT,
@@ -403,6 +519,51 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "compression_reason",
         "TEXT NOT NULL DEFAULT 'legacy_projection'",
     )
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channels_adapter_id
+        ON channels(adapter_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_identity_lookup
+        ON channel_identity_bindings(channel_id, external_user_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_thread_lookup
+        ON channel_thread_bindings(channel_id, external_thread_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_ingress_idempotency
+        ON channel_ingress_events(channel_id, external_message_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_delivery_state
+        ON channel_delivery_attempts(state, created_at DESC, delivery_attempt_id DESC);
+        "#,
+    )
+    .execute(pool)
     .await?;
 
     sqlx::query(

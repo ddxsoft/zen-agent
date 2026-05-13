@@ -1,0 +1,136 @@
+use anyhow::Result;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_domain::{
+    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, DeliveryAttempt, DeliveryAttemptState,
+    EgressEvent, IngressEvent, SessionId, SessionLifecycleState, SessionRecord,
+};
+use zen_agent_ports::{ChannelStorePort, SessionStorePort};
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_across_reopen(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-store");
+    let now = OffsetDateTime::now_utc();
+
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = first
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let channel = first
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.default",
+            ChannelRiskClass::TeamCollaboration,
+            vec![
+                ChannelCapability::InboundText,
+                ChannelCapability::OutboundText,
+            ],
+            now,
+        ))
+        .await?;
+    let enabled = first
+        .set_channel_enabled(&channel.channel_id, true)
+        .await?
+        .expect("channel should exist");
+    assert_eq!(enabled.state, ChannelState::Enabled);
+
+    let identity = first
+        .upsert_identity_binding(ChannelIdentityBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "feishu-user-1",
+            "default",
+            now,
+        ))
+        .await?;
+    assert_eq!(identity.external_user_id, "feishu-user-1");
+
+    let thread = first
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "thread-1",
+            session.session_id.clone(),
+            "default",
+            now,
+        ))
+        .await?;
+
+    let ingress = first
+        .record_ingress_event(IngressEvent::received_text(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "msg-1",
+            "thread-1",
+            "feishu-user-1",
+            "hello",
+            now,
+        ))
+        .await?;
+    assert_eq!(ingress.external_message_id, "msg-1");
+
+    let egress = first
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            thread.thread_binding_id.clone(),
+            "reply",
+            now,
+        ))
+        .await?;
+    first
+        .enqueue_delivery_attempt(DeliveryAttempt::queued(
+            Uuid::new_v4(),
+            egress.egress_event_id.clone(),
+            now,
+        ))
+        .await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert!(reopened
+        .get_channel_by_adapter_id("feishu.default")
+        .await?
+        .is_some());
+    assert!(reopened
+        .get_identity_binding(&channel.channel_id, "feishu-user-1")
+        .await?
+        .is_some());
+    assert_eq!(
+        reopened
+            .get_thread_binding(&channel.channel_id, "thread-1")
+            .await?
+            .expect("thread binding")
+            .session_id,
+        session.session_id
+    );
+    assert!(reopened
+        .get_ingress_event_by_external_message_id(&channel.channel_id, "msg-1")
+        .await?
+        .is_some());
+    assert_eq!(
+        reopened.list_delivery_attempts(10).await?[0].state,
+        DeliveryAttemptState::Queued
+    );
+    Ok(())
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
