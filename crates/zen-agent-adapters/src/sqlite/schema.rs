@@ -476,6 +476,83 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS stewardship_goals (
+            goal_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            success_criteria TEXT NOT NULL,
+            stewardship_scope TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('ACTIVE','CLOSED','CANCELED')),
+            close_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS follow_up_tasks (
+            follow_up_task_id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            action_summary TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('PENDING','READY','RUNNING','COMPLETED','CANCELED','BLOCKED')),
+            ready_reason TEXT NOT NULL DEFAULT '',
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS watch_triggers (
+            watch_trigger_id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL,
+            follow_up_task_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('TIME','CHANNEL_MESSAGE','TASK_OUTCOME','MANUAL')),
+            state TEXT NOT NULL CHECK(state IN ('ACTIVE','FIRED','CANCELED')),
+            due_at TEXT,
+            channel_adapter_id TEXT NOT NULL DEFAULT '',
+            external_thread_id TEXT NOT NULL DEFAULT '',
+            task_id TEXT NOT NULL DEFAULT '',
+            fire_reason TEXT NOT NULL DEFAULT '',
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id),
+            FOREIGN KEY(follow_up_task_id) REFERENCES follow_up_tasks(follow_up_task_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS goal_memory_links (
+            goal_memory_link_id TEXT PRIMARY KEY,
+            goal_id TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK')),
+            source_id TEXT NOT NULL,
+            source_description TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS session_context_projections (
             projection_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL UNIQUE,
@@ -519,6 +596,60 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "compression_reason",
         "TEXT NOT NULL DEFAULT 'legacy_projection'",
     )
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_stewardship_goals_state_updated
+        ON stewardship_goals(state, updated_at DESC, goal_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_follow_up_tasks_goal_updated
+        ON follow_up_tasks(goal_id, updated_at DESC, follow_up_task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_follow_up_tasks_state_updated
+        ON follow_up_tasks(state, updated_at DESC, follow_up_task_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_due_state
+        ON watch_triggers(state, due_at, watch_trigger_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_goal_updated
+        ON watch_triggers(goal_id, updated_at DESC, watch_trigger_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_goal_memory_links_goal_created
+        ON goal_memory_links(goal_id, created_at DESC, goal_memory_link_id DESC);
+        "#,
+    )
+    .execute(pool)
     .await?;
 
     sqlx::query(
