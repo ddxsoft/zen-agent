@@ -18,7 +18,8 @@ use zen_agent_adapters::{
     FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
-    ChannelIngressRequest, CompatibilityAppService,
+    AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelIngressRequest,
+    CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
 };
@@ -71,6 +72,7 @@ use zen_agent_proto::control::{
     TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
     WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
     approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
     channel_control_server::{ChannelControl, ChannelControlServer},
     compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
     diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
@@ -84,6 +86,14 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, DecideAutonomyReply,
+    DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
+    GetAutonomyLevelReply, GetAutonomyLevelRequest, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
+    ListDelegationScopesReply, ListDelegationScopesRequest, RevokeDelegationScopeReply,
+    RevokeDelegationScopeRequest, SetAutonomyLevelReply, SetAutonomyLevelRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -726,6 +736,149 @@ impl StewardshipControl for ControlPlaneGrpc {
             links: links
                 .into_iter()
                 .map(map_goal_memory_link_snapshot)
+                .collect(),
+        }))
+    }
+}
+
+#[tonic::async_trait]
+impl AutonomyControl for ControlPlaneGrpc {
+    async fn set_autonomy_level(
+        &self,
+        request: tonic::Request<SetAutonomyLevelRequest>,
+    ) -> Result<tonic::Response<SetAutonomyLevelReply>, tonic::Status> {
+        let request = request.into_inner();
+        let level = self
+            .session_runtime
+            .set_workspace_autonomy_level(&request.workspace_id, &request.level)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(SetAutonomyLevelReply {
+            level: Some(map_autonomy_level_snapshot(level)),
+        }))
+    }
+
+    async fn get_autonomy_level(
+        &self,
+        request: tonic::Request<GetAutonomyLevelRequest>,
+    ) -> Result<tonic::Response<GetAutonomyLevelReply>, tonic::Status> {
+        let level = self
+            .session_runtime
+            .get_workspace_autonomy_level(&request.into_inner().workspace_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(GetAutonomyLevelReply {
+            level: Some(map_autonomy_level_snapshot(level)),
+        }))
+    }
+
+    async fn grant_delegation_scope(
+        &self,
+        request: tonic::Request<GrantDelegationScopeRequest>,
+    ) -> Result<tonic::Response<GrantDelegationScopeReply>, tonic::Status> {
+        let request = request.into_inner();
+        let now = OffsetDateTime::now_utc();
+        let starts_at = if request.starts_at.trim().is_empty() {
+            now
+        } else {
+            parse_rfc3339(&request.starts_at).map_err(map_session_runtime_error)?
+        };
+        let expires_at = if request.expires_at.trim().is_empty() {
+            now + time::Duration::hours(1)
+        } else {
+            parse_rfc3339(&request.expires_at).map_err(map_session_runtime_error)?
+        };
+        let scope = self
+            .session_runtime
+            .grant_delegation_scope(zen_agent_app::GrantDelegationScopeRequest {
+                workspace_id: request.workspace_id,
+                goal_id: request.goal_id,
+                autonomy_level: request.autonomy_level,
+                allowed_actions: request.allowed_actions,
+                allowed_tools: request.allowed_tools,
+                allowed_channels: request.allowed_channels,
+                starts_at,
+                expires_at,
+                grant_reason: request.grant_reason,
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(GrantDelegationScopeReply {
+            scope: Some(map_delegation_scope_snapshot(scope)),
+        }))
+    }
+
+    async fn list_delegation_scopes(
+        &self,
+        request: tonic::Request<ListDelegationScopesRequest>,
+    ) -> Result<tonic::Response<ListDelegationScopesReply>, tonic::Status> {
+        let request = request.into_inner();
+        let scopes = self
+            .session_runtime
+            .list_delegation_scopes(
+                &request.workspace_id,
+                (!request.state.is_empty()).then_some(request.state),
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListDelegationScopesReply {
+            scopes: scopes.into_iter().map(map_delegation_scope_snapshot).collect(),
+        }))
+    }
+
+    async fn revoke_delegation_scope(
+        &self,
+        request: tonic::Request<RevokeDelegationScopeRequest>,
+    ) -> Result<tonic::Response<RevokeDelegationScopeReply>, tonic::Status> {
+        let request = request.into_inner();
+        let scope = self
+            .session_runtime
+            .revoke_delegation_scope(&request.delegation_scope_id, request.reason)
+            .await
+            .map_err(map_session_runtime_error)?
+            .map(map_delegation_scope_snapshot);
+        Ok(tonic::Response::new(RevokeDelegationScopeReply { scope }))
+    }
+
+    async fn decide_autonomy(
+        &self,
+        request: tonic::Request<DecideAutonomyRequest>,
+    ) -> Result<tonic::Response<DecideAutonomyReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decision = self
+            .session_runtime
+            .decide_autonomy(AppAutonomyDecisionRequest {
+                workspace_id: request.workspace_id,
+                goal_id: (!request.goal_id.is_empty()).then_some(request.goal_id),
+                session_id: (!request.session_id.is_empty()).then_some(request.session_id),
+                action_kind: request.action_kind,
+                channel_adapter_id: (!request.channel_adapter_id.is_empty())
+                    .then_some(request.channel_adapter_id),
+                tool_name: (!request.tool_name.is_empty()).then_some(request.tool_name),
+                reason: request.reason,
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(DecideAutonomyReply {
+            decision: Some(map_autonomy_decision_snapshot(decision)),
+        }))
+    }
+
+    async fn list_autonomy_audit_events(
+        &self,
+        request: tonic::Request<ListAutonomyAuditEventsRequest>,
+    ) -> Result<tonic::Response<ListAutonomyAuditEventsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let events = self
+            .session_runtime
+            .list_autonomy_audit_events(&request.workspace_id, limit_or_default(request.limit, 20))
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListAutonomyAuditEventsReply {
+            events: events
+                .into_iter()
+                .map(map_autonomy_audit_event_snapshot)
                 .collect(),
         }))
     }
@@ -1679,6 +1832,7 @@ where
         .add_service(ChannelControlServer::new(grpc.clone()))
         .add_service(CompatibilityControlServer::new(grpc.clone()))
         .add_service(StewardshipControlServer::new(grpc.clone()))
+        .add_service(AutonomyControlServer::new(grpc.clone()))
         .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(ProfileControlServer::new(grpc.clone()))
@@ -1992,6 +2146,55 @@ fn map_goal_memory_link_snapshot(
         source_id: link.source_id,
         source_description: link.source_description,
         created_at: link.created_at,
+    }
+}
+
+fn map_autonomy_level_snapshot(
+    level: zen_agent_app::AutonomyLevelSnapshot,
+) -> ProtoAutonomyLevelSnapshot {
+    ProtoAutonomyLevelSnapshot {
+        workspace_id: level.workspace_id,
+        level: level.level,
+    }
+}
+
+fn map_delegation_scope_snapshot(
+    scope: zen_agent_app::DelegationScopeSnapshot,
+) -> ProtoDelegationScopeSnapshot {
+    ProtoDelegationScopeSnapshot {
+        delegation_scope_id: scope.delegation_scope_id,
+        workspace_id: scope.workspace_id,
+        goal_id: scope.goal_id,
+        autonomy_level: scope.autonomy_level,
+        allowed_actions: scope.allowed_actions,
+        allowed_tools: scope.allowed_tools,
+        allowed_channels: scope.allowed_channels,
+        state: scope.state,
+        grant_reason: scope.grant_reason,
+        revoke_reason: scope.revoke_reason,
+    }
+}
+
+fn map_autonomy_decision_snapshot(
+    decision: zen_agent_app::AutonomyDecisionSnapshot,
+) -> ProtoAutonomyDecisionSnapshot {
+    ProtoAutonomyDecisionSnapshot {
+        decision_kind: decision.decision_kind,
+        action_kind: decision.action_kind,
+        reason: decision.reason,
+    }
+}
+
+fn map_autonomy_audit_event_snapshot(
+    event: zen_agent_app::AutonomyAuditEventSnapshot,
+) -> ProtoAutonomyAuditEventSnapshot {
+    ProtoAutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: event.autonomy_audit_event_id,
+        event_kind: event.event_kind,
+        decision_kind: event.decision_kind,
+        action_kind: event.action_kind,
+        reason: event.reason,
+        evidence: event.evidence,
     }
 }
 

@@ -288,6 +288,85 @@ async fn grpc_stewardship_control_lists_explains_and_cancels_followups() -> Resu
 }
 
 #[tokio::test]
+async fn grpc_autonomy_control_grants_revokes_and_audits_delegations() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut sessions =
+        zen_agent_proto::control::session_control_client::SessionControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let session = sessions
+        .start_session(zen_agent_proto::control::StartSessionRequest {})
+        .await?
+        .into_inner();
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let goal = stewardship
+        .create_stewardship_goal(zen_agent_proto::control::CreateStewardshipGoalRequest {
+            title: "Track reply".to_owned(),
+            success_criteria: "Draft after reply.".to_owned(),
+            stewardship_scope: "Draft only.".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .goal
+        .expect("goal");
+
+    let mut autonomy =
+        zen_agent_proto::control::autonomy_control_client::AutonomyControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    autonomy
+        .set_autonomy_level(zen_agent_proto::control::SetAutonomyLevelRequest {
+            workspace_id: "default".to_owned(),
+            level: "SCOPED_AUTO_ACTION".to_owned(),
+        })
+        .await?;
+    let scope = autonomy
+        .grant_delegation_scope(zen_agent_proto::control::GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal.goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["email".to_owned()],
+            starts_at: String::new(),
+            expires_at: String::new(),
+            grant_reason: format!("operator grant for {}", session.session_id),
+        })
+        .await?
+        .into_inner()
+        .scope
+        .expect("scope");
+    let revoked = autonomy
+        .revoke_delegation_scope(zen_agent_proto::control::RevokeDelegationScopeRequest {
+            delegation_scope_id: scope.delegation_scope_id.clone(),
+            reason: "operator revoked".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .scope
+        .expect("revoked");
+    assert_eq!(revoked.state, "REVOKED");
+    let audit = autonomy
+        .list_autonomy_audit_events(zen_agent_proto::control::ListAutonomyAuditEventsRequest {
+            workspace_id: "default".to_owned(),
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+    assert!(!audit.events.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;
@@ -336,6 +415,13 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "EvaluateFollowUpTriggers".to_owned(),
             "ManualResumeFollowUp".to_owned(),
             "ListGoalMemoryLinks".to_owned(),
+            "SetAutonomyLevel".to_owned(),
+            "GetAutonomyLevel".to_owned(),
+            "GrantDelegationScope".to_owned(),
+            "ListDelegationScopes".to_owned(),
+            "RevokeDelegationScope".to_owned(),
+            "DecideAutonomy".to_owned(),
+            "ListAutonomyAuditEvents".to_owned(),
             "GetProviderStatus".to_owned(),
             "ListModels".to_owned(),
             "SwitchModel".to_owned(),

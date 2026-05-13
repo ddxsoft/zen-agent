@@ -1,4 +1,5 @@
 use zen_agent_proto::control::{
+    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
     CancelTaskReply, ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply,
     GetProviderStatusRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
     GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
@@ -13,6 +14,7 @@ use zen_agent_proto::control::{
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, TaskSnapshot, WatchSessionEventsReply, WatchSessionEventsRequest,
     WatchTaskEventsReply, approval_control_client::ApprovalControlClient,
+    autonomy_control_client::AutonomyControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
@@ -393,6 +395,54 @@ fn proto_exposes_m2_stewardship_control_contract() {
     assert_eq!(trigger.kind, "TIME");
     assert_eq!(link.kind, "TASK");
     assert_eq!(tick.ready_follow_up_count, 1);
+}
+
+#[test]
+fn proto_exposes_m3_autonomy_control_contract() {
+    let _client = std::any::type_name::<AutonomyControlClient<tonic::transport::Channel>>();
+    let level = AutonomyLevelSnapshot {
+        workspace_id: "default".to_owned(),
+        level: "SCOPED_AUTO_ACTION".to_owned(),
+    };
+    let scope = zen_agent_proto::control::DelegationScopeSnapshot {
+        delegation_scope_id: "scope-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        autonomy_level: level.level.clone(),
+        allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+        allowed_channels: vec!["email".to_owned()],
+        state: "ACTIVE".to_owned(),
+        grant_reason: "operator grant".to_owned(),
+        ..Default::default()
+    };
+    let decision = AutonomyDecisionSnapshot {
+        decision_kind: "ALLOWED".to_owned(),
+        action_kind: "DRAFT_RESPONSE".to_owned(),
+        reason: "active delegation scope matched".to_owned(),
+    };
+    let audit = AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: "audit-1".to_owned(),
+        event_kind: "DECISION_RECORDED".to_owned(),
+        decision_kind: decision.decision_kind.clone(),
+        action_kind: decision.action_kind.clone(),
+        reason: decision.reason.clone(),
+        evidence: "goal=goal-1".to_owned(),
+    };
+
+    let listed = zen_agent_proto::control::ListDelegationScopesReply {
+        scopes: vec![scope.clone()],
+    };
+    let audit_list = zen_agent_proto::control::ListAutonomyAuditEventsReply {
+        events: vec![audit],
+    };
+
+    assert_eq!(scope.state, "ACTIVE");
+    assert_eq!(listed.scopes[0].allowed_actions, vec!["DRAFT_RESPONSE"]);
+    assert_eq!(audit_list.events[0].event_kind, "DECISION_RECORDED");
+    let _ = zen_agent_proto::control::SetAutonomyLevelRequest {
+        workspace_id: level.workspace_id,
+        level: level.level,
+    };
 }
 
 #[test]

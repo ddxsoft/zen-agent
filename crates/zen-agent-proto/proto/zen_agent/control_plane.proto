@@ -899,6 +899,114 @@ message ListGoalMemoryLinksReply {
   repeated GoalMemoryLinkSnapshot links = 1;
 }
 
+message AutonomyLevelSnapshot {
+  string workspace_id = 1;
+  string level = 2;
+}
+
+message DelegationScopeSnapshot {
+  string delegation_scope_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string autonomy_level = 4;
+  repeated string allowed_actions = 5;
+  repeated string allowed_tools = 6;
+  repeated string allowed_channels = 7;
+  string state = 8;
+  string grant_reason = 9;
+  string revoke_reason = 10;
+}
+
+message AutonomyDecisionSnapshot {
+  string decision_kind = 1;
+  string action_kind = 2;
+  string reason = 3;
+}
+
+message AutonomyAuditEventSnapshot {
+  string autonomy_audit_event_id = 1;
+  string event_kind = 2;
+  string decision_kind = 3;
+  string action_kind = 4;
+  string reason = 5;
+  string evidence = 6;
+}
+
+message SetAutonomyLevelRequest {
+  string workspace_id = 1;
+  string level = 2;
+}
+
+message SetAutonomyLevelReply {
+  optional AutonomyLevelSnapshot level = 1;
+}
+
+message GetAutonomyLevelRequest {
+  string workspace_id = 1;
+}
+
+message GetAutonomyLevelReply {
+  optional AutonomyLevelSnapshot level = 1;
+}
+
+message GrantDelegationScopeRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string autonomy_level = 3;
+  repeated string allowed_actions = 4;
+  repeated string allowed_tools = 5;
+  repeated string allowed_channels = 6;
+  string starts_at = 7;
+  string expires_at = 8;
+  string grant_reason = 9;
+}
+
+message GrantDelegationScopeReply {
+  optional DelegationScopeSnapshot scope = 1;
+}
+
+message ListDelegationScopesRequest {
+  string workspace_id = 1;
+  string state = 2;
+  uint32 limit = 3;
+}
+
+message ListDelegationScopesReply {
+  repeated DelegationScopeSnapshot scopes = 1;
+}
+
+message RevokeDelegationScopeRequest {
+  string delegation_scope_id = 1;
+  string reason = 2;
+}
+
+message RevokeDelegationScopeReply {
+  optional DelegationScopeSnapshot scope = 1;
+}
+
+message DecideAutonomyRequest {
+  string workspace_id = 1;
+  string action_kind = 2;
+  string goal_id = 3;
+  string session_id = 4;
+  string channel_adapter_id = 5;
+  string tool_name = 6;
+  string reason = 7;
+}
+
+message DecideAutonomyReply {
+  optional AutonomyDecisionSnapshot decision = 1;
+}
+
+message ListAutonomyAuditEventsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ListAutonomyAuditEventsReply {
+  repeated AutonomyAuditEventSnapshot events = 1;
+}
+
 service HealthControl {
   rpc Check(HealthCheckRequest) returns (HealthCheckReply);
 }
@@ -940,6 +1048,16 @@ service StewardshipControl {
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
   rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
   rpc ListGoalMemoryLinks(ListGoalMemoryLinksRequest) returns (ListGoalMemoryLinksReply);
+}
+
+service AutonomyControl {
+  rpc SetAutonomyLevel(SetAutonomyLevelRequest) returns (SetAutonomyLevelReply);
+  rpc GetAutonomyLevel(GetAutonomyLevelRequest) returns (GetAutonomyLevelReply);
+  rpc GrantDelegationScope(GrantDelegationScopeRequest) returns (GrantDelegationScopeReply);
+  rpc ListDelegationScopes(ListDelegationScopesRequest) returns (ListDelegationScopesReply);
+  rpc RevokeDelegationScope(RevokeDelegationScopeRequest) returns (RevokeDelegationScopeReply);
+  rpc DecideAutonomy(DecideAutonomyRequest) returns (DecideAutonomyReply);
+  rpc ListAutonomyAuditEvents(ListAutonomyAuditEventsRequest) returns (ListAutonomyAuditEventsReply);
 }
 
 service ProviderControl {
