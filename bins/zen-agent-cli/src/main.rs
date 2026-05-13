@@ -51,6 +51,10 @@ pub(crate) enum Command {
         #[arg(long = "skill")]
         skill_names: Vec<String>,
     },
+    Channel {
+        #[command(subcommand)]
+        command: ChannelCommand,
+    },
     Tasks,
     InspectSession {
         session_id: String,
@@ -194,9 +198,39 @@ pub(crate) enum SkillLifecycleCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum ChannelCommand {
+    List,
+    Enable {
+        adapter_id: String,
+    },
+    Disable {
+        adapter_id: String,
+    },
+    Test {
+        adapter_id: String,
+    },
+    Submit {
+        adapter_id: String,
+        external_message_id: String,
+        external_thread_id: String,
+        external_user_id: String,
+        text: String,
+    },
+    Threads {
+        adapter_id: Option<String>,
+    },
+    Delivery {
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand};
+    use super::{
+        ChannelCommand, Cli, Command, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand,
+    };
     use clap::Parser;
 
     #[test]
@@ -307,13 +341,7 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
-            "zen-agent-cli",
-            "approve",
-            "approval-1",
-            "--note",
-            "ok",
-        ]);
+        let cli = Cli::parse_from(["zen-agent-cli", "approve", "approval-1", "--note", "ok"]);
         match cli.command {
             Command::Approve {
                 approval_request_id,
@@ -431,6 +459,22 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "channel", "list"]);
+        match cli.command {
+            Command::Channel {
+                command: ChannelCommand::List,
+            } => {}
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "channel", "enable", "feishu.default"]);
+        match cli.command {
+            Command::Channel {
+                command: ChannelCommand::Enable { adapter_id },
+            } => assert_eq!(adapter_id, "feishu.default"),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }
 
@@ -438,24 +482,28 @@ mod tests {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Err(error) = run_cli(cli).await {
-        eprint!("{}", zen_agent_cli::format_operator_error(&error.to_string()));
+        eprint!(
+            "{}",
+            zen_agent_cli::format_operator_error(&error.to_string())
+        );
         std::process::exit(1);
     }
     Ok(())
 }
 
 async fn run_cli(cli: Cli) -> Result<()> {
-    let endpoint = zen_agent_cli::config::service_endpoint_with_profile(
-        cli.endpoint,
-        cli.profile_dir,
-    )?;
+    let endpoint =
+        zen_agent_cli::config::service_endpoint_with_profile(cli.endpoint, cli.profile_dir)?;
 
     match cli.command {
         Command::Status => {
             print!("{}", zen_agent_cli::run_status_command(endpoint).await?);
         }
         Command::StartSession => {
-            print!("{}", zen_agent_cli::run_start_session_command(endpoint).await?);
+            print!(
+                "{}",
+                zen_agent_cli::run_start_session_command(endpoint).await?
+            );
         }
         Command::Prompt {
             session_id,
@@ -513,16 +561,25 @@ async fn run_cli(cli: Cli) -> Result<()> {
             print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
         }
         Command::Compatibility => {
-            print!("{}", zen_agent_cli::run_compatibility_command(endpoint).await?);
+            print!(
+                "{}",
+                zen_agent_cli::run_compatibility_command(endpoint).await?
+            );
         }
         Command::Models => {
             print!("{}", zen_agent_cli::run_models_command(endpoint).await?);
         }
         Command::ProviderStatus => {
-            print!("{}", zen_agent_cli::run_provider_status_command(endpoint).await?);
+            print!(
+                "{}",
+                zen_agent_cli::run_provider_status_command(endpoint).await?
+            );
         }
         Command::SwitchModel { model } => {
-            print!("{}", zen_agent_cli::run_switch_model_command(endpoint, model).await?);
+            print!(
+                "{}",
+                zen_agent_cli::run_switch_model_command(endpoint, model).await?
+            );
         }
         Command::GatewaySend {
             gateway_name,
@@ -542,6 +599,66 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 .await?
             );
         }
+        Command::Channel { command } => match command {
+            ChannelCommand::List => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_list_command(endpoint).await?
+                );
+            }
+            ChannelCommand::Enable { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_set_enabled_command(endpoint, adapter_id, true)
+                        .await?
+                );
+            }
+            ChannelCommand::Disable { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_set_enabled_command(endpoint, adapter_id, false)
+                        .await?
+                );
+            }
+            ChannelCommand::Test { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_test_command(endpoint, adapter_id).await?
+                );
+            }
+            ChannelCommand::Submit {
+                adapter_id,
+                external_message_id,
+                external_thread_id,
+                external_user_id,
+                text,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_submit_command(
+                        endpoint,
+                        adapter_id,
+                        external_message_id,
+                        external_thread_id,
+                        external_user_id,
+                        text,
+                    )
+                    .await?
+                );
+            }
+            ChannelCommand::Threads { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_threads_command(endpoint, adapter_id).await?
+                );
+            }
+            ChannelCommand::Delivery { limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_delivery_command(endpoint, limit).await?
+                );
+            }
+        },
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
         }
@@ -574,8 +691,13 @@ async fn run_cli(cli: Cli) -> Result<()> {
         } => {
             print!(
                 "{}",
-                zen_agent_cli::run_inspect_task_command(endpoint, task_id, after_sequence_no, limit)
-                    .await?
+                zen_agent_cli::run_inspect_task_command(
+                    endpoint,
+                    task_id,
+                    after_sequence_no,
+                    limit
+                )
+                .await?
             );
         }
         Command::CancelTask { task_id, note } => {
@@ -624,7 +746,8 @@ async fn run_cli(cli: Cli) -> Result<()> {
             ProfileCommand::List { state, limit } => {
                 print!(
                     "{}",
-                    zen_agent_cli::run_profile_list_command(endpoint, state, limit as usize).await?
+                    zen_agent_cli::run_profile_list_command(endpoint, state, limit as usize)
+                        .await?
                 );
             }
             ProfileCommand::Get { profile_fact_id } => {
@@ -650,7 +773,10 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 );
             }
             ProfileCommand::Reset => {
-                print!("{}", zen_agent_cli::run_profile_reset_command(endpoint).await?);
+                print!(
+                    "{}",
+                    zen_agent_cli::run_profile_reset_command(endpoint).await?
+                );
             }
         },
         Command::SkillCandidates { command } => match command {

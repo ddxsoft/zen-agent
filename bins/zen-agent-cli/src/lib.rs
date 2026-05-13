@@ -430,6 +430,105 @@ pub fn format_models(models: &[client::ModelDescriptorSnapshot]) -> String {
         .join("\n")
 }
 
+pub fn format_channels(channels: &[client::ChannelSnapshot]) -> String {
+    channels
+        .iter()
+        .map(|channel| {
+            format!(
+                concat!(
+                    "adapter_id: {adapter_id}\n",
+                    "kind: {kind}\n",
+                    "state: {state}\n",
+                    "risk_class: {risk_class}\n",
+                    "capabilities: {capabilities}\n"
+                ),
+                adapter_id = channel.adapter_id,
+                kind = channel.kind,
+                state = channel.state,
+                risk_class = channel.risk_class,
+                capabilities = channel.capabilities.join(","),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_channel_thread_bindings(bindings: &[client::ChannelThreadBindingSnapshot]) -> String {
+    bindings
+        .iter()
+        .map(|binding| {
+            format!(
+                concat!(
+                    "thread_binding_id: {thread_binding_id}\n",
+                    "adapter_id: {adapter_id}\n",
+                    "external_thread_id: {external_thread_id}\n",
+                    "session_id: {session_id}\n",
+                    "state: {state}\n"
+                ),
+                thread_binding_id = binding.thread_binding_id,
+                adapter_id = binding.adapter_id,
+                external_thread_id = binding.external_thread_id,
+                session_id = binding.session_id,
+                state = binding.state,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_channel_delivery_attempts(
+    attempts: &[client::ChannelDeliveryAttemptSnapshot],
+) -> String {
+    attempts
+        .iter()
+        .map(|attempt| {
+            format!(
+                concat!(
+                    "delivery_attempt_id: {delivery_attempt_id}\n",
+                    "egress_event_id: {egress_event_id}\n",
+                    "state: {state}\n",
+                    "details: {details}\n"
+                ),
+                delivery_attempt_id = attempt.delivery_attempt_id,
+                egress_event_id = attempt.egress_event_id,
+                state = attempt.state,
+                details = attempt.details,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_channel_test_result(result: &client::ChannelTestResultSnapshot) -> String {
+    format!(
+        concat!(
+            "adapter_id: {adapter_id}\n",
+            "status: {status}\n",
+            "details: {details}\n"
+        ),
+        adapter_id = result.adapter_id,
+        status = result.status,
+        details = result.details,
+    )
+}
+
+pub fn format_channel_ingress_submit(result: &client::ChannelIngressSubmitSnapshot) -> String {
+    format!(
+        concat!(
+            "session_id: {session_id}\n",
+            "task_id: {task_id}\n",
+            "task_state: {task_state}\n",
+            "created_session: {created_session}\n",
+            "duplicate_ingress: {duplicate_ingress}\n"
+        ),
+        session_id = result.session_id,
+        task_id = result.task_id,
+        task_state = result.task_lifecycle_state,
+        created_session = result.created_session,
+        duplicate_ingress = result.duplicate_ingress,
+    )
+}
+
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(format!(
@@ -518,6 +617,60 @@ pub async fn run_compatibility_command(endpoint: String) -> Result<String> {
         })
         .collect::<Vec<_>>()
         .join("\n"))
+}
+
+pub async fn run_channel_list_command(endpoint: String) -> Result<String> {
+    let channels = client::list_channels(endpoint).await?;
+    Ok(format_channels(&channels))
+}
+
+pub async fn run_channel_set_enabled_command(
+    endpoint: String,
+    adapter_id: String,
+    enabled: bool,
+) -> Result<String> {
+    let channel = client::set_channel_enabled(endpoint, adapter_id, enabled)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
+    Ok(format_channels(&[channel]))
+}
+
+pub async fn run_channel_test_command(endpoint: String, adapter_id: String) -> Result<String> {
+    let result = client::test_channel(endpoint, adapter_id).await?;
+    Ok(format_channel_test_result(&result))
+}
+
+pub async fn run_channel_submit_command(
+    endpoint: String,
+    adapter_id: String,
+    external_message_id: String,
+    external_thread_id: String,
+    external_user_id: String,
+    text: String,
+) -> Result<String> {
+    let result = client::submit_channel_ingress(
+        endpoint,
+        adapter_id,
+        external_message_id,
+        external_thread_id,
+        external_user_id,
+        text,
+    )
+    .await?;
+    Ok(format_channel_ingress_submit(&result))
+}
+
+pub async fn run_channel_threads_command(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<String> {
+    let bindings = client::list_channel_thread_bindings(endpoint, adapter_id).await?;
+    Ok(format_channel_thread_bindings(&bindings))
+}
+
+pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Result<String> {
+    let attempts = client::list_channel_delivery_attempts(endpoint, limit).await?;
+    Ok(format_channel_delivery_attempts(&attempts))
 }
 
 pub async fn run_start_session_command(endpoint: String) -> Result<String> {

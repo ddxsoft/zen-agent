@@ -255,14 +255,9 @@ async fn watch_events_command_prints_streamed_runtime_events() -> Result<()> {
     let session_id = start_session(endpoint.clone()).await?;
 
     submit_prompt(endpoint.clone(), session_id.clone(), "hello world").await?;
-    let output = zen_agent_cli::run_watch_events_command(
-        endpoint.clone(),
-        session_id.clone(),
-        1,
-        32,
-        8,
-    )
-    .await?;
+    let output =
+        zen_agent_cli::run_watch_events_command(endpoint.clone(), session_id.clone(), 1, 32, 8)
+            .await?;
 
     assert!(output.contains("REPLAY") || output.contains("LIVE"));
     assert!(
@@ -316,7 +311,8 @@ async fn cli_approval_safety_smoke() -> Result<()> {
 
 #[tokio::test]
 async fn cli_model_switch_smoke() -> Result<()> {
-    let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-model-switch-{}", Uuid::new_v4()));
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-cli-model-switch-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
     let addr = reserve_local_addr().await?;
@@ -462,6 +458,28 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 }
 
 #[test]
+fn cli_formats_channel_list_and_delivery_attempts() {
+    let channels = vec![zen_agent_cli::client::ChannelSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        kind: "FEISHU".to_owned(),
+        state: "ENABLED".to_owned(),
+        risk_class: "TEAM_COLLABORATION".to_owned(),
+        capabilities: vec!["INBOUND_TEXT".to_owned(), "OUTBOUND_TEXT".to_owned()],
+    }];
+    let output = zen_agent_cli::format_channels(&channels);
+    assert!(output.contains("feishu.default"));
+    assert!(output.contains("ENABLED"));
+
+    let attempts = vec![zen_agent_cli::client::ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: "attempt-1".to_owned(),
+        egress_event_id: "egress-1".to_owned(),
+        state: "QUEUED".to_owned(),
+        details: "".to_owned(),
+    }];
+    assert!(zen_agent_cli::format_channel_delivery_attempts(&attempts).contains("QUEUED"));
+}
+
+#[test]
 fn cli_diagnostics_formats_latest_tool_outcome_contract() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_tool_name: "native.fs.write".to_owned(),
@@ -488,20 +506,21 @@ fn cli_diagnostics_formats_latest_tool_outcome_contract() {
 
 #[test]
 fn cli_formats_profile_facts_with_confidence_and_source_count() {
-    let rendered = zen_agent_cli::format_profile_facts(&[zen_agent_cli::client::ProfileFactSnapshot {
-        profile_fact_id: "profile-1".to_owned(),
-        profile_key: "preference.output.concise_plans".to_owned(),
-        workspace_id: None,
-        kind: "PREFERENCE".to_owned(),
-        scope: "USER".to_owned(),
-        state: "ACTIVE".to_owned(),
-        value: "Prefer concise implementation plans.".to_owned(),
-        explanation: "Derived from repeated concise plan requests.".to_owned(),
-        confidence: 75,
-        stable_evidence_count: 2,
-        source_experience_ids: vec!["experience-1".to_owned(), "experience-2".to_owned()],
-        disabled_reason: None,
-    }]);
+    let rendered =
+        zen_agent_cli::format_profile_facts(&[zen_agent_cli::client::ProfileFactSnapshot {
+            profile_fact_id: "profile-1".to_owned(),
+            profile_key: "preference.output.concise_plans".to_owned(),
+            workspace_id: None,
+            kind: "PREFERENCE".to_owned(),
+            scope: "USER".to_owned(),
+            state: "ACTIVE".to_owned(),
+            value: "Prefer concise implementation plans.".to_owned(),
+            explanation: "Derived from repeated concise plan requests.".to_owned(),
+            confidence: 75,
+            stable_evidence_count: 2,
+            source_experience_ids: vec!["experience-1".to_owned(), "experience-2".to_owned()],
+            disabled_reason: None,
+        }]);
 
     assert!(rendered.contains("profile_key: preference.output.concise_plans"));
     assert!(rendered.contains("state: ACTIVE"));
@@ -524,8 +543,8 @@ fn cli_formats_profile_explanation_with_source_experience_ids() {
 
 #[test]
 fn cli_renders_skill_candidate_review_queue() {
-    let rendered =
-        zen_agent_cli::format_skill_candidate_list(&[zen_agent_cli::client::SkillCandidateSnapshot {
+    let rendered = zen_agent_cli::format_skill_candidate_list(&[
+        zen_agent_cli::client::SkillCandidateSnapshot {
             skill_candidate_id: "candidate-1".to_owned(),
             dedupe_key: "skill-candidate:task_pattern:concise-plan-validation:LOW".to_owned(),
             title: "Concise implementation planning workflow".to_owned(),
@@ -542,7 +561,8 @@ fn cli_renders_skill_candidate_review_queue() {
             state: "NEEDS_REVIEW".to_owned(),
             confidence: 75,
             review_decision: None,
-        }]);
+        },
+    ]);
 
     assert!(rendered.contains("candidate-1"));
     assert!(rendered.contains("NEEDS_REVIEW"));
@@ -552,8 +572,8 @@ fn cli_renders_skill_candidate_review_queue() {
 
 #[test]
 fn cli_renders_skill_lifecycle_registry_entries() {
-    let rendered =
-        zen_agent_cli::format_skill_registry_entries(&[zen_agent_cli::client::SkillRegistryEntrySnapshot {
+    let rendered = zen_agent_cli::format_skill_registry_entries(&[
+        zen_agent_cli::client::SkillRegistryEntrySnapshot {
             skill_registry_entry_id: "entry-1".to_owned(),
             stable_name: "skill.lifecycle.concise-planning".to_owned(),
             display_name: "Concise planning workflow".to_owned(),
@@ -574,7 +594,8 @@ fn cli_renders_skill_lifecycle_registry_entries() {
                 latest_outcome: Some("COMPLETED".to_owned()),
                 source_candidate_id: Some("candidate-1".to_owned()),
             }],
-        }]);
+        },
+    ]);
 
     assert!(rendered.contains("entry-1"));
     assert!(rendered.contains("skill.lifecycle.concise-planning"));
@@ -622,21 +643,22 @@ fn cli_diagnostics_formats_normalized_provider_error_contract() {
 
 #[test]
 fn cli_formats_provider_status_with_normalized_capability_metadata() {
-    let rendered = zen_agent_cli::format_provider_status(&zen_agent_cli::client::ProviderStatusSnapshot {
-        provider: "stub".to_owned(),
-        active_model: "stub-alt".to_owned(),
-        base_url: None,
-        api_key_env: None,
-        timeout_secs: 30,
-        streaming: true,
-        tool_calls: false,
-        max_context_units: Some(4_000),
-        unsupported_feature_reason: None,
-        streaming_state: "supported".to_owned(),
-        streaming_unsupported_reason: None,
-        tool_calls_state: "unsupported".to_owned(),
-        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
-    });
+    let rendered =
+        zen_agent_cli::format_provider_status(&zen_agent_cli::client::ProviderStatusSnapshot {
+            provider: "stub".to_owned(),
+            active_model: "stub-alt".to_owned(),
+            base_url: None,
+            api_key_env: None,
+            timeout_secs: 30,
+            streaming: true,
+            tool_calls: false,
+            max_context_units: Some(4_000),
+            unsupported_feature_reason: None,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "unsupported".to_owned(),
+            tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        });
 
     assert!(rendered.contains("streaming_state: supported"));
     assert!(rendered.contains("tool_calls_state: unsupported"));
@@ -645,17 +667,18 @@ fn cli_formats_provider_status_with_normalized_capability_metadata() {
 
 #[test]
 fn cli_formats_models_with_normalized_capability_metadata() {
-    let rendered = zen_agent_cli::format_models(&[zen_agent_cli::client::ModelDescriptorSnapshot {
-        model: "stub-alt".to_owned(),
-        display_name: "Stub Alt".to_owned(),
-        max_context_units: Some(4_000),
-        supports_tools: false,
-        supports_streaming: true,
-        streaming_state: "supported".to_owned(),
-        streaming_unsupported_reason: None,
-        tool_calls_state: "unsupported".to_owned(),
-        tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
-    }]);
+    let rendered =
+        zen_agent_cli::format_models(&[zen_agent_cli::client::ModelDescriptorSnapshot {
+            model: "stub-alt".to_owned(),
+            display_name: "Stub Alt".to_owned(),
+            max_context_units: Some(4_000),
+            supports_tools: false,
+            supports_streaming: true,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "unsupported".to_owned(),
+            tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+        }]);
 
     assert!(rendered.contains("tool_calls_state: unsupported"));
     assert!(rendered.contains("tool_calls_unsupported_reason: model_unsupported"));
@@ -685,12 +708,7 @@ async fn interrupt_and_resume_commands_roundtrip_session_lifecycle() -> Result<(
 async fn cli_inspect_session_after_resume_preserves_pending_approval_observation() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
-    submit_prompt(
-        endpoint.clone(),
-        session_id.clone(),
-        "approval:deploy prod",
-    )
-    .await?;
+    submit_prompt(endpoint.clone(), session_id.clone(), "approval:deploy prod").await?;
 
     zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
     zen_agent_cli::run_resume_session_command(endpoint.clone(), session_id.clone()).await?;
@@ -713,12 +731,9 @@ async fn cli_inspect_session_after_resume_preserves_pending_approval_observation
 async fn cli_cancel_waiting_approval_while_interrupted_converges_after_resume() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = start_session(endpoint.clone()).await?;
-    let task_id = submit_prompt_and_return_task(
-        endpoint.clone(),
-        session_id.clone(),
-        "approval:deploy prod",
-    )
-    .await?;
+    let task_id =
+        submit_prompt_and_return_task(endpoint.clone(), session_id.clone(), "approval:deploy prod")
+            .await?;
 
     zen_agent_cli::run_interrupt_session_command(endpoint.clone(), session_id.clone()).await?;
     let canceled = zen_agent_cli::run_cancel_task_command(
@@ -944,8 +959,8 @@ async fn inspect_session_command_renders_budget_and_recent_events() -> Result<()
     )
     .await?;
 
-    let output = zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 1, 8)
-        .await?;
+    let output =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 1, 8).await?;
 
     assert!(output.contains("consumed_tool_units"));
     assert!(output.contains("ToolCallCompleted"));
@@ -1066,7 +1081,8 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
     let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
 
     let output =
-        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
 
     assert!(output.contains("zen-agent-service"));
     assert!(output.contains("SERVING"));
@@ -1150,18 +1166,17 @@ async fn spawn_test_server() -> Result<(
 async fn spawn_profile_service(
     profile_dir: &std::path::Path,
 ) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server_task = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
-        zen_agent_service::run_with_listener_config_shutdown(
-            listener,
-            config,
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
         .await
     });
     Ok((shutdown_tx, server_task))
@@ -1172,7 +1187,10 @@ async fn reserve_local_addr() -> Result<std::net::SocketAddr> {
     Ok(listener.local_addr()?)
 }
 
-fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: std::net::SocketAddr) -> Result<()> {
+fn write_profile_endpoints(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: std::net::SocketAddr,
+) -> Result<()> {
     std::fs::write(
         &layout.service_config_path,
         format!(
@@ -1253,7 +1271,10 @@ fn write_provider_switch_profile(
 
 fn write_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
     std::fs::write(
-        layout.profile_dir.join("skills").join("safe-execution.json"),
+        layout
+            .profile_dir
+            .join("skills")
+            .join("safe-execution.json"),
         r#"{
   "name":"skill.safe-execution",
   "description":"Keep work aligned with policy, approval, and sandbox boundaries.",
@@ -1279,4 +1300,3 @@ fn extract_field(output: &str, field: &str) -> String {
         .trim()
         .to_owned()
 }
-
