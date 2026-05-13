@@ -1,3 +1,4 @@
+mod channel_delivery;
 mod channel_ingress;
 mod compatibility;
 mod context_recovery;
@@ -34,11 +35,12 @@ use zen_agent_ports::{
     RuntimeEventStorePort,
 };
 
-pub use compatibility::{
-    CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
-};
+pub use channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot};
 pub use channel_ingress::{
     ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
+};
+pub use compatibility::{
+    CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
 pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use service_shell::{
@@ -46,15 +48,14 @@ pub use service_shell::{
 };
 pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
-    ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySubmitPromptResult,
-    GatewaySnapshot, PluginSnapshot, InterruptSessionResult, MemorySnapshot,
-    ProfileFactSnapshot, SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot,
-    SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot, SkillVersionSnapshot,
-    RememberedApprovalDecisionSnapshot, RespondApprovalOptions, ResumeSessionResult,
-    RuntimeEventDeltaSnapshot,
-    SchedulerTickResult, SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot,
-    SessionTranscriptSnapshot, SkillSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
-    TaskRuntimeSnapshot, ToolCallSnapshot,
+    ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySnapshot,
+    GatewaySubmitPromptResult, InterruptSessionResult, MemorySnapshot, PluginSnapshot,
+    ProfileFactSnapshot, RememberedApprovalDecisionSnapshot, RespondApprovalOptions,
+    ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
+    SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot, SkillCandidateSourceSnapshot,
+    SkillRegistryEntrySnapshot, SkillSnapshot, SkillVersionSnapshot, TaskDiagnosticsSnapshot,
+    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 
@@ -189,7 +190,10 @@ impl ProfileFactStorePort for FaultInjectingProfileFactStore {
         self.inner.upsert_profile_fact(fact).await
     }
 
-    async fn get_profile_fact(&self, profile_fact_id: &ProfileFactId) -> Result<Option<ProfileFact>> {
+    async fn get_profile_fact(
+        &self,
+        profile_fact_id: &ProfileFactId,
+    ) -> Result<Option<ProfileFact>> {
         self.inner.get_profile_fact(profile_fact_id).await
     }
 
@@ -218,7 +222,9 @@ impl ProfileFactStorePort for FaultInjectingProfileFactStore {
         profile_fact_id: &ProfileFactId,
         reason: String,
     ) -> Result<Option<ProfileFact>> {
-        self.inner.disable_profile_fact(profile_fact_id, reason).await
+        self.inner
+            .disable_profile_fact(profile_fact_id, reason)
+            .await
     }
 
     async fn reset_profile_facts(&self) -> Result<u64> {
@@ -439,7 +445,10 @@ where
     .await
 }
 
-pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog<M, K>(
+pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog<
+    M,
+    K,
+>(
     database_url: &str,
     workspace_root: PathBuf,
     chat_model: M,
@@ -611,7 +620,8 @@ pub async fn build_projection_read_test_service_with_database_url(
     ))
 }
 
-pub async fn build_memory_recall_failing_test_service() -> anyhow::Result<RecallFailingTestAppService> {
+pub async fn build_memory_recall_failing_test_service(
+) -> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-recall-failing-app-{}.sqlite3",
@@ -656,7 +666,8 @@ pub async fn build_memory_recall_failing_test_service_with_database_url(
     ))
 }
 
-pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFailingTestAppService> {
+pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFailingTestAppService>
+{
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-write-failing-app-{}.sqlite3",
@@ -743,8 +754,8 @@ pub fn build_bootstrap_workspace() -> WorkspaceId {
     bootstrap_workspace("default")
 }
 
-pub async fn build_compatibility_snapshot_for_p5_m4(
-) -> anyhow::Result<CompatibilityMatrixSnapshot> {
+pub async fn build_compatibility_snapshot_for_p5_m4() -> anyhow::Result<CompatibilityMatrixSnapshot>
+{
     let service = CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4());
     service.list_compatibility().await
 }

@@ -10,38 +10,41 @@ use zen_agent_domain::{
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
-    BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
-    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
+    BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel,
+    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
     ChannelState, ChannelThreadBinding, ChatCompletionOutcome, ChatCompletionRequest,
-    ContextSignalEmittedPayload, ExperienceRecord, IngressEvent,
-    GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, ProfileFactState, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord,
+    GatewayIngressReceivedPayload, IngressEvent, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
     ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillContextAttachedPayload,
-    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextBlock, TaskCreatedPayload,
-    TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId,
+    SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
+    SkillVersionRolloutState, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord,
+    TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
     ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
     ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind,
     ToolRuntimeOutcome, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
-    ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
+    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
+    SkillCandidateStorePort, SkillRegistryStorePort, TaskEventStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
     build_bootstrap_workspace,
-    channel_ingress::{ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot},
+    channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot},
+    channel_ingress::{
+        ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
+    },
     context_recovery::load_or_rebuild_session_prompt_context,
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
@@ -49,9 +52,7 @@ use crate::{
     prompt_assembly::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
-    skill_candidate_pipeline::{
-        derive_skill_candidate_dedupe_key, derive_skill_candidate_update,
-    },
+    skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     transcript_projection::project_transcript,
 };
 
@@ -467,7 +468,29 @@ struct SkillAttachment {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G> {
+pub struct SessionRuntimeAppService<
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -871,11 +894,13 @@ where
     }
 
     pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.set_channel_enabled_by_adapter_id(adapter_id, true).await
+        self.set_channel_enabled_by_adapter_id(adapter_id, true)
+            .await
     }
 
     pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
-        self.set_channel_enabled_by_adapter_id(adapter_id, false).await
+        self.set_channel_enabled_by_adapter_id(adapter_id, false)
+            .await
     }
 
     async fn set_channel_enabled_by_adapter_id(
@@ -1001,7 +1026,9 @@ where
             now,
         );
         event.attachments_json = request.attachments_json;
-        self.gateway_binding_store.record_ingress_event(event).await?;
+        self.gateway_binding_store
+            .record_ingress_event(event)
+            .await?;
 
         Ok(ChannelIngressResult {
             session_id: result.session_id,
@@ -1017,10 +1044,11 @@ where
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
         let channel = match adapter_id {
-            Some(adapter_id) => self
-                .gateway_binding_store
-                .get_channel_by_adapter_id(adapter_id)
-                .await?,
+            Some(adapter_id) => {
+                self.gateway_binding_store
+                    .get_channel_by_adapter_id(adapter_id)
+                    .await?
+            }
             None => None,
         };
         let bindings = self
@@ -1036,9 +1064,73 @@ where
             else {
                 continue;
             };
-            snapshots.push(build_channel_thread_binding_snapshot(binding, channel.adapter_id));
+            snapshots.push(build_channel_thread_binding_snapshot(
+                binding,
+                channel.adapter_id,
+            ));
         }
         Ok(snapshots)
+    }
+
+    pub async fn queue_channel_assistant_response(
+        &self,
+        session_id: &str,
+        body_text: String,
+    ) -> Result<QueuedChannelDeliverySnapshot> {
+        let session_id = SessionId(Uuid::parse_str(session_id)?);
+        let Some(thread) = self
+            .gateway_binding_store
+            .list_thread_bindings(None)
+            .await?
+            .into_iter()
+            .find(|binding| binding.session_id == session_id)
+        else {
+            return Err(anyhow!("channel thread binding not found for session"));
+        };
+
+        let now = OffsetDateTime::now_utc();
+        let egress = self
+            .gateway_binding_store
+            .record_egress_event(EgressEvent::assistant_response(
+                Uuid::new_v4(),
+                thread.channel_id,
+                thread.thread_binding_id,
+                body_text,
+                now,
+            ))
+            .await?;
+        let attempt = self
+            .gateway_binding_store
+            .enqueue_delivery_attempt(DeliveryAttempt::queued(
+                Uuid::new_v4(),
+                egress.egress_event_id.clone(),
+                now,
+            ))
+            .await?;
+        Ok(QueuedChannelDeliverySnapshot {
+            egress_event_id: egress.egress_event_id.0.to_string(),
+            delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
+            delivery_state: attempt.state.as_str().to_owned(),
+        })
+    }
+
+    pub async fn list_channel_delivery_attempts(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
+        let attempts = self
+            .gateway_binding_store
+            .list_delivery_attempts(limit)
+            .await?;
+        Ok(attempts
+            .into_iter()
+            .map(|attempt| ChannelDeliveryAttemptSnapshot {
+                delivery_attempt_id: attempt.delivery_attempt_id.0.to_string(),
+                egress_event_id: attempt.egress_event_id.0.to_string(),
+                state: attempt.state.as_str().to_owned(),
+                details: attempt.details,
+            })
+            .collect())
     }
 
     async fn resolve_skill_attachments(
@@ -1057,7 +1149,10 @@ where
                 source: "filesystem".to_owned(),
             });
         }
-        let active_versions = self.skill_registry_store.list_active_skill_versions().await?;
+        let active_versions = self
+            .skill_registry_store
+            .list_active_skill_versions()
+            .await?;
         for version in active_versions {
             let Some(entry) = self
                 .skill_registry_store
@@ -2220,7 +2315,8 @@ where
         let skill_context_state = (!latest_active_skill_version_ids.is_empty())
             .then(|| "OK".to_owned())
             .or_else(|| {
-                (!active_skill_versions.is_empty()).then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
+                (!active_skill_versions.is_empty())
+                    .then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
             });
         let memory_write_state = all_runtime_events
             .iter()
@@ -2260,7 +2356,11 @@ where
             Ok(mut records) => records.pop(),
             Err(_) => None,
         };
-        let latest_skill_candidate = match self.skill_candidate_store.list_skill_candidates(None, 1).await {
+        let latest_skill_candidate = match self
+            .skill_candidate_store
+            .list_skill_candidates(None, 1)
+            .await
+        {
             Ok(mut candidates) => candidates.pop(),
             Err(_) => None,
         };
@@ -2280,6 +2380,13 @@ where
                 .flatten(),
             None => None,
         };
+        let latest_channel_delivery_state = self
+            .gateway_binding_store
+            .list_delivery_attempts(1)
+            .await
+            .ok()
+            .and_then(|mut attempts| attempts.pop())
+            .map(|attempt| attempt.state.as_str().to_owned());
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -2396,7 +2503,7 @@ where
             latest_channel_adapter_id: latest_channel.map(|channel| channel.adapter_id),
             latest_channel_thread_id: latest_channel_thread
                 .map(|binding| binding.external_thread_id),
-            latest_channel_delivery_state: None,
+            latest_channel_delivery_state,
         })
     }
 
@@ -2446,7 +2553,10 @@ where
             .profile_fact_store
             .list_profile_facts(parsed_state, limit)
             .await?;
-        Ok(records.into_iter().map(build_profile_fact_snapshot).collect())
+        Ok(records
+            .into_iter()
+            .map(build_profile_fact_snapshot)
+            .collect())
     }
 
     pub async fn get_profile_fact(
@@ -2522,8 +2632,12 @@ where
         skill_candidate_id: String,
         operator_note: String,
     ) -> Result<Option<SkillCandidateSnapshot>> {
-        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Accepted, operator_note)
-            .await
+        self.review_skill_candidate(
+            skill_candidate_id,
+            SkillCandidateState::Accepted,
+            operator_note,
+        )
+        .await
     }
 
     pub async fn reject_skill_candidate(
@@ -2531,8 +2645,12 @@ where
         skill_candidate_id: String,
         operator_note: String,
     ) -> Result<Option<SkillCandidateSnapshot>> {
-        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Rejected, operator_note)
-            .await
+        self.review_skill_candidate(
+            skill_candidate_id,
+            SkillCandidateState::Rejected,
+            operator_note,
+        )
+        .await
     }
 
     pub async fn archive_skill_candidate(
@@ -2540,8 +2658,12 @@ where
         skill_candidate_id: String,
         operator_note: String,
     ) -> Result<Option<SkillCandidateSnapshot>> {
-        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Archived, operator_note)
-            .await
+        self.review_skill_candidate(
+            skill_candidate_id,
+            SkillCandidateState::Archived,
+            operator_note,
+        )
+        .await
     }
 
     async fn review_skill_candidate(
@@ -2663,7 +2785,8 @@ where
         &self,
         skill_registry_entry_id: String,
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
-        let skill_registry_entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let skill_registry_entry_id =
+            SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
         let Some(entry) = self
             .skill_registry_store
             .get_skill_registry_entry(&skill_registry_entry_id)
@@ -2681,11 +2804,17 @@ where
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
         let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
         let version_id = SkillVersionId(Uuid::parse_str(&skill_version_id)?);
-        let Some(entry) = self.skill_registry_store.get_skill_registry_entry(&entry_id).await? else {
+        let Some(entry) = self
+            .skill_registry_store
+            .get_skill_registry_entry(&entry_id)
+            .await?
+        else {
             return Ok(None);
         };
         if entry.state == SkillRegistryEntryState::Retired {
-            return Err(anyhow!("retired skill registry entry cannot activate new versions"));
+            return Err(anyhow!(
+                "retired skill registry entry cannot activate new versions"
+            ));
         }
         self.skill_registry_store
             .set_active_skill_version(&entry_id, &version_id)
@@ -2722,7 +2851,11 @@ where
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
         let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
         let target_version_id = SkillVersionId(Uuid::parse_str(&target_skill_version_id)?);
-        let Some(entry) = self.skill_registry_store.get_skill_registry_entry(&entry_id).await? else {
+        let Some(entry) = self
+            .skill_registry_store
+            .get_skill_registry_entry(&entry_id)
+            .await?
+        else {
             return Ok(None);
         };
         if let Some(active_version_id) = entry.active_version_id.as_ref() {
@@ -3268,25 +3401,26 @@ where
                                 "fallback_without_memory".to_owned(),
                             ),
                         };
-                        let (profile_facts, profile_context_state, profile_context_note) = match self
-                            .profile_fact_store
-                            .list_active_profile_facts_for_context(&session.workspace_id, 16)
-                            .await
-                        {
-                            Ok(profile_facts) if profile_facts.is_empty() => (
-                                profile_facts,
-                                "skipped".to_owned(),
-                                "no_profile_facts".to_owned(),
-                            ),
-                            Ok(profile_facts) => {
-                                (profile_facts, "ok".to_owned(), "used".to_owned())
-                            }
-                            Err(_) => (
-                                Vec::new(),
-                                "degraded".to_owned(),
-                                "fallback_without_profile".to_owned(),
-                            ),
-                        };
+                        let (profile_facts, profile_context_state, profile_context_note) =
+                            match self
+                                .profile_fact_store
+                                .list_active_profile_facts_for_context(&session.workspace_id, 16)
+                                .await
+                            {
+                                Ok(profile_facts) if profile_facts.is_empty() => (
+                                    profile_facts,
+                                    "skipped".to_owned(),
+                                    "no_profile_facts".to_owned(),
+                                ),
+                                Ok(profile_facts) => {
+                                    (profile_facts, "ok".to_owned(), "used".to_owned())
+                                }
+                                Err(_) => (
+                                    Vec::new(),
+                                    "degraded".to_owned(),
+                                    "fallback_without_profile".to_owned(),
+                                ),
+                            };
                         let mut recovery_note = build_recovery_note(
                             &prompt_context,
                             &memory_recall_state,
@@ -4452,10 +4586,13 @@ where
             .experience_record_store
             .create_experience_record(experience)
             .await?;
-        self.project_profile_for_experience(task, &experience).await?;
+        self.project_profile_for_experience(task, &experience)
+            .await?;
         self.project_skill_candidate_for_experience(task, &experience)
             .await?;
-        let _ = self.update_skill_effectiveness_for_terminal_task(task).await;
+        let _ = self
+            .update_skill_effectiveness_for_terminal_task(task)
+            .await;
         Ok(())
     }
 
@@ -4467,7 +4604,9 @@ where
         let version_ids = runtime_events
             .into_iter()
             .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
-            .filter_map(|event| serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok())
+            .filter_map(|event| {
+                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
+            })
             .filter(|payload| payload.task_id == task.task_id.0.to_string())
             .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
             .filter_map(|payload| payload.skill_version_id)
@@ -4480,7 +4619,11 @@ where
 
         for version_id in version_ids {
             let version_id = SkillVersionId(Uuid::parse_str(&version_id)?);
-            let Some(mut version) = self.skill_registry_store.get_skill_version(&version_id).await? else {
+            let Some(mut version) = self
+                .skill_registry_store
+                .get_skill_version(&version_id)
+                .await?
+            else {
                 continue;
             };
             version.effectiveness.usage_count += 1;
@@ -4536,7 +4679,8 @@ where
         task: &TaskRecord,
         experience: &ExperienceRecord,
     ) -> Result<()> {
-        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text) else {
+        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text)
+        else {
             return Ok(());
         };
         let existing = self
@@ -4756,7 +4900,10 @@ fn build_skill_registry_entry_snapshot(
         state: entry.state.as_str().to_owned(),
         active_version_id: entry.active_version_id.map(|id| id.0.to_string()),
         source_candidate_id: entry.source_candidate_id.map(|id| id.0.to_string()),
-        versions: versions.into_iter().map(build_skill_version_snapshot).collect(),
+        versions: versions
+            .into_iter()
+            .map(build_skill_version_snapshot)
+            .collect(),
     }
 }
 
