@@ -14,8 +14,8 @@ use std::io::{stdout, Stdout};
 
 use crate::client::{
     ApprovalRequestSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
-    ProfileFactSnapshot, SessionDiagnosticsSnapshot, ProviderStatusSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ProfileFactSnapshot, ProviderStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -507,6 +507,57 @@ pub fn render_profile_dashboard_to_string(
     terminal
         .draw(|frame| draw_profile_dashboard(frame, facts))
         .expect("draw profile dashboard");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_skill_candidate_queue(frame: &mut Frame, candidates: &[SkillCandidateSnapshot]) {
+    let body = if candidates.is_empty() {
+        "Skill candidates: none".to_owned()
+    } else {
+        candidates
+            .iter()
+            .map(|candidate| {
+                format!(
+                    "{} | {} | {} | confidence={} | {}",
+                    candidate.state,
+                    candidate.risk_label,
+                    candidate.skill_candidate_id,
+                    candidate.confidence,
+                    candidate.title
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    frame.render_widget(
+        Paragraph::new(body).block(
+            Block::default()
+                .title("Skill candidates")
+                .borders(Borders::ALL),
+        ),
+        frame.area(),
+    );
+}
+
+pub fn render_skill_candidate_queue_to_string(
+    candidates: &[SkillCandidateSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_skill_candidate_queue(frame, candidates))
+        .expect("draw skill candidate queue");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

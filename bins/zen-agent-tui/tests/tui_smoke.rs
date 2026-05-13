@@ -432,6 +432,37 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_renders_skill_candidate_review_queue() {
+    let rendered = zen_agent_tui::ui::render_skill_candidate_queue_to_string(
+        &[zen_agent_tui::client::SkillCandidateSnapshot {
+            skill_candidate_id: "candidate-1".to_owned(),
+            dedupe_key: "skill-candidate:task_pattern:concise-plan-validation:LOW".to_owned(),
+            title: "Concise implementation planning workflow".to_owned(),
+            rationale: "Repeated successful tasks asked for concise plans.".to_owned(),
+            proposed_blocks: vec![zen_agent_tui::client::SkillCandidateContentBlockSnapshot {
+                title: "Workflow".to_owned(),
+                content: "Prefer concise plans with focused validation.".to_owned(),
+            }],
+            source_links: vec![zen_agent_tui::client::SkillCandidateSourceSnapshot {
+                source_kind: "EXPERIENCE_RECORD".to_owned(),
+                source_id: "experience-1".to_owned(),
+            }],
+            risk_label: "LOW".to_owned(),
+            state: "NEEDS_REVIEW".to_owned(),
+            confidence: 75,
+            review_decision: None,
+        }],
+        120,
+        16,
+    );
+
+    assert!(rendered.contains("Skill candidates"));
+    assert!(rendered.contains("NEEDS_REVIEW"));
+    assert!(rendered.contains("LOW"));
+    assert!(rendered.contains("Concise implementation planning workflow"));
+}
+
+#[test]
 fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
     let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
         session: session_snapshot("session-1", "IDLE", "ToolCallCompleted"),

@@ -14,6 +14,7 @@ mod provider_error;
 mod runtime_event;
 mod sandbox;
 mod session;
+mod skill_candidate;
 mod task;
 mod task_event;
 mod tool_call;
@@ -67,6 +68,11 @@ pub use runtime_event::{
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
+pub use skill_candidate::{
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
+    SkillCandidateReviewDecision, SkillCandidateRiskLabel, SkillCandidateSourceKind,
+    SkillCandidateSourceLink, SkillCandidateState,
+};
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,

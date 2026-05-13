@@ -9,12 +9,15 @@ use zen_agent_proto::control::{
     CancelTaskReply, ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply,
     GetProviderStatusRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
     GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest,
-    GetTaskReply, GetVersionRequest, HealthCheckRequest, InterruptSessionReply,
-    InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
-    ListProfileFactsReply, ListModelsReply, ListModelsRequest, ListTasksReply, ModelDescriptor,
-    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
+    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListProfileFactsReply, ListModelsReply, ListModelsRequest,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ModelDescriptor,
+    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, ResumeSessionReply,
+    ResumeSessionRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
     SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
@@ -495,4 +498,66 @@ fn proto_exposes_m2_profile_control_contract() {
     assert_eq!(explained.source_experience_ids.len(), 2);
     assert_eq!(diagnostics.profile_context_state, "OK");
     assert_eq!(diagnostics.profile_context_count, 1);
+}
+
+#[test]
+fn proto_exposes_skill_candidate_review_messages() {
+    let list = ListSkillCandidatesRequest {
+        state: "NEEDS_REVIEW".to_owned(),
+        limit: 20,
+    };
+    let source = SkillCandidateSource {
+        source_kind: "EXPERIENCE_RECORD".to_owned(),
+        source_id: "experience-1".to_owned(),
+    };
+    let block = SkillCandidateContentBlock {
+        title: "Workflow".to_owned(),
+        content: "Prefer concise plans with focused validation.".to_owned(),
+    };
+    let snapshot = SkillCandidateSnapshot {
+        skill_candidate_id: "candidate-1".to_owned(),
+        dedupe_key: "skill-candidate:task_pattern:concise-plan-validation:LOW".to_owned(),
+        title: "Concise planning workflow".to_owned(),
+        rationale: "Repeated successful tasks asked for concise plans.".to_owned(),
+        proposed_blocks: vec![block],
+        source_links: vec![source],
+        risk_label: "LOW".to_owned(),
+        state: "NEEDS_REVIEW".to_owned(),
+        confidence: 75,
+        review_decision: String::new(),
+    };
+    let fetch = GetSkillCandidateRequest {
+        skill_candidate_id: snapshot.skill_candidate_id.clone(),
+    };
+    let review = ReviewSkillCandidateRequest {
+        skill_candidate_id: snapshot.skill_candidate_id.clone(),
+        decision: "ACCEPTED".to_owned(),
+        operator_note: "reviewed".to_owned(),
+    };
+    let listed = ListSkillCandidatesReply {
+        candidates: vec![snapshot.clone()],
+    };
+    let fetched = GetSkillCandidateReply {
+        candidate: Some(snapshot.clone()),
+    };
+    let reviewed = ReviewSkillCandidateReply {
+        candidate: Some(snapshot),
+    };
+
+    assert_eq!(list.limit, 20);
+    assert_eq!(fetch.skill_candidate_id, "candidate-1");
+    assert_eq!(review.decision, "ACCEPTED");
+    assert_eq!(listed.candidates.len(), 1);
+    assert_eq!(
+        fetched.candidate.as_ref().expect("candidate").state,
+        "NEEDS_REVIEW"
+    );
+    assert_eq!(
+        reviewed
+            .candidate
+            .as_ref()
+            .expect("candidate")
+            .risk_label,
+        "LOW"
+    );
 }

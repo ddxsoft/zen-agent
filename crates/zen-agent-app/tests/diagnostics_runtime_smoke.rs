@@ -723,6 +723,40 @@ async fn inspect_session_surfaces_profile_context_evidence() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn inspect_session_surfaces_latest_skill_candidate_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Create a concise implementation plan for cargo test validation".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Create a concise implementation plan for workspace validation".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    assert_eq!(
+        diagnostics.latest_skill_candidate_state.as_deref(),
+        Some("NEEDS_REVIEW")
+    );
+    assert_eq!(
+        diagnostics.latest_skill_candidate_risk_label.as_deref(),
+        Some("LOW")
+    );
+    assert!(diagnostics
+        .latest_skill_candidate_summary
+        .as_deref()
+        .unwrap_or_default()
+        .contains("Concise"));
+    Ok(())
+}
+
 fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!(

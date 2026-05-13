@@ -354,6 +354,56 @@ message ResetProfileFactsReply {
   uint64 reset_count = 1;
 }
 
+message SkillCandidateSource {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message SkillCandidateContentBlock {
+  string title = 1;
+  string content = 2;
+}
+
+message SkillCandidateSnapshot {
+  string skill_candidate_id = 1;
+  string dedupe_key = 2;
+  string title = 3;
+  string rationale = 4;
+  repeated SkillCandidateContentBlock proposed_blocks = 5;
+  repeated SkillCandidateSource source_links = 6;
+  string risk_label = 7;
+  string state = 8;
+  uint32 confidence = 9;
+  string review_decision = 10;
+}
+
+message ListSkillCandidatesRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListSkillCandidatesReply {
+  repeated SkillCandidateSnapshot candidates = 1;
+}
+
+message GetSkillCandidateRequest {
+  string skill_candidate_id = 1;
+}
+
+message GetSkillCandidateReply {
+  optional SkillCandidateSnapshot candidate = 1;
+}
+
+message ReviewSkillCandidateRequest {
+  string skill_candidate_id = 1;
+  string decision = 2;
+  string operator_note = 3;
+}
+
+message ReviewSkillCandidateReply {
+  optional SkillCandidateSnapshot candidate = 1;
+}
+
 message BackgroundJobSnapshot {
   string background_job_id = 1;
   string task_id = 2;
@@ -558,6 +608,12 @@ service ProfileControl {
   rpc ExplainProfileFact(ExplainProfileFactRequest) returns (ExplainProfileFactReply);
   rpc DisableProfileFact(DisableProfileFactRequest) returns (DisableProfileFactReply);
   rpc ResetProfileFacts(ResetProfileFactsRequest) returns (ResetProfileFactsReply);
+}
+
+service SkillCandidateControl {
+  rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
+  rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
+  rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
 }
 
 service TaskControl {

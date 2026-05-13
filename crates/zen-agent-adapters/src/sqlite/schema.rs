@@ -153,6 +153,30 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS skill_candidates (
+            skill_candidate_id TEXT PRIMARY KEY,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            proposed_blocks_json TEXT NOT NULL,
+            source_links_json TEXT NOT NULL,
+            risk_label TEXT NOT NULL,
+            state TEXT NOT NULL,
+            confidence INTEGER NOT NULL,
+            review_decision_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (risk_label IN ('LOW', 'MEDIUM', 'HIGH')),
+            CHECK (state IN ('PROPOSED', 'NEEDS_REVIEW', 'ACCEPTED', 'REJECTED', 'ARCHIVED')),
+            CHECK (confidence >= 0 AND confidence <= 100)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tool_calls (
             tool_call_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -513,6 +537,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_profile_facts_workspace_state_updated
         ON profile_facts(workspace_id, state, updated_at DESC, profile_fact_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_candidates_state_updated
+        ON skill_candidates(state, updated_at DESC, skill_candidate_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_candidates_risk_state_updated
+        ON skill_candidates(risk_label, state, updated_at DESC, skill_candidate_id DESC);
         "#,
     )
     .execute(pool)

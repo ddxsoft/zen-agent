@@ -91,6 +91,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    SkillCandidates {
+        #[command(subcommand)]
+        command: SkillCandidateCommand,
+    },
     WatchEvents {
         session_id: String,
         #[arg(long, default_value_t = 1)]
@@ -129,9 +133,37 @@ pub(crate) enum ProfileCommand {
     Reset,
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum SkillCandidateCommand {
+    List {
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    Inspect {
+        skill_candidate_id: String,
+    },
+    Accept {
+        skill_candidate_id: String,
+        #[arg(long, default_value = "accepted from cli")]
+        note: String,
+    },
+    Reject {
+        skill_candidate_id: String,
+        #[arg(long, default_value = "rejected from cli")]
+        note: String,
+    },
+    Archive {
+        skill_candidate_id: String,
+        #[arg(long, default_value = "archived from cli")]
+        note: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, ProfileCommand};
+    use super::{Cli, Command, ProfileCommand, SkillCandidateCommand};
     use clap::Parser;
 
     #[test]
@@ -320,6 +352,28 @@ mod tests {
                     assert_eq!(limit, 16);
                 }
                 other => panic!("unexpected profile command: {other:?}"),
+            },
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "skill-candidates",
+            "accept",
+            "candidate-1",
+            "--note",
+            "reviewed",
+        ]);
+        match cli.command {
+            Command::SkillCandidates { command } => match command {
+                SkillCandidateCommand::Accept {
+                    skill_candidate_id,
+                    note,
+                } => {
+                    assert_eq!(skill_candidate_id, "candidate-1");
+                    assert_eq!(note, "reviewed");
+                }
+                other => panic!("unexpected skill candidate command: {other:?}"),
             },
             other => panic!("unexpected command: {other:?}"),
         }
@@ -543,6 +597,71 @@ async fn run_cli(cli: Cli) -> Result<()> {
             }
             ProfileCommand::Reset => {
                 print!("{}", zen_agent_cli::run_profile_reset_command(endpoint).await?);
+            }
+        },
+        Command::SkillCandidates { command } => match command {
+            SkillCandidateCommand::List { state, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_candidate_list_command(
+                        endpoint,
+                        state,
+                        limit as usize,
+                    )
+                    .await?
+                );
+            }
+            SkillCandidateCommand::Inspect { skill_candidate_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_candidate_get_command(endpoint, skill_candidate_id)
+                        .await?
+                );
+            }
+            SkillCandidateCommand::Accept {
+                skill_candidate_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_candidate_review_command(
+                        endpoint,
+                        skill_candidate_id,
+                        "ACCEPTED".to_owned(),
+                        note,
+                    )
+                    .await?
+                );
+            }
+            SkillCandidateCommand::Reject {
+                skill_candidate_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_candidate_review_command(
+                        endpoint,
+                        skill_candidate_id,
+                        "REJECTED".to_owned(),
+                        note,
+                    )
+                    .await?
+                );
+            }
+            SkillCandidateCommand::Archive {
+                skill_candidate_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_candidate_review_command(
+                        endpoint,
+                        skill_candidate_id,
+                        "ARCHIVED".to_owned(),
+                        note,
+                    )
+                    .await?
+                );
             }
         },
         Command::WatchEvents {

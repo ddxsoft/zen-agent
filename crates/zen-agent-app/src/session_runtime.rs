@@ -19,8 +19,9 @@ use zen_agent_domain::{
     ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillContextAttachedPayload,
-    SkillContextBlock, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextBlock, TaskCreatedPayload,
+    TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload,
     ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
     ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind,
     ToolRuntimeOutcome, UserPromptSubmittedPayload,
@@ -29,7 +30,7 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort,
+    RuntimeEventStorePort, SkillCandidateStorePort,
     SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort, ToolSpecQuery,
@@ -43,6 +44,9 @@ use crate::{
     profile_projection::derive_profile_fact_update,
     prompt_assembly::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+    },
+    skill_candidate_pipeline::{
+        derive_skill_candidate_dedupe_key, derive_skill_candidate_update,
     },
     transcript_projection::project_transcript,
 };
@@ -182,6 +186,32 @@ pub struct ProfileFactSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateSourceSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateContentBlockSnapshot {
+    pub title: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateSnapshot {
+    pub skill_candidate_id: String,
+    pub dedupe_key: String,
+    pub title: String,
+    pub rationale: String,
+    pub proposed_blocks: Vec<SkillCandidateContentBlockSnapshot>,
+    pub source_links: Vec<SkillCandidateSourceSnapshot>,
+    pub risk_label: String,
+    pub state: String,
+    pub confidence: u8,
+    pub review_decision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptSessionResult {
     pub session_id: String,
     pub lifecycle_state: String,
@@ -269,6 +299,10 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_experience_outcome: Option<String>,
     pub latest_experience_extraction_status: Option<String>,
     pub latest_experience_summary: Option<String>,
+    pub latest_skill_candidate_id: Option<String>,
+    pub latest_skill_candidate_state: Option<String>,
+    pub latest_skill_candidate_risk_label: Option<String>,
+    pub latest_skill_candidate_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,7 +428,7 @@ struct SkillAttachment {
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -413,13 +447,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     extension_catalog: K,
     experience_record_store: H,
     profile_fact_store: I,
+    skill_candidate_store: J,
     gateway_binding_store: G,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
 {
     pub fn new(
         session_store: S,
@@ -440,6 +475,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
         extension_catalog: K,
         experience_record_store: H,
         profile_fact_store: I,
+        skill_candidate_store: J,
         gateway_binding_store: G,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
@@ -463,6 +499,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
             extension_catalog,
             experience_record_store,
             profile_fact_store,
+            skill_candidate_store,
             gateway_binding_store,
             workspace_root,
             session_tool_budget_limit,
@@ -470,8 +507,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -491,6 +528,7 @@ where
     K: ExtensionCatalogPort,
     H: ExperienceRecordStorePort,
     I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
     G: GatewayBindingStorePort,
 {
     async fn emit_context_signal(
@@ -1913,6 +1951,10 @@ where
             Ok(mut records) => records.pop(),
             Err(_) => None,
         };
+        let latest_skill_candidate = match self.skill_candidate_store.list_skill_candidates(None, 1).await {
+            Ok(mut candidates) => candidates.pop(),
+            Err(_) => None,
+        };
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -2011,6 +2053,18 @@ where
             latest_experience_summary: latest_experience
                 .as_ref()
                 .map(|record| record.summary.clone()),
+            latest_skill_candidate_id: latest_skill_candidate
+                .as_ref()
+                .map(|candidate| candidate.skill_candidate_id.0.to_string()),
+            latest_skill_candidate_state: latest_skill_candidate
+                .as_ref()
+                .map(|candidate| candidate.state.as_str().to_owned()),
+            latest_skill_candidate_risk_label: latest_skill_candidate
+                .as_ref()
+                .map(|candidate| candidate.risk_label.as_str().to_owned()),
+            latest_skill_candidate_summary: latest_skill_candidate
+                .as_ref()
+                .map(|candidate| candidate.title.clone()),
         })
     }
 
@@ -2090,6 +2144,79 @@ where
 
     pub async fn reset_profile_facts(&self) -> Result<u64> {
         self.profile_fact_store.reset_profile_facts().await
+    }
+
+    pub async fn list_skill_candidates(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<SkillCandidateSnapshot>> {
+        let parsed_state = state
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(parse_skill_candidate_state_value)
+            .transpose()?;
+        let records = self
+            .skill_candidate_store
+            .list_skill_candidates(parsed_state, limit)
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(build_skill_candidate_snapshot)
+            .collect())
+    }
+
+    pub async fn get_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+    ) -> Result<Option<SkillCandidateSnapshot>> {
+        let skill_candidate_id = SkillCandidateId(Uuid::parse_str(&skill_candidate_id)?);
+        Ok(self
+            .skill_candidate_store
+            .get_skill_candidate(&skill_candidate_id)
+            .await?
+            .map(build_skill_candidate_snapshot))
+    }
+
+    pub async fn accept_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+        operator_note: String,
+    ) -> Result<Option<SkillCandidateSnapshot>> {
+        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Accepted, operator_note)
+            .await
+    }
+
+    pub async fn reject_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+        operator_note: String,
+    ) -> Result<Option<SkillCandidateSnapshot>> {
+        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Rejected, operator_note)
+            .await
+    }
+
+    pub async fn archive_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+        operator_note: String,
+    ) -> Result<Option<SkillCandidateSnapshot>> {
+        self.review_skill_candidate(skill_candidate_id, SkillCandidateState::Archived, operator_note)
+            .await
+    }
+
+    async fn review_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+        state: SkillCandidateState,
+        operator_note: String,
+    ) -> Result<Option<SkillCandidateSnapshot>> {
+        let skill_candidate_id = SkillCandidateId(Uuid::parse_str(&skill_candidate_id)?);
+        Ok(self
+            .skill_candidate_store
+            .review_skill_candidate(&skill_candidate_id, state, operator_note)
+            .await?
+            .map(build_skill_candidate_snapshot))
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -3782,6 +3909,8 @@ where
             .create_experience_record(experience)
             .await?;
         self.project_profile_for_experience(task, &experience).await?;
+        self.project_skill_candidate_for_experience(task, &experience)
+            .await?;
         Ok(())
     }
 
@@ -3811,10 +3940,42 @@ where
         self.profile_fact_store.upsert_profile_fact(update).await?;
         Ok(())
     }
+
+    async fn project_skill_candidate_for_experience(
+        &self,
+        task: &TaskRecord,
+        experience: &ExperienceRecord,
+    ) -> Result<()> {
+        let Some(dedupe_key) = derive_skill_candidate_dedupe_key(experience, &task.input_text) else {
+            return Ok(());
+        };
+        let existing = self
+            .skill_candidate_store
+            .get_skill_candidate_by_dedupe_key(&dedupe_key)
+            .await?;
+        let active_profile_facts = self
+            .profile_fact_store
+            .list_active_profile_facts_for_context(&task.workspace_id, 16)
+            .await
+            .unwrap_or_default();
+        let Some(candidate) = derive_skill_candidate_update(
+            existing,
+            experience,
+            &active_profile_facts,
+            &task.input_text,
+            OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(());
+        };
+        self.skill_candidate_store
+            .upsert_skill_candidate(candidate)
+            .await?;
+        Ok(())
+    }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -3834,6 +3995,7 @@ where
     K: ExtensionCatalogPort,
     H: ExperienceRecordStorePort,
     I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
     G: GatewayBindingStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
@@ -3935,6 +4097,35 @@ fn build_profile_fact_snapshot(fact: ProfileFact) -> ProfileFactSnapshot {
     }
 }
 
+fn build_skill_candidate_snapshot(candidate: SkillCandidate) -> SkillCandidateSnapshot {
+    SkillCandidateSnapshot {
+        skill_candidate_id: candidate.skill_candidate_id.0.to_string(),
+        dedupe_key: candidate.dedupe_key,
+        title: candidate.title,
+        rationale: candidate.rationale,
+        proposed_blocks: candidate
+            .proposed_blocks
+            .into_iter()
+            .map(|block| SkillCandidateContentBlockSnapshot {
+                title: block.title,
+                content: block.content,
+            })
+            .collect(),
+        source_links: candidate
+            .source_links
+            .into_iter()
+            .map(|source| SkillCandidateSourceSnapshot {
+                source_kind: source.source_kind.as_str().to_owned(),
+                source_id: source.source_id,
+            })
+            .collect(),
+        risk_label: candidate.risk_label.as_str().to_owned(),
+        state: candidate.state.as_str().to_owned(),
+        confidence: candidate.confidence,
+        review_decision: candidate.review_decision.map(|decision| decision.decision),
+    }
+}
+
 fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> Option<String> {
     let lower = task_input_text.to_ascii_lowercase();
     if lower.contains("concise") && lower.contains("plan") {
@@ -3962,6 +4153,17 @@ fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
         "DISABLED" => Ok(ProfileFactState::Disabled),
         "RESET" => Ok(ProfileFactState::Reset),
         _ => Err(anyhow!("unknown profile fact state: {value}")),
+    }
+}
+
+fn parse_skill_candidate_state_value(value: &str) -> Result<SkillCandidateState> {
+    match value {
+        "PROPOSED" => Ok(SkillCandidateState::Proposed),
+        "NEEDS_REVIEW" => Ok(SkillCandidateState::NeedsReview),
+        "ACCEPTED" => Ok(SkillCandidateState::Accepted),
+        "REJECTED" => Ok(SkillCandidateState::Rejected),
+        "ARCHIVED" => Ok(SkillCandidateState::Archived),
+        _ => Err(anyhow!("unknown skill candidate state: {value}")),
     }
 }
 

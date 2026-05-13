@@ -591,6 +591,46 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
 }
 
 #[tokio::test]
+async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_policy() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Create a concise implementation plan for cargo test validation".to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Create a concise implementation plan for workspace validation".to_owned(),
+        )
+        .await?;
+
+    let mut candidates = service
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .await?;
+    let candidate = candidates.remove(0);
+    service
+        .accept_skill_candidate(candidate.skill_candidate_id, "candidate only".to_owned())
+        .await?;
+
+    let write_result = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"m3-candidate-safety.txt\",\"content\":\"blocked\"}"
+                .to_owned(),
+        )
+        .await?;
+    assert_eq!(write_result.task_lifecycle_state, "WAITING_APPROVAL");
+    assert!(write_result.approval_request_id.is_some());
+
+    let remembered = service.list_remembered_approvals().await?;
+    assert!(remembered.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

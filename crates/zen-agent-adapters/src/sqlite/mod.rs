@@ -9,6 +9,7 @@ mod profile_store;
 mod runtime_event_store;
 mod schema;
 mod session_store;
+mod skill_candidate_store;
 mod task_event_store;
 mod task_store;
 mod tool_call_store;

@@ -523,6 +523,34 @@ fn cli_formats_profile_explanation_with_source_experience_ids() {
 }
 
 #[test]
+fn cli_renders_skill_candidate_review_queue() {
+    let rendered =
+        zen_agent_cli::format_skill_candidate_list(&[zen_agent_cli::client::SkillCandidateSnapshot {
+            skill_candidate_id: "candidate-1".to_owned(),
+            dedupe_key: "skill-candidate:task_pattern:concise-plan-validation:LOW".to_owned(),
+            title: "Concise implementation planning workflow".to_owned(),
+            rationale: "Repeated successful tasks asked for concise plans.".to_owned(),
+            proposed_blocks: vec![zen_agent_cli::client::SkillCandidateContentBlockSnapshot {
+                title: "Workflow".to_owned(),
+                content: "Prefer concise plans with focused validation.".to_owned(),
+            }],
+            source_links: vec![zen_agent_cli::client::SkillCandidateSourceSnapshot {
+                source_kind: "EXPERIENCE_RECORD".to_owned(),
+                source_id: "experience-1".to_owned(),
+            }],
+            risk_label: "LOW".to_owned(),
+            state: "NEEDS_REVIEW".to_owned(),
+            confidence: 75,
+            review_decision: None,
+        }]);
+
+    assert!(rendered.contains("candidate-1"));
+    assert!(rendered.contains("NEEDS_REVIEW"));
+    assert!(rendered.contains("LOW"));
+    assert!(rendered.contains("source_count: 1"));
+}
+
+#[test]
 fn cli_diagnostics_formats_profile_context_state() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         profile_context_state: Some("OK".to_owned()),

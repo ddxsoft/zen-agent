@@ -34,6 +34,7 @@ use zen_agent_proto::control::{
     provider_control_server::{ProviderControl, ProviderControlServer},
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ApprovalRequestSnapshot, BackgroundJobSnapshot, BudgetUsageSnapshot, CancelTaskReply,
     CancelTaskRequest, DisableProfileFactReply, DisableProfileFactRequest,
@@ -41,21 +42,25 @@ use zen_agent_proto::control::{
     GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
-    GetTaskRequest, GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
+    GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
     ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
     ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
-    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListTasksReply,
-    ListTasksRequest, ModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot, RememberedApprovalDecisionSnapshot, ResetProfileFactsReply,
-    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
-    ResumeSessionReply, ResumeSessionRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RuntimeEventSnapshot, StartSessionReply,
-    StartSessionRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply,
-    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot,
-    ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply, WatchTaskEventsRequest,
+    ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ListTasksRequest,
+    ModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
+    RememberedApprovalDecisionSnapshot, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest, RuntimeEventSnapshot, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource, StartSessionReply, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
+    SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot,
+    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest,
 };
 
 #[derive(Debug, Clone)]
@@ -532,6 +537,76 @@ impl ProfileControl for ControlPlaneGrpc {
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(ResetProfileFactsReply { reset_count }))
+    }
+}
+
+#[tonic::async_trait]
+impl SkillCandidateControl for ControlPlaneGrpc {
+    async fn list_skill_candidates(
+        &self,
+        request: tonic::Request<ListSkillCandidatesRequest>,
+    ) -> Result<tonic::Response<ListSkillCandidatesReply>, tonic::Status> {
+        let request = request.into_inner();
+        let state = if request.state.is_empty() {
+            None
+        } else {
+            Some(request.state)
+        };
+        let candidates = self
+            .session_runtime
+            .list_skill_candidates(state, request.limit as usize)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(ListSkillCandidatesReply {
+            candidates: candidates
+                .into_iter()
+                .map(map_skill_candidate_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn get_skill_candidate(
+        &self,
+        request: tonic::Request<GetSkillCandidateRequest>,
+    ) -> Result<tonic::Response<GetSkillCandidateReply>, tonic::Status> {
+        let candidate = self
+            .session_runtime
+            .get_skill_candidate(request.into_inner().skill_candidate_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(GetSkillCandidateReply {
+            candidate: candidate.map(map_skill_candidate_snapshot),
+        }))
+    }
+
+    async fn review_skill_candidate(
+        &self,
+        request: tonic::Request<ReviewSkillCandidateRequest>,
+    ) -> Result<tonic::Response<ReviewSkillCandidateReply>, tonic::Status> {
+        let request = request.into_inner();
+        let candidate = match request.decision.as_str() {
+            "ACCEPTED" => self
+                .session_runtime
+                .accept_skill_candidate(request.skill_candidate_id, request.operator_note)
+                .await,
+            "REJECTED" => self
+                .session_runtime
+                .reject_skill_candidate(request.skill_candidate_id, request.operator_note)
+                .await,
+            "ARCHIVED" => self
+                .session_runtime
+                .archive_skill_candidate(request.skill_candidate_id, request.operator_note)
+                .await,
+            other => {
+                return Err(tonic::Status::invalid_argument(format!(
+                    "unsupported skill candidate review decision: {other}"
+                )))
+            }
+        }
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(ReviewSkillCandidateReply {
+            candidate: candidate.map(map_skill_candidate_snapshot),
+        }))
     }
 }
 
@@ -1093,6 +1168,7 @@ where
         .add_service(ProviderControlServer::new(grpc.clone()))
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(ProfileControlServer::new(grpc.clone()))
+        .add_service(SkillCandidateControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
@@ -1324,6 +1400,37 @@ fn map_profile_fact_snapshot(fact: zen_agent_app::ProfileFactSnapshot) -> ProtoP
         stable_evidence_count: fact.stable_evidence_count,
         source_experience_ids: fact.source_experience_ids,
         disabled_reason: fact.disabled_reason.unwrap_or_default(),
+    }
+}
+
+fn map_skill_candidate_snapshot(
+    candidate: zen_agent_app::SkillCandidateSnapshot,
+) -> ProtoSkillCandidateSnapshot {
+    ProtoSkillCandidateSnapshot {
+        skill_candidate_id: candidate.skill_candidate_id,
+        dedupe_key: candidate.dedupe_key,
+        title: candidate.title,
+        rationale: candidate.rationale,
+        proposed_blocks: candidate
+            .proposed_blocks
+            .into_iter()
+            .map(|block| SkillCandidateContentBlock {
+                title: block.title,
+                content: block.content,
+            })
+            .collect(),
+        source_links: candidate
+            .source_links
+            .into_iter()
+            .map(|source| ProtoSkillCandidateSource {
+                source_kind: source.source_kind,
+                source_id: source.source_id,
+            })
+            .collect(),
+        risk_label: candidate.risk_label,
+        state: candidate.state,
+        confidence: candidate.confidence as u32,
+        review_decision: candidate.review_decision.unwrap_or_default(),
     }
 }
 

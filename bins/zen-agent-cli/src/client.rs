@@ -8,6 +8,7 @@ use zen_agent_proto::control::{
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
@@ -15,16 +16,19 @@ use zen_agent_proto::control::{
     CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
     DisableProfileFactRequest, ExplainProfileFactRequest, GetProfileFactRequest,
     GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionRequest, ListExtensionsRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListTasksRequest,
-    ListModelsRequest, ModelDescriptor as ProtoModelDescriptor, ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
+    GetTaskRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
+    ListExtensionsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
+    ListSkillCandidatesRequest, ListTasksRequest, ListModelsRequest,
+    ModelDescriptor as ProtoModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
+    ReviewSkillCandidateRequest,
     ResetProfileFactsRequest,
     RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, StartSessionRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -388,6 +392,32 @@ pub struct ProfileExplanationSnapshot {
     pub profile_fact_id: String,
     pub explanation: String,
     pub source_experience_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateSourceSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateContentBlockSnapshot {
+    pub title: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillCandidateSnapshot {
+    pub skill_candidate_id: String,
+    pub dedupe_key: String,
+    pub title: String,
+    pub rationale: String,
+    pub proposed_blocks: Vec<SkillCandidateContentBlockSnapshot>,
+    pub source_links: Vec<SkillCandidateSourceSnapshot>,
+    pub risk_label: String,
+    pub state: String,
+    pub confidence: u32,
+    pub review_decision: Option<String>,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -829,6 +859,56 @@ pub async fn reset_profile_facts(endpoint: String) -> Result<u64> {
     Ok(reply.reset_count)
 }
 
+pub async fn list_skill_candidates(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<SkillCandidateSnapshot>> {
+    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
+    let reply = skill_candidates
+        .list_skill_candidates(ListSkillCandidatesRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .candidates
+        .into_iter()
+        .map(map_skill_candidate_snapshot)
+        .collect())
+}
+
+pub async fn get_skill_candidate(
+    endpoint: String,
+    skill_candidate_id: String,
+) -> Result<Option<SkillCandidateSnapshot>> {
+    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
+    let reply = skill_candidates
+        .get_skill_candidate(GetSkillCandidateRequest { skill_candidate_id })
+        .await?
+        .into_inner();
+    Ok(reply.candidate.map(map_skill_candidate_snapshot))
+}
+
+pub async fn review_skill_candidate(
+    endpoint: String,
+    skill_candidate_id: String,
+    decision: String,
+    operator_note: String,
+) -> Result<Option<SkillCandidateSnapshot>> {
+    let mut skill_candidates = SkillCandidateControlClient::connect(endpoint).await?;
+    let reply = skill_candidates
+        .review_skill_candidate(ReviewSkillCandidateRequest {
+            skill_candidate_id,
+            decision,
+            operator_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.candidate.map(map_skill_candidate_snapshot))
+}
+
 pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnapshot> {
     let mut provider = ProviderControlClient::connect(endpoint).await?;
     let reply = provider
@@ -1157,6 +1237,35 @@ fn map_profile_fact_snapshot(fact: ProtoProfileFactSnapshot) -> ProfileFactSnaps
         stable_evidence_count: fact.stable_evidence_count,
         source_experience_ids: fact.source_experience_ids,
         disabled_reason: non_empty(fact.disabled_reason),
+    }
+}
+
+fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> SkillCandidateSnapshot {
+    SkillCandidateSnapshot {
+        skill_candidate_id: candidate.skill_candidate_id,
+        dedupe_key: candidate.dedupe_key,
+        title: candidate.title,
+        rationale: candidate.rationale,
+        proposed_blocks: candidate
+            .proposed_blocks
+            .into_iter()
+            .map(|block| SkillCandidateContentBlockSnapshot {
+                title: block.title,
+                content: block.content,
+            })
+            .collect(),
+        source_links: candidate
+            .source_links
+            .into_iter()
+            .map(|source| SkillCandidateSourceSnapshot {
+                source_kind: source.source_kind,
+                source_id: source.source_id,
+            })
+            .collect(),
+        risk_label: candidate.risk_label,
+        state: candidate.state,
+        confidence: candidate.confidence,
+        review_decision: non_empty(candidate.review_decision),
     }
 }
 

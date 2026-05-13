@@ -9,15 +9,17 @@ use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient,
     profile_control_client::ProfileControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
     task_control_client::TaskControlClient, CancelTaskRequest, DisableProfileFactRequest,
     ExplainProfileFactRequest, GetProfileFactRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListTasksRequest, ResetProfileFactsRequest,
-    RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
-    StartSessionRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
-    WatchSessionEventsRequest, WatchTaskEventsRequest,
+    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListTasksRequest,
+    ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
+    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest, StartSessionRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
+    WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -203,6 +205,9 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ExplainProfileFact".to_owned(),
             "DisableProfileFact".to_owned(),
             "ResetProfileFacts".to_owned(),
+            "ListSkillCandidates".to_owned(),
+            "GetSkillCandidate".to_owned(),
+            "ReviewSkillCandidate".to_owned(),
             "ListTasks".to_owned(),
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
@@ -314,6 +319,57 @@ async fn grpc_profile_control_lists_explains_disables_and_resets_profile_facts()
         .await?
         .into_inner();
     assert!(empty.facts.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut candidate_client = SkillCandidateControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+
+    for prompt_text in [
+        "Create a concise implementation plan for cargo test validation",
+        "Create a concise implementation plan for workspace validation",
+    ] {
+        session_client
+            .submit_prompt(SubmitPromptRequest {
+                session_id: started.session_id.clone(),
+                prompt_text: prompt_text.to_owned(),
+                skill_names: vec![],
+            })
+            .await?;
+    }
+
+    let listed = candidate_client
+        .list_skill_candidates(ListSkillCandidatesRequest {
+            state: "NEEDS_REVIEW".to_owned(),
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.candidates.len(), 1);
+    let candidate_id = listed.candidates[0].skill_candidate_id.clone();
+
+    let reviewed = candidate_client
+        .review_skill_candidate(ReviewSkillCandidateRequest {
+            skill_candidate_id: candidate_id,
+            decision: "ACCEPTED".to_owned(),
+            operator_note: "Accepted as candidate only; M4 activates lifecycle.".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .candidate
+        .expect("reviewed candidate");
+    assert_eq!(reviewed.state, "ACCEPTED");
 
     let _ = shutdown_tx.send(());
     server_task.await??;

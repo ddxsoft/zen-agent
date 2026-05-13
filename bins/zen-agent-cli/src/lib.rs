@@ -236,6 +236,35 @@ pub fn format_profile_explanation(
     )
 }
 
+pub fn format_skill_candidate_list(candidates: &[client::SkillCandidateSnapshot]) -> String {
+    candidates
+        .iter()
+        .map(|candidate| {
+            format!(
+                concat!(
+                    "skill_candidate_id: {skill_candidate_id}\n",
+                    "state: {state}\n",
+                    "risk_label: {risk_label}\n",
+                    "confidence: {confidence}\n",
+                    "title: {title}\n",
+                    "dedupe_key: {dedupe_key}\n",
+                    "source_count: {source_count}\n",
+                    "review_decision: {review_decision}\n"
+                ),
+                skill_candidate_id = candidate.skill_candidate_id,
+                state = candidate.state,
+                risk_label = candidate.risk_label,
+                confidence = candidate.confidence,
+                title = candidate.title,
+                dedupe_key = candidate.dedupe_key,
+                source_count = candidate.source_links.len(),
+                review_decision = candidate.review_decision.clone().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
     format!(
         concat!(
@@ -949,6 +978,37 @@ pub async fn run_profile_disable_command(
 pub async fn run_profile_reset_command(endpoint: String) -> Result<String> {
     let reset_count = client::reset_profile_facts(endpoint).await?;
     Ok(format!("reset_count: {reset_count}\n"))
+}
+
+pub async fn run_skill_candidate_list_command(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let candidates = client::list_skill_candidates(endpoint, state, limit).await?;
+    Ok(format_skill_candidate_list(&candidates))
+}
+
+pub async fn run_skill_candidate_get_command(
+    endpoint: String,
+    skill_candidate_id: String,
+) -> Result<String> {
+    let candidate = client::get_skill_candidate(endpoint, skill_candidate_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
+    Ok(format_skill_candidate_list(&[candidate]))
+}
+
+pub async fn run_skill_candidate_review_command(
+    endpoint: String,
+    skill_candidate_id: String,
+    decision: String,
+    note: String,
+) -> Result<String> {
+    let candidate = client::review_skill_candidate(endpoint, skill_candidate_id, decision, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
+    Ok(format_skill_candidate_list(&[candidate]))
 }
 
 pub async fn run_revoke_remembered_approval_command(
