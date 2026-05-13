@@ -494,6 +494,59 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS workspace_autonomy_levels (
+            workspace_id TEXT PRIMARY KEY,
+            level TEXT NOT NULL CHECK(level IN ('OBSERVE_ONLY','DRAFT_ONLY','ASK_BEFORE_ACTION','SCOPED_AUTO_ACTION')),
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS delegation_scopes (
+            delegation_scope_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            goal_id TEXT NOT NULL,
+            autonomy_level TEXT NOT NULL,
+            allowed_actions_json TEXT NOT NULL,
+            allowed_tools_json TEXT NOT NULL,
+            allowed_channels_json TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('ACTIVE','REVOKED','EXPIRED')),
+            starts_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            grant_reason TEXT NOT NULL,
+            revoke_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS autonomy_audit_events (
+            autonomy_audit_event_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            event_kind TEXT NOT NULL,
+            delegation_scope_id TEXT,
+            decision_kind TEXT NOT NULL,
+            action_kind TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            evidence TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS follow_up_tasks (
             follow_up_task_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
@@ -602,6 +655,51 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_stewardship_goals_state_updated
         ON stewardship_goals(state, updated_at DESC, goal_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_workspace_autonomy_levels_updated
+        ON workspace_autonomy_levels(updated_at DESC, workspace_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_delegation_scopes_workspace_state
+        ON delegation_scopes(workspace_id, state, updated_at DESC, delegation_scope_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_delegation_scopes_goal_state
+        ON delegation_scopes(goal_id, state, expires_at, delegation_scope_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_autonomy_audit_events_workspace_created
+        ON autonomy_audit_events(workspace_id, created_at DESC, autonomy_audit_event_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_autonomy_audit_events_scope_created
+        ON autonomy_audit_events(delegation_scope_id, created_at DESC, autonomy_audit_event_id DESC);
         "#,
     )
     .execute(pool)

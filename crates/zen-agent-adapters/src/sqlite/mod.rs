@@ -1,4 +1,5 @@
 mod approval_request_store;
+mod autonomy_store;
 mod background_job_store;
 mod budget_ledger;
 mod channel_store;
