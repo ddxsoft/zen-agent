@@ -1,4 +1,5 @@
 mod approval_request_store;
+mod autonomy_store;
 mod background_job_store;
 mod budget;
 mod channel_adapter;
@@ -27,6 +28,7 @@ mod tool_registry;
 use zen_agent_domain::WorkspaceId;
 
 pub use approval_request_store::ApprovalRequestStorePort;
+pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use channel_adapter::{
