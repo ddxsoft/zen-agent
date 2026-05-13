@@ -1,3 +1,4 @@
+mod channel_ingress;
 mod compatibility;
 mod context_recovery;
 mod learning_projection;
@@ -35,6 +36,9 @@ use zen_agent_ports::{
 
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
+};
+pub use channel_ingress::{
+    ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
 };
 pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use service_shell::{

@@ -11,7 +11,9 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
     BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
     BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
-    ChatCompletionOutcome, ChatCompletionRequest, ContextSignalEmittedPayload, ExperienceRecord,
+    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
+    ChannelState, ChannelThreadBinding, ChatCompletionOutcome, ChatCompletionRequest,
+    ContextSignalEmittedPayload, ExperienceRecord, IngressEvent,
     GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
@@ -29,7 +31,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
-    ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
+    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RuntimeEventStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
     SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
@@ -39,6 +41,7 @@ use zen_agent_ports::{
 
 use crate::{
     build_bootstrap_workspace,
+    channel_ingress::{ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot},
     context_recovery::load_or_rebuild_session_prompt_context,
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
@@ -334,6 +337,9 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_skill_candidate_state: Option<String>,
     pub latest_skill_candidate_risk_label: Option<String>,
     pub latest_skill_candidate_summary: Option<String>,
+    pub latest_channel_adapter_id: Option<String>,
+    pub latest_channel_thread_id: Option<String>,
+    pub latest_channel_delivery_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -566,7 +572,7 @@ where
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
 {
     async fn emit_context_signal(
         &self,
@@ -812,6 +818,227 @@ where
             created_session,
             applied_skills: skill_names,
         })
+    }
+
+    pub async fn ensure_builtin_channel_seeds(&self) -> Result<Vec<ChannelSnapshot>> {
+        let now = OffsetDateTime::now_utc();
+        if self
+            .gateway_binding_store
+            .get_channel_by_adapter_id("feishu.default")
+            .await?
+            .is_none()
+        {
+            self.gateway_binding_store
+                .upsert_channel(Channel::new(
+                    ChannelId(Uuid::new_v4()),
+                    ChannelKind::Feishu,
+                    "feishu.default",
+                    ChannelRiskClass::TeamCollaboration,
+                    vec![
+                        ChannelCapability::InboundText,
+                        ChannelCapability::OutboundText,
+                    ],
+                    now,
+                ))
+                .await?;
+        }
+        if self
+            .gateway_binding_store
+            .get_channel_by_adapter_id("email.default")
+            .await?
+            .is_none()
+        {
+            self.gateway_binding_store
+                .upsert_channel(Channel::new(
+                    ChannelId(Uuid::new_v4()),
+                    ChannelKind::Email,
+                    "email.default",
+                    ChannelRiskClass::AsyncPersonal,
+                    vec![
+                        ChannelCapability::InboundText,
+                        ChannelCapability::OutboundText,
+                    ],
+                    now,
+                ))
+                .await?;
+        }
+        self.list_channels().await
+    }
+
+    pub async fn list_channels(&self) -> Result<Vec<ChannelSnapshot>> {
+        let channels = self.gateway_binding_store.list_channels().await?;
+        Ok(channels.into_iter().map(build_channel_snapshot).collect())
+    }
+
+    pub async fn enable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
+        self.set_channel_enabled_by_adapter_id(adapter_id, true).await
+    }
+
+    pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
+        self.set_channel_enabled_by_adapter_id(adapter_id, false).await
+    }
+
+    async fn set_channel_enabled_by_adapter_id(
+        &self,
+        adapter_id: &str,
+        enabled: bool,
+    ) -> Result<ChannelSnapshot> {
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {adapter_id}"));
+        };
+        let Some(channel) = self
+            .gateway_binding_store
+            .set_channel_enabled(&channel.channel_id, enabled)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {adapter_id}"));
+        };
+        Ok(build_channel_snapshot(channel))
+    }
+
+    pub async fn submit_channel_ingress(
+        &self,
+        request: ChannelIngressRequest,
+    ) -> Result<ChannelIngressResult> {
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(&request.adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {}", request.adapter_id));
+        };
+        if channel.state != ChannelState::Enabled {
+            return Err(anyhow!("channel disabled: {}", request.adapter_id));
+        }
+
+        if self
+            .gateway_binding_store
+            .get_ingress_event_by_external_message_id(
+                &channel.channel_id,
+                &request.external_message_id,
+            )
+            .await?
+            .is_some()
+        {
+            let Some(thread) = self
+                .gateway_binding_store
+                .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+                .await?
+            else {
+                return Err(anyhow!("duplicate channel ingress missing thread binding"));
+            };
+            let Some(task) = self
+                .task_store
+                .get_latest_task_for_session(&thread.session_id)
+                .await?
+            else {
+                return Err(anyhow!("duplicate channel ingress missing task"));
+            };
+            return Ok(ChannelIngressResult {
+                session_id: thread.session_id.0.to_string(),
+                task_id: task.task_id.0.to_string(),
+                task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+                created_session: false,
+                duplicate_ingress: true,
+            });
+        }
+
+        let now = OffsetDateTime::now_utc();
+        self.gateway_binding_store
+            .upsert_identity_binding(ChannelIdentityBinding::new(
+                Uuid::new_v4(),
+                channel.channel_id.clone(),
+                request.external_user_id.clone(),
+                "default",
+                now,
+            ))
+            .await?;
+
+        let existing_thread = self
+            .gateway_binding_store
+            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+            .await?;
+        let (session, created_session) = if let Some(thread) = existing_thread {
+            let Some(session) = self.session_store.get_session(&thread.session_id).await? else {
+                return Err(anyhow!("channel thread binding session not found"));
+            };
+            (session, false)
+        } else {
+            let session = self.create_session_record().await?;
+            self.gateway_binding_store
+                .upsert_thread_binding(ChannelThreadBinding::new(
+                    Uuid::new_v4(),
+                    channel.channel_id.clone(),
+                    request.external_thread_id.clone(),
+                    session.session_id.clone(),
+                    session.workspace_id.clone(),
+                    now,
+                ))
+                .await?;
+            (session, true)
+        };
+
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
+
+        let attachments = self.resolve_skill_attachments(&request.skill_names).await?;
+        let result = self
+            .submit_prompt_for_session(session, request.text.clone(), attachments, None)
+            .await?;
+
+        let mut event = IngressEvent::received_text(
+            Uuid::new_v4(),
+            channel.channel_id,
+            request.external_message_id,
+            request.external_thread_id,
+            request.external_user_id,
+            request.text,
+            now,
+        );
+        event.attachments_json = request.attachments_json;
+        self.gateway_binding_store.record_ingress_event(event).await?;
+
+        Ok(ChannelIngressResult {
+            session_id: result.session_id,
+            task_id: result.task_id,
+            task_lifecycle_state: result.task_lifecycle_state,
+            created_session,
+            duplicate_ingress: false,
+        })
+    }
+
+    pub async fn list_channel_thread_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
+        let channel = match adapter_id {
+            Some(adapter_id) => self
+                .gateway_binding_store
+                .get_channel_by_adapter_id(adapter_id)
+                .await?,
+            None => None,
+        };
+        let bindings = self
+            .gateway_binding_store
+            .list_thread_bindings(channel.as_ref().map(|channel| &channel.channel_id))
+            .await?;
+        let mut snapshots = Vec::with_capacity(bindings.len());
+        for binding in bindings {
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&binding.channel_id)
+                .await?
+            else {
+                continue;
+            };
+            snapshots.push(build_channel_thread_binding_snapshot(binding, channel.adapter_id));
+        }
+        Ok(snapshots)
     }
 
     async fn resolve_skill_attachments(
@@ -2037,6 +2264,22 @@ where
             Ok(mut candidates) => candidates.pop(),
             Err(_) => None,
         };
+        let latest_channel_thread = self
+            .gateway_binding_store
+            .list_thread_bindings(None)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .find(|binding| binding.session_id == session_id_value);
+        let latest_channel = match latest_channel_thread.as_ref() {
+            Some(binding) => self
+                .gateway_binding_store
+                .get_channel(&binding.channel_id)
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -2150,7 +2393,18 @@ where
             latest_skill_candidate_summary: latest_skill_candidate
                 .as_ref()
                 .map(|candidate| candidate.title.clone()),
+            latest_channel_adapter_id: latest_channel.map(|channel| channel.adapter_id),
+            latest_channel_thread_id: latest_channel_thread
+                .map(|binding| binding.external_thread_id),
+            latest_channel_delivery_state: None,
         })
+    }
+
+    pub async fn inspect_session_diagnostics(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionDiagnosticsSnapshot> {
+        self.inspect_session(session_id.to_owned(), 0, 50).await
     }
 
     pub async fn get_experience_record_for_task(
@@ -4333,7 +4587,7 @@ where
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
         &self,
@@ -4379,6 +4633,33 @@ fn build_session_snapshot(
             .map(|background_job| background_job.background_job_id.0.to_string()),
         latest_background_job_state: latest_background_job
             .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
+    }
+}
+
+fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
+    ChannelSnapshot {
+        adapter_id: channel.adapter_id,
+        kind: channel.kind.as_str().to_owned(),
+        state: channel.state.as_str().to_owned(),
+        risk_class: channel.risk_class.as_str().to_owned(),
+        capabilities: channel
+            .capabilities
+            .into_iter()
+            .map(|capability| capability.as_str().to_owned())
+            .collect(),
+    }
+}
+
+fn build_channel_thread_binding_snapshot(
+    binding: ChannelThreadBinding,
+    adapter_id: String,
+) -> ChannelThreadBindingSnapshot {
+    ChannelThreadBindingSnapshot {
+        thread_binding_id: binding.thread_binding_id.0.to_string(),
+        adapter_id,
+        external_thread_id: binding.external_thread_id,
+        session_id: binding.session_id.0.to_string(),
+        state: binding.state.as_str().to_owned(),
     }
 }
 
