@@ -28,7 +28,8 @@ use zen_agent_domain::{
     TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
     TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
     ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
@@ -47,6 +48,7 @@ use crate::{
         ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
     },
     context_recovery::load_or_rebuild_session_prompt_context,
+    follow_up_scheduler::{CreateWatchTriggerRequest, FollowUpSchedulerTickResult},
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
     profile_projection::derive_profile_fact_update,
@@ -56,8 +58,9 @@ use crate::{
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     stewardship::{
         CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
-        GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, build_follow_up_snapshot,
-        build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
+        GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
+        build_follow_up_snapshot, build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot,
     },
     transcript_projection::project_transcript,
 };
@@ -856,7 +859,19 @@ where
         else {
             return Err(anyhow!("follow-up task not found"));
         };
-        follow_up.cancel(reason, OffsetDateTime::now_utc());
+        let now = OffsetDateTime::now_utc();
+        follow_up.cancel(reason.clone(), now);
+        let triggers = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&follow_up.goal_id, 100)
+            .await?;
+        for mut trigger in triggers.into_iter().filter(|trigger| {
+            trigger.follow_up_task_id == follow_up_task_id
+                && trigger.state == WatchTriggerState::Active
+        }) {
+            trigger.cancel(reason.clone(), now);
+            self.stewardship_store.upsert_watch_trigger(trigger).await?;
+        }
         build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
     }
 
@@ -880,6 +895,153 @@ where
             follow_up.action_summary,
             follow_up.state.as_str()
         ))
+    }
+
+    pub async fn create_watch_trigger(
+        &self,
+        request: CreateWatchTriggerRequest,
+    ) -> Result<WatchTriggerSnapshot> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(&request.goal_id)?);
+        if self.stewardship_store.get_goal(&goal_id).await?.is_none() {
+            return Err(anyhow!("stewardship goal not found"));
+        }
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(&request.follow_up_task_id)?);
+        let Some(follow_up) = self
+            .stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+        else {
+            return Err(anyhow!("follow-up task not found"));
+        };
+        if follow_up.goal_id != goal_id {
+            return Err(anyhow!("follow-up does not belong to stewardship goal"));
+        }
+        let now = OffsetDateTime::now_utc();
+        let trigger = WatchTrigger {
+            watch_trigger_id: WatchTriggerId(Uuid::new_v4()),
+            goal_id,
+            follow_up_task_id,
+            kind: parse_watch_trigger_kind_value(&request.kind)?,
+            state: WatchTriggerState::Active,
+            due_at: request.due_at,
+            channel_adapter_id: request.channel_adapter_id.unwrap_or_default(),
+            external_thread_id: request.external_thread_id.unwrap_or_default(),
+            task_id: request
+                .task_id
+                .as_deref()
+                .map(Uuid::parse_str)
+                .transpose()?
+                .map(TaskId),
+            fire_reason: String::new(),
+            cancel_reason: String::new(),
+            created_at: now,
+            updated_at: now,
+        };
+        trigger.validate()?;
+        build_watch_trigger_snapshot(self.stewardship_store.upsert_watch_trigger(trigger).await?)
+    }
+
+    pub async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTriggerSnapshot>> {
+        let goal_id = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let triggers = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&goal_id, limit)
+            .await?;
+        triggers
+            .into_iter()
+            .map(build_watch_trigger_snapshot)
+            .collect()
+    }
+
+    pub async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &str,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(watch_trigger_id)?);
+        self.stewardship_store
+            .get_watch_trigger(&watch_trigger_id)
+            .await?
+            .map(build_watch_trigger_snapshot)
+            .transpose()
+    }
+
+    pub async fn evaluate_follow_up_triggers(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<FollowUpSchedulerTickResult> {
+        let triggers = self
+            .stewardship_store
+            .list_active_watch_triggers_due_before(now, limit)
+            .await?;
+        let mut fired_trigger_count = 0;
+        let mut ready_follow_up_count = 0;
+        for mut trigger in triggers {
+            if trigger.kind != WatchTriggerKind::Time || trigger.due_at.is_none_or(|due| due > now)
+            {
+                continue;
+            }
+            let Some(mut follow_up) = self
+                .stewardship_store
+                .get_follow_up(&trigger.follow_up_task_id)
+                .await?
+            else {
+                continue;
+            };
+            trigger.fire("TIME trigger fired", now);
+            follow_up.mark_ready("TIME trigger fired", now);
+            self.stewardship_store.upsert_watch_trigger(trigger).await?;
+            self.stewardship_store.upsert_follow_up(follow_up).await?;
+            fired_trigger_count += 1;
+            ready_follow_up_count += 1;
+        }
+        Ok(FollowUpSchedulerTickResult {
+            fired_trigger_count,
+            ready_follow_up_count,
+        })
+    }
+
+    pub async fn manual_resume_follow_up(
+        &self,
+        follow_up_task_id: &str,
+        reason: String,
+    ) -> Result<FollowUpTaskSnapshot> {
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(follow_up_task_id)?);
+        let Some(mut follow_up) = self
+            .stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+        else {
+            return Err(anyhow!("follow-up task not found"));
+        };
+        let now = OffsetDateTime::now_utc();
+        let ready_reason = format!("MANUAL resume: {reason}");
+        let triggers = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&follow_up.goal_id, 100)
+            .await?;
+        for mut trigger in triggers.into_iter().filter(|trigger| {
+            trigger.follow_up_task_id == follow_up_task_id
+                && trigger.kind == WatchTriggerKind::Manual
+                && trigger.state == WatchTriggerState::Active
+        }) {
+            trigger.fire(ready_reason.clone(), now);
+            self.stewardship_store.upsert_watch_trigger(trigger).await?;
+        }
+        follow_up.mark_ready(ready_reason, now);
+        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+    }
+
+    pub async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>> {
+        let follow_ups = self.stewardship_store.list_ready_follow_ups(limit).await?;
+        follow_ups
+            .into_iter()
+            .map(build_follow_up_snapshot)
+            .collect()
     }
 
     pub async fn submit_prompt(
@@ -5117,6 +5279,16 @@ fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
         "DISABLED" => Ok(ProfileFactState::Disabled),
         "RESET" => Ok(ProfileFactState::Reset),
         _ => Err(anyhow!("unknown profile fact state: {value}")),
+    }
+}
+
+fn parse_watch_trigger_kind_value(value: &str) -> Result<WatchTriggerKind> {
+    match value {
+        "TIME" => Ok(WatchTriggerKind::Time),
+        "CHANNEL_MESSAGE" => Ok(WatchTriggerKind::ChannelMessage),
+        "TASK_OUTCOME" => Ok(WatchTriggerKind::TaskOutcome),
+        "MANUAL" => Ok(WatchTriggerKind::Manual),
+        _ => Err(anyhow!("unknown watch trigger kind: {value}")),
     }
 }
 

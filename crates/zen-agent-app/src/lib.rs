@@ -2,6 +2,7 @@ mod channel_delivery;
 mod channel_ingress;
 mod compatibility;
 mod context_recovery;
+mod follow_up_scheduler;
 mod learning_projection;
 mod memory_context;
 mod profile_projection;
@@ -44,6 +45,9 @@ pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
 pub use context_recovery::{SessionPromptContext, load_or_rebuild_session_prompt_context};
+pub use follow_up_scheduler::{
+    CreateWatchTriggerRequest, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
+};
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
