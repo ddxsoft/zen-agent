@@ -7,17 +7,23 @@ use zen_agent_proto::control::{
     profile_control_client::ProfileControlClient,
     provider_control_client::ProviderControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    CancelTaskRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    ActivateSkillVersionRequest, CancelTaskRequest, DisableSkillRegistryEntryRequest,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
+    ImportSkillCandidateRequest,
     GetVersionRequest, HealthCheckRequest, InterruptSessionRequest, ListProfileFactsRequest,
-    ListSkillCandidatesRequest, ListTasksRequest, RespondApprovalRequest, ResumeSessionRequest,
-    ReviewSkillCandidateRequest, SubmitPromptRequest,
+    ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest,
+    RespondApprovalRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
+    ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, SubmitPromptRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest,
 };
@@ -168,6 +174,26 @@ pub struct SkillCandidateSnapshot {
     pub state: String,
     pub confidence: u32,
     pub review_decision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillVersionSnapshot {
+    pub skill_version_id: String,
+    pub version: u32,
+    pub rollout_state: String,
+    pub usage_count: u64,
+    pub successful_usage_count: u64,
+    pub failed_usage_count: u64,
+    pub latest_outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRegistryEntrySnapshot {
+    pub skill_registry_entry_id: String,
+    pub stable_name: String,
+    pub state: String,
+    pub active_version_id: Option<String>,
+    pub versions: Vec<SkillVersionSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -696,6 +722,102 @@ pub async fn review_skill_candidate(
     Ok(reply.candidate.map(map_skill_candidate_snapshot))
 }
 
+pub async fn fetch_skill_registry_entries(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .list_skill_registry_entries(ListSkillRegistryEntriesRequest {
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .entries
+        .into_iter()
+        .map(map_skill_registry_entry_snapshot)
+        .collect())
+}
+
+pub async fn import_skill_candidate(
+    endpoint: String,
+    skill_candidate_id: String,
+    operator_note: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .import_skill_candidate(ImportSkillCandidateRequest {
+            skill_candidate_id,
+            operator_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
+pub async fn activate_skill_version(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    skill_version_id: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .activate_skill_version(ActivateSkillVersionRequest {
+            skill_registry_entry_id,
+            skill_version_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
+pub async fn disable_skill_registry_entry(
+    endpoint: String,
+    skill_registry_entry_id: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .disable_skill_registry_entry(DisableSkillRegistryEntryRequest {
+            skill_registry_entry_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
+pub async fn retire_skill_registry_entry(
+    endpoint: String,
+    skill_registry_entry_id: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .retire_skill_registry_entry(RetireSkillRegistryEntryRequest {
+            skill_registry_entry_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
+pub async fn rollback_skill_registry_entry(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    target_skill_version_id: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .rollback_skill_registry_entry(RollbackSkillRegistryEntryRequest {
+            skill_registry_entry_id,
+            target_skill_version_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
 pub async fn watch_session_events_until(
     endpoint: String,
     session_id: String,
@@ -976,6 +1098,34 @@ fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> Skill
         state: candidate.state,
         confidence: candidate.confidence,
         review_decision: non_empty(candidate.review_decision),
+    }
+}
+
+fn map_skill_registry_entry_snapshot(
+    entry: ProtoSkillRegistryEntrySnapshot,
+) -> SkillRegistryEntrySnapshot {
+    SkillRegistryEntrySnapshot {
+        skill_registry_entry_id: entry.skill_registry_entry_id,
+        stable_name: entry.stable_name,
+        state: entry.state,
+        active_version_id: non_empty(entry.active_version_id),
+        versions: entry
+            .versions
+            .into_iter()
+            .map(map_skill_version_snapshot)
+            .collect(),
+    }
+}
+
+fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersionSnapshot {
+    SkillVersionSnapshot {
+        skill_version_id: version.skill_version_id,
+        version: version.version,
+        rollout_state: version.rollout_state,
+        usage_count: version.usage_count,
+        successful_usage_count: version.successful_usage_count,
+        failed_usage_count: version.failed_usage_count,
+        latest_outcome: non_empty(version.latest_outcome),
     }
 }
 

@@ -463,6 +463,34 @@ fn tui_renders_skill_candidate_review_queue() {
 }
 
 #[test]
+fn tui_renders_skill_lifecycle_registry() {
+    let rendered = zen_agent_tui::ui::render_skill_lifecycle_to_string(
+        &[zen_agent_tui::client::SkillRegistryEntrySnapshot {
+            skill_registry_entry_id: "entry-1".to_owned(),
+            stable_name: "skill.lifecycle.concise-planning".to_owned(),
+            state: "ACTIVE".to_owned(),
+            active_version_id: Some("version-1".to_owned()),
+            versions: vec![zen_agent_tui::client::SkillVersionSnapshot {
+                skill_version_id: "version-1".to_owned(),
+                version: 1,
+                rollout_state: "ACTIVE".to_owned(),
+                usage_count: 3,
+                successful_usage_count: 2,
+                failed_usage_count: 1,
+                latest_outcome: Some("COMPLETED".to_owned()),
+            }],
+        }],
+        120,
+        20,
+    );
+
+    assert!(rendered.contains("Skill lifecycle"));
+    assert!(rendered.contains("skill.lifecycle.concise-planning"));
+    assert!(rendered.contains("ACTIVE"));
+    assert!(rendered.contains("usage=3"));
+}
+
+#[test]
 fn tui_chat_workflow_renders_failed_tool_degradation_after_snapshot_refresh() {
     let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
         session: session_snapshot("session-1", "IDLE", "ToolCallCompleted"),

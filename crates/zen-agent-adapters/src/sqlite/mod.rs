@@ -10,6 +10,7 @@ mod runtime_event_store;
 mod schema;
 mod session_store;
 mod skill_candidate_store;
+mod skill_registry_store;
 mod task_event_store;
 mod task_store;
 mod tool_call_store;

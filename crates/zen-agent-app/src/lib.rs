@@ -45,7 +45,7 @@ pub use session_runtime::{
     ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySubmitPromptResult,
     GatewaySnapshot, PluginSnapshot, InterruptSessionResult, MemorySnapshot,
     ProfileFactSnapshot, SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot,
-    SkillCandidateSourceSnapshot,
+    SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot, SkillVersionSnapshot,
     RememberedApprovalDecisionSnapshot, RespondApprovalOptions, ResumeSessionResult,
     RuntimeEventDeltaSnapshot,
     SchedulerTickResult, SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot,
@@ -243,6 +243,7 @@ pub type SqliteSessionRuntimeAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -261,6 +262,7 @@ pub type ConfiguredSqliteSessionRuntimeAppService<M> = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -287,6 +289,7 @@ pub type ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K> = SessionRunt
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -305,6 +308,7 @@ pub type MemoryAwareTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -331,6 +335,7 @@ pub type ProjectionReadTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
 >;
 pub type RecallFailingTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
@@ -349,6 +354,7 @@ pub type RecallFailingTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     StaticSandboxProfileCatalog,
     StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
@@ -374,6 +380,7 @@ pub type ProfileRecallFailingTestAppService = SessionRuntimeAppService<
     StaticExtensionCatalog,
     SqliteRuntimeStateStore,
     FaultInjectingProfileFactStore,
+    SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
 >;
@@ -461,6 +468,7 @@ where
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -513,6 +521,7 @@ pub async fn build_sqlite_backed_app_service_with_session_tool_budget(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         store,
         workspace_root,
         PersonalBudgetLimit::session_tool_units(max_tool_units),
@@ -557,6 +566,7 @@ pub async fn build_memory_aware_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -587,6 +597,7 @@ pub async fn build_projection_read_test_service_with_database_url(
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),
@@ -635,6 +646,7 @@ pub async fn build_memory_recall_failing_test_service_with_database_url(
         store.clone(),
         store.clone(),
         store.clone(),
+        store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))
@@ -669,6 +681,7 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
         store.clone(),
         store.clone(),
         store.clone(),
@@ -710,6 +723,7 @@ pub async fn build_profile_recall_failing_test_service(
         StaticExtensionCatalog::for_p5_m1(),
         store.clone(),
         profile_store,
+        store.clone(),
         store.clone(),
         store.clone(),
         workspace_root,

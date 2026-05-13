@@ -177,6 +177,58 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS skill_registry_entries (
+            skill_registry_entry_id TEXT PRIMARY KEY,
+            stable_name TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL,
+            description TEXT NOT NULL,
+            state TEXT NOT NULL,
+            active_version_id TEXT,
+            source_candidate_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (state IN ('ACTIVE', 'DISABLED', 'RETIRED'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS skill_versions (
+            skill_version_id TEXT PRIMARY KEY,
+            skill_registry_entry_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            source_candidate_id TEXT,
+            content_hash TEXT NOT NULL,
+            context_blocks_json TEXT NOT NULL,
+            rollout_state TEXT NOT NULL,
+            rollback_target_version_id TEXT,
+            operator_note TEXT NOT NULL,
+            usage_count INTEGER NOT NULL DEFAULT 0,
+            successful_usage_count INTEGER NOT NULL DEFAULT 0,
+            failed_usage_count INTEGER NOT NULL DEFAULT 0,
+            operator_correction_count INTEGER NOT NULL DEFAULT 0,
+            latest_outcome TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(skill_registry_entry_id) REFERENCES skill_registry_entries(skill_registry_entry_id),
+            UNIQUE(skill_registry_entry_id, version),
+            CHECK (version >= 1),
+            CHECK (rollout_state IN ('INACTIVE', 'ACTIVE', 'ROLLED_BACK')),
+            CHECK (usage_count >= 0),
+            CHECK (successful_usage_count >= 0),
+            CHECK (failed_usage_count >= 0),
+            CHECK (operator_correction_count >= 0)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tool_calls (
             tool_call_id TEXT PRIMARY KEY,
             task_id TEXT NOT NULL,
@@ -555,6 +607,33 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_skill_candidates_risk_state_updated
         ON skill_candidates(risk_label, state, updated_at DESC, skill_candidate_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_registry_entries_state_updated
+        ON skill_registry_entries(state, updated_at DESC, skill_registry_entry_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_versions_entry_version
+        ON skill_versions(skill_registry_entry_id, version DESC, skill_version_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_versions_rollout_updated
+        ON skill_versions(rollout_state, updated_at DESC, skill_version_id DESC);
         "#,
     )
     .execute(pool)

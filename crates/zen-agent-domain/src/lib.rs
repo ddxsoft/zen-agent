@@ -15,6 +15,7 @@ mod runtime_event;
 mod sandbox;
 mod session;
 mod skill_candidate;
+mod skill_lifecycle;
 mod task;
 mod task_event;
 mod tool_call;
@@ -72,6 +73,10 @@ pub use skill_candidate::{
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId,
     SkillCandidateReviewDecision, SkillCandidateRiskLabel, SkillCandidateSourceKind,
     SkillCandidateSourceLink, SkillCandidateState,
+};
+pub use skill_lifecycle::{
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{

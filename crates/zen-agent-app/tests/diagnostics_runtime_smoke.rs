@@ -757,6 +757,64 @@ async fn inspect_session_surfaces_latest_skill_candidate_evidence() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> {
+    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let session = app.start_session().await?;
+    let imported = seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
+
+    app.submit_prompt(session.session_id.clone(), "use lifecycle diagnostics".to_owned())
+        .await?;
+    let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
+    assert_eq!(diagnostics.active_skill_version_count, Some(1));
+    assert!(diagnostics
+        .latest_active_skill_version_ids
+        .contains(&imported.versions[0].skill_version_id));
+    assert_eq!(diagnostics.skill_context_state.as_deref(), Some("OK"));
+    Ok(())
+}
+
+async fn seed_and_activate_lifecycle_skill_for_test(
+    app: &zen_agent_app::MemoryAwareTestAppService,
+    session_id: &str,
+) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for cargo test validation".to_owned(),
+    )
+    .await?;
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for workspace validation".to_owned(),
+    )
+    .await?;
+
+    let mut candidates = app
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .await?;
+    let accepted = app
+        .accept_skill_candidate(
+            candidates.remove(0).skill_candidate_id,
+            "accepted for lifecycle import".to_owned(),
+        )
+        .await?
+        .expect("accepted");
+    let imported = app
+        .import_skill_candidate(
+            accepted.skill_candidate_id,
+            "import accepted candidate".to_owned(),
+        )
+        .await?
+        .expect("imported");
+    app.activate_skill_version(
+        imported.skill_registry_entry_id.clone(),
+        imported.versions[0].skill_version_id.clone(),
+    )
+    .await?
+    .expect("activated");
+    Ok(imported)
+}
+
 fn temp_db_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!(

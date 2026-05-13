@@ -15,7 +15,8 @@ use std::io::{stdout, Stdout};
 use crate::client::{
     ApprovalRequestSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
     ProfileFactSnapshot, ProviderStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,7 +342,7 @@ impl InteractiveChatState {
 pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSnapshot) {
     let rpc_lines = snapshot
         .supported_rpcs
-        .chunks(3)
+        .chunks(5)
         .map(|chunk| chunk.join(" | "))
         .collect::<Vec<_>>()
         .join("\n");
@@ -559,6 +560,63 @@ pub fn render_skill_candidate_queue_to_string(
         .draw(|frame| draw_skill_candidate_queue(frame, candidates))
         .expect("draw skill candidate queue");
 
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_skill_lifecycle_to_string(
+    entries: &[SkillRegistryEntrySnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let body = if entries.is_empty() {
+                "No lifecycle skills".to_owned()
+            } else {
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let versions = entry
+                            .versions
+                            .iter()
+                            .map(|version| {
+                                format!(
+                                    "v{} {} usage={} success={} failed={}",
+                                    version.version,
+                                    version.rollout_state,
+                                    version.usage_count,
+                                    version.successful_usage_count,
+                                    version.failed_usage_count
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        format!(
+                            "{} {} active={} {}",
+                            entry.stable_name,
+                            entry.state,
+                            entry.active_version_id.clone().unwrap_or_default(),
+                            versions
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            frame.render_widget(
+                Paragraph::new(body)
+                    .block(Block::default().title("Skill lifecycle").borders(Borders::ALL)),
+                frame.area(),
+            );
+        })
+        .expect("draw skill lifecycle");
     let buffer = terminal.backend().buffer().clone();
     buffer
         .content

@@ -668,6 +668,66 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
     Ok(())
 }
 
+#[tokio::test]
+async fn active_skill_version_does_not_create_remembered_approval_or_bypass_policy() -> Result<()> {
+    let app = zen_agent_app::build_memory_aware_test_service().await?;
+    let session = app.start_session().await?;
+    seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
+
+    let result = app
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"m4-lifecycle-safety.txt\",\"content\":\"blocked\"}"
+                .to_owned(),
+        )
+        .await?;
+    assert_eq!(result.task_lifecycle_state, "WAITING_APPROVAL");
+    assert!(result.approval_request_id.is_some());
+    assert!(app.list_remembered_approvals().await?.is_empty());
+    Ok(())
+}
+
+async fn seed_and_activate_lifecycle_skill_for_test(
+    app: &zen_agent_app::MemoryAwareTestAppService,
+    session_id: &str,
+) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for cargo test validation".to_owned(),
+    )
+    .await?;
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for workspace validation".to_owned(),
+    )
+    .await?;
+
+    let mut candidates = app
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .await?;
+    let accepted = app
+        .accept_skill_candidate(
+            candidates.remove(0).skill_candidate_id,
+            "accepted for lifecycle import".to_owned(),
+        )
+        .await?
+        .expect("accepted");
+    let imported = app
+        .import_skill_candidate(
+            accepted.skill_candidate_id,
+            "import accepted candidate".to_owned(),
+        )
+        .await?
+        .expect("imported");
+    app.activate_skill_version(
+        imported.skill_registry_entry_id.clone(),
+        imported.versions[0].skill_version_id.clone(),
+    )
+    .await?
+    .expect("activated");
+    Ok(imported)
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

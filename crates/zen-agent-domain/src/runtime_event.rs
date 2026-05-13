@@ -152,6 +152,10 @@ pub struct GatewayIngressReceivedPayload {
 pub struct SkillContextAttachedPayload {
     pub task_id: String,
     pub skill_name: String,
+    #[serde(default)]
+    pub skill_version_id: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

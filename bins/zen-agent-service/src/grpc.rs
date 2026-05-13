@@ -35,9 +35,12 @@ use zen_agent_proto::control::{
     runtime_control_server::{RuntimeControl, RuntimeControlServer},
     session_control_server::{SessionControl, SessionControlServer},
     skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
     task_control_server::{TaskControl, TaskControlServer},
-    ApprovalRequestSnapshot, BackgroundJobSnapshot, BudgetUsageSnapshot, CancelTaskReply,
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot, BackgroundJobSnapshot,
+    BudgetUsageSnapshot, CancelTaskReply,
     CancelTaskRequest, DisableProfileFactReply, DisableProfileFactRequest,
+    DisableSkillRegistryEntryRequest,
     ExplainProfileFactReply, ExplainProfileFactRequest, GetProfileFactReply,
     GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
@@ -45,18 +48,23 @@ use zen_agent_proto::control::{
     GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
     GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
     GetVersionReply, GetVersionRequest, HealthCheckReply, HealthCheckRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListCompatibilityReply,
+    ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
+    InterruptSessionRequest, ListCompatibilityReply,
     ListCompatibilityRequest, ListExtensionsReply, ListExtensionsRequest, ListModelsReply,
     ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
     ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
     ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ListTasksRequest,
     ModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
     RememberedApprovalDecisionSnapshot, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RetireSkillRegistryEntryRequest, RollbackSkillRegistryEntryRequest,
     RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeRememberedApprovalReply,
     RevokeRememberedApprovalRequest, RuntimeEventSnapshot, SkillCandidateContentBlock,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillCandidateSource as ProtoSkillCandidateSource, StartSessionReply, StartSessionRequest,
+    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
     SubmitGatewayPromptReply, SubmitGatewayPromptRequest, SubmitPromptReply, SubmitPromptRequest,
     SwitchModelReply, SwitchModelRequest, TaskEventSnapshot, TaskSnapshot, ToolCallSnapshot,
     TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
@@ -537,6 +545,108 @@ impl ProfileControl for ControlPlaneGrpc {
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(ResetProfileFactsReply { reset_count }))
+    }
+}
+
+#[tonic::async_trait]
+impl SkillLifecycleControl for ControlPlaneGrpc {
+    async fn import_skill_candidate(
+        &self,
+        request: tonic::Request<ImportSkillCandidateRequest>,
+    ) -> Result<tonic::Response<ImportSkillCandidateReply>, tonic::Status> {
+        let request = request.into_inner();
+        let entry = self
+            .session_runtime
+            .import_skill_candidate(request.skill_candidate_id, request.operator_note)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(ImportSkillCandidateReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
+    }
+
+    async fn list_skill_registry_entries(
+        &self,
+        request: tonic::Request<ListSkillRegistryEntriesRequest>,
+    ) -> Result<tonic::Response<ListSkillRegistryEntriesReply>, tonic::Status> {
+        let request = request.into_inner();
+        let state = if request.state.is_empty() {
+            None
+        } else {
+            Some(request.state)
+        };
+        let entries = self
+            .session_runtime
+            .list_skill_registry_entries(state, request.limit as usize)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(ListSkillRegistryEntriesReply {
+            entries: entries
+                .into_iter()
+                .map(map_skill_registry_entry_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn activate_skill_version(
+        &self,
+        request: tonic::Request<ActivateSkillVersionRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let entry = self
+            .session_runtime
+            .activate_skill_version(request.skill_registry_entry_id, request.skill_version_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(SkillRegistryEntryReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
+    }
+
+    async fn disable_skill_registry_entry(
+        &self,
+        request: tonic::Request<DisableSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        let entry = self
+            .session_runtime
+            .disable_skill_registry_entry(request.into_inner().skill_registry_entry_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(SkillRegistryEntryReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
+    }
+
+    async fn retire_skill_registry_entry(
+        &self,
+        request: tonic::Request<RetireSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        let entry = self
+            .session_runtime
+            .retire_skill_registry_entry(request.into_inner().skill_registry_entry_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(SkillRegistryEntryReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
+    }
+
+    async fn rollback_skill_registry_entry(
+        &self,
+        request: tonic::Request<RollbackSkillRegistryEntryRequest>,
+    ) -> Result<tonic::Response<SkillRegistryEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let entry = self
+            .session_runtime
+            .rollback_skill_registry_entry(
+                request.skill_registry_entry_id,
+                request.target_skill_version_id,
+            )
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(SkillRegistryEntryReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
     }
 }
 
@@ -1076,6 +1186,9 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_experience_summary: snapshot.latest_experience_summary.unwrap_or_default(),
             profile_context_state: snapshot.profile_context_state.unwrap_or_default(),
             profile_context_count: snapshot.profile_context_count.unwrap_or_default(),
+            active_skill_version_count: snapshot.active_skill_version_count.unwrap_or_default(),
+            latest_active_skill_version_ids: snapshot.latest_active_skill_version_ids,
+            skill_context_state: snapshot.skill_context_state.unwrap_or_default(),
         }))
     }
 
@@ -1169,6 +1282,7 @@ where
         .add_service(ApprovalControlServer::new(grpc.clone()))
         .add_service(ProfileControlServer::new(grpc.clone()))
         .add_service(SkillCandidateControlServer::new(grpc.clone()))
+        .add_service(SkillLifecycleControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
@@ -1431,6 +1545,43 @@ fn map_skill_candidate_snapshot(
         state: candidate.state,
         confidence: candidate.confidence as u32,
         review_decision: candidate.review_decision.unwrap_or_default(),
+    }
+}
+
+fn map_skill_registry_entry_snapshot(
+    entry: zen_agent_app::SkillRegistryEntrySnapshot,
+) -> ProtoSkillRegistryEntrySnapshot {
+    ProtoSkillRegistryEntrySnapshot {
+        skill_registry_entry_id: entry.skill_registry_entry_id,
+        stable_name: entry.stable_name,
+        display_name: entry.display_name,
+        description: entry.description,
+        state: entry.state,
+        active_version_id: entry.active_version_id.unwrap_or_default(),
+        source_candidate_id: entry.source_candidate_id.unwrap_or_default(),
+        versions: entry
+            .versions
+            .into_iter()
+            .map(map_skill_version_snapshot)
+            .collect(),
+    }
+}
+
+fn map_skill_version_snapshot(
+    version: zen_agent_app::SkillVersionSnapshot,
+) -> ProtoSkillVersionSnapshot {
+    ProtoSkillVersionSnapshot {
+        skill_version_id: version.skill_version_id,
+        version: version.version,
+        rollout_state: version.rollout_state,
+        content_hash: version.content_hash,
+        context_titles: version.context_titles,
+        usage_count: version.usage_count,
+        successful_usage_count: version.successful_usage_count,
+        failed_usage_count: version.failed_usage_count,
+        operator_correction_count: version.operator_correction_count,
+        latest_outcome: version.latest_outcome.unwrap_or_default(),
+        source_candidate_id: version.source_candidate_id.unwrap_or_default(),
     }
 }
 

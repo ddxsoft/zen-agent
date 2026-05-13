@@ -15,7 +15,8 @@ use zen_agent_domain::{
     GatewayIngressReceivedPayload, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, ProfileFactState,
+    ProfileFact, ProfileFactId, ProfileFactState, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
     ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillContextAttachedPayload,
@@ -30,7 +31,7 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, BudgetLedgerPort, BudgetUsageQuery,
     ChatModelPort, ContextProjectionStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     ExperienceRecordStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SkillCandidateStorePort,
+    RuntimeEventStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
     SandboxProfileCatalogPort, SessionStorePort, TaskEventStorePort, TaskStorePort,
     ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolRegistryPort, ToolSpecQuery,
@@ -212,6 +213,33 @@ pub struct SkillCandidateSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillVersionSnapshot {
+    pub skill_version_id: String,
+    pub version: u32,
+    pub rollout_state: String,
+    pub source_candidate_id: Option<String>,
+    pub content_hash: String,
+    pub context_titles: Vec<String>,
+    pub usage_count: u64,
+    pub successful_usage_count: u64,
+    pub failed_usage_count: u64,
+    pub operator_correction_count: u64,
+    pub latest_outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRegistryEntrySnapshot {
+    pub skill_registry_entry_id: String,
+    pub stable_name: String,
+    pub display_name: String,
+    pub description: String,
+    pub state: String,
+    pub active_version_id: Option<String>,
+    pub source_candidate_id: Option<String>,
+    pub versions: Vec<SkillVersionSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterruptSessionResult {
     pub session_id: String,
     pub lifecycle_state: String,
@@ -271,6 +299,9 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_recall_count: Option<u32>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
+    pub active_skill_version_count: Option<u32>,
+    pub latest_active_skill_version_ids: Vec<String>,
+    pub skill_context_state: Option<String>,
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
@@ -425,10 +456,12 @@ const MAX_MODEL_TOOL_TURNS: usize = 4;
 struct SkillAttachment {
     skill_name: String,
     blocks: Vec<SkillContextBlock>,
+    skill_version_id: Option<String>,
+    source: String,
 }
 
 #[derive(Debug, Clone)]
-pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G> {
+pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G> {
     session_store: S,
     runtime_event_store: E,
     task_store: T,
@@ -448,13 +481,14 @@ pub struct SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z
     experience_record_store: H,
     profile_fact_store: I,
     skill_candidate_store: J,
+    skill_registry_store: L,
     gateway_binding_store: G,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
 {
     pub fn new(
         session_store: S,
@@ -476,6 +510,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
         experience_record_store: H,
         profile_fact_store: I,
         skill_candidate_store: J,
+        skill_registry_store: L,
         gateway_binding_store: G,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
@@ -500,6 +535,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
             experience_record_store,
             profile_fact_store,
             skill_candidate_store,
+            skill_registry_store,
             gateway_binding_store,
             workspace_root,
             session_tool_budget_limit,
@@ -507,8 +543,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -529,6 +565,7 @@ where
     H: ExperienceRecordStorePort,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
     G: GatewayBindingStorePort,
 {
     async fn emit_context_signal(
@@ -789,6 +826,24 @@ where
             attachments.push(SkillAttachment {
                 skill_name: skill.name,
                 blocks: skill.context_blocks,
+                skill_version_id: None,
+                source: "filesystem".to_owned(),
+            });
+        }
+        let active_versions = self.skill_registry_store.list_active_skill_versions().await?;
+        for version in active_versions {
+            let Some(entry) = self
+                .skill_registry_store
+                .get_skill_registry_entry(&version.skill_registry_entry_id)
+                .await?
+            else {
+                continue;
+            };
+            attachments.push(SkillAttachment {
+                skill_name: entry.stable_name,
+                blocks: version.context_blocks,
+                skill_version_id: Some(version.skill_version_id.0.to_string()),
+                source: "lifecycle".to_owned(),
             });
         }
         Ok(attachments)
@@ -932,6 +987,8 @@ where
                     payload_json: serde_json::to_string(&SkillContextAttachedPayload {
                         task_id: planned_task.task_id.0.to_string(),
                         skill_name: attachment.skill_name.clone(),
+                        skill_version_id: attachment.skill_version_id.clone(),
+                        source: Some(attachment.source.clone()),
                     })?,
                     recorded_at: OffsetDateTime::now_utc(),
                 })
@@ -1913,6 +1970,31 @@ where
             .as_ref()
             .and_then(|payload| parse_note_token(&payload.note, "profile_facts="))
             .and_then(|value| value.parse::<u32>().ok());
+        let active_skill_versions = self
+            .skill_registry_store
+            .list_active_skill_versions()
+            .await
+            .unwrap_or_default();
+        let latest_active_skill_version_ids = all_runtime_events
+            .iter()
+            .rev()
+            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
+            .filter_map(|event| {
+                serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok()
+            })
+            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
+            .filter_map(|payload| payload.skill_version_id)
+            .fold(Vec::<String>::new(), |mut acc, version_id| {
+                if !acc.iter().any(|existing| existing == &version_id) {
+                    acc.push(version_id);
+                }
+                acc
+            });
+        let skill_context_state = (!latest_active_skill_version_ids.is_empty())
+            .then(|| "OK".to_owned())
+            .or_else(|| {
+                (!active_skill_versions.is_empty()).then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
+            });
         let memory_write_state = all_runtime_events
             .iter()
             .rev()
@@ -1978,6 +2060,9 @@ where
             memory_recall_count,
             profile_context_state,
             profile_context_count,
+            active_skill_version_count: Some(active_skill_versions.len() as u32),
+            latest_active_skill_version_ids,
+            skill_context_state,
             memory_write_state,
             recovery_projection_state,
             latest_compression_summary: latest_projection.map(|projection| {
@@ -2217,6 +2302,211 @@ where
             .review_skill_candidate(&skill_candidate_id, state, operator_note)
             .await?
             .map(build_skill_candidate_snapshot))
+    }
+
+    pub async fn import_skill_candidate(
+        &self,
+        skill_candidate_id: String,
+        operator_note: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let skill_candidate_id = SkillCandidateId(Uuid::parse_str(&skill_candidate_id)?);
+        let Some(candidate) = self
+            .skill_candidate_store
+            .get_skill_candidate(&skill_candidate_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if candidate.state != SkillCandidateState::Accepted {
+            return Err(anyhow!(
+                "only ACCEPTED skill candidates can be imported into lifecycle registry"
+            ));
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let stable_name = derive_skill_registry_stable_name(&candidate);
+        let existing_entry = self
+            .skill_registry_store
+            .get_skill_registry_entry_by_stable_name(&stable_name)
+            .await?;
+        let entry = if let Some(mut existing_entry) = existing_entry {
+            existing_entry.display_name = candidate.title.clone();
+            existing_entry.description = candidate.rationale.clone();
+            existing_entry.source_candidate_id = Some(candidate.skill_candidate_id.clone());
+            existing_entry.updated_at = now;
+            self.skill_registry_store
+                .upsert_skill_registry_entry(existing_entry)
+                .await?
+        } else {
+            self.skill_registry_store
+                .upsert_skill_registry_entry(SkillRegistryEntry {
+                    skill_registry_entry_id: SkillRegistryEntryId(Uuid::new_v4()),
+                    stable_name,
+                    display_name: candidate.title.clone(),
+                    description: candidate.rationale.clone(),
+                    state: SkillRegistryEntryState::Active,
+                    active_version_id: None,
+                    source_candidate_id: Some(candidate.skill_candidate_id.clone()),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?
+        };
+        let next_version = self
+            .skill_registry_store
+            .list_skill_versions(&entry.skill_registry_entry_id)
+            .await?
+            .last()
+            .map(|version| version.version + 1)
+            .unwrap_or(1);
+        self.skill_registry_store
+            .create_skill_version(SkillVersion {
+                skill_version_id: SkillVersionId(Uuid::new_v4()),
+                skill_registry_entry_id: entry.skill_registry_entry_id.clone(),
+                version: next_version,
+                source_candidate_id: Some(candidate.skill_candidate_id.clone()),
+                content_hash: derive_skill_version_content_hash(&candidate, next_version),
+                context_blocks: candidate
+                    .proposed_blocks
+                    .iter()
+                    .map(|block| SkillContextBlock::new(block.title.clone(), block.content.clone()))
+                    .collect(),
+                rollout_state: SkillVersionRolloutState::Inactive,
+                rollback_target_version_id: None,
+                operator_note,
+                effectiveness: Default::default(),
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+
+        self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
+            .await
+    }
+
+    pub async fn list_skill_registry_entries(
+        &self,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<SkillRegistryEntrySnapshot>> {
+        let parsed_state = state
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(parse_skill_registry_entry_state_value)
+            .transpose()?;
+        let entries = self
+            .skill_registry_store
+            .list_skill_registry_entries(parsed_state, limit)
+            .await?;
+        let mut snapshots = Vec::with_capacity(entries.len());
+        for entry in entries {
+            snapshots.push(self.build_skill_registry_entry_snapshot(entry).await?);
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn get_skill_registry_entry(
+        &self,
+        skill_registry_entry_id: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let skill_registry_entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let Some(entry) = self
+            .skill_registry_store
+            .get_skill_registry_entry(&skill_registry_entry_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(self.build_skill_registry_entry_snapshot(entry).await?))
+    }
+
+    pub async fn activate_skill_version(
+        &self,
+        skill_registry_entry_id: String,
+        skill_version_id: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let version_id = SkillVersionId(Uuid::parse_str(&skill_version_id)?);
+        let Some(entry) = self.skill_registry_store.get_skill_registry_entry(&entry_id).await? else {
+            return Ok(None);
+        };
+        if entry.state == SkillRegistryEntryState::Retired {
+            return Err(anyhow!("retired skill registry entry cannot activate new versions"));
+        }
+        self.skill_registry_store
+            .set_active_skill_version(&entry_id, &version_id)
+            .await?;
+        self.get_skill_registry_entry(skill_registry_entry_id).await
+    }
+
+    pub async fn disable_skill_registry_entry(
+        &self,
+        skill_registry_entry_id: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        self.set_skill_registry_entry_state(
+            skill_registry_entry_id,
+            SkillRegistryEntryState::Disabled,
+        )
+        .await
+    }
+
+    pub async fn retire_skill_registry_entry(
+        &self,
+        skill_registry_entry_id: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        self.set_skill_registry_entry_state(
+            skill_registry_entry_id,
+            SkillRegistryEntryState::Retired,
+        )
+        .await
+    }
+
+    pub async fn rollback_skill_registry_entry(
+        &self,
+        skill_registry_entry_id: String,
+        target_skill_version_id: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let target_version_id = SkillVersionId(Uuid::parse_str(&target_skill_version_id)?);
+        let Some(entry) = self.skill_registry_store.get_skill_registry_entry(&entry_id).await? else {
+            return Ok(None);
+        };
+        if let Some(active_version_id) = entry.active_version_id.as_ref() {
+            self.skill_registry_store
+                .mark_skill_version_rolled_back(active_version_id, &target_version_id)
+                .await?;
+        }
+        self.skill_registry_store
+            .set_active_skill_version(&entry_id, &target_version_id)
+            .await?;
+        self.get_skill_registry_entry(skill_registry_entry_id).await
+    }
+
+    async fn set_skill_registry_entry_state(
+        &self,
+        skill_registry_entry_id: String,
+        state: SkillRegistryEntryState,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let updated = self
+            .skill_registry_store
+            .set_skill_registry_entry_state(&entry_id, state)
+            .await?;
+        match updated {
+            Some(entry) => Ok(Some(self.build_skill_registry_entry_snapshot(entry).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn build_skill_registry_entry_snapshot(
+        &self,
+        entry: SkillRegistryEntry,
+    ) -> Result<SkillRegistryEntrySnapshot> {
+        let versions = self
+            .skill_registry_store
+            .list_skill_versions(&entry.skill_registry_entry_id)
+            .await?;
+        Ok(build_skill_registry_entry_snapshot(entry, versions))
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
@@ -3911,6 +4201,52 @@ where
         self.project_profile_for_experience(task, &experience).await?;
         self.project_skill_candidate_for_experience(task, &experience)
             .await?;
+        let _ = self.update_skill_effectiveness_for_terminal_task(task).await;
+        Ok(())
+    }
+
+    async fn update_skill_effectiveness_for_terminal_task(&self, task: &TaskRecord) -> Result<()> {
+        let runtime_events = self
+            .runtime_event_store
+            .list_session_events(&task.session_id)
+            .await?;
+        let version_ids = runtime_events
+            .into_iter()
+            .filter(|event| event.event_kind == RuntimeEventKind::SkillContextAttached)
+            .filter_map(|event| serde_json::from_str::<SkillContextAttachedPayload>(&event.payload_json).ok())
+            .filter(|payload| payload.task_id == task.task_id.0.to_string())
+            .filter(|payload| payload.source.as_deref() == Some("lifecycle"))
+            .filter_map(|payload| payload.skill_version_id)
+            .fold(Vec::<String>::new(), |mut acc, version_id| {
+                if !acc.iter().any(|existing| existing == &version_id) {
+                    acc.push(version_id);
+                }
+                acc
+            });
+
+        for version_id in version_ids {
+            let version_id = SkillVersionId(Uuid::parse_str(&version_id)?);
+            let Some(mut version) = self.skill_registry_store.get_skill_version(&version_id).await? else {
+                continue;
+            };
+            version.effectiveness.usage_count += 1;
+            match task.lifecycle_state {
+                TaskLifecycleState::Completed => {
+                    version.effectiveness.successful_usage_count += 1;
+                }
+                TaskLifecycleState::Failed | TaskLifecycleState::Canceled => {
+                    version.effectiveness.failed_usage_count += 1;
+                }
+                _ => {}
+            }
+            version.effectiveness.latest_outcome = Some(task.lifecycle_state.as_str().to_owned());
+            version.updated_at = OffsetDateTime::now_utc();
+            let _ = self
+                .skill_registry_store
+                .update_skill_version_effectiveness(version)
+                .await;
+        }
+
         Ok(())
     }
 
@@ -3974,8 +4310,8 @@ where
     }
 }
 
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, G>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
+    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -3996,6 +4332,7 @@ where
     H: ExperienceRecordStorePort,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
     G: GatewayBindingStorePort,
 {
     pub async fn submit_prompt_and_capture_messages(
@@ -4126,6 +4463,42 @@ fn build_skill_candidate_snapshot(candidate: SkillCandidate) -> SkillCandidateSn
     }
 }
 
+fn build_skill_registry_entry_snapshot(
+    entry: SkillRegistryEntry,
+    versions: Vec<SkillVersion>,
+) -> SkillRegistryEntrySnapshot {
+    SkillRegistryEntrySnapshot {
+        skill_registry_entry_id: entry.skill_registry_entry_id.0.to_string(),
+        stable_name: entry.stable_name,
+        display_name: entry.display_name,
+        description: entry.description,
+        state: entry.state.as_str().to_owned(),
+        active_version_id: entry.active_version_id.map(|id| id.0.to_string()),
+        source_candidate_id: entry.source_candidate_id.map(|id| id.0.to_string()),
+        versions: versions.into_iter().map(build_skill_version_snapshot).collect(),
+    }
+}
+
+fn build_skill_version_snapshot(version: SkillVersion) -> SkillVersionSnapshot {
+    SkillVersionSnapshot {
+        skill_version_id: version.skill_version_id.0.to_string(),
+        version: version.version,
+        rollout_state: version.rollout_state.as_str().to_owned(),
+        source_candidate_id: version.source_candidate_id.map(|id| id.0.to_string()),
+        content_hash: version.content_hash,
+        context_titles: version
+            .context_blocks
+            .into_iter()
+            .map(|block| block.title)
+            .collect(),
+        usage_count: version.effectiveness.usage_count,
+        successful_usage_count: version.effectiveness.successful_usage_count,
+        failed_usage_count: version.effectiveness.failed_usage_count,
+        operator_correction_count: version.effectiveness.operator_correction_count,
+        latest_outcome: version.effectiveness.latest_outcome,
+    }
+}
+
 fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> Option<String> {
     let lower = task_input_text.to_ascii_lowercase();
     if lower.contains("concise") && lower.contains("plan") {
@@ -4165,6 +4538,32 @@ fn parse_skill_candidate_state_value(value: &str) -> Result<SkillCandidateState>
         "ARCHIVED" => Ok(SkillCandidateState::Archived),
         _ => Err(anyhow!("unknown skill candidate state: {value}")),
     }
+}
+
+fn parse_skill_registry_entry_state_value(value: &str) -> Result<SkillRegistryEntryState> {
+    match value {
+        "ACTIVE" => Ok(SkillRegistryEntryState::Active),
+        "DISABLED" => Ok(SkillRegistryEntryState::Disabled),
+        "RETIRED" => Ok(SkillRegistryEntryState::Retired),
+        _ => Err(anyhow!("unknown skill registry entry state: {value}")),
+    }
+}
+
+fn derive_skill_registry_stable_name(candidate: &SkillCandidate) -> String {
+    let source = candidate
+        .dedupe_key
+        .strip_prefix("skill-candidate:")
+        .unwrap_or(candidate.dedupe_key.as_str());
+    format!("skill.lifecycle.{}", source.replace(':', "."))
+}
+
+fn derive_skill_version_content_hash(candidate: &SkillCandidate, version: u32) -> String {
+    format!(
+        "candidate:{}:v{}:{}",
+        candidate.skill_candidate_id.0,
+        version,
+        candidate.proposed_blocks.len()
+    )
 }
 
 fn build_interrupt_snapshot(

@@ -95,6 +95,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: SkillCandidateCommand,
     },
+    SkillLifecycle {
+        #[command(subcommand)]
+        command: SkillLifecycleCommand,
+    },
     WatchEvents {
         session_id: String,
         #[arg(long, default_value_t = 1)]
@@ -161,9 +165,38 @@ pub(crate) enum SkillCandidateCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+pub(crate) enum SkillLifecycleCommand {
+    Import {
+        skill_candidate_id: String,
+        #[arg(long, default_value = "imported from cli")]
+        note: String,
+    },
+    List {
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    Activate {
+        skill_registry_entry_id: String,
+        skill_version_id: String,
+    },
+    Disable {
+        skill_registry_entry_id: String,
+    },
+    Retire {
+        skill_registry_entry_id: String,
+    },
+    Rollback {
+        skill_registry_entry_id: String,
+        target_skill_version_id: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, ProfileCommand, SkillCandidateCommand};
+    use super::{Cli, Command, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand};
     use clap::Parser;
 
     #[test]
@@ -375,6 +408,27 @@ mod tests {
                 }
                 other => panic!("unexpected skill candidate command: {other:?}"),
             },
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "skill-lifecycle",
+            "activate",
+            "entry-1",
+            "version-1",
+        ]);
+        match cli.command {
+            Command::SkillLifecycle {
+                command:
+                    SkillLifecycleCommand::Activate {
+                        skill_registry_entry_id,
+                        skill_version_id,
+                    },
+            } => {
+                assert_eq!(skill_registry_entry_id, "entry-1");
+                assert_eq!(skill_version_id, "version-1");
+            }
             other => panic!("unexpected command: {other:?}"),
         }
     }
@@ -659,6 +713,85 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         skill_candidate_id,
                         "ARCHIVED".to_owned(),
                         note,
+                    )
+                    .await?
+                );
+            }
+        },
+        Command::SkillLifecycle { command } => match command {
+            SkillLifecycleCommand::Import {
+                skill_candidate_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_import_command(
+                        endpoint,
+                        skill_candidate_id,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::List { state, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_list_command(
+                        endpoint,
+                        state,
+                        limit as usize,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::Activate {
+                skill_registry_entry_id,
+                skill_version_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_activate_command(
+                        endpoint,
+                        skill_registry_entry_id,
+                        skill_version_id,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::Disable {
+                skill_registry_entry_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_disable_command(
+                        endpoint,
+                        skill_registry_entry_id,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::Retire {
+                skill_registry_entry_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_retire_command(
+                        endpoint,
+                        skill_registry_entry_id,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::Rollback {
+                skill_registry_entry_id,
+                target_skill_version_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_rollback_command(
+                        endpoint,
+                        skill_registry_entry_id,
+                        target_skill_version_id,
                     )
                     .await?
                 );

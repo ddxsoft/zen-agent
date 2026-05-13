@@ -561,3 +561,36 @@ fn proto_exposes_skill_candidate_review_messages() {
         "LOW"
     );
 }
+
+#[test]
+fn proto_exposes_skill_lifecycle_registry_messages() {
+    let version = zen_agent_proto::control::SkillVersionSnapshot {
+        skill_version_id: "version-1".to_owned(),
+        version: 1,
+        rollout_state: "INACTIVE".to_owned(),
+        content_hash: "hash:v1".to_owned(),
+        context_titles: vec!["Workflow".to_owned()],
+        usage_count: 0,
+        successful_usage_count: 0,
+        failed_usage_count: 0,
+        operator_correction_count: 0,
+        latest_outcome: String::new(),
+        source_candidate_id: "candidate-1".to_owned(),
+    };
+    let entry = zen_agent_proto::control::SkillRegistryEntrySnapshot {
+        skill_registry_entry_id: "entry-1".to_owned(),
+        stable_name: "skill.lifecycle.concise-planning".to_owned(),
+        display_name: "Concise planning workflow".to_owned(),
+        description: "Prefer concise plans.".to_owned(),
+        state: "ACTIVE".to_owned(),
+        active_version_id: String::new(),
+        source_candidate_id: "candidate-1".to_owned(),
+        versions: vec![version],
+    };
+    let request = zen_agent_proto::control::ImportSkillCandidateRequest {
+        skill_candidate_id: "candidate-1".to_owned(),
+        operator_note: "import".to_owned(),
+    };
+    assert_eq!(request.skill_candidate_id, "candidate-1");
+    assert_eq!(entry.versions.len(), 1);
+}

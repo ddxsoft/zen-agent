@@ -265,6 +265,48 @@ pub fn format_skill_candidate_list(candidates: &[client::SkillCandidateSnapshot]
         .join("\n")
 }
 
+pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapshot]) -> String {
+    entries
+        .iter()
+        .map(|entry| {
+            let versions = entry
+                .versions
+                .iter()
+                .map(|version| {
+                    format!(
+                        "  version: {} id={} state={} usage={} success={} failed={} latest_outcome={}",
+                        version.version,
+                        version.skill_version_id,
+                        version.rollout_state,
+                        version.usage_count,
+                        version.successful_usage_count,
+                        version.failed_usage_count,
+                        version.latest_outcome.clone().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                concat!(
+                    "skill_registry_entry_id: {skill_registry_entry_id}\n",
+                    "stable_name: {stable_name}\n",
+                    "state: {state}\n",
+                    "active_version_id: {active_version_id}\n",
+                    "version_count: {version_count}\n",
+                    "{versions}\n"
+                ),
+                skill_registry_entry_id = entry.skill_registry_entry_id,
+                stable_name = entry.stable_name,
+                state = entry.state,
+                active_version_id = entry.active_version_id.clone().unwrap_or_default(),
+                version_count = entry.versions.len(),
+                versions = versions,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
     format!(
         concat!(
@@ -1009,6 +1051,72 @@ pub async fn run_skill_candidate_review_command(
         .await?
         .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
     Ok(format_skill_candidate_list(&[candidate]))
+}
+
+pub async fn run_skill_lifecycle_import_command(
+    endpoint: String,
+    skill_candidate_id: String,
+    note: String,
+) -> Result<String> {
+    let entry = client::import_skill_candidate(endpoint, skill_candidate_id, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_list_command(
+    endpoint: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let entries = client::list_skill_registry_entries(endpoint, state, limit).await?;
+    Ok(format_skill_registry_entries(&entries))
+}
+
+pub async fn run_skill_lifecycle_activate_command(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    skill_version_id: String,
+) -> Result<String> {
+    let entry = client::activate_skill_version(endpoint, skill_registry_entry_id, skill_version_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill registry entry not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_disable_command(
+    endpoint: String,
+    skill_registry_entry_id: String,
+) -> Result<String> {
+    let entry = client::disable_skill_registry_entry(endpoint, skill_registry_entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill registry entry not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_retire_command(
+    endpoint: String,
+    skill_registry_entry_id: String,
+) -> Result<String> {
+    let entry = client::retire_skill_registry_entry(endpoint, skill_registry_entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill registry entry not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_rollback_command(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    target_skill_version_id: String,
+) -> Result<String> {
+    let entry = client::rollback_skill_registry_entry(
+        endpoint,
+        skill_registry_entry_id,
+        target_skill_version_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("skill registry entry not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
 }
 
 pub async fn run_revoke_remembered_approval_command(

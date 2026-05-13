@@ -404,6 +404,71 @@ message ReviewSkillCandidateReply {
   optional SkillCandidateSnapshot candidate = 1;
 }
 
+message SkillVersionSnapshot {
+  string skill_version_id = 1;
+  uint32 version = 2;
+  string rollout_state = 3;
+  string content_hash = 4;
+  repeated string context_titles = 5;
+  uint64 usage_count = 6;
+  uint64 successful_usage_count = 7;
+  uint64 failed_usage_count = 8;
+  uint64 operator_correction_count = 9;
+  string latest_outcome = 10;
+  string source_candidate_id = 11;
+}
+
+message SkillRegistryEntrySnapshot {
+  string skill_registry_entry_id = 1;
+  string stable_name = 2;
+  string display_name = 3;
+  string description = 4;
+  string state = 5;
+  string active_version_id = 6;
+  string source_candidate_id = 7;
+  repeated SkillVersionSnapshot versions = 8;
+}
+
+message ImportSkillCandidateRequest {
+  string skill_candidate_id = 1;
+  string operator_note = 2;
+}
+
+message ImportSkillCandidateReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message ListSkillRegistryEntriesRequest {
+  string state = 1;
+  uint32 limit = 2;
+}
+
+message ListSkillRegistryEntriesReply {
+  repeated SkillRegistryEntrySnapshot entries = 1;
+}
+
+message ActivateSkillVersionRequest {
+  string skill_registry_entry_id = 1;
+  string skill_version_id = 2;
+}
+
+message SkillRegistryEntryReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message DisableSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+}
+
+message RetireSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+}
+
+message RollbackSkillRegistryEntryRequest {
+  string skill_registry_entry_id = 1;
+  string target_skill_version_id = 2;
+}
+
 message BackgroundJobSnapshot {
   string background_job_id = 1;
   string task_id = 2;
@@ -527,6 +592,9 @@ message GetSessionDiagnosticsReply {
   string latest_experience_summary = 41;
   string profile_context_state = 42;
   uint32 profile_context_count = 43;
+  uint32 active_skill_version_count = 44;
+  repeated string latest_active_skill_version_ids = 45;
+  string skill_context_state = 46;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -614,6 +682,15 @@ service SkillCandidateControl {
   rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
   rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
   rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
+}
+
+service SkillLifecycleControl {
+  rpc ImportSkillCandidate(ImportSkillCandidateRequest) returns (ImportSkillCandidateReply);
+  rpc ListSkillRegistryEntries(ListSkillRegistryEntriesRequest) returns (ListSkillRegistryEntriesReply);
+  rpc ActivateSkillVersion(ActivateSkillVersionRequest) returns (SkillRegistryEntryReply);
+  rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RetireSkillRegistryEntry(RetireSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+  rpc RollbackSkillRegistryEntry(RollbackSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
 }
 
 service TaskControl {

@@ -10,14 +10,18 @@ use zen_agent_proto::control::{
     profile_control_client::ProfileControlClient,
     runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, CancelTaskRequest, DisableProfileFactRequest,
     ExplainProfileFactRequest, GetProfileFactRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
+    ActivateSkillVersionRequest, ImportSkillCandidateRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListProfileFactsRequest,
     ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListTasksRequest,
+    ListSkillRegistryEntriesRequest,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
-    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest, StartSessionRequest,
+    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest,
+    StartSessionRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
     WatchTaskEventsRequest,
 };
@@ -208,6 +212,12 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ListSkillCandidates".to_owned(),
             "GetSkillCandidate".to_owned(),
             "ReviewSkillCandidate".to_owned(),
+            "ImportSkillCandidate".to_owned(),
+            "ListSkillRegistryEntries".to_owned(),
+            "ActivateSkillVersion".to_owned(),
+            "DisableSkillRegistryEntry".to_owned(),
+            "RetireSkillRegistryEntry".to_owned(),
+            "RollbackSkillRegistryEntry".to_owned(),
             "ListTasks".to_owned(),
             "GetTask".to_owned(),
             "CancelTask".to_owned(),
@@ -370,6 +380,100 @@ async fn grpc_skill_candidate_control_lists_inspects_and_reviews_candidates() ->
         .candidate
         .expect("reviewed candidate");
     assert_eq!(reviewed.state, "ACCEPTED");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut candidate_client = SkillCandidateControlClient::connect(endpoint.clone()).await?;
+    let mut lifecycle_client = SkillLifecycleControlClient::connect(endpoint.clone()).await?;
+
+    let started = session_client
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    for prompt_text in [
+        "Create a concise implementation plan for cargo test validation",
+        "Create a concise implementation plan for workspace validation",
+    ] {
+        session_client
+            .submit_prompt(SubmitPromptRequest {
+                session_id: started.session_id.clone(),
+                prompt_text: prompt_text.to_owned(),
+                skill_names: vec![],
+            })
+            .await?;
+    }
+
+    let candidate = candidate_client
+        .list_skill_candidates(ListSkillCandidatesRequest {
+            state: "NEEDS_REVIEW".to_owned(),
+            limit: 20,
+        })
+        .await?
+        .into_inner()
+        .candidates
+        .remove(0);
+    let accepted = candidate_client
+        .review_skill_candidate(ReviewSkillCandidateRequest {
+            skill_candidate_id: candidate.skill_candidate_id,
+            decision: "ACCEPTED".to_owned(),
+            operator_note: "accepted".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .candidate
+        .expect("accepted");
+
+    let imported = lifecycle_client
+        .import_skill_candidate(ImportSkillCandidateRequest {
+            skill_candidate_id: accepted.skill_candidate_id,
+            operator_note: "import".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("entry");
+    assert_eq!(imported.versions[0].rollout_state, "INACTIVE");
+
+    let activated = lifecycle_client
+        .activate_skill_version(ActivateSkillVersionRequest {
+            skill_registry_entry_id: imported.skill_registry_entry_id.clone(),
+            skill_version_id: imported.versions[0].skill_version_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("entry");
+    assert_eq!(
+        activated.active_version_id,
+        activated.versions[0].skill_version_id
+    );
+
+    let listed = lifecycle_client
+        .list_skill_registry_entries(ListSkillRegistryEntriesRequest {
+            state: "ACTIVE".to_owned(),
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.entries.len(), 1);
+
+    let rolled_back = lifecycle_client
+        .rollback_skill_registry_entry(RollbackSkillRegistryEntryRequest {
+            skill_registry_entry_id: imported.skill_registry_entry_id,
+            target_skill_version_id: imported.versions[0].skill_version_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("rolled back entry");
+    assert_eq!(rolled_back.versions.len(), 1);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

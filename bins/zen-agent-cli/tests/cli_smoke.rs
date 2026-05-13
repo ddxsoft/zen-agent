@@ -551,6 +551,39 @@ fn cli_renders_skill_candidate_review_queue() {
 }
 
 #[test]
+fn cli_renders_skill_lifecycle_registry_entries() {
+    let rendered =
+        zen_agent_cli::format_skill_registry_entries(&[zen_agent_cli::client::SkillRegistryEntrySnapshot {
+            skill_registry_entry_id: "entry-1".to_owned(),
+            stable_name: "skill.lifecycle.concise-planning".to_owned(),
+            display_name: "Concise planning workflow".to_owned(),
+            description: "Prefer concise plans.".to_owned(),
+            state: "ACTIVE".to_owned(),
+            active_version_id: Some("version-1".to_owned()),
+            source_candidate_id: Some("candidate-1".to_owned()),
+            versions: vec![zen_agent_cli::client::SkillVersionSnapshot {
+                skill_version_id: "version-1".to_owned(),
+                version: 1,
+                rollout_state: "ACTIVE".to_owned(),
+                content_hash: "hash:v1".to_owned(),
+                context_titles: vec!["Workflow".to_owned()],
+                usage_count: 3,
+                successful_usage_count: 2,
+                failed_usage_count: 1,
+                operator_correction_count: 0,
+                latest_outcome: Some("COMPLETED".to_owned()),
+                source_candidate_id: Some("candidate-1".to_owned()),
+            }],
+        }]);
+
+    assert!(rendered.contains("entry-1"));
+    assert!(rendered.contains("skill.lifecycle.concise-planning"));
+    assert!(rendered.contains("ACTIVE"));
+    assert!(rendered.contains("version_count: 1"));
+    assert!(rendered.contains("usage=3"));
+}
+
+#[test]
 fn cli_diagnostics_formats_profile_context_state() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         profile_context_state: Some("OK".to_owned()),
