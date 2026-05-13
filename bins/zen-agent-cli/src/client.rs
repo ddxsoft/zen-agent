@@ -2,23 +2,29 @@ use anyhow::Result;
 use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
     ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelFollowUpRequest, CancelTaskRequest,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest, EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest,
     ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
-    GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
+    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
-    ImportSkillCandidateRequest, InterruptSessionRequest, ListChannelDeliveryAttemptsRequest,
+    GrantDelegationScopeRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
+    ListAutonomyAuditEventsRequest, ListChannelDeliveryAttemptsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
-    ListExtensionsRequest, ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListModelsRequest,
+    ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
+    ListGoalMemoryLinksRequest, ListModelsRequest,
     ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
     ListWatchTriggersRequest, ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
@@ -26,8 +32,9 @@ use zen_agent_proto::control::{
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
-    RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
@@ -36,7 +43,8 @@ use zen_agent_proto::control::{
     TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
@@ -476,6 +484,67 @@ pub struct GoalMemoryLinkSnapshot {
 pub struct TriggerEvaluationSnapshot {
     pub fired_trigger_count: u64,
     pub ready_follow_up_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyLevelSnapshot {
+    pub workspace_id: String,
+    pub level: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegationScopeSnapshot {
+    pub delegation_scope_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub autonomy_level: String,
+    pub allowed_actions: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub allowed_channels: Vec<String>,
+    pub state: String,
+    pub grant_reason: String,
+    pub revoke_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyDecisionSnapshot {
+    pub decision_kind: String,
+    pub action_kind: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyAuditEventSnapshot {
+    pub autonomy_audit_event_id: String,
+    pub event_kind: String,
+    pub decision_kind: String,
+    pub action_kind: String,
+    pub reason: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantDelegationScopeCommand {
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub autonomy_level: String,
+    pub allowed_actions: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub allowed_channels: Vec<String>,
+    pub starts_at: String,
+    pub expires_at: String,
+    pub grant_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecideAutonomyCommand {
+    pub workspace_id: String,
+    pub action_kind: String,
+    pub goal_id: Option<String>,
+    pub session_id: Option<String>,
+    pub channel_adapter_id: Option<String>,
+    pub tool_name: Option<String>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1082,6 +1151,142 @@ pub async fn list_goal_memory_links(
         .links
         .into_iter()
         .map(map_goal_memory_link_snapshot)
+        .collect())
+}
+
+pub async fn set_autonomy_level(
+    endpoint: String,
+    workspace_id: String,
+    level: String,
+) -> Result<AutonomyLevelSnapshot> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .set_autonomy_level(SetAutonomyLevelRequest {
+            workspace_id,
+            level,
+        })
+        .await?
+        .into_inner();
+    Ok(map_autonomy_level_snapshot(
+        reply.level.expect("autonomy level should exist"),
+    ))
+}
+
+pub async fn get_autonomy_level(
+    endpoint: String,
+    workspace_id: String,
+) -> Result<AutonomyLevelSnapshot> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .get_autonomy_level(GetAutonomyLevelRequest { workspace_id })
+        .await?
+        .into_inner();
+    Ok(map_autonomy_level_snapshot(
+        reply.level.expect("autonomy level should exist"),
+    ))
+}
+
+pub async fn grant_delegation_scope(
+    endpoint: String,
+    request: GrantDelegationScopeCommand,
+) -> Result<DelegationScopeSnapshot> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: request.workspace_id,
+            goal_id: request.goal_id,
+            autonomy_level: request.autonomy_level,
+            allowed_actions: request.allowed_actions,
+            allowed_tools: request.allowed_tools,
+            allowed_channels: request.allowed_channels,
+            starts_at: request.starts_at,
+            expires_at: request.expires_at,
+            grant_reason: request.grant_reason,
+        })
+        .await?
+        .into_inner();
+    Ok(map_delegation_scope_snapshot(
+        reply.scope.expect("delegation scope should exist"),
+    ))
+}
+
+pub async fn list_delegation_scopes(
+    endpoint: String,
+    workspace_id: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<DelegationScopeSnapshot>> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .list_delegation_scopes(ListDelegationScopesRequest {
+            workspace_id,
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .scopes
+        .into_iter()
+        .map(map_delegation_scope_snapshot)
+        .collect())
+}
+
+pub async fn revoke_delegation_scope(
+    endpoint: String,
+    delegation_scope_id: String,
+    reason: String,
+) -> Result<Option<DelegationScopeSnapshot>> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .revoke_delegation_scope(RevokeDelegationScopeRequest {
+            delegation_scope_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.scope.map(map_delegation_scope_snapshot))
+}
+
+pub async fn decide_autonomy(
+    endpoint: String,
+    request: DecideAutonomyCommand,
+) -> Result<AutonomyDecisionSnapshot> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .decide_autonomy(DecideAutonomyRequest {
+            workspace_id: request.workspace_id,
+            action_kind: request.action_kind,
+            goal_id: request.goal_id.unwrap_or_default(),
+            session_id: request.session_id.unwrap_or_default(),
+            channel_adapter_id: request.channel_adapter_id.unwrap_or_default(),
+            tool_name: request.tool_name.unwrap_or_default(),
+            reason: request.reason,
+        })
+        .await?
+        .into_inner();
+    Ok(map_autonomy_decision_snapshot(
+        reply.decision.expect("autonomy decision should exist"),
+    ))
+}
+
+pub async fn list_autonomy_audit_events(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<Vec<AutonomyAuditEventSnapshot>> {
+    let mut autonomy = AutonomyControlClient::connect(endpoint).await?;
+    let reply = autonomy
+        .list_autonomy_audit_events(ListAutonomyAuditEventsRequest {
+            workspace_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .events
+        .into_iter()
+        .map(map_autonomy_audit_event_snapshot)
         .collect())
 }
 
@@ -1885,6 +2090,51 @@ fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemor
         kind: link.kind,
         source_id: link.source_id,
         source_description: link.source_description,
+    }
+}
+
+fn map_autonomy_level_snapshot(level: ProtoAutonomyLevelSnapshot) -> AutonomyLevelSnapshot {
+    AutonomyLevelSnapshot {
+        workspace_id: level.workspace_id,
+        level: level.level,
+    }
+}
+
+fn map_delegation_scope_snapshot(scope: ProtoDelegationScopeSnapshot) -> DelegationScopeSnapshot {
+    DelegationScopeSnapshot {
+        delegation_scope_id: scope.delegation_scope_id,
+        workspace_id: scope.workspace_id,
+        goal_id: scope.goal_id,
+        autonomy_level: scope.autonomy_level,
+        allowed_actions: scope.allowed_actions,
+        allowed_tools: scope.allowed_tools,
+        allowed_channels: scope.allowed_channels,
+        state: scope.state,
+        grant_reason: scope.grant_reason,
+        revoke_reason: scope.revoke_reason,
+    }
+}
+
+fn map_autonomy_decision_snapshot(
+    decision: ProtoAutonomyDecisionSnapshot,
+) -> AutonomyDecisionSnapshot {
+    AutonomyDecisionSnapshot {
+        decision_kind: decision.decision_kind,
+        action_kind: decision.action_kind,
+        reason: decision.reason,
+    }
+}
+
+fn map_autonomy_audit_event_snapshot(
+    event: ProtoAutonomyAuditEventSnapshot,
+) -> AutonomyAuditEventSnapshot {
+    AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: event.autonomy_audit_event_id,
+        event_kind: event.event_kind,
+        decision_kind: event.decision_kind,
+        action_kind: event.action_kind,
+        reason: event.reason,
+        evidence: event.evidence,
     }
 }
 

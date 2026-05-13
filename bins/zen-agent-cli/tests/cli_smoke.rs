@@ -503,6 +503,33 @@ fn cli_formats_stewardship_goals_followups_and_triggers() {
 }
 
 #[test]
+fn cli_formats_autonomy_delegations_and_audit_events() {
+    let scopes = vec![zen_agent_cli::client::DelegationScopeSnapshot {
+        delegation_scope_id: "scope-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+        allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+        allowed_tools: vec!["stub.safe_tool".to_owned()],
+        allowed_channels: vec!["email".to_owned()],
+        state: "ACTIVE".to_owned(),
+        grant_reason: "operator grant".to_owned(),
+        revoke_reason: String::new(),
+    }];
+    assert!(zen_agent_cli::format_delegation_scopes(&scopes).contains("DRAFT_RESPONSE"));
+
+    let audits = vec![zen_agent_cli::client::AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: "audit-1".to_owned(),
+        event_kind: "DECISION_RECORDED".to_owned(),
+        decision_kind: "ALLOWED".to_owned(),
+        action_kind: "DRAFT_RESPONSE".to_owned(),
+        reason: "scope matched".to_owned(),
+        evidence: "goal=goal-1".to_owned(),
+    }];
+    assert!(zen_agent_cli::format_autonomy_audit_events(&audits).contains("DECISION_RECORDED"));
+}
+
+#[test]
 fn cli_diagnostics_formats_latest_tool_outcome_contract() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_tool_name: "native.fs.write".to_owned(),

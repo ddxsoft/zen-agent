@@ -59,6 +59,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: StewardshipCommand,
     },
+    Autonomy {
+        #[command(subcommand)]
+        command: AutonomyCommand,
+    },
     Tasks,
     InspectSession {
         session_id: String,
@@ -251,6 +255,82 @@ pub(crate) enum StewardshipCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum AutonomyCommand {
+    Level {
+        #[command(subcommand)]
+        command: AutonomyLevelCommand,
+    },
+    Delegation {
+        #[command(subcommand)]
+        command: DelegationCommand,
+    },
+    Decide {
+        workspace_id: String,
+        action_kind: String,
+        #[arg(long)]
+        goal_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long = "channel")]
+        channel_adapter_id: Option<String>,
+        #[arg(long = "tool")]
+        tool_name: Option<String>,
+        #[arg(long, default_value = "operator requested autonomy decision")]
+        reason: String,
+    },
+    Audit {
+        #[command(subcommand)]
+        command: AutonomyAuditCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AutonomyLevelCommand {
+    Set { workspace_id: String, level: String },
+    Get { workspace_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum DelegationCommand {
+    Grant {
+        workspace_id: String,
+        goal_id: String,
+        level: String,
+        #[arg(long = "action")]
+        actions: Vec<String>,
+        #[arg(long = "tool")]
+        tools: Vec<String>,
+        #[arg(long = "channel")]
+        channels: Vec<String>,
+        #[arg(long, default_value = "")]
+        expires_at: String,
+        #[arg(long, default_value = "operator granted delegation")]
+        reason: String,
+    },
+    List {
+        workspace_id: String,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Revoke {
+        delegation_scope_id: String,
+        #[arg(long, default_value = "operator revoked")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AutonomyAuditCommand {
+    List {
+        workspace_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum StewardshipGoalCommand {
     Create {
         title: String,
@@ -333,8 +413,9 @@ pub(crate) enum MemoryCommand {
 #[cfg(test)]
 mod tests {
     use super::{
-        ChannelCommand, Cli, Command, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand,
-        StewardshipCommand, StewardshipGoalCommand,
+        AutonomyCommand, AutonomyLevelCommand, ChannelCommand, Cli, Command, DelegationCommand,
+        ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand, StewardshipCommand,
+        StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -605,6 +686,72 @@ mod tests {
                 assert_eq!(title, "Track reply");
                 assert_eq!(success_criteria, "Draft after reply.");
                 assert_eq!(scope, "Draft only.");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "autonomy",
+            "delegation",
+            "grant",
+            "default",
+            "goal-1",
+            "SCOPED_AUTO_ACTION",
+            "--action",
+            "DRAFT_RESPONSE",
+            "--channel",
+            "email",
+            "--reason",
+            "operator grant",
+        ]);
+        match cli.command {
+            Command::Autonomy {
+                command:
+                    AutonomyCommand::Delegation {
+                        command:
+                            DelegationCommand::Grant {
+                                workspace_id,
+                                goal_id,
+                                level,
+                                actions,
+                                channels,
+                                reason,
+                                ..
+                            },
+                    },
+            } => {
+                assert_eq!(workspace_id, "default");
+                assert_eq!(goal_id, "goal-1");
+                assert_eq!(level, "SCOPED_AUTO_ACTION");
+                assert_eq!(actions, vec!["DRAFT_RESPONSE"]);
+                assert_eq!(channels, vec!["email"]);
+                assert_eq!(reason, "operator grant");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "autonomy",
+            "level",
+            "set",
+            "default",
+            "ASK_BEFORE_ACTION",
+        ]);
+        match cli.command {
+            Command::Autonomy {
+                command:
+                    AutonomyCommand::Level {
+                        command:
+                            AutonomyLevelCommand::Set {
+                                workspace_id,
+                                level,
+                            },
+                    },
+            } => {
+                assert_eq!(workspace_id, "default");
+                assert_eq!(level, "ASK_BEFORE_ACTION");
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -932,6 +1079,134 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         "{}",
                         zen_agent_cli::run_goal_memory_list_command(endpoint, goal_id, limit)
                             .await?
+                    );
+                }
+            },
+        },
+        Command::Autonomy { command } => match command {
+            AutonomyCommand::Level { command } => match command {
+                AutonomyLevelCommand::Set {
+                    workspace_id,
+                    level,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_autonomy_level_set_command(
+                            endpoint,
+                            workspace_id,
+                            level
+                        )
+                        .await?
+                    );
+                }
+                AutonomyLevelCommand::Get { workspace_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_autonomy_level_get_command(endpoint, workspace_id)
+                            .await?
+                    );
+                }
+            },
+            AutonomyCommand::Delegation { command } => match command {
+                DelegationCommand::Grant {
+                    workspace_id,
+                    goal_id,
+                    level,
+                    actions,
+                    tools,
+                    channels,
+                    expires_at,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_delegation_grant_command(
+                            endpoint,
+                            zen_agent_cli::client::GrantDelegationScopeCommand {
+                                workspace_id,
+                                goal_id,
+                                autonomy_level: level,
+                                allowed_actions: actions,
+                                allowed_tools: tools,
+                                allowed_channels: channels,
+                                starts_at: String::new(),
+                                expires_at,
+                                grant_reason: reason,
+                            },
+                        )
+                        .await?
+                    );
+                }
+                DelegationCommand::List {
+                    workspace_id,
+                    state,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_delegation_list_command(
+                            endpoint,
+                            workspace_id,
+                            state,
+                            limit
+                        )
+                        .await?
+                    );
+                }
+                DelegationCommand::Revoke {
+                    delegation_scope_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_delegation_revoke_command(
+                            endpoint,
+                            delegation_scope_id,
+                            reason
+                        )
+                        .await?
+                    );
+                }
+            },
+            AutonomyCommand::Decide {
+                workspace_id,
+                action_kind,
+                goal_id,
+                session_id,
+                channel_adapter_id,
+                tool_name,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_autonomy_decide_command(
+                        endpoint,
+                        zen_agent_cli::client::DecideAutonomyCommand {
+                            workspace_id,
+                            action_kind,
+                            goal_id,
+                            session_id,
+                            channel_adapter_id,
+                            tool_name,
+                            reason,
+                        },
+                    )
+                    .await?
+                );
+            }
+            AutonomyCommand::Audit { command } => match command {
+                AutonomyAuditCommand::List {
+                    workspace_id,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_autonomy_audit_list_command(
+                            endpoint,
+                            workspace_id,
+                            limit
+                        )
+                        .await?
                     );
                 }
             },

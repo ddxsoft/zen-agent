@@ -512,6 +512,84 @@ pub fn format_channel_test_result(result: &client::ChannelTestResultSnapshot) ->
     )
 }
 
+pub fn format_autonomy_level(snapshot: &client::AutonomyLevelSnapshot) -> String {
+    format!(
+        "workspace_id: {}\nlevel: {}\n",
+        snapshot.workspace_id, snapshot.level
+    )
+}
+
+pub fn format_delegation_scopes(scopes: &[client::DelegationScopeSnapshot]) -> String {
+    scopes
+        .iter()
+        .map(|scope| {
+            format!(
+                concat!(
+                    "delegation_scope_id: {delegation_scope_id}\n",
+                    "workspace_id: {workspace_id}\n",
+                    "goal_id: {goal_id}\n",
+                    "autonomy_level: {autonomy_level}\n",
+                    "allowed_actions: {allowed_actions}\n",
+                    "allowed_tools: {allowed_tools}\n",
+                    "allowed_channels: {allowed_channels}\n",
+                    "state: {state}\n",
+                    "grant_reason: {grant_reason}\n",
+                    "revoke_reason: {revoke_reason}\n"
+                ),
+                delegation_scope_id = scope.delegation_scope_id,
+                workspace_id = scope.workspace_id,
+                goal_id = scope.goal_id,
+                autonomy_level = scope.autonomy_level,
+                allowed_actions = scope.allowed_actions.join(","),
+                allowed_tools = scope.allowed_tools.join(","),
+                allowed_channels = scope.allowed_channels.join(","),
+                state = scope.state,
+                grant_reason = scope.grant_reason,
+                revoke_reason = scope.revoke_reason,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_autonomy_decision(decision: &client::AutonomyDecisionSnapshot) -> String {
+    format!(
+        concat!(
+            "decision_kind: {decision_kind}\n",
+            "action_kind: {action_kind}\n",
+            "reason: {reason}\n"
+        ),
+        decision_kind = decision.decision_kind,
+        action_kind = decision.action_kind,
+        reason = decision.reason,
+    )
+}
+
+pub fn format_autonomy_audit_events(events: &[client::AutonomyAuditEventSnapshot]) -> String {
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                concat!(
+                    "autonomy_audit_event_id: {autonomy_audit_event_id}\n",
+                    "event_kind: {event_kind}\n",
+                    "decision_kind: {decision_kind}\n",
+                    "action_kind: {action_kind}\n",
+                    "reason: {reason}\n",
+                    "evidence: {evidence}\n"
+                ),
+                autonomy_audit_event_id = event.autonomy_audit_event_id,
+                event_kind = event.event_kind,
+                decision_kind = event.decision_kind,
+                action_kind = event.action_kind,
+                reason = event.reason,
+                evidence = event.evidence,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_channel_ingress_submit(result: &client::ChannelIngressSubmitSnapshot) -> String {
     format!(
         concat!(
@@ -931,6 +1009,69 @@ pub async fn run_goal_memory_list_command(
 ) -> Result<String> {
     let links = client::list_goal_memory_links(endpoint, goal_id, limit).await?;
     Ok(format_goal_memory_links(&links))
+}
+
+pub async fn run_autonomy_level_set_command(
+    endpoint: String,
+    workspace_id: String,
+    level: String,
+) -> Result<String> {
+    let snapshot = client::set_autonomy_level(endpoint, workspace_id, level).await?;
+    Ok(format_autonomy_level(&snapshot))
+}
+
+pub async fn run_autonomy_level_get_command(
+    endpoint: String,
+    workspace_id: String,
+) -> Result<String> {
+    let snapshot = client::get_autonomy_level(endpoint, workspace_id).await?;
+    Ok(format_autonomy_level(&snapshot))
+}
+
+pub async fn run_delegation_grant_command(
+    endpoint: String,
+    request: client::GrantDelegationScopeCommand,
+) -> Result<String> {
+    let scope = client::grant_delegation_scope(endpoint, request).await?;
+    Ok(format_delegation_scopes(&[scope]))
+}
+
+pub async fn run_delegation_list_command(
+    endpoint: String,
+    workspace_id: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let scopes = client::list_delegation_scopes(endpoint, workspace_id, state, limit).await?;
+    Ok(format_delegation_scopes(&scopes))
+}
+
+pub async fn run_delegation_revoke_command(
+    endpoint: String,
+    delegation_scope_id: String,
+    reason: String,
+) -> Result<String> {
+    let scope = client::revoke_delegation_scope(endpoint, delegation_scope_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("delegation scope not found"))?;
+    Ok(format_delegation_scopes(&[scope]))
+}
+
+pub async fn run_autonomy_decide_command(
+    endpoint: String,
+    request: client::DecideAutonomyCommand,
+) -> Result<String> {
+    let decision = client::decide_autonomy(endpoint, request).await?;
+    Ok(format_autonomy_decision(&decision))
+}
+
+pub async fn run_autonomy_audit_list_command(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<String> {
+    let events = client::list_autonomy_audit_events(endpoint, workspace_id, limit).await?;
+    Ok(format_autonomy_audit_events(&events))
 }
 
 pub async fn run_start_session_command(endpoint: String) -> Result<String> {
