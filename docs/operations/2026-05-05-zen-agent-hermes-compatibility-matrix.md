@@ -20,6 +20,11 @@
 | smart approvals | local approval safety context + remembered approvals | Narrow replacement | Inspect approval safety, approve/deny, optionally remember/revoke local pattern | `crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs` |
 | persistent shell | local non-interactive `native.shell.run` with approval and env redaction | Partial local replacement | No persistent shell backend, SSH, Docker, Modal, or Daytona | `crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs` |
 | local skills hub / dynamic skill registry | `.zen-agent/skills` + `<workspace>/skills` prompt-context descriptors | Narrow replacement | 只支持 filesystem-backed discovery 和 `prompt --skill` 注入；不支持 marketplace/sync | `crates/zen-agent-adapters/src/extensions/filesystem_skill_catalog.rs` |
+| continuous learning | terminal task experience records + diagnostics | Narrow local replacement in v0.4 | Inspect `latest_experience_*`; do not treat transcript as learning truth | `crates/zen-agent-app/tests/learning_projection_smoke.rs` |
+| user profile | service-owned profile facts | Narrow local replacement in v0.4 | Use `profile list/inspect/explain/disable/reset`; do not edit SQLite directly | `crates/zen-agent-app/tests/profile_projection_smoke.rs` |
+| skill candidate generation | service-owned review queue | Narrow local replacement in v0.4 | Review candidates through gRPC/CLI/TUI; acceptance is not activation | `crates/zen-agent-app/tests/skill_candidate_pipeline_smoke.rs` |
+| dynamic skill lifecycle | versioned skill lifecycle registry | Narrow local replacement in v0.4 | Import accepted candidates, then explicitly activate/disable/rollback versions | `crates/zen-agent-app/tests/skill_lifecycle_smoke.rs` |
+| multi-platform assistant | deferred v0.5 multi-channel ingress | Deferred | Do not claim Hermes parity from v0.4 learning runtime | `docs/architecture/v0.4/2026-05-07-zen-agent-gap-analysis-and-v0.4-v0.5-roadmap.md` |
 | `cli.py` | `zen-agent-cli` | Replaced | 使用 profile-aware CLI commands | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
 | `ui-tui/` | `zen-agent-tui` | Replaced | 使用 Rust TUI 连接 gRPC service | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
 | `tui_gateway/` | `zen-agent-service` + gRPC | Replaced | 不再通过 Python bridge 路由 TUI 请求 | `docs/architecture/v0.1/2026-05-04-zen-agent-module-mapping-from-hermes-agent.md` |
@@ -33,5 +38,8 @@
 - 临时兼容桥：`tool:legacy.echo ...`
 - 已退休入口：`tool:echo`
 - local skills 不是 Hermes marketplace parity，只是本地 prompt-context descriptor contract
+- filesystem skills remain static descriptors; the v0.4 skill lifecycle registry is service-owned runtime state
+- accepted skill candidate is not active skill behavior; explicit lifecycle activation is still required
 - `v0.3` 只声明 personal local runtime subset，不声明 Hermes v0.3 parity
+- `v0.4` 只声明 local learning runtime subset，不声明 Hermes parity 或 multi-platform assistant parity
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目

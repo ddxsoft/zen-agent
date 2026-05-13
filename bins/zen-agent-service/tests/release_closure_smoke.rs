@@ -8,8 +8,8 @@ use zen_agent_proto::control::{
 };
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics()
--> Result<()> {
+async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -19,12 +19,11 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
 
     let status =
-        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
-    let extensions = zen_agent_cli::run_extensions_command_with_profile(
-        None,
-        Some(layout.profile_dir.clone()),
-    )
-    .await?;
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
+    let extensions =
+        zen_agent_cli::run_extensions_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
     let compatibility = zen_agent_cli::run_compatibility_command_with_profile(
         None,
         Some(layout.profile_dir.clone()),
@@ -68,8 +67,8 @@ async fn local_profile_release_validation_covers_status_extensions_compatibility
 }
 
 #[tokio::test]
-async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection()
--> Result<()> {
+async fn local_profile_release_validation_covers_filesystem_skills_and_direct_prompt_injection(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -78,11 +77,9 @@ async fn local_profile_release_validation_covers_filesystem_skills_and_direct_pr
     let endpoint = format!("http://{addr}");
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
 
-    let extensions = zen_agent_cli::run_extensions_command_with_profile(
-        None,
-        Some(layout.profile_dir.clone()),
-    )
-    .await?;
+    let extensions =
+        zen_agent_cli::run_extensions_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
     let session_id = start_session(endpoint).await?;
     let prompt = zen_agent_cli::run_prompt_command_with_profile(
         None,
@@ -111,8 +108,8 @@ async fn local_profile_release_validation_covers_filesystem_skills_and_direct_pr
 }
 
 #[tokio::test]
-async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety()
--> Result<()> {
+async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_safety(
+) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -122,7 +119,8 @@ async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
 
     let status =
-        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
     assert!(status.contains("WatchSessionEvents"));
     assert!(status.contains("GetProviderStatus"));
     assert!(status.contains("SwitchModel"));
@@ -285,6 +283,100 @@ async fn v0_3_3_release_validation_covers_resilience_diagnostics_and_degradation
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle_evidence(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "Create a concise implementation plan for cargo test validation".to_owned(),
+    )
+    .await?;
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "Create a concise implementation plan for workspace validation".to_owned(),
+    )
+    .await?;
+
+    let diagnostics =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id.clone(), 0, 64)
+            .await?;
+    assert!(diagnostics.contains("latest_experience:"));
+    assert!(diagnostics.contains("profile context:"));
+
+    let profiles = zen_agent_cli::run_profile_list_command(endpoint.clone(), None, 20).await?;
+    assert!(profiles.contains("profile_fact_id:"));
+
+    let candidates = zen_agent_cli::run_skill_candidate_list_command(
+        endpoint.clone(),
+        Some("NEEDS_REVIEW".to_owned()),
+        20,
+    )
+    .await?;
+    let candidate_id = extract_field(&candidates, "skill_candidate_id");
+    let accepted = zen_agent_cli::run_skill_candidate_review_command(
+        endpoint.clone(),
+        candidate_id,
+        "ACCEPTED".to_owned(),
+        "release validation".to_owned(),
+    )
+    .await?;
+    let accepted_candidate_id = extract_field(&accepted, "skill_candidate_id");
+
+    let imported = zen_agent_cli::run_skill_lifecycle_import_command(
+        endpoint.clone(),
+        accepted_candidate_id,
+        "release import".to_owned(),
+    )
+    .await?;
+    assert!(imported.contains("rollout_state: INACTIVE"));
+    let entry_id = extract_field(&imported, "skill_registry_entry_id");
+    let version_id = extract_field(&imported, "skill_version_id");
+
+    let activated = zen_agent_cli::run_skill_lifecycle_activate_command(
+        endpoint.clone(),
+        entry_id.clone(),
+        version_id.clone(),
+    )
+    .await?;
+    assert!(activated.contains("active_version_id:"));
+    assert!(activated.contains(&version_id));
+
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "use active lifecycle release evidence".to_owned(),
+    )
+    .await?;
+    let lifecycle_diagnostics =
+        zen_agent_cli::run_inspect_session_command(endpoint.clone(), session_id, 0, 64).await?;
+    assert!(lifecycle_diagnostics.contains("active skill versions:"));
+    assert!(lifecycle_diagnostics.contains(&version_id));
+    assert!(lifecycle_diagnostics.contains("skill context: OK"));
+
+    let lifecycle =
+        zen_agent_cli::run_skill_lifecycle_list_command(endpoint, Some("ACTIVE".to_owned()), 20)
+            .await?;
+    assert!(lifecycle.contains("usage_count:"));
+    assert!(lifecycle.contains(&entry_id));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
@@ -309,18 +401,17 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
 async fn spawn_profile_service(
     profile_dir: &Path,
 ) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
-        zen_agent_service::run_with_listener_config_shutdown(
-            listener,
-            config,
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
         .await
     });
     Ok((shutdown_tx, server))
@@ -331,7 +422,10 @@ async fn reserve_local_addr() -> Result<SocketAddr> {
     Ok(listener.local_addr()?)
 }
 
-fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: SocketAddr) -> Result<()> {
+fn write_profile_endpoints(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: SocketAddr,
+) -> Result<()> {
     std::fs::write(
         &layout.service_config_path,
         format!(
@@ -463,7 +557,10 @@ fn write_v0_3_2_provider_profile(
 
 fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
     std::fs::write(
-        layout.profile_dir.join("skills").join("safe-execution.json"),
+        layout
+            .profile_dir
+            .join("skills")
+            .join("safe-execution.json"),
         r#"{
   "name":"skill.safe-execution",
   "description":"Keep work aligned with policy, approval, and sandbox boundaries.",

@@ -4,35 +4,34 @@ use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient,
-    health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
-    profile_control_client::ProfileControlClient,
-    provider_control_client::ProviderControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
-    session_control_client::SessionControlClient, task_control_client::TaskControlClient,
-    ActivateSkillVersionRequest,
+    task_control_client::TaskControlClient, ActivateSkillVersionRequest,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
-    CompatibilityEntry as ProtoCompatibilityEntry, ListCompatibilityRequest,
-    DisableProfileFactRequest, ExplainProfileFactRequest, GetProfileFactRequest,
-    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
-    GetTaskRequest, GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
-    ListExtensionsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
-    ImportSkillCandidateRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
-    ListTasksRequest, ListModelsRequest,
-    ModelDescriptor as ProtoModelDescriptor, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    CompatibilityEntry as ProtoCompatibilityEntry, DisableProfileFactRequest,
+    DisableSkillRegistryEntryRequest, ExplainProfileFactRequest, GetProfileFactRequest,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest, HealthCheckRequest,
+    ImportSkillCandidateRequest, InterruptSessionRequest, ListCompatibilityRequest,
+    ListExtensionsRequest, ListModelsRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
+    ListTasksRequest, ModelDescriptor as ProtoModelDescriptor,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
-    RetireSkillRegistryEntryRequest, RollbackSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
-    ResetProfileFactsRequest,
-    RespondApprovalRequest, ResumeSessionRequest, RevokeRememberedApprovalRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, DisableSkillRegistryEntryRequest,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
@@ -218,8 +217,15 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub latest_experience_id: Option<String>,
+    pub latest_experience_outcome: Option<String>,
+    pub latest_experience_extraction_status: Option<String>,
+    pub latest_experience_summary: Option<String>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
+    pub active_skill_version_count: Option<u32>,
+    pub latest_active_skill_version_ids: Vec<String>,
+    pub skill_context_state: Option<String>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -270,8 +276,15 @@ impl SessionDiagnosticsSnapshot {
             latest_stuck_reason: None,
             latest_recovery_path: None,
             latest_replay_rebuild_source: None,
+            latest_experience_id: None,
+            latest_experience_outcome: None,
+            latest_experience_extraction_status: None,
+            latest_experience_summary: None,
             profile_context_state: None,
             profile_context_count: None,
+            active_skill_version_count: None,
+            latest_active_skill_version_ids: Vec::new(),
+            skill_context_state: None,
         }
     }
 }
@@ -783,8 +796,15 @@ pub async fn get_session_diagnostics(
         latest_stuck_reason: non_empty(reply.latest_stuck_reason),
         latest_recovery_path: non_empty(reply.latest_recovery_path),
         latest_replay_rebuild_source: non_empty(reply.latest_replay_rebuild_source),
+        latest_experience_id: non_empty(reply.latest_experience_id),
+        latest_experience_outcome: non_empty(reply.latest_experience_outcome),
+        latest_experience_extraction_status: non_empty(reply.latest_experience_extraction_status),
+        latest_experience_summary: non_empty(reply.latest_experience_summary),
         profile_context_state: non_empty(reply.profile_context_state),
         profile_context_count: non_zero(reply.profile_context_count),
+        active_skill_version_count: non_zero(reply.active_skill_version_count),
+        latest_active_skill_version_ids: reply.latest_active_skill_version_ids,
+        skill_context_state: non_empty(reply.skill_context_state),
     })
 }
 
@@ -1049,8 +1069,15 @@ pub async fn get_provider_status(endpoint: String) -> Result<ProviderStatusSnaps
 
 pub async fn list_models(endpoint: String) -> Result<Vec<ModelDescriptorSnapshot>> {
     let mut provider = ProviderControlClient::connect(endpoint).await?;
-    let reply = provider.list_models(ListModelsRequest {}).await?.into_inner();
-    Ok(reply.models.into_iter().map(map_model_descriptor_snapshot).collect())
+    let reply = provider
+        .list_models(ListModelsRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .models
+        .into_iter()
+        .map(map_model_descriptor_snapshot)
+        .collect())
 }
 
 pub async fn switch_model(endpoint: String, model: String) -> Result<ProviderStatusSnapshot> {
@@ -1324,9 +1351,7 @@ fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
     }
 }
 
-fn map_compatibility_entry_snapshot(
-    entry: ProtoCompatibilityEntry,
-) -> CompatibilityEntrySnapshot {
+fn map_compatibility_entry_snapshot(entry: ProtoCompatibilityEntry) -> CompatibilityEntrySnapshot {
     CompatibilityEntrySnapshot {
         entry_id: entry.entry_id,
         legacy_surface: entry.legacy_surface,

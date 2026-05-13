@@ -17,7 +17,8 @@ fn read_workspace_file(relative: &str) -> String {
 
 #[test]
 fn v0_1_release_closure_doc_freezes_supported_capabilities_non_goals_and_rollback() {
-    let doc = read_workspace_file("docs/architecture/v0.1/2026-05-05-zen-agent-v0.1-release-closure.md");
+    let doc =
+        read_workspace_file("docs/architecture/v0.1/2026-05-05-zen-agent-v0.1-release-closure.md");
 
     assert!(doc.contains("## Supported Capabilities"));
     assert!(doc.contains("## Non-Goals"));
@@ -31,8 +32,11 @@ fn v0_1_release_closure_doc_freezes_supported_capabilities_non_goals_and_rollbac
 
 #[test]
 fn phase5_milestones_and_roadmap_link_v0_1_release_artifacts() {
-    let roadmap = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
-    let phase5 = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-5-development-milestones.md");
+    let roadmap =
+        read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
+    let phase5 = read_workspace_file(
+        "docs/architecture/v0.1/2026-05-04-zen-agent-phase-5-development-milestones.md",
+    );
 
     assert!(roadmap.contains("2026-05-05-zen-agent-v0.1-release-closure.md"));
     assert!(phase5.contains("2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md"));
@@ -43,8 +47,9 @@ fn phase5_milestones_and_roadmap_link_v0_1_release_artifacts() {
 
 #[test]
 fn v0_3_1_release_closure_links_evidence_limitations_and_contracts() {
-    let closure =
-        read_workspace_file("docs/architecture/v0.3/2026-05-07-zen-agent-v0.3.1-release-closure.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.3/2026-05-07-zen-agent-v0.3.1-release-closure.md",
+    );
     let roadmap = read_workspace_file(
         "docs/architecture/v0.3/2026-05-07-zen-agent-v0.3.1-development-milestones.md",
     );
@@ -71,8 +76,9 @@ fn v0_3_1_release_closure_links_evidence_limitations_and_contracts() {
 
 #[test]
 fn v0_3_3_release_closure_links_resilience_evidence_limitations_and_contracts() {
-    let closure =
-        read_workspace_file("docs/architecture/v0.3/2026-05-08-zen-agent-v0.3.3-release-closure.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.3/2026-05-08-zen-agent-v0.3.3-release-closure.md",
+    );
     let roadmap = read_workspace_file(
         "docs/architecture/v0.3/2026-05-07-zen-agent-v0.3.3-development-milestones.md",
     );
@@ -98,4 +104,41 @@ fn v0_3_3_release_closure_links_resilience_evidence_limitations_and_contracts() 
     assert!(operator.contains("latest tool:"));
     assert!(limitations.contains("v0.3.3"));
     assert!(limitations.contains("client-side recovery owner"));
+}
+
+#[test]
+fn v0_4_release_closure_links_learning_profile_skill_evidence_limitations_and_contracts() {
+    let closure =
+        read_workspace_file("docs/architecture/v0.4/2026-05-13-zen-agent-v0.4-release-closure.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.4/2026-05-13-zen-agent-v0.4-development-milestones.md",
+    );
+    let design = read_workspace_file("docs/architecture/v0.4/2026-05-13-zen-agent-v0.4-design.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-05-13-zen-agent-v0.4-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-13-zen-agent-v0.4-known-limitations.md");
+    let matrix =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    assert!(closure.contains("V0.4-M1"));
+    assert!(closure.contains("V0.4-M5"));
+    assert!(closure.contains("latest_experience"));
+    assert!(closure.contains("profile facts"));
+    assert!(closure.contains("skill candidates"));
+    assert!(closure.contains("skill lifecycle"));
+    assert!(closure.contains("v0.5 Entry Criteria"));
+    assert!(milestones.contains(
+        "2026-05-13-v0-4-m5-release-closure-learning-profile-skill-lifecycle-implementation-plan.md"
+    ));
+    assert!(milestones.contains("2026-05-13-zen-agent-v0.4-release-closure.md"));
+    assert!(design.contains("`v0.4` 的 release closure"));
+    assert!(operator.contains("Learning Evidence"));
+    assert!(operator.contains("Skill Lifecycle Control"));
+    assert!(limitations.contains("multi-platform assistant"));
+    assert!(limitations.contains("ACP, MCP, browser, voice"));
+    assert!(matrix.contains("continuous learning"));
+    assert!(matrix.contains("dynamic skill lifecycle"));
 }

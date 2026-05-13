@@ -117,6 +117,28 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         (Some(state), None) => state.to_owned(),
         _ => String::new(),
     };
+    let latest_experience = match (
+        snapshot.latest_experience_extraction_status.as_deref(),
+        snapshot.latest_experience_outcome.as_deref(),
+        snapshot.latest_experience_summary.as_deref(),
+    ) {
+        (Some(status), Some(outcome), Some(summary)) => {
+            format!("{status} {outcome} {summary}")
+        }
+        (Some(status), Some(outcome), None) => format!("{status} {outcome}"),
+        (Some(status), None, _) => status.to_owned(),
+        _ => String::new(),
+    };
+    let active_skill_versions = match snapshot.active_skill_version_count {
+        Some(count) if !snapshot.latest_active_skill_version_ids.is_empty() => format!(
+            "{} {}",
+            count,
+            snapshot.latest_active_skill_version_ids.join(",")
+        ),
+        Some(count) => count.to_string(),
+        None => String::new(),
+    };
+    let skill_context = snapshot.skill_context_state.clone().unwrap_or_default();
     let compression = snapshot
         .latest_compression_summary
         .clone()
@@ -151,7 +173,10 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         _ => String::new(),
     };
     lines.push(format!("context: {context}"));
+    lines.push(format!("latest_experience: {latest_experience}"));
     lines.push(format!("profile context: {profile_context}"));
+    lines.push(format!("active skill versions: {active_skill_versions}"));
+    lines.push(format!("skill context: {skill_context}"));
     lines.push(format!("memory recall: {memory_recall}"));
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));
@@ -186,7 +211,8 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
 }
 
 pub fn format_profile_facts(facts: &[client::ProfileFactSnapshot]) -> String {
-    facts.iter()
+    facts
+        .iter()
         .map(|fact| {
             format!(
                 concat!(
@@ -274,10 +300,22 @@ pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapsh
                 .iter()
                 .map(|version| {
                     format!(
-                        "  version: {} id={} state={} usage={} success={} failed={} latest_outcome={}",
-                        version.version,
+                        concat!(
+                            "skill_version_id: {}\n",
+                            "version: {}\n",
+                            "rollout_state: {}\n",
+                            "usage_count: {}\n",
+                            "successful_usage_count: {}\n",
+                            "failed_usage_count: {}\n",
+                            "metrics: usage={} success={} failed={}\n",
+                            "latest_outcome: {}"
+                        ),
                         version.skill_version_id,
+                        version.version,
                         version.rollout_state,
+                        version.usage_count,
+                        version.successful_usage_count,
+                        version.failed_usage_count,
                         version.usage_count,
                         version.successful_usage_count,
                         version.failed_usage_count,
@@ -419,7 +457,12 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
     let gateways = snapshot
         .gateways
         .into_iter()
-        .map(|gateway| format!("gateway: {}\n  description: {}", gateway.name, gateway.description))
+        .map(|gateway| {
+            format!(
+                "gateway: {}\n  description: {}",
+                gateway.name, gateway.description
+            )
+        })
         .collect::<Vec<_>>();
     let plugins = snapshot
         .plugins
@@ -524,8 +567,8 @@ pub async fn run_prompt_command_with_skills(
     prompt_text: String,
     skill_names: Vec<String>,
 ) -> Result<String> {
-    let snapshot = client::submit_prompt_with_skills(endpoint, session_id, prompt_text, skill_names)
-        .await?;
+    let snapshot =
+        client::submit_prompt_with_skills(endpoint, session_id, prompt_text, skill_names).await?;
     Ok(format!(
         concat!(
             "session_id: {session_id}\n",
@@ -624,7 +667,10 @@ pub async fn run_streaming_prompt_command_with_skills(
         }
     }
 
-    let mut lines = events.iter().map(format_runtime_event_line).collect::<Vec<_>>();
+    let mut lines = events
+        .iter()
+        .map(format_runtime_event_line)
+        .collect::<Vec<_>>();
     lines.push(format!("assistant: {}", reply.assistant_text));
     Ok(lines.join("\n"))
 }
@@ -802,7 +848,10 @@ pub async fn run_watch_events_command(
         limit,
     )
     .await?;
-    let lines = events.iter().map(format_runtime_event_line).collect::<Vec<_>>();
+    let lines = events
+        .iter()
+        .map(format_runtime_event_line)
+        .collect::<Vec<_>>();
     Ok(lines.join("\n"))
 }
 
@@ -1123,7 +1172,8 @@ pub async fn run_revoke_remembered_approval_command(
     endpoint: String,
     remembered_approval_id: String,
 ) -> Result<String> {
-    let revoked = client::revoke_remembered_approval(endpoint, remembered_approval_id.clone()).await?;
+    let revoked =
+        client::revoke_remembered_approval(endpoint, remembered_approval_id.clone()).await?;
     Ok(format!(
         "remembered_approval_id: {remembered_approval_id}\nrevoked: {revoked}\n"
     ))
@@ -1223,7 +1273,8 @@ pub async fn run_inspect_task_command(
     after_sequence_no: u64,
     limit: u32,
 ) -> Result<String> {
-    let snapshot = client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
+    let snapshot =
+        client::get_task_diagnostics(endpoint, task_id, after_sequence_no, limit).await?;
     let latest_approval_state = snapshot
         .latest_approval
         .as_ref()
