@@ -2,6 +2,7 @@ use anyhow::Result;
 use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient,
+    channel_control_client::ChannelControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     health_control_client::HealthControlClient, runtime_control_client::RuntimeControlClient,
     profile_control_client::ProfileControlClient,
@@ -11,11 +12,16 @@ use zen_agent_proto::control::{
     session_control_client::SessionControlClient, task_control_client::TaskControlClient,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BudgetUsageSnapshot as ProtoBudgetUsageSnapshot,
-    ActivateSkillVersionRequest, CancelTaskRequest, DisableSkillRegistryEntryRequest,
+    ActivateSkillVersionRequest, CancelTaskRequest,
+    ChannelSnapshot as ProtoChannelSnapshot,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
+    DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
     GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
     ImportSkillCandidateRequest,
-    GetVersionRequest, HealthCheckRequest, InterruptSessionRequest, ListProfileFactsRequest,
+    GetVersionRequest, HealthCheckRequest, InterruptSessionRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelThreadBindingsRequest, ListChannelsRequest,
+    ListProfileFactsRequest,
     ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest,
     RespondApprovalRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
     ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, SubmitPromptRequest,
@@ -317,6 +323,32 @@ pub struct ProviderStatusSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSnapshot {
+    pub adapter_id: String,
+    pub kind: String,
+    pub state: String,
+    pub risk_class: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelThreadBindingSnapshot {
+    pub thread_binding_id: String,
+    pub adapter_id: String,
+    pub external_thread_id: String,
+    pub session_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelDeliveryAttemptSnapshot {
+    pub delivery_attempt_id: String,
+    pub egress_event_id: String,
+    pub state: String,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatWorkflowSnapshot {
     pub session: SessionSnapshot,
     pub transcript: SessionTranscriptSnapshot,
@@ -602,6 +634,51 @@ pub async fn fetch_provider_status(endpoint: String) -> Result<ProviderStatusSna
     Ok(map_provider_status_snapshot(
         reply.status.expect("provider status should exist"),
     ))
+}
+
+pub async fn fetch_channels(endpoint: String) -> Result<Vec<ChannelSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channels(ListChannelsRequest {})
+        .await?
+        .into_inner();
+    Ok(reply.channels.into_iter().map(map_channel_snapshot).collect())
+}
+
+pub async fn fetch_channel_thread_bindings(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<Vec<ChannelThreadBindingSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_thread_bindings(ListChannelThreadBindingsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .bindings
+        .into_iter()
+        .map(map_channel_thread_binding_snapshot)
+        .collect())
+}
+
+pub async fn fetch_channel_delivery_attempts(
+    endpoint: String,
+    limit: usize,
+) -> Result<Vec<ChannelDeliveryAttemptSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_delivery_attempts(ListChannelDeliveryAttemptsRequest {
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .attempts
+        .into_iter()
+        .map(map_channel_delivery_attempt_snapshot)
+        .collect())
 }
 
 pub async fn fetch_chat_workflow_snapshot(
@@ -1052,6 +1129,39 @@ fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> Provider
         streaming_unsupported_reason: status.streaming_unsupported_reason,
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+    }
+}
+
+fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
+    ChannelSnapshot {
+        adapter_id: channel.adapter_id,
+        kind: channel.kind,
+        state: channel.state,
+        risk_class: channel.risk_class,
+        capabilities: channel.capabilities,
+    }
+}
+
+fn map_channel_thread_binding_snapshot(
+    binding: ProtoChannelThreadBindingSnapshot,
+) -> ChannelThreadBindingSnapshot {
+    ChannelThreadBindingSnapshot {
+        thread_binding_id: binding.thread_binding_id,
+        adapter_id: binding.adapter_id,
+        external_thread_id: binding.external_thread_id,
+        session_id: binding.session_id,
+        state: binding.state,
+    }
+}
+
+fn map_channel_delivery_attempt_snapshot(
+    attempt: ProtoDeliveryAttemptSnapshot,
+) -> ChannelDeliveryAttemptSnapshot {
+    ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: attempt.delivery_attempt_id,
+        egress_event_id: attempt.egress_event_id,
+        state: attempt.state,
+        details: attempt.details,
     }
 }
 

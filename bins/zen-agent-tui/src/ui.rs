@@ -13,7 +13,7 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ApprovalRequestSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
+    ApprovalRequestSnapshot, ChannelSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, RuntimeEventSnapshot,
     ProfileFactSnapshot, ProviderStatusSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
     SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
     TaskDiagnosticsSnapshot, TaskSnapshot,
@@ -1251,6 +1251,43 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
             )
         })
         .expect("draw provider status");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
+    let backend = TestBackend::new(120, 12);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let body = channels
+        .iter()
+        .map(|channel| {
+            format!(
+                "{} | {} | {} | {} | {}",
+                channel.adapter_id,
+                channel.kind,
+                channel.state,
+                channel.risk_class,
+                channel.capabilities.join(",")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body)
+                    .block(Block::default().title("Channels").borders(Borders::ALL)),
+                frame.area(),
+            )
+        })
+        .expect("draw channel status");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

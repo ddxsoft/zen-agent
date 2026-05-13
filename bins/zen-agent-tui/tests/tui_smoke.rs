@@ -432,6 +432,20 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_renders_channel_status_panel() {
+    let channels = vec![zen_agent_tui::client::ChannelSnapshot {
+        adapter_id: "email.default".to_owned(),
+        kind: "EMAIL".to_owned(),
+        state: "DISABLED".to_owned(),
+        risk_class: "ASYNC_PERSONAL".to_owned(),
+        capabilities: vec!["INBOUND_TEXT".to_owned()],
+    }];
+    let rendered = zen_agent_tui::ui::render_channel_status_for_test(&channels);
+    assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("DISABLED"));
+}
+
+#[test]
 fn tui_renders_skill_candidate_review_queue() {
     let rendered = zen_agent_tui::ui::render_skill_candidate_queue_to_string(
         &[zen_agent_tui::client::SkillCandidateSnapshot {
