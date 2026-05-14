@@ -2,6 +2,8 @@
 
 This quickstart is the supported install/start path for `zen-agent v0.3`.
 
+The preferred CLI binary name is `zen`. `zen-agent-cli` remains a supported compatibility alias.
+
 See also:
 
 - [2026-05-07-zen-agent-v0.3-operator-guide.md](/e:/taiyi-soft/zen-agent/docs/operations/2026-05-07-zen-agent-v0.3-operator-guide.md)
@@ -94,12 +96,12 @@ $env:OPENAI_API_KEY = "your-api-key"
 ## 4. Verify status and TUI
 
 ```powershell
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent status
+.\target\release\zen.exe --profile-dir .zen-agent status
 .\target\release\zen-agent-tui.exe --profile-dir .zen-agent --view status
 ```
 
 ```bash
-./target/release/zen-agent-cli --profile-dir .zen-agent status
+./target/release/zen --profile-dir .zen-agent status
 ./target/release/zen-agent-tui --profile-dir .zen-agent --view status
 ```
 
@@ -108,41 +110,41 @@ $env:OPENAI_API_KEY = "your-api-key"
 Windows PowerShell:
 
 ```powershell
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent start-session
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent prompt <session-id> "hello streaming" --stream
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent watch-events <session-id>
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent transcript <session-id>
+.\target\release\zen.exe --profile-dir .zen-agent start-session
+.\target\release\zen.exe --profile-dir .zen-agent prompt <session-id> "hello streaming" --stream
+.\target\release\zen.exe --profile-dir .zen-agent watch-events <session-id>
+.\target\release\zen.exe --profile-dir .zen-agent transcript <session-id>
 .\target\release\zen-agent-tui.exe --profile-dir .zen-agent --view chat --session-id <session-id>
 ```
 
 POSIX shell:
 
 ```bash
-./target/release/zen-agent-cli --profile-dir .zen-agent start-session
-./target/release/zen-agent-cli --profile-dir .zen-agent prompt <session-id> "hello streaming" --stream
-./target/release/zen-agent-cli --profile-dir .zen-agent watch-events <session-id>
-./target/release/zen-agent-cli --profile-dir .zen-agent transcript <session-id>
+./target/release/zen --profile-dir .zen-agent start-session
+./target/release/zen --profile-dir .zen-agent prompt <session-id> "hello streaming" --stream
+./target/release/zen --profile-dir .zen-agent watch-events <session-id>
+./target/release/zen --profile-dir .zen-agent transcript <session-id>
 ./target/release/zen-agent-tui --profile-dir .zen-agent --view chat --session-id <session-id>
 ```
 
 ## 6. Check provider and model switching
 
 ```powershell
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent provider-status
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent models
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent switch-model <model>
+.\target\release\zen.exe --profile-dir .zen-agent provider-status
+.\target\release\zen.exe --profile-dir .zen-agent models
+.\target\release\zen.exe --profile-dir .zen-agent switch-model <model>
 ```
 
 ```bash
-./target/release/zen-agent-cli --profile-dir .zen-agent provider-status
-./target/release/zen-agent-cli --profile-dir .zen-agent models
-./target/release/zen-agent-cli --profile-dir .zen-agent switch-model <model>
+./target/release/zen --profile-dir .zen-agent provider-status
+./target/release/zen --profile-dir .zen-agent models
+./target/release/zen --profile-dir .zen-agent switch-model <model>
 ```
 
 ## 7. Inspect context and recovery diagnostics
 
 ```powershell
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent inspect-session <session-id>
+.\target\release\zen.exe --profile-dir .zen-agent inspect-session <session-id>
 .\target\release\zen-agent-tui.exe --profile-dir .zen-agent --view session --session-id <session-id>
 ```
 
@@ -153,21 +155,21 @@ Look for `context:`, `memory recall:`, `memory write:`, `compression:`, `recover
 Windows PowerShell:
 
 ```powershell
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent prompt <session-id> 'tool:native.shell.run {"command":"echo hello"}'
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent inspect-session <session-id>
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent approve <approval-request-id> --note "local shell approved" --remember
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent remembered-approvals
-.\target\release\zen-agent-cli.exe --profile-dir .zen-agent revoke-remembered-approval <remembered-approval-id>
+.\target\release\zen.exe --profile-dir .zen-agent prompt <session-id> 'tool:native.shell.run {"command":"echo hello"}'
+.\target\release\zen.exe --profile-dir .zen-agent inspect-session <session-id>
+.\target\release\zen.exe --profile-dir .zen-agent approve <approval-request-id> --note "local shell approved" --remember
+.\target\release\zen.exe --profile-dir .zen-agent remembered-approvals
+.\target\release\zen.exe --profile-dir .zen-agent revoke-remembered-approval <remembered-approval-id>
 ```
 
 POSIX shell:
 
 ```bash
-./target/release/zen-agent-cli --profile-dir .zen-agent prompt <session-id> 'tool:native.shell.run {"command":"echo hello"}'
-./target/release/zen-agent-cli --profile-dir .zen-agent inspect-session <session-id>
-./target/release/zen-agent-cli --profile-dir .zen-agent approve <approval-request-id> --note "local shell approved" --remember
-./target/release/zen-agent-cli --profile-dir .zen-agent remembered-approvals
-./target/release/zen-agent-cli --profile-dir .zen-agent revoke-remembered-approval <remembered-approval-id>
+./target/release/zen --profile-dir .zen-agent prompt <session-id> 'tool:native.shell.run {"command":"echo hello"}'
+./target/release/zen --profile-dir .zen-agent inspect-session <session-id>
+./target/release/zen --profile-dir .zen-agent approve <approval-request-id> --note "local shell approved" --remember
+./target/release/zen --profile-dir .zen-agent remembered-approvals
+./target/release/zen --profile-dir .zen-agent revoke-remembered-approval <remembered-approval-id>
 ```
 
 `inspect-session` should expose approval safety fields including command/path, workspace root, sandbox, budget, risk reason, and pattern key.

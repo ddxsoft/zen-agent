@@ -25,10 +25,13 @@ cargo build --release
 构建完成后，核心二进制位于：
 
 - `target/release/zen-agent-service`
+- `target/release/zen`
 - `target/release/zen-agent-cli`
 - `target/release/zen-agent-tui`
 
 Windows 上对应 `.exe` 文件。
+
+其中 `zen` 是推荐使用的 CLI 短命令，`zen-agent-cli` 作为兼容别名保留。
 
 ## 3. Initialize Profile
 
@@ -143,7 +146,7 @@ zen-agent-service serve --profile-dir /path/to/workspace/.zen-agent
 ## 6. Basic Verification
 
 ```bash
-zen-agent-cli status
+zen status
 zen-agent-tui --view status
 ```
 
@@ -159,35 +162,35 @@ zen-agent-tui --view status
 ### Streaming local chat workflow
 
 ```bash
-zen-agent-cli start-session
-zen-agent-cli prompt <session-id> "hello from cli" --stream
-zen-agent-cli watch-events <session-id>
-zen-agent-cli transcript <session-id>
+zen start-session
+zen prompt <session-id> "hello from cli" --stream
+zen watch-events <session-id>
+zen transcript <session-id>
 ```
 
 如果要附加本地 skill context：
 
 ```bash
-zen-agent-cli prompt <session-id> "summarize the repo state" --skill skill.workspace-research --stream
+zen prompt <session-id> "summarize the repo state" --skill skill.workspace-research --stream
 ```
 
 ### Provider status and model switching
 
 ```bash
-zen-agent-cli provider-status
-zen-agent-cli models
-zen-agent-cli switch-model <model>
+zen provider-status
+zen models
+zen switch-model <model>
 ```
 
 ### Approval safety and remembered approvals
 
 ```bash
-zen-agent-cli prompt <session-id> 'tool:native.fs.write {"path":"note.txt","content":"hello"}'
-zen-agent-cli inspect-session <session-id>
-zen-agent-cli approve <approval-id> --note "local write approved" --remember
-zen-agent-cli remembered-approvals
-zen-agent-cli revoke-remembered-approval <remembered-approval-id>
-zen-agent-cli deny <approval-id> --note "not safe"
+zen prompt <session-id> 'tool:native.fs.write {"path":"note.txt","content":"hello"}'
+zen inspect-session <session-id>
+zen approve <approval-id> --note "local write approved" --remember
+zen remembered-approvals
+zen revoke-remembered-approval <remembered-approval-id>
+zen deny <approval-id> --note "not safe"
 ```
 
 `inspect-session` 会显示 approval id/state/note、command/path、workspace root、sandbox profile、estimated tool units、risk reason、pattern key、context/memory/compression/recovery diagnostics、provider diagnostics 和近期 runtime events。
@@ -195,8 +198,8 @@ zen-agent-cli deny <approval-id> --note "not safe"
 ### View extension surfaces
 
 ```bash
-zen-agent-cli extensions
-zen-agent-cli compatibility
+zen extensions
+zen compatibility
 ```
 
 用途：
@@ -210,13 +213,13 @@ Gateway loopback remains available for compatibility and extension testing, but 
 ### Inspect tasks and session control
 
 ```bash
-zen-agent-cli tasks
-zen-agent-cli inspect-session <session-id>
-zen-agent-cli inspect-task <task-id>
-zen-agent-cli interrupt-session <session-id>
-zen-agent-cli resume-session <session-id>
-zen-agent-cli cancel-task <task-id> --note "operator canceled"
-zen-agent-cli watch-task <task-id>
+zen tasks
+zen inspect-session <session-id>
+zen inspect-task <task-id>
+zen interrupt-session <session-id>
+zen resume-session <session-id>
+zen cancel-task <task-id> --note "operator canceled"
+zen watch-task <task-id>
 ```
 
 ## 8. Daily TUI Usage

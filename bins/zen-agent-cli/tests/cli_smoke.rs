@@ -4,6 +4,17 @@ use tokio::sync::oneshot;
 use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
+#[test]
+fn cargo_exposes_short_zen_binary_alias() {
+    let executable = std::path::Path::new(env!("CARGO_BIN_EXE_zen"));
+    let file_name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("binary file name");
+
+    assert!(file_name.starts_with("zen"));
+}
+
 #[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
