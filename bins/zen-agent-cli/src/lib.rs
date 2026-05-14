@@ -722,14 +722,18 @@ pub fn format_autonomy_audit_events(events: &[client::AutonomyAuditEventSnapshot
             format!(
                 concat!(
                     "autonomy_audit_event_id: {autonomy_audit_event_id}\n",
+                    "workspace_id: {workspace_id}\n",
                     "event_kind: {event_kind}\n",
+                    "delegation_scope_id: {delegation_scope_id}\n",
                     "decision_kind: {decision_kind}\n",
                     "action_kind: {action_kind}\n",
                     "reason: {reason}\n",
                     "evidence: {evidence}\n"
                 ),
                 autonomy_audit_event_id = event.autonomy_audit_event_id,
+                workspace_id = event.workspace_id,
                 event_kind = event.event_kind,
+                delegation_scope_id = event.delegation_scope_id,
                 decision_kind = event.decision_kind,
                 action_kind = event.action_kind,
                 reason = event.reason,
@@ -827,6 +831,9 @@ pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> Strin
                     "kind: {kind}\n",
                     "state: {state}\n",
                     "due_at: {due_at}\n",
+                    "channel_adapter_id: {channel_adapter_id}\n",
+                    "external_thread_id: {external_thread_id}\n",
+                    "task_id: {task_id}\n",
                     "fire_reason: {fire_reason}\n",
                     "cancel_reason: {cancel_reason}\n"
                 ),
@@ -836,6 +843,9 @@ pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> Strin
                 kind = trigger.kind,
                 state = trigger.state,
                 due_at = trigger.due_at,
+                channel_adapter_id = trigger.channel_adapter_id,
+                external_thread_id = trigger.external_thread_id,
+                task_id = trigger.task_id,
                 fire_reason = trigger.fire_reason,
                 cancel_reason = trigger.cancel_reason,
             )

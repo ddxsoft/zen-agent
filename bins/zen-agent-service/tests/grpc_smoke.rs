@@ -2455,7 +2455,8 @@ async fn grpc_get_task_returns_task_centric_snapshot() -> Result<()> {
 
 #[tokio::test]
 async fn grpc_cancel_task_cancels_pending_background_job() -> Result<()> {
-    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_without_background_scheduler().await?;
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
     let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
 
@@ -2714,6 +2715,24 @@ async fn spawn_test_server() -> Result<(
     spawn_profile_service(&layout.profile_dir).await
 }
 
+async fn spawn_test_server_without_background_scheduler() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    spawn_service_with_resolved_config(config).await
+}
+
 async fn spawn_test_server_with_config() -> Result<(
     String,
     zen_agent_service::config::ResolvedServiceConfig,
@@ -2739,6 +2758,16 @@ async fn spawn_profile_service(
         None,
         Some(profile_dir.to_path_buf()),
     )?;
+    spawn_service_with_resolved_config(config).await
+}
+
+async fn spawn_service_with_resolved_config(
+    config: zen_agent_service::config::ResolvedServiceConfig,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let endpoint = format!("http://{}", listener.local_addr()?);
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -2748,6 +2777,7 @@ async fn spawn_profile_service(
         })
         .await
     });
+    wait_for_health(endpoint.clone()).await?;
 
     Ok((endpoint, shutdown_tx, server_task))
 }
@@ -2775,8 +2805,23 @@ async fn spawn_profile_service_with_config(
         })
         .await
     });
+    wait_for_health(endpoint.clone()).await?;
 
     Ok((endpoint, config, shutdown_tx, server_task))
+}
+
+async fn wait_for_health(endpoint: String) -> Result<()> {
+    use tokio::time::{sleep, Duration};
+
+    for _ in 0..40 {
+        if let Ok(mut client) = HealthControlClient::connect(endpoint.clone()).await {
+            if client.check(HealthCheckRequest {}).await.is_ok() {
+                return Ok(());
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    Err(anyhow::anyhow!("grpc test server did not become healthy in time"))
 }
 
 async fn start_session(endpoint: String) -> Result<String> {

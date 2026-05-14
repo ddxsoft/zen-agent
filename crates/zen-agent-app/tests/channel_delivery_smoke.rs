@@ -1,5 +1,6 @@
 use zen_agent_app::{
     build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
+    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
 };
 
 #[tokio::test]
@@ -150,5 +151,75 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
 
     let after = service.get_task(result.task_id).await?.unwrap();
     assert_eq!(after.lifecycle_state, before.lifecycle_state);
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "ready@example.com".to_owned(),
+            external_thread_id: "subject:ready-only".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approved ready-only path".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "No delivery side effect".to_owned(),
+            success_criteria: "follow-up becomes ready only".to_owned(),
+            stewardship_scope: "channel".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "draft later".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:ready-only".to_owned()),
+            task_id: None,
+        })
+        .await?;
+
+    service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "mail-ready-1".to_owned(),
+            external_thread_id: "subject:ready-only".to_owned(),
+            external_user_id: "ready@example.com".to_owned(),
+            text: "mark ready only".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    let tick = service.tick_channel_delivery(10).await?;
+    assert_eq!(tick.processed_attempts, 0);
+    assert_eq!(tick.retry_scheduled, 0);
+    assert_eq!(tick.degraded, 0);
+
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
 }

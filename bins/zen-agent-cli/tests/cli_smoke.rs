@@ -671,13 +671,52 @@ fn cli_formats_autonomy_delegations_and_audit_events() {
 
     let audits = vec![zen_agent_cli::client::AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: "audit-1".to_owned(),
+        workspace_id: "workspace-a".to_owned(),
         event_kind: "DECISION_RECORDED".to_owned(),
+        delegation_scope_id: String::new(),
         decision_kind: "ALLOWED".to_owned(),
         action_kind: "DRAFT_RESPONSE".to_owned(),
         reason: "scope matched".to_owned(),
         evidence: "goal=goal-1".to_owned(),
     }];
     assert!(zen_agent_cli::format_autonomy_audit_events(&audits).contains("DECISION_RECORDED"));
+    assert!(zen_agent_cli::format_autonomy_audit_events(&audits).contains("workspace-a"));
+}
+
+#[test]
+fn cli_formats_autonomy_audit_workspace_and_trigger_fire_reason() {
+    let audit = vec![zen_agent_cli::client::AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: "audit-1".to_owned(),
+        workspace_id: "workspace-a".to_owned(),
+        event_kind: "ACTION_BLOCKED".to_owned(),
+        delegation_scope_id: String::new(),
+        decision_kind: "BLOCKED".to_owned(),
+        action_kind: "CHANNEL_SEND".to_owned(),
+        reason: "no active matching delegation scope".to_owned(),
+        evidence: "workspace=workspace-a; channel=email.default".to_owned(),
+    }];
+    let rendered = zen_agent_cli::format_autonomy_audit_events(&audit);
+    assert!(rendered.contains("workspace-a"));
+    assert!(rendered.contains("ACTION_BLOCKED"));
+
+    let triggers = vec![zen_agent_cli::client::WatchTriggerSnapshot {
+        watch_trigger_id: "trigger-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        follow_up_task_id: "follow-up-1".to_owned(),
+        kind: "CHANNEL_MESSAGE".to_owned(),
+        state: "FIRED".to_owned(),
+        due_at: String::new(),
+        channel_adapter_id: "email.default".to_owned(),
+        external_thread_id: "subject:renewal".to_owned(),
+        task_id: String::new(),
+        fire_reason: "CHANNEL_MESSAGE trigger fired: message=mail-1".to_owned(),
+        cancel_reason: String::new(),
+    }];
+    let rendered = zen_agent_cli::format_watch_triggers(&triggers);
+    assert!(rendered.contains("CHANNEL_MESSAGE"));
+    assert!(rendered.contains("FIRED"));
+    assert!(rendered.contains("mail-1"));
+    assert!(rendered.contains("email.default"));
 }
 
 #[test]

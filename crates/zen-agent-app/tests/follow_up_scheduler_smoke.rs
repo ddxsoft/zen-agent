@@ -194,3 +194,91 @@ async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::R
     assert!(fired.fire_reason.contains(&waiting.task_id));
     Ok(())
 }
+
+#[tokio::test]
+async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Conflict handling".to_owned(),
+            success_criteria: "only one trigger fires".to_owned(),
+            stewardship_scope: "channel".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "draft once".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id.clone(),
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:conflict".to_owned()),
+            task_id: None,
+        })
+        .await?;
+    service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id.clone(),
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:conflict".to_owned()),
+            task_id: None,
+        })
+        .await?;
+
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "conflict@example.com".to_owned(),
+            external_thread_id: "subject:conflict".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve conflict trigger".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "mail-conflict-1".to_owned(),
+            external_thread_id: "subject:conflict".to_owned(),
+            external_user_id: "conflict@example.com".to_owned(),
+            text: "customer replied once".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let triggers = service.list_watch_triggers_for_goal(&goal.goal_id, 10).await?;
+    assert_eq!(triggers.iter().filter(|trigger| trigger.state == "FIRED").count(), 1);
+    assert_eq!(
+        triggers
+            .iter()
+            .filter(|trigger| trigger.state == "CANCELED")
+            .count(),
+        1
+    );
+    assert!(triggers
+        .iter()
+        .any(|trigger| trigger.cancel_reason.contains("conflict")));
+
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
+    Ok(())
+}

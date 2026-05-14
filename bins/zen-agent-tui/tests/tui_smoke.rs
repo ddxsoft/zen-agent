@@ -512,9 +512,25 @@ fn tui_renders_stewardship_status_panel() {
         ready_reason: "TIME trigger fired".to_owned(),
         cancel_reason: String::new(),
     }];
-    let rendered = zen_agent_tui::ui::render_stewardship_status_for_test(&goals, &follow_ups);
+    let triggers = vec![zen_agent_tui::client::WatchTriggerSnapshot {
+        watch_trigger_id: "trigger-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        follow_up_task_id: "follow-1".to_owned(),
+        kind: "CHANNEL_MESSAGE".to_owned(),
+        state: "FIRED".to_owned(),
+        due_at: String::new(),
+        channel_adapter_id: "email.default".to_owned(),
+        external_thread_id: "subject:renewal".to_owned(),
+        task_id: String::new(),
+        fire_reason: "CHANNEL_MESSAGE trigger fired: message=mail-1".to_owned(),
+        cancel_reason: String::new(),
+    }];
+    let rendered =
+        zen_agent_tui::ui::render_stewardship_status_for_test(&goals, &follow_ups, &triggers);
     assert!(rendered.contains("Track reply"));
     assert!(rendered.contains("READY"));
+    assert!(rendered.contains("CHANNEL_MESSAGE"));
+    assert!(rendered.contains("mail-1"));
 }
 
 #[test]
@@ -533,7 +549,9 @@ fn tui_renders_autonomy_status_panel() {
     }];
     let audits = vec![zen_agent_tui::client::AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: "audit-1".to_owned(),
+        workspace_id: "workspace-a".to_owned(),
         event_kind: "DECISION_RECORDED".to_owned(),
+        delegation_scope_id: String::new(),
         decision_kind: "ALLOWED".to_owned(),
         action_kind: "DRAFT_RESPONSE".to_owned(),
         reason: "scope matched".to_owned(),
@@ -543,6 +561,7 @@ fn tui_renders_autonomy_status_panel() {
         zen_agent_tui::ui::render_autonomy_status_for_test("SCOPED_AUTO_ACTION", &scopes, &audits);
     assert!(rendered.contains("SCOPED_AUTO_ACTION"));
     assert!(rendered.contains("DECISION_RECORDED"));
+    assert!(rendered.contains("workspace-a"));
 }
 
 #[test]

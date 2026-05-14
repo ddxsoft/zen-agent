@@ -543,6 +543,9 @@ pub struct WatchTriggerSnapshot {
     pub kind: String,
     pub state: String,
     pub due_at: String,
+    pub channel_adapter_id: String,
+    pub external_thread_id: String,
+    pub task_id: String,
     pub fire_reason: String,
     pub cancel_reason: String,
 }
@@ -2403,6 +2406,9 @@ fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTrigge
         kind: trigger.kind,
         state: trigger.state,
         due_at: trigger.due_at,
+        channel_adapter_id: trigger.channel_adapter_id,
+        external_thread_id: trigger.external_thread_id,
+        task_id: trigger.task_id,
         fire_reason: trigger.fire_reason,
         cancel_reason: trigger.cancel_reason,
     }

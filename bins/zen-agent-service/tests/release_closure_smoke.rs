@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::net::SocketAddr;
 use std::path::Path;
+use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zen_agent_proto::control::{
@@ -523,7 +524,8 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
             allowed_tools: vec![],
             allowed_channels: vec!["feishu.default".to_owned()],
             starts_at: String::new(),
-            expires_at: "2026-05-14T10:00:00Z".to_owned(),
+            expires_at: (OffsetDateTime::now_utc() + Duration::hours(1))
+                .format(&time::format_description::well_known::Rfc3339)?,
             grant_reason: "bounded draft delegation".to_owned(),
         },
     )

@@ -20,6 +20,7 @@ use crate::client::{
     FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
     SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1542,9 +1543,11 @@ pub fn render_autonomy_status_for_test(
         .iter()
         .map(|event| {
             format!(
-                "{} | {} | {} | {} | {} | {}",
+                "{} | {} | {} | {} | {} | {} | {} | {}",
                 event.autonomy_audit_event_id,
+                event.workspace_id,
                 event.event_kind,
+                event.delegation_scope_id,
                 event.decision_kind,
                 event.action_kind,
                 event.reason,
@@ -1598,8 +1601,9 @@ pub fn render_autonomy_status_for_test(
 pub fn render_stewardship_status_for_test(
     goals: &[StewardshipGoalSnapshot],
     follow_ups: &[FollowUpTaskSnapshot],
+    triggers: &[WatchTriggerSnapshot],
 ) -> String {
-    let backend = TestBackend::new(140, 16);
+    let backend = TestBackend::new(160, 20);
     let mut terminal = Terminal::new(backend).expect("test backend");
     let goal_lines = goals
         .iter()
@@ -1625,11 +1629,31 @@ pub fn render_stewardship_status_for_test(
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let trigger_lines = triggers
+        .iter()
+        .map(|trigger| {
+            format!(
+                "{} | {} | {} | {} | {} | {} | {}",
+                trigger.watch_trigger_id,
+                trigger.kind,
+                trigger.state,
+                trigger.channel_adapter_id,
+                trigger.external_thread_id,
+                trigger.fire_reason,
+                trigger.cancel_reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
 
     terminal
         .draw(|frame| {
-            let areas =
-                Layout::vertical([Constraint::Length(7), Constraint::Min(5)]).split(frame.area());
+            let areas = Layout::vertical([
+                Constraint::Length(7),
+                Constraint::Length(6),
+                Constraint::Min(5),
+            ])
+            .split(frame.area());
             frame.render_widget(
                 Paragraph::new(goal_lines).block(
                     Block::default()
@@ -1642,6 +1666,11 @@ pub fn render_stewardship_status_for_test(
                 Paragraph::new(follow_up_lines)
                     .block(Block::default().title("Follow-Ups").borders(Borders::ALL)),
                 areas[1],
+            );
+            frame.render_widget(
+                Paragraph::new(trigger_lines)
+                    .block(Block::default().title("Watch Triggers").borders(Borders::ALL)),
+                areas[2],
             );
         })
         .expect("draw stewardship status");
