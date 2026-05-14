@@ -25,6 +25,26 @@ pub struct ChannelIngressResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportTestSnapshot {
+    pub adapter_id: String,
+    pub status: String,
+    pub details: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportPollSnapshot {
+    pub adapter_id: String,
+    pub cursor: Option<String>,
+    pub next_cursor: Option<String>,
+    pub polled_messages: usize,
+    pub accepted_messages: usize,
+    pub review_needed: usize,
+    pub duplicate_messages: usize,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelSnapshot {
     pub adapter_id: String,
     pub kind: String,

@@ -50,7 +50,7 @@ pub use channel_delivery::{
 pub use channel_ingress::{
     ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest, ChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot,
-    ChannelThreadBindingSnapshot,
+    ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,

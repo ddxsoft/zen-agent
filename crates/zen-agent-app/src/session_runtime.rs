@@ -39,7 +39,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChatModelPort,
+    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
@@ -63,6 +63,7 @@ use crate::{
         ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelIngressRequest,
         ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
+        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{
@@ -1789,6 +1790,89 @@ where
             return Err(anyhow!("channel not found: {adapter_id}"));
         };
         Ok(build_channel_snapshot(channel))
+    }
+
+    pub async fn test_channel_transport(
+        &self,
+        adapter_id: &str,
+    ) -> Result<ChannelTransportTestSnapshot> {
+        self.ensure_builtin_channel_seeds().await?;
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {adapter_id}"));
+        };
+        let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
+        let result = transport.test_transport().await?;
+        Ok(ChannelTransportTestSnapshot {
+            adapter_id: result.adapter_id,
+            status: result.status,
+            details: result.details,
+            checked_at: result.checked_at,
+        })
+    }
+
+    pub async fn poll_channel_transport(
+        &self,
+        adapter_id: &str,
+        cursor: Option<String>,
+        limit: usize,
+    ) -> Result<ChannelTransportPollSnapshot> {
+        self.ensure_builtin_channel_seeds().await?;
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {adapter_id}"));
+        };
+        if channel.state != ChannelState::Enabled {
+            return Err(anyhow!("channel disabled: {adapter_id}"));
+        }
+
+        let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
+        let batch = transport.poll_inbound(cursor.clone()).await?;
+        let mut accepted_messages = 0;
+        let mut review_needed = 0;
+        let mut duplicate_messages = 0;
+        let poll_received_at = format_rfc3339(OffsetDateTime::now_utc())?;
+
+        for message in batch.messages.iter().take(limit) {
+            let result = self
+                .submit_channel_ingress(ChannelIngressRequest {
+                    adapter_id: channel.adapter_id.clone(),
+                    external_message_id: message.external_message_id.clone(),
+                    external_thread_id: message.external_thread_id.clone(),
+                    external_user_id: message.external_user_id.clone(),
+                    text: message.text.clone(),
+                    attachments_json: message.attachments_json.clone(),
+                    cursor: batch.next_cursor.clone(),
+                    received_at: Some(poll_received_at.clone()),
+                    skill_names: vec![],
+                })
+                .await?;
+            if result.duplicate_ingress {
+                duplicate_messages += 1;
+            }
+            match result.binding_state.as_str() {
+                "ACTIVE" => accepted_messages += 1,
+                "REVIEW_NEEDED" => review_needed += 1,
+                _ => {}
+            }
+        }
+
+        Ok(ChannelTransportPollSnapshot {
+            adapter_id: batch.adapter_id,
+            cursor: batch.cursor,
+            next_cursor: batch.next_cursor,
+            polled_messages: batch.messages.into_iter().take(limit).count(),
+            accepted_messages,
+            review_needed,
+            duplicate_messages,
+            degraded_reason: batch.degraded_reason,
+        })
     }
 
     pub async fn submit_channel_ingress(
@@ -7268,6 +7352,18 @@ fn build_channel_adapter(
     match kind {
         ChannelKind::Feishu => Box::new(FeishuChannelAdapter::new(adapter_id)),
         ChannelKind::Email => Box::new(EmailChannelAdapter::new(adapter_id)),
+    }
+}
+
+fn build_channel_transport(
+    adapter_id: &str,
+    kind: &ChannelKind,
+) -> Result<Box<dyn ChannelTransportPort + Send + Sync>> {
+    match kind {
+        ChannelKind::Email => Ok(Box::new(EmailChannelAdapter::new(adapter_id))),
+        ChannelKind::Feishu => Err(anyhow!(
+            "transport pilot not enabled for channel: {adapter_id}"
+        )),
     }
 }
 

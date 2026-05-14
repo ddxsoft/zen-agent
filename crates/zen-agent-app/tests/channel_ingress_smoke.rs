@@ -190,6 +190,58 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
     Ok(())
 }
 
+#[tokio::test]
+async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+
+    let poll = service
+        .poll_channel_transport("email.default", None, 10)
+        .await?;
+
+    assert_eq!(poll.adapter_id, "email.default");
+    assert_eq!(poll.polled_messages, 1);
+    assert_eq!(poll.accepted_messages, 0);
+    assert_eq!(poll.review_needed, 1);
+    assert_eq!(poll.next_cursor.as_deref(), Some("fixture-mail-2"));
+
+    let diagnostics = service
+        .list_channel_ingress_diagnostics(Some("email.default"), 10)
+        .await?;
+    assert_eq!(diagnostics[0].external_message_id, "fixture-mail-1");
+    assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
+    assert!(service.list_tasks().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let poll = service
+        .poll_channel_transport("email.default", None, 10)
+        .await?;
+
+    assert_eq!(poll.accepted_messages, 1);
+    assert_eq!(poll.review_needed, 0);
+    assert_eq!(service.list_tasks().await?.len(), 1);
+    Ok(())
+}
+
 fn test_email_ingress(external_message_id: &str, text: &str) -> ChannelIngressRequest {
     ChannelIngressRequest {
         adapter_id: "email.default".to_owned(),
