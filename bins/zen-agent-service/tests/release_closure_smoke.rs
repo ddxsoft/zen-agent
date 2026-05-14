@@ -573,6 +573,188 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_triggers(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let status =
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
+    assert!(status.contains("SubmitChannelIngress"));
+    assert!(status.contains("TickChannelDelivery"));
+    assert!(status.contains("ListAutonomyAuditEvents"));
+    assert!(status.contains("ListWatchTriggers"));
+
+    let _ = zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        true,
+    )
+    .await?;
+
+    let review = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "m4-msg-1".to_owned(),
+        "m4-thread-1".to_owned(),
+        "m4-user-1".to_owned(),
+        "review-first release validation".to_owned(),
+    )
+    .await?;
+    assert!(review.contains("binding_state: REVIEW_NEEDED"));
+    assert!(review.contains("created_session: false"));
+
+    let approved = zen_agent_cli::run_channel_approve_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "m4-user-1".to_owned(),
+        "m4-thread-1".to_owned(),
+        "default".to_owned(),
+        None,
+        "approve for v0.5.1 release validation".to_owned(),
+        "operator:m4".to_owned(),
+    )
+    .await?;
+    assert!(approved.contains("decision_kind: APPROVED"));
+
+    let active = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "m4-msg-2".to_owned(),
+        "m4-thread-1".to_owned(),
+        "m4-user-1".to_owned(),
+        "active release validation".to_owned(),
+    )
+    .await?;
+    let session_id = extract_field(&active, "session_id");
+    assert!(active.contains("binding_state: ACTIVE"));
+    assert!(!session_id.is_empty());
+
+    let duplicate = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "m4-msg-2".to_owned(),
+        "m4-thread-1".to_owned(),
+        "m4-user-1".to_owned(),
+        "duplicate release validation".to_owned(),
+    )
+    .await?;
+    assert!(duplicate.contains("duplicate_ingress: true"));
+    assert!(duplicate.contains("duplicate_reason:"));
+
+    let diagnostics = zen_agent_cli::run_channel_ingress_diagnostics_command(
+        endpoint.clone(),
+        Some("feishu.default".to_owned()),
+        20,
+    )
+    .await?;
+    assert!(diagnostics.contains("external_message_id: m4-msg-2"));
+    assert!(diagnostics.contains("duplicate_reason:"));
+    assert!(diagnostics.contains("binding_decision_id:"));
+
+    let delivery_tick = zen_agent_cli::run_channel_delivery_tick_command(endpoint.clone(), 20).await?;
+    assert!(delivery_tick.contains("processed_attempts:"));
+    assert!(delivery_tick.contains("retry_scheduled:"));
+
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "v0.5.1 release trigger".to_owned(),
+        "ready only, no auto action".to_owned(),
+        "trigger hardening".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+    let follow_up = zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id.clone(),
+        session_id.clone(),
+        "inspect ready trigger".to_owned(),
+    )
+    .await?;
+    let follow_up_id = extract_field(&follow_up, "follow_up_task_id");
+
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let created = stewardship
+        .create_watch_trigger(zen_agent_proto::control::CreateWatchTriggerRequest {
+            goal_id: goal_id.clone(),
+            follow_up_task_id: follow_up_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: String::new(),
+            channel_adapter_id: "feishu.default".to_owned(),
+            external_thread_id: "m4-thread-1".to_owned(),
+            task_id: String::new(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(
+        created.trigger.expect("watch trigger").kind,
+        "CHANNEL_MESSAGE"
+    );
+
+    let fired = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "m4-msg-3".to_owned(),
+        "m4-thread-1".to_owned(),
+        "m4-user-1".to_owned(),
+        "fire channel message trigger".to_owned(),
+    )
+    .await?;
+    assert!(fired.contains("binding_state: ACTIVE"));
+
+    let triggers = zen_agent_cli::run_trigger_list_command(endpoint.clone(), goal_id, 20).await?;
+    assert!(triggers.contains("kind: CHANNEL_MESSAGE"));
+    assert!(triggers.contains("state: FIRED"));
+    assert!(triggers.contains("fire_reason:"));
+    assert!(triggers.contains("m4-msg-3"));
+
+    let inspected =
+        zen_agent_cli::run_follow_up_inspect_command(endpoint.clone(), follow_up_id.clone())
+            .await?;
+    assert!(inspected.contains("state: READY"));
+    assert!(inspected.contains("ready_reason:"));
+    assert!(inspected.contains("CHANNEL_MESSAGE"));
+
+    let explained =
+        zen_agent_cli::run_follow_up_explain_command(endpoint.clone(), follow_up_id).await?;
+    assert!(explained.contains("follow_up_task_id:"));
+
+    let level = zen_agent_cli::run_autonomy_level_set_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        "ASK_BEFORE_ACTION".to_owned(),
+    )
+    .await?;
+    assert!(level.contains("workspace_id: default"));
+    assert!(level.contains("level: ASK_BEFORE_ACTION"));
+
+    let audit =
+        zen_agent_cli::run_autonomy_audit_list_command(endpoint.clone(), "default".to_owned(), 20)
+            .await?;
+    assert!(audit.contains("workspace_id: default"));
+    assert!(audit.contains("event_kind: LEVEL_SET"));
+
+    let tui =
+        zen_agent_tui::run_autonomy_status_once_for_test(endpoint.clone(), "default".to_owned())
+            .await?;
+    assert!(tui.contains("ASK_BEFORE_ACTION"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

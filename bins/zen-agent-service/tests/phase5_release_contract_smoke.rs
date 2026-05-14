@@ -180,3 +180,47 @@ fn v0_5_release_closure_links_channel_stewardship_autonomy_evidence_limitations_
     assert!(matrix.contains("active task stewardship"));
     assert!(matrix.contains("safe autonomy contract"));
 }
+
+#[test]
+fn v0_5_1_release_closure_links_hardening_evidence_limitations_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-development-milestones.md",
+    );
+    let design = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-design.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5.1-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-14-zen-agent-v0.5.1-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-14-zen-agent-v0.5.1-rollback-boundary.md",
+    );
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("V0.5.1-M1"));
+    assert!(closure.contains("V0.5.1-M4"));
+    assert!(closure.contains("explicit workspace"));
+    assert!(closure.contains("retry/degraded"));
+    assert!(closure.contains("non-time trigger"));
+    assert!(closure.contains("v0.5.2 Entry Criteria"));
+    assert!(milestones.contains(
+        "2026-05-14-zen-agent-v0.5.1-m4-release-closure-rollback-boundary-implementation-plan.md"
+    ));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5.1-release-closure.md"));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5.1-operator-guide.md"));
+    assert!(milestones.contains("2026-05-14-zen-agent-v0.5.1-known-limitations.md"));
+    assert!(design.contains("可诊断、可回放、可审计、可拒绝和可降级"));
+    assert!(operator.contains("## Channel Binding And Ingress Diagnostics"));
+    assert!(operator.contains("## Delivery Outbox Diagnostics"));
+    assert!(operator.contains("## Autonomy Audit Evidence"));
+    assert!(operator.contains("## Non-Time Watch Triggers"));
+    assert!(limitations.contains("Draft follow-up resume automation"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("adapter_payload_hash"));
+    assert!(rollback.contains("explicit-workspace audit events"));
+}
