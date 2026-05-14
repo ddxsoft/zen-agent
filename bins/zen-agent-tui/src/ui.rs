@@ -14,7 +14,8 @@ use std::io::{stdout, Stdout};
 
 use crate::client::{
     ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelBindingDecisionSnapshot,
-    ChannelBindingsSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+    ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelSnapshot,
     ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
     FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
@@ -1457,6 +1458,51 @@ pub fn render_channel_review_dashboard_for_test(
             )
         })
         .expect("draw channel review");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_channel_delivery_attempts_for_test(
+    attempts: &[ChannelDeliveryAttemptSnapshot],
+) -> String {
+    let backend = TestBackend::new(180, 18);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let body = attempts
+        .iter()
+        .map(|attempt| {
+            format!(
+                "{} | {} | {}/{} | next={} | error={} | terminal={} | hash={}",
+                attempt.delivery_attempt_id,
+                attempt.state,
+                attempt.retry_count,
+                attempt.max_attempts,
+                attempt.next_attempt_at,
+                attempt.last_error,
+                attempt.terminal_reason,
+                attempt.adapter_payload_hash,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Channel delivery")
+                        .borders(Borders::ALL),
+                ),
+                frame.area(),
+            )
+        })
+        .expect("draw channel delivery diagnostics");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

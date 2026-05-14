@@ -159,10 +159,15 @@ async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_
         zen_agent_cli::run_switch_model_command(endpoint.clone(), "stub-alt".to_owned()).await?;
     assert!(switched.contains("active_model: stub-alt"));
 
+    let shell_command = if cfg!(windows) {
+        "[Console]::Out.WriteLine('hello')"
+    } else {
+        "printf 'hello\\n'"
+    };
     let waiting = zen_agent_cli::run_prompt_command(
         endpoint.clone(),
         session_id.clone(),
-        "tool:native.shell.run {\"command\":\"echo hello\"}".to_owned(),
+        format!("tool:native.shell.run {{\"command\":{}}}", serde_json::to_string(shell_command)?),
     )
     .await?;
     let approval_id = extract_field(&waiting, "approval_request_id");
@@ -421,8 +426,34 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
         "hello from release validation".to_owned(),
     )
     .await?;
-    let session_id = extract_field(&submit, "session_id");
-    assert!(submit.contains("created_session: true"));
+    assert!(submit.contains("binding_state: REVIEW_NEEDED"));
+    assert!(submit.contains("created_session: false"));
+
+    let approved = zen_agent_cli::run_channel_approve_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "user-1".to_owned(),
+        "thread-1".to_owned(),
+        "default".to_owned(),
+        None,
+        "approved during release validation".to_owned(),
+        "operator:test".to_owned(),
+    )
+    .await?;
+    assert!(approved.contains("decision_kind: APPROVED"));
+
+    let accepted = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "msg-2".to_owned(),
+        "thread-1".to_owned(),
+        "user-1".to_owned(),
+        "hello after approval".to_owned(),
+    )
+    .await?;
+    let session_id = extract_field(&accepted, "session_id");
+    assert!(accepted.contains("binding_state: ACTIVE"));
+    assert!(!session_id.is_empty());
 
     let threads = zen_agent_cli::run_channel_threads_command(endpoint.clone(), None).await?;
     assert!(threads.contains("adapter_id: feishu.default"));

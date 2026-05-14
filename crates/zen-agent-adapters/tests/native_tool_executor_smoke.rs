@@ -178,9 +178,9 @@ async fn native_shell_run_captures_stdout_stderr_and_non_zero_exit() -> Result<(
 async fn native_shell_run_times_out_with_bounded_error() -> Result<()> {
     let workspace = unique_workspace("shell-timeout")?;
     let command = if cfg!(windows) {
-        "Start-Sleep -Seconds 6"
+        "Start-Sleep -Seconds 10"
     } else {
-        "sleep 6"
+        "sleep 10"
     };
 
     let error = NativeToolExecutor::for_p4_m3()

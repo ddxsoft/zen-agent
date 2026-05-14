@@ -525,15 +525,39 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             egress_event_id TEXT NOT NULL,
             state TEXT NOT NULL,
             details TEXT NOT NULL,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            next_attempt_at TEXT,
+            last_error TEXT,
+            terminal_reason TEXT,
+            adapter_payload_hash TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             FOREIGN KEY(egress_event_id) REFERENCES channel_egress_events(egress_event_id),
-            CHECK (state IN ('QUEUED', 'SENT', 'FAILED'))
+            CHECK (state IN ('QUEUED', 'IN_PROGRESS', 'SENT', 'RETRY_SCHEDULED', 'DEGRADED', 'FAILED', 'CANCELED'))
         );
         "#,
     )
     .execute(pool)
     .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "retry_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "max_attempts",
+        "INTEGER NOT NULL DEFAULT 3",
+    )
+    .await?;
+    ensure_column(pool, "channel_delivery_attempts", "next_attempt_at", "TEXT").await?;
+    ensure_column(pool, "channel_delivery_attempts", "last_error", "TEXT").await?;
+    ensure_column(pool, "channel_delivery_attempts", "terminal_reason", "TEXT").await?;
+    ensure_column(pool, "channel_delivery_attempts", "adapter_payload_hash", "TEXT").await?;
 
     sqlx::query(
         r#"

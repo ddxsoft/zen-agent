@@ -1,10 +1,11 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    EgressEvent, IngressEvent, SessionId,
+    DeliveryAttemptId, EgressEvent, EgressEventId, IngressEvent, SessionId,
 };
 
 #[async_trait]
@@ -81,8 +82,19 @@ pub trait ChannelStorePort: Send + Sync {
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnostic>>;
     async fn record_egress_event(&self, event: EgressEvent) -> Result<EgressEvent>;
+    async fn get_egress_event(&self, egress_event_id: &EgressEventId) -> Result<Option<EgressEvent>>;
     async fn enqueue_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt>;
+    async fn get_delivery_attempt(
+        &self,
+        attempt_id: &DeliveryAttemptId,
+    ) -> Result<Option<DeliveryAttempt>>;
+    async fn update_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt>;
     async fn list_delivery_attempts(&self, limit: usize) -> Result<Vec<DeliveryAttempt>>;
+    async fn list_due_delivery_attempts(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<DeliveryAttempt>>;
     async fn record_binding_decision(
         &self,
         decision: ChannelBindingDecision,

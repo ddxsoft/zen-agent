@@ -97,8 +97,9 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
     SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest, ToolCallSnapshot,
-    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
+    TickChannelDeliveryReply, TickChannelDeliveryRequest, ToolCallSnapshot, TranscriptItem,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
     WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
@@ -685,8 +686,33 @@ impl ChannelControl for ControlPlaneGrpc {
                     egress_event_id: attempt.egress_event_id,
                     state: attempt.state,
                     details: attempt.details,
+                    retry_count: attempt.retry_count,
+                    max_attempts: attempt.max_attempts,
+                    next_attempt_at: attempt.next_attempt_at,
+                    last_error: attempt.last_error,
+                    terminal_reason: attempt.terminal_reason,
+                    adapter_payload_hash: attempt.adapter_payload_hash,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn tick_channel_delivery(
+        &self,
+        request: tonic::Request<TickChannelDeliveryRequest>,
+    ) -> Result<tonic::Response<TickChannelDeliveryReply>, tonic::Status> {
+        let limit = request.into_inner().limit;
+        let result = self
+            .session_runtime
+            .tick_channel_delivery(if limit == 0 { 20 } else { limit as usize })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(TickChannelDeliveryReply {
+            processed_attempts: result.processed_attempts as u32,
+            sent: result.sent as u32,
+            retry_scheduled: result.retry_scheduled as u32,
+            degraded: result.degraded as u32,
+            failed: result.failed as u32,
         }))
     }
 }

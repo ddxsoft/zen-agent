@@ -36,6 +36,9 @@ impl ChannelAdapterPort for EmailChannelAdapter {
     }
 
     async fn render_outbound(&self, event: &EgressEvent) -> Result<OutboundChannelMessage> {
+        if event.body_text.contains("simulate:render-failure") {
+            return Err(anyhow!("render failed: simulated adapter failure"));
+        }
         Ok(OutboundChannelMessage {
             external_thread_id: event.thread_binding_id.0.to_string(),
             body_text: event.body_text.clone(),

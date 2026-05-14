@@ -220,6 +220,12 @@ message DeliveryAttemptSnapshot {
   string egress_event_id = 2;
   string state = 3;
   string details = 4;
+  uint32 retry_count = 5;
+  uint32 max_attempts = 6;
+  string next_attempt_at = 7;
+  string last_error = 8;
+  string terminal_reason = 9;
+  string adapter_payload_hash = 10;
 }
 
 message ListChannelsRequest {}
@@ -389,6 +395,18 @@ message ListChannelDeliveryAttemptsRequest {
 
 message ListChannelDeliveryAttemptsReply {
   repeated DeliveryAttemptSnapshot attempts = 1;
+}
+
+message TickChannelDeliveryRequest {
+  uint32 limit = 1;
+}
+
+message TickChannelDeliveryReply {
+  uint32 processed_attempts = 1;
+  uint32 sent = 2;
+  uint32 retry_scheduled = 3;
+  uint32 degraded = 4;
+  uint32 failed = 5;
 }
 
 message TaskSnapshot {
@@ -1144,6 +1162,7 @@ service ChannelControl {
   rpc ListChannelIngressDiagnostics(ListChannelIngressDiagnosticsRequest) returns (ListChannelIngressDiagnosticsReply);
   rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
   rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
+  rpc TickChannelDelivery(TickChannelDeliveryRequest) returns (TickChannelDeliveryReply);
 }
 
 service CompatibilityControl {

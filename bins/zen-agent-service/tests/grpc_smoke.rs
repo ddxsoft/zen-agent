@@ -2,6 +2,11 @@ use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
+use zen_agent_adapters::StubChatModel;
+use zen_agent_app::{
+    build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
+    ChannelBindingReviewRequest, ChannelIngressRequest,
+};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
@@ -21,8 +26,8 @@ use zen_agent_proto::control::{
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, StartSessionRequest, SubmitChannelIngressRequest,
-    SubmitGatewayPromptRequest, SubmitPromptRequest, WatchSessionEventsRequest,
-    WatchTaskEventsRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, TickChannelDeliveryRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -287,6 +292,79 @@ async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()
 }
 
 #[tokio::test]
+async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &config.database_url,
+        config.workspace_root.clone(),
+        StubChatModel::default(),
+    )
+    .await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "grpc@example.com".to_owned(),
+            external_thread_id: "subject:grpc-retry".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approved by grpc delivery smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let ingress = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "grpc-delivery-1".to_owned(),
+            external_thread_id: "subject:grpc-retry".to_owned(),
+            external_user_id: "grpc@example.com".to_owned(),
+            text: "please draft a reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    service
+        .queue_channel_assistant_response(&ingress.session_id, "simulate:render-failure".to_owned())
+        .await?;
+
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let tick1 = client
+        .tick_channel_delivery(TickChannelDeliveryRequest { limit: 10 })
+        .await?
+        .into_inner();
+    assert_eq!(tick1.processed_attempts, 1);
+    assert_eq!(tick1.retry_scheduled, 1);
+
+    let _ = client
+        .tick_channel_delivery(TickChannelDeliveryRequest { limit: 10 })
+        .await?;
+    let tick3 = client
+        .tick_channel_delivery(TickChannelDeliveryRequest { limit: 10 })
+        .await?
+        .into_inner();
+    assert_eq!(tick3.degraded, 1);
+
+    let attempts = client
+        .list_channel_delivery_attempts(zen_agent_proto::control::ListChannelDeliveryAttemptsRequest {
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert!(attempts
+        .attempts
+        .iter()
+        .any(|attempt| attempt.state == "DEGRADED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_stewardship_control_lists_explains_and_cancels_followups() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut sessions =
@@ -468,6 +546,7 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ListChannelIngressDiagnostics".to_owned(),
             "ListChannelThreadBindings".to_owned(),
             "ListChannelDeliveryAttempts".to_owned(),
+            "TickChannelDelivery".to_owned(),
             "ListCompatibility".to_owned(),
             "CreateStewardshipGoal".to_owned(),
             "ListStewardshipGoals".to_owned(),
@@ -2439,6 +2518,19 @@ async fn spawn_test_server() -> Result<(
     spawn_profile_service(&layout.profile_dir).await
 }
 
+async fn spawn_test_server_with_config() -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-smoke-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    spawn_profile_service_with_config(&layout.profile_dir).await
+}
+
 async fn spawn_profile_service(
     profile_dir: &std::path::Path,
 ) -> Result<(
@@ -2462,6 +2554,33 @@ async fn spawn_profile_service(
     });
 
     Ok((endpoint, shutdown_tx, server_task))
+}
+
+async fn spawn_profile_service_with_config(
+    profile_dir: &std::path::Path,
+) -> Result<(
+    String,
+    zen_agent_service::config::ResolvedServiceConfig,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_config = config.clone();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, server_config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+
+    Ok((endpoint, config, shutdown_tx, server_task))
 }
 
 async fn start_session(endpoint: String) -> Result<String> {

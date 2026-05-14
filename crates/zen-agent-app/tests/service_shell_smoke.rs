@@ -34,6 +34,7 @@ fn service_shell_reports_phase4_tool_baseline() {
             "ListChannelIngressDiagnostics".to_owned(),
             "ListChannelThreadBindings".to_owned(),
             "ListChannelDeliveryAttempts".to_owned(),
+            "TickChannelDelivery".to_owned(),
             "ListCompatibility".to_owned(),
             "CreateStewardshipGoal".to_owned(),
             "ListStewardshipGoals".to_owned(),

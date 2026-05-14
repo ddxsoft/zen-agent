@@ -239,6 +239,34 @@ fn proto_exposes_v051_channel_binding_review_contract() {
 }
 
 #[test]
+fn proto_exposes_v051_delivery_retry_and_tick_contract() {
+    let attempt = zen_agent_proto::control::DeliveryAttemptSnapshot {
+        delivery_attempt_id: "attempt-1".to_owned(),
+        egress_event_id: "egress-1".to_owned(),
+        state: "RETRY_SCHEDULED".to_owned(),
+        details: String::new(),
+        retry_count: 1,
+        max_attempts: 3,
+        next_attempt_at: "2026-05-14T00:00:00Z".to_owned(),
+        last_error: "render failed: simulated adapter failure".to_owned(),
+        terminal_reason: String::new(),
+        adapter_payload_hash: String::new(),
+    };
+    let tick = zen_agent_proto::control::TickChannelDeliveryReply {
+        processed_attempts: 1,
+        sent: 0,
+        retry_scheduled: 1,
+        degraded: 0,
+        failed: 0,
+    };
+    let _ = zen_agent_proto::control::TickChannelDeliveryRequest { limit: 10 };
+
+    assert_eq!(attempt.retry_count, 1);
+    assert_eq!(attempt.max_attempts, 3);
+    assert_eq!(tick.retry_scheduled, 1);
+}
+
+#[test]
 fn proto_exposes_direct_prompt_skill_injection_contract() {
     let submit = SubmitPromptRequest {
         session_id: "session-1".to_owned(),

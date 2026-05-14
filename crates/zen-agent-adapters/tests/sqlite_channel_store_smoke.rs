@@ -215,3 +215,74 @@ async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-delivery-retry-store");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let session = store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Email,
+            "email.retry",
+            ChannelRiskClass::AsyncPersonal,
+            vec![ChannelCapability::OutboundText],
+            now,
+        ))
+        .await?;
+    let thread = store
+        .upsert_thread_binding(ChannelThreadBinding::new(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "subject:retry",
+            session.session_id,
+            "default",
+            now,
+        ))
+        .await?;
+    let egress = store
+        .record_egress_event(EgressEvent::assistant_response(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            thread.thread_binding_id,
+            "simulate:render-failure",
+            now,
+        ))
+        .await?;
+    let attempt = store
+        .enqueue_delivery_attempt(DeliveryAttempt::queued(
+            Uuid::new_v4(),
+            egress.egress_event_id.clone(),
+            now,
+        ))
+        .await?;
+
+    let retry = attempt.retry_scheduled(
+        "render failed: simulated adapter failure",
+        now - time::Duration::seconds(1),
+        now,
+    );
+    store.update_delivery_attempt(retry).await?;
+
+    let due = store
+        .list_due_delivery_attempts(now + time::Duration::seconds(1), 10)
+        .await?;
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].state, DeliveryAttemptState::RetryScheduled);
+    assert_eq!(due[0].retry_count, 1);
+    assert!(due[0].last_error.as_deref().unwrap().contains("render failed"));
+    assert!(store.get_egress_event(&egress.egress_event_id).await?.is_some());
+    Ok(())
+}

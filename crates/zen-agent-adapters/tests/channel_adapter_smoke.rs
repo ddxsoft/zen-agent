@@ -56,3 +56,29 @@ async fn email_adapter_normalizes_inbound_and_renders_outbound_without_network(
     assert_eq!(adapter.test_channel().await?.status, "CONTRACT_READY");
     Ok(())
 }
+
+#[tokio::test]
+async fn adapters_can_simulate_render_failure_without_network_send() -> anyhow::Result<()> {
+    let now = OffsetDateTime::now_utc();
+    let thread = ChannelThreadBinding::new(
+        Uuid::new_v4(),
+        ChannelId(Uuid::new_v4()),
+        "thread-failure",
+        SessionId(Uuid::new_v4()),
+        "default",
+        now,
+    );
+    let egress = EgressEvent::assistant_response(
+        Uuid::new_v4(),
+        thread.channel_id,
+        thread.thread_binding_id,
+        "simulate:render-failure",
+        now,
+    );
+
+    let feishu = FeishuChannelAdapter::new("feishu.default");
+    let email = EmailChannelAdapter::new("email.default");
+    assert!(feishu.render_outbound(&egress).await.is_err());
+    assert!(email.render_outbound(&egress).await.is_err());
+    Ok(())
+}

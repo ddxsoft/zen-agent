@@ -5,8 +5,8 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
     ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, EgressEvent, IngressEvent,
-    SessionId,
+    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
+    EgressEvent, EgressEventId, IngressEvent, SessionId,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, NormalizedChannelInbound,
@@ -157,7 +157,25 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         async fn record_egress_event(&self, event: EgressEvent) -> anyhow::Result<EgressEvent> {
             Ok(event)
         }
+        async fn get_egress_event(
+            &self,
+            _egress_event_id: &EgressEventId,
+        ) -> anyhow::Result<Option<EgressEvent>> {
+            Ok(None)
+        }
         async fn enqueue_delivery_attempt(
+            &self,
+            attempt: DeliveryAttempt,
+        ) -> anyhow::Result<DeliveryAttempt> {
+            Ok(attempt)
+        }
+        async fn get_delivery_attempt(
+            &self,
+            _attempt_id: &DeliveryAttemptId,
+        ) -> anyhow::Result<Option<DeliveryAttempt>> {
+            Ok(None)
+        }
+        async fn update_delivery_attempt(
             &self,
             attempt: DeliveryAttempt,
         ) -> anyhow::Result<DeliveryAttempt> {
@@ -165,6 +183,13 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         }
         async fn list_delivery_attempts(
             &self,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<DeliveryAttempt>> {
+            Ok(vec![])
+        }
+        async fn list_due_delivery_attempts(
+            &self,
+            _now: OffsetDateTime,
             _limit: usize,
         ) -> anyhow::Result<Vec<DeliveryAttempt>> {
             Ok(vec![])

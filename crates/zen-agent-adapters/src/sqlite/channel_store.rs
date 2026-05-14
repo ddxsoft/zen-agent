@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
@@ -500,21 +501,92 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         Ok(event)
     }
 
+    async fn get_egress_event(&self, egress_event_id: &EgressEventId) -> Result<Option<EgressEvent>> {
+        let row = sqlx::query(
+            r#"
+            SELECT egress_event_id, channel_id, thread_binding_id, kind, body_text, created_at
+            FROM channel_egress_events
+            WHERE egress_event_id = ?1
+            "#,
+        )
+        .bind(egress_event_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_egress_event_row).transpose()
+    }
+
     async fn enqueue_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt> {
         attempt.validate()?;
         sqlx::query(
             r#"
             INSERT INTO channel_delivery_attempts (
-                delivery_attempt_id, egress_event_id, state, details, created_at, updated_at
+                delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
+                next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
         )
         .bind(attempt.delivery_attempt_id.0.to_string())
         .bind(attempt.egress_event_id.0.to_string())
         .bind(attempt.state.as_str())
         .bind(attempt.details.clone())
+        .bind(i64::from(attempt.retry_count))
+        .bind(i64::from(attempt.max_attempts))
+        .bind(optional_timestamp(attempt.next_attempt_at)?)
+        .bind(attempt.last_error.clone())
+        .bind(attempt.terminal_reason.clone())
+        .bind(attempt.adapter_payload_hash.clone())
         .bind(format_timestamp(attempt.created_at)?)
+        .bind(format_timestamp(attempt.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(attempt)
+    }
+
+    async fn get_delivery_attempt(
+        &self,
+        attempt_id: &DeliveryAttemptId,
+    ) -> Result<Option<DeliveryAttempt>> {
+        let row = sqlx::query(
+            r#"
+            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
+                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+            FROM channel_delivery_attempts
+            WHERE delivery_attempt_id = ?1
+            "#,
+        )
+        .bind(attempt_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_delivery_attempt_row).transpose()
+    }
+
+    async fn update_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt> {
+        attempt.validate()?;
+        sqlx::query(
+            r#"
+            UPDATE channel_delivery_attempts
+            SET state = ?2,
+                details = ?3,
+                retry_count = ?4,
+                max_attempts = ?5,
+                next_attempt_at = ?6,
+                last_error = ?7,
+                terminal_reason = ?8,
+                adapter_payload_hash = ?9,
+                updated_at = ?10
+            WHERE delivery_attempt_id = ?1
+            "#,
+        )
+        .bind(attempt.delivery_attempt_id.0.to_string())
+        .bind(attempt.state.as_str())
+        .bind(attempt.details.clone())
+        .bind(i64::from(attempt.retry_count))
+        .bind(i64::from(attempt.max_attempts))
+        .bind(optional_timestamp(attempt.next_attempt_at)?)
+        .bind(attempt.last_error.clone())
+        .bind(attempt.terminal_reason.clone())
+        .bind(attempt.adapter_payload_hash.clone())
         .bind(format_timestamp(attempt.updated_at)?)
         .execute(&self.pool)
         .await?;
@@ -524,12 +596,36 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     async fn list_delivery_attempts(&self, limit: usize) -> Result<Vec<DeliveryAttempt>> {
         let rows = sqlx::query(
             r#"
-            SELECT delivery_attempt_id, egress_event_id, state, details, created_at, updated_at
+            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
+                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
             FROM channel_delivery_attempts
             ORDER BY created_at DESC, delivery_attempt_id DESC
             LIMIT ?1
             "#,
         )
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_delivery_attempt_row).collect()
+    }
+
+    async fn list_due_delivery_attempts(
+        &self,
+        now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<DeliveryAttempt>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT delivery_attempt_id, egress_event_id, state, details, retry_count, max_attempts,
+                   next_attempt_at, last_error, terminal_reason, adapter_payload_hash, created_at, updated_at
+            FROM channel_delivery_attempts
+            WHERE state = 'QUEUED'
+               OR (state = 'RETRY_SCHEDULED' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?1)
+            ORDER BY updated_at ASC, created_at ASC, delivery_attempt_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(format_timestamp(now)?)
         .bind(limit as i64)
         .fetch_all(&self.pool)
         .await?;
@@ -742,8 +838,27 @@ fn map_delivery_attempt_row(row: sqlx::sqlite::SqliteRow) -> Result<DeliveryAtte
         egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
         state: parse_delivery_state(row.get::<&str, _>("state"))?,
         details: row.get("details"),
+        retry_count: row.get::<i64, _>("retry_count") as u32,
+        max_attempts: row.get::<i64, _>("max_attempts") as u32,
+        next_attempt_at: parse_optional_timestamp(row.get::<Option<&str>, _>("next_attempt_at"))?,
+        last_error: row.get("last_error"),
+        terminal_reason: row.get("terminal_reason"),
+        adapter_payload_hash: row.get("adapter_payload_hash"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
+    Ok(EgressEvent {
+        egress_event_id: EgressEventId(Uuid::parse_str(row.get::<&str, _>("egress_event_id"))?),
+        channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
+        thread_binding_id: ChannelThreadBindingId(Uuid::parse_str(
+            row.get::<&str, _>("thread_binding_id"),
+        )?),
+        kind: parse_egress_kind(row.get::<&str, _>("kind"))?,
+        body_text: row.get("body_text"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
 }
 
@@ -844,10 +959,22 @@ fn parse_egress_kind(value: &str) -> Result<EgressEventKind> {
 fn parse_delivery_state(value: &str) -> Result<DeliveryAttemptState> {
     match value {
         "QUEUED" => Ok(DeliveryAttemptState::Queued),
+        "IN_PROGRESS" => Ok(DeliveryAttemptState::InProgress),
         "SENT" => Ok(DeliveryAttemptState::Sent),
+        "RETRY_SCHEDULED" => Ok(DeliveryAttemptState::RetryScheduled),
+        "DEGRADED" => Ok(DeliveryAttemptState::Degraded),
         "FAILED" => Ok(DeliveryAttemptState::Failed),
+        "CANCELED" => Ok(DeliveryAttemptState::Canceled),
         _ => Err(anyhow!("unknown channel delivery attempt state: {value}")),
     }
+}
+
+fn optional_timestamp(value: Option<OffsetDateTime>) -> Result<Option<String>> {
+    value.map(format_timestamp).transpose()
+}
+
+fn parse_optional_timestamp(value: Option<&str>) -> Result<Option<OffsetDateTime>> {
+    value.map(parse_timestamp).transpose()
 }
 
 async fn get_identity_binding_by_id(

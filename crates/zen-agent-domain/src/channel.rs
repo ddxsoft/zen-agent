@@ -183,16 +183,24 @@ impl EgressEventKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeliveryAttemptState {
     Queued,
+    InProgress,
     Sent,
+    RetryScheduled,
+    Degraded,
     Failed,
+    Canceled,
 }
 
 impl DeliveryAttemptState {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Queued => "QUEUED",
+            Self::InProgress => "IN_PROGRESS",
             Self::Sent => "SENT",
+            Self::RetryScheduled => "RETRY_SCHEDULED",
+            Self::Degraded => "DEGRADED",
             Self::Failed => "FAILED",
+            Self::Canceled => "CANCELED",
         }
     }
 }
@@ -615,6 +623,12 @@ pub struct DeliveryAttempt {
     pub egress_event_id: EgressEventId,
     pub state: DeliveryAttemptState,
     pub details: String,
+    pub retry_count: u32,
+    pub max_attempts: u32,
+    pub next_attempt_at: Option<OffsetDateTime>,
+    pub last_error: Option<String>,
+    pub terminal_reason: Option<String>,
+    pub adapter_payload_hash: Option<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -630,12 +644,118 @@ impl DeliveryAttempt {
             egress_event_id,
             state: DeliveryAttemptState::Queued,
             details: String::new(),
+            retry_count: 0,
+            max_attempts: 3,
+            next_attempt_at: None,
+            last_error: None,
+            terminal_reason: None,
+            adapter_payload_hash: None,
             created_at: now,
             updated_at: now,
         }
     }
 
+    pub fn in_progress(mut self, now: OffsetDateTime) -> Self {
+        self.state = DeliveryAttemptState::InProgress;
+        self.next_attempt_at = None;
+        self.updated_at = now;
+        self
+    }
+
+    pub fn sent(
+        mut self,
+        adapter_payload_hash: impl Into<String>,
+        now: OffsetDateTime,
+    ) -> Self {
+        self.state = DeliveryAttemptState::Sent;
+        self.next_attempt_at = None;
+        self.last_error = None;
+        self.terminal_reason = None;
+        self.adapter_payload_hash = Some(adapter_payload_hash.into());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn retry_scheduled(
+        mut self,
+        last_error: impl Into<String>,
+        next_attempt_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Self {
+        self.state = DeliveryAttemptState::RetryScheduled;
+        self.retry_count += 1;
+        self.next_attempt_at = Some(next_attempt_at);
+        self.last_error = Some(last_error.into());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn degraded(mut self, terminal_reason: impl Into<String>, now: OffsetDateTime) -> Self {
+        self.state = DeliveryAttemptState::Degraded;
+        self.next_attempt_at = None;
+        self.terminal_reason = Some(terminal_reason.into());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn failed(mut self, terminal_reason: impl Into<String>, now: OffsetDateTime) -> Self {
+        self.state = DeliveryAttemptState::Failed;
+        self.next_attempt_at = None;
+        self.terminal_reason = Some(terminal_reason.into());
+        self.updated_at = now;
+        self
+    }
+
+    pub fn canceled(mut self, terminal_reason: impl Into<String>, now: OffsetDateTime) -> Self {
+        self.state = DeliveryAttemptState::Canceled;
+        self.next_attempt_at = None;
+        self.terminal_reason = Some(terminal_reason.into());
+        self.updated_at = now;
+        self
+    }
+
     pub fn validate(&self) -> Result<()> {
+        ensure!(self.max_attempts > 0, "delivery max attempts must be positive");
+        ensure!(
+            self.retry_count <= self.max_attempts,
+            "delivery retry count cannot exceed max attempts"
+        );
+        if matches!(self.state, DeliveryAttemptState::RetryScheduled) {
+            ensure!(
+                self.next_attempt_at.is_some(),
+                "retry scheduled delivery requires next attempt time"
+            );
+            ensure!(
+                self.last_error
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|value| !value.is_empty()),
+                "retry scheduled delivery requires last error"
+            );
+        }
+        if matches!(
+            self.state,
+            DeliveryAttemptState::Degraded
+                | DeliveryAttemptState::Failed
+                | DeliveryAttemptState::Canceled
+        ) {
+            ensure!(
+                self.terminal_reason
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|value| !value.is_empty()),
+                "terminal delivery state requires terminal reason"
+            );
+        }
+        if matches!(self.state, DeliveryAttemptState::Sent) {
+            ensure!(
+                self.adapter_payload_hash
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|value| !value.is_empty()),
+                "sent delivery requires adapter payload hash"
+            );
+        }
         Ok(())
     }
 }

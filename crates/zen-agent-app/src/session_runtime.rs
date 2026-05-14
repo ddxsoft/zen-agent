@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
+use zen_agent_adapters::{EmailChannelAdapter, FeishuChannelAdapter};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
@@ -38,7 +39,7 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
+    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
     ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort,
     PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
     SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort,
@@ -54,7 +55,9 @@ use crate::{
         GrantDelegationScopeRequest,
     },
     build_bootstrap_workspace,
-    channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot},
+    channel_delivery::{
+        ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
+    },
     channel_ingress::{
         ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelIngressRequest,
@@ -2453,8 +2456,100 @@ where
                 egress_event_id: attempt.egress_event_id.0.to_string(),
                 state: attempt.state.as_str().to_owned(),
                 details: attempt.details,
+                retry_count: attempt.retry_count,
+                max_attempts: attempt.max_attempts,
+                next_attempt_at: format_optional_timestamp(attempt.next_attempt_at),
+                last_error: attempt.last_error.unwrap_or_default(),
+                terminal_reason: attempt.terminal_reason.unwrap_or_default(),
+                adapter_payload_hash: attempt.adapter_payload_hash.unwrap_or_default(),
             })
             .collect())
+    }
+
+    pub async fn tick_channel_delivery(&self, limit: usize) -> Result<ChannelDeliveryTickResult> {
+        let now = OffsetDateTime::now_utc();
+        let attempts = self
+            .gateway_binding_store
+            .list_due_delivery_attempts(now, limit)
+            .await?;
+        let mut result = ChannelDeliveryTickResult {
+            processed_attempts: 0,
+            sent: 0,
+            retry_scheduled: 0,
+            degraded: 0,
+            failed: 0,
+        };
+
+        for attempt in attempts {
+            result.processed_attempts += 1;
+            let in_progress = self
+                .gateway_binding_store
+                .update_delivery_attempt(attempt.clone().in_progress(now))
+                .await?;
+            let Some(egress) = self
+                .gateway_binding_store
+                .get_egress_event(&in_progress.egress_event_id)
+                .await?
+            else {
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(in_progress.failed("egress event missing", now))
+                    .await?;
+                result.failed += 1;
+                continue;
+            };
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&egress.channel_id)
+                .await?
+            else {
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(in_progress.failed("channel missing", now))
+                    .await?;
+                result.failed += 1;
+                continue;
+            };
+
+            let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
+            match adapter.render_outbound(&egress).await {
+                Ok(outbound) => {
+                    let payload_hash = compute_payload_hash(&outbound.payload_json);
+                    let _ = self
+                        .gateway_binding_store
+                        .update_delivery_attempt(in_progress.sent(payload_hash, now))
+                        .await?;
+                    result.sent += 1;
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    let max_attempts = in_progress.max_attempts;
+                    if in_progress.retry_count + 1 < max_attempts {
+                        let _ = self
+                            .gateway_binding_store
+                            .update_delivery_attempt(
+                                in_progress.retry_scheduled(message, now, now),
+                            )
+                            .await?;
+                        result.retry_scheduled += 1;
+                    } else {
+                        let _ = self
+                            .gateway_binding_store
+                            .update_delivery_attempt(in_progress.degraded(
+                                format!(
+                                    "retry exhausted after {} attempts: {}",
+                                    max_attempts, message
+                                ),
+                                now,
+                            ))
+                            .await?;
+                        result.degraded += 1;
+                    }
+                }
+            }
+        }
+
+        Ok(result)
     }
 
     async fn resolve_skill_attachments(
@@ -7013,6 +7108,31 @@ fn non_empty_string(value: String) -> Option<String> {
         None
     } else {
         Some(value)
+    }
+}
+
+fn format_optional_timestamp(value: Option<OffsetDateTime>) -> String {
+    value
+        .map(|timestamp| timestamp.format(&time::format_description::well_known::Rfc3339))
+        .transpose()
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+fn compute_payload_hash(payload_json: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(payload_json.as_bytes());
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn build_channel_adapter(
+    adapter_id: &str,
+    kind: &ChannelKind,
+) -> Box<dyn ChannelAdapterPort + Send + Sync> {
+    match kind {
+        ChannelKind::Feishu => Box::new(FeishuChannelAdapter::new(adapter_id)),
+        ChannelKind::Email => Box::new(EmailChannelAdapter::new(adapter_id)),
     }
 }
 

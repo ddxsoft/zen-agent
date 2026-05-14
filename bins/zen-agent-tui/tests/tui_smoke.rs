@@ -475,6 +475,26 @@ fn tui_renders_channel_review_diagnostics_panel() {
 }
 
 #[test]
+fn tui_renders_channel_delivery_retry_diagnostics_panel() {
+    let attempts = vec![zen_agent_tui::client::ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: "attempt-1".to_owned(),
+        egress_event_id: "egress-1".to_owned(),
+        state: "RETRY_SCHEDULED".to_owned(),
+        details: "".to_owned(),
+        retry_count: 1,
+        max_attempts: 3,
+        next_attempt_at: "2026-05-14T00:00:00Z".to_owned(),
+        last_error: "render failed: simulated adapter failure".to_owned(),
+        terminal_reason: String::new(),
+        adapter_payload_hash: String::new(),
+    }];
+    let rendered = zen_agent_tui::ui::render_channel_delivery_attempts_for_test(&attempts);
+    assert!(rendered.contains("RETRY_SCHEDULED"));
+    assert!(rendered.contains("1/3"));
+    assert!(rendered.contains("render failed"));
+}
+
+#[test]
 fn tui_renders_stewardship_status_panel() {
     let goals = vec![zen_agent_tui::client::StewardshipGoalSnapshot {
         goal_id: "goal-1".to_owned(),

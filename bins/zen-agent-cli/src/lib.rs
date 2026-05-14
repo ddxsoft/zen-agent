@@ -607,16 +607,46 @@ pub fn format_channel_delivery_attempts(
                     "delivery_attempt_id: {delivery_attempt_id}\n",
                     "egress_event_id: {egress_event_id}\n",
                     "state: {state}\n",
-                    "details: {details}\n"
+                    "details: {details}\n",
+                    "retry_count: {retry_count}/{max_attempts}\n",
+                    "next_attempt_at: {next_attempt_at}\n",
+                    "last_error: {last_error}\n",
+                    "terminal_reason: {terminal_reason}\n",
+                    "adapter_payload_hash: {adapter_payload_hash}\n"
                 ),
                 delivery_attempt_id = attempt.delivery_attempt_id,
                 egress_event_id = attempt.egress_event_id,
                 state = attempt.state,
                 details = attempt.details,
+                retry_count = attempt.retry_count,
+                max_attempts = attempt.max_attempts,
+                next_attempt_at = attempt.next_attempt_at,
+                last_error = attempt.last_error,
+                terminal_reason = attempt.terminal_reason,
+                adapter_payload_hash = attempt.adapter_payload_hash,
             )
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn format_channel_delivery_tick_result(
+    snapshot: &client::ChannelDeliveryTickSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "processed_attempts: {processed_attempts}\n",
+            "sent: {sent}\n",
+            "retry_scheduled: {retry_scheduled}\n",
+            "degraded: {degraded}\n",
+            "failed: {failed}\n"
+        ),
+        processed_attempts = snapshot.processed_attempts,
+        sent = snapshot.sent,
+        retry_scheduled = snapshot.retry_scheduled,
+        degraded = snapshot.degraded,
+        failed = snapshot.failed,
+    )
 }
 
 pub fn format_channel_test_result(result: &client::ChannelTestResultSnapshot) -> String {
@@ -1094,6 +1124,11 @@ pub async fn run_channel_ingress_diagnostics_command(
 pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Result<String> {
     let attempts = client::list_channel_delivery_attempts(endpoint, limit).await?;
     Ok(format_channel_delivery_attempts(&attempts))
+}
+
+pub async fn run_channel_delivery_tick_command(endpoint: String, limit: usize) -> Result<String> {
+    let snapshot = client::tick_channel_delivery(endpoint, limit).await?;
+    Ok(format_channel_delivery_tick_result(&snapshot))
 }
 
 pub async fn run_stewardship_goal_create_command(

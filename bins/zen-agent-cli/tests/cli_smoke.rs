@@ -562,8 +562,34 @@ fn cli_formats_channel_list_and_delivery_attempts() {
         egress_event_id: "egress-1".to_owned(),
         state: "QUEUED".to_owned(),
         details: "".to_owned(),
+        retry_count: 0,
+        max_attempts: 3,
+        next_attempt_at: String::new(),
+        last_error: String::new(),
+        terminal_reason: String::new(),
+        adapter_payload_hash: String::new(),
     }];
     assert!(zen_agent_cli::format_channel_delivery_attempts(&attempts).contains("QUEUED"));
+}
+
+#[test]
+fn cli_formats_channel_delivery_retry_diagnostics() {
+    let attempts = vec![zen_agent_cli::client::ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: "attempt-1".to_owned(),
+        egress_event_id: "egress-1".to_owned(),
+        state: "DEGRADED".to_owned(),
+        details: "".to_owned(),
+        retry_count: 3,
+        max_attempts: 3,
+        next_attempt_at: String::new(),
+        last_error: "render failed: simulated adapter failure".to_owned(),
+        terminal_reason: "retry exhausted after 3 attempts".to_owned(),
+        adapter_payload_hash: String::new(),
+    }];
+    let rendered = zen_agent_cli::format_channel_delivery_attempts(&attempts);
+    assert!(rendered.contains("DEGRADED"));
+    assert!(rendered.contains("retry_count: 3/3"));
+    assert!(rendered.contains("terminal_reason"));
 }
 
 #[test]
@@ -1331,10 +1357,22 @@ async fn spawn_test_server() -> Result<(
     let temp_root = std::env::temp_dir().join(format!("zen-agent-cli-smoke-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&temp_root)?;
     let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
-    let addr = reserve_local_addr().await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
     write_profile_endpoints(&layout, addr)?;
     write_default_skill_descriptors(&layout)?;
-    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
     Ok((profile_endpoint(&layout)?, shutdown_tx, server_task))
 }
 

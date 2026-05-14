@@ -401,6 +401,12 @@ pub struct ChannelDeliveryAttemptSnapshot {
     pub egress_event_id: String,
     pub state: String,
     pub details: String,
+    pub retry_count: u32,
+    pub max_attempts: u32,
+    pub next_attempt_at: String,
+    pub last_error: String,
+    pub terminal_reason: String,
+    pub adapter_payload_hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1541,6 +1547,12 @@ fn map_channel_delivery_attempt_snapshot(
         egress_event_id: attempt.egress_event_id,
         state: attempt.state,
         details: attempt.details,
+        retry_count: attempt.retry_count,
+        max_attempts: attempt.max_attempts,
+        next_attempt_at: attempt.next_attempt_at,
+        last_error: attempt.last_error,
+        terminal_reason: attempt.terminal_reason,
+        adapter_payload_hash: attempt.adapter_payload_hash,
     }
 }
 

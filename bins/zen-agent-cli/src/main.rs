@@ -283,6 +283,10 @@ pub(crate) enum ChannelCommand {
         #[arg(default_value_t = 20)]
         limit: usize,
     },
+    DeliveryTick {
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1193,6 +1197,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 print!(
                     "{}",
                     zen_agent_cli::run_channel_delivery_command(endpoint, limit).await?
+                );
+            }
+            ChannelCommand::DeliveryTick { limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_delivery_tick_command(endpoint, limit).await?
                 );
             }
         },

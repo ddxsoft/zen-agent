@@ -42,7 +42,9 @@ pub use autonomy_policy::{
     AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
     AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
 };
-pub use channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot};
+pub use channel_delivery::{
+    ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
+};
 pub use channel_ingress::{
     ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest, ChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot,
