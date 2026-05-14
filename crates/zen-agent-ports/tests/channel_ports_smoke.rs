@@ -9,8 +9,9 @@ use zen_agent_domain::{
     EgressEvent, EgressEventId, IngressEvent, SessionId,
 };
 use zen_agent_ports::{
-    ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, NormalizedChannelInbound,
-    OutboundChannelMessage,
+    ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
+    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch,
+    TransportSendOutcome, TransportTestResult,
 };
 
 #[tokio::test]
@@ -53,10 +54,72 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         }
     }
 
+    #[derive(Clone, Default)]
+    struct NoopTransport;
+
+    #[async_trait]
+    impl ChannelTransportPort for NoopTransport {
+        async fn test_transport(&self) -> anyhow::Result<TransportTestResult> {
+            Ok(TransportTestResult {
+                adapter_id: "email.default".to_owned(),
+                status: "READY".to_owned(),
+                details: "fixture transport ready".to_owned(),
+                checked_at: "2026-05-15T00:00:00Z".to_owned(),
+            })
+        }
+
+        async fn poll_inbound(
+            &self,
+            cursor: Option<String>,
+        ) -> anyhow::Result<TransportPollBatch> {
+            Ok(TransportPollBatch {
+                adapter_id: "email.default".to_owned(),
+                cursor,
+                next_cursor: Some("cursor-1".to_owned()),
+                messages: vec![NormalizedChannelInbound {
+                    external_message_id: "mail-1".to_owned(),
+                    external_thread_id: "subject:pilot".to_owned(),
+                    external_user_id: "sender@example.com".to_owned(),
+                    text: "hello from fixture".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                }],
+                degraded_reason: None,
+            })
+        }
+
+        async fn send_outbound(
+            &self,
+            message: OutboundChannelMessage,
+        ) -> anyhow::Result<TransportSendOutcome> {
+            Ok(TransportSendOutcome {
+                adapter_id: "email.default".to_owned(),
+                external_thread_id: message.external_thread_id,
+                status: "SENT".to_owned(),
+                provider_message_id: Some("fixture-sent-1".to_owned()),
+                details: message.body_text,
+            })
+        }
+    }
+
     let adapter = NoopAdapter;
     let inbound = adapter.normalize_inbound("hello".to_owned()).await?;
     assert_eq!(inbound.external_thread_id, "thread-1");
     assert_eq!(adapter.test_channel().await?.status, "READY");
+
+    let transport = NoopTransport;
+    let poll = transport.poll_inbound(None).await?;
+    assert_eq!(poll.messages[0].external_message_id, "mail-1");
+    assert_eq!(poll.next_cursor.as_deref(), Some("cursor-1"));
+
+    let sent = transport
+        .send_outbound(OutboundChannelMessage {
+            external_thread_id: "subject:pilot".to_owned(),
+            body_text: "reply".to_owned(),
+            payload_json: "{}".to_owned(),
+        })
+        .await?;
+    assert_eq!(sent.status, "SENT");
+    assert_eq!(transport.test_transport().await?.status, "READY");
 
     fn assert_store_port<T: ChannelStorePort>() {}
     struct PlaceholderStore;

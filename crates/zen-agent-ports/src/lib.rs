@@ -32,7 +32,8 @@ pub use autonomy_store::AutonomyStorePort;
 pub use background_job_store::BackgroundJobStorePort;
 pub use budget::{BudgetLedgerPort, BudgetUsageQuery};
 pub use channel_adapter::{
-    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound, OutboundChannelMessage,
+    ChannelAdapterPort, ChannelAdapterTestResult, ChannelTransportPort, NormalizedChannelInbound,
+    OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
 pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
