@@ -2757,6 +2757,106 @@ where
         Ok(result)
     }
 
+    pub async fn tick_channel_transport_delivery(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+    ) -> Result<ChannelDeliveryTickResult> {
+        self.ensure_builtin_channel_seeds().await?;
+        let now = OffsetDateTime::now_utc();
+        let attempts = self
+            .gateway_binding_store
+            .list_due_delivery_attempts(now, limit)
+            .await?;
+        let mut result = ChannelDeliveryTickResult {
+            processed_attempts: 0,
+            sent: 0,
+            retry_scheduled: 0,
+            degraded: 0,
+            failed: 0,
+        };
+
+        for attempt in attempts {
+            let Some(egress) = self
+                .gateway_binding_store
+                .get_egress_event(&attempt.egress_event_id)
+                .await?
+            else {
+                result.processed_attempts += 1;
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(attempt.failed("egress event missing", now))
+                    .await?;
+                result.failed += 1;
+                continue;
+            };
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&egress.channel_id)
+                .await?
+            else {
+                result.processed_attempts += 1;
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(attempt.failed("channel missing", now))
+                    .await?;
+                result.failed += 1;
+                continue;
+            };
+            if channel.adapter_id != adapter_id {
+                continue;
+            }
+
+            result.processed_attempts += 1;
+            let in_progress = self
+                .gateway_binding_store
+                .update_delivery_attempt(attempt.clone().in_progress(now))
+                .await?;
+            let adapter = build_channel_adapter(&channel.adapter_id, &channel.kind);
+            let outbound = match adapter.render_outbound(&egress).await {
+                Ok(outbound) => outbound,
+                Err(error) => {
+                    apply_delivery_failure(
+                        &self.gateway_binding_store,
+                        in_progress,
+                        error.to_string(),
+                        now,
+                        &mut result,
+                    )
+                    .await?;
+                    continue;
+                }
+            };
+            let transport = build_channel_transport(&channel.adapter_id, &channel.kind)?;
+            match transport.send_outbound(outbound.clone()).await {
+                Ok(outcome) => {
+                    let payload_hash = compute_payload_hash(&format!(
+                        "{}:{}",
+                        outbound.payload_json,
+                        outcome.provider_message_id.unwrap_or_default()
+                    ));
+                    let _ = self
+                        .gateway_binding_store
+                        .update_delivery_attempt(in_progress.sent(payload_hash, now))
+                        .await?;
+                    result.sent += 1;
+                }
+                Err(error) => {
+                    apply_delivery_failure(
+                        &self.gateway_binding_store,
+                        in_progress,
+                        error.to_string(),
+                        now,
+                        &mut result,
+                    )
+                    .await?;
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
     async fn resolve_skill_attachments(
         &self,
         skill_names: &[String],
@@ -7343,6 +7443,31 @@ fn compute_payload_hash(payload_json: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(payload_json.as_bytes());
     format!("sha256:{:x}", hasher.finalize())
+}
+
+async fn apply_delivery_failure<G: ChannelStorePort>(
+    gateway_binding_store: &G,
+    in_progress: DeliveryAttempt,
+    message: String,
+    now: OffsetDateTime,
+    result: &mut ChannelDeliveryTickResult,
+) -> Result<()> {
+    let max_attempts = in_progress.max_attempts;
+    if in_progress.retry_count + 1 < max_attempts {
+        let _ = gateway_binding_store
+            .update_delivery_attempt(in_progress.retry_scheduled(message, now, now))
+            .await?;
+        result.retry_scheduled += 1;
+    } else {
+        let _ = gateway_binding_store
+            .update_delivery_attempt(in_progress.degraded(
+                format!("retry exhausted after {} attempts: {}", max_attempts, message),
+                now,
+            ))
+            .await?;
+        result.degraded += 1;
+    }
+    Ok(())
 }
 
 fn build_channel_adapter(

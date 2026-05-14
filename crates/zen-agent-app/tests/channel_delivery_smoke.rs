@@ -223,3 +223,50 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
 }
+
+#[tokio::test]
+async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let accepted = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "send-pilot-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "please reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let queued = service
+        .queue_channel_assistant_response(&accepted.session_id, "pilot reply".to_owned())
+        .await?;
+    assert_eq!(queued.delivery_state, "QUEUED");
+
+    let tick = service
+        .tick_channel_transport_delivery("email.default", 10)
+        .await?;
+    assert_eq!(tick.sent, 1);
+    assert_eq!(tick.degraded, 0);
+
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state, "SENT");
+    assert!(!attempts[0].adapter_payload_hash.is_empty());
+    Ok(())
+}
