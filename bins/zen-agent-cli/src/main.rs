@@ -218,6 +218,16 @@ pub(crate) enum ChannelCommand {
     Test {
         adapter_id: String,
     },
+    TransportTest {
+        adapter_id: String,
+    },
+    TransportPoll {
+        adapter_id: String,
+        #[arg(long)]
+        cursor: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     Submit {
         adapter_id: String,
         external_message_id: String,
@@ -285,6 +295,11 @@ pub(crate) enum ChannelCommand {
     },
     DeliveryTick {
         #[arg(default_value_t = 20)]
+        limit: usize,
+    },
+    TransportDeliveryTick {
+        adapter_id: String,
+        #[arg(long, default_value_t = 20)]
         limit: usize,
     },
 }
@@ -1043,6 +1058,25 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_channel_test_command(endpoint, adapter_id).await?
                 );
             }
+            ChannelCommand::TransportTest { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_transport_test_command(endpoint, adapter_id).await?
+                );
+            }
+            ChannelCommand::TransportPoll {
+                adapter_id,
+                cursor,
+                limit,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_transport_poll_command(
+                        endpoint, adapter_id, cursor, limit
+                    )
+                    .await?
+                );
+            }
             ChannelCommand::Submit {
                 adapter_id,
                 external_message_id,
@@ -1203,6 +1237,15 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 print!(
                     "{}",
                     zen_agent_cli::run_channel_delivery_tick_command(endpoint, limit).await?
+                );
+            }
+            ChannelCommand::TransportDeliveryTick { adapter_id, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_transport_delivery_tick_command(
+                        endpoint, adapter_id, limit
+                    )
+                    .await?
                 );
             }
         },

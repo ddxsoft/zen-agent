@@ -1389,6 +1389,29 @@ fn tui_client_remains_thin_control_plane_client() {
     assert!(!source.contains("OpenAiCompatibleChatModel"));
 }
 
+#[test]
+fn tui_renders_channel_transport_pilot_status() {
+    let rendered = zen_agent_tui::ui::render_channel_transport_pilot_for_test(
+        &zen_agent_tui::client::ChannelTransportPilotSnapshot {
+            adapter_id: "email.default".to_owned(),
+            status: "PILOT_READY".to_owned(),
+            details: "fixture-backed Email transport pilot".to_owned(),
+            next_cursor: "fixture-mail-2".to_owned(),
+            polled_messages: 1,
+            accepted_messages: 0,
+            review_needed: 1,
+            duplicate_messages: 0,
+            degraded_reason: String::new(),
+        },
+        100,
+        20,
+    );
+
+    assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("PILOT_READY"));
+    assert!(rendered.contains("review_needed=1"));
+}
+
 #[tokio::test]
 async fn tui_interactive_chat_smoke() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

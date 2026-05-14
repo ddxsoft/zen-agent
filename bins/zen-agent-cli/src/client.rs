@@ -57,7 +57,9 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
-    TickChannelDeliveryReply, TickChannelDeliveryRequest,
+    TestChannelTransportRequest, TickChannelDeliveryReply, TickChannelDeliveryRequest,
+    TickChannelTransportDeliveryReply, TickChannelTransportDeliveryRequest,
+    PollChannelTransportRequest, PollChannelTransportReply, TestChannelTransportReply,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
@@ -503,6 +505,26 @@ pub struct ChannelTestResultSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportTestResultSnapshot {
+    pub adapter_id: String,
+    pub status: String,
+    pub details: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportPollSnapshot {
+    pub adapter_id: String,
+    pub cursor: String,
+    pub next_cursor: String,
+    pub polled_messages: u32,
+    pub accepted_messages: u32,
+    pub review_needed: u32,
+    pub duplicate_messages: u32,
+    pub degraded_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelIngressSubmitSnapshot {
     pub session_id: String,
     pub task_id: String,
@@ -932,6 +954,36 @@ pub async fn test_channel(
     })
 }
 
+pub async fn test_channel_transport(
+    endpoint: String,
+    adapter_id: String,
+) -> Result<ChannelTransportTestResultSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .test_channel_transport(TestChannelTransportRequest { adapter_id })
+        .await?
+        .into_inner();
+    Ok(map_channel_transport_test_snapshot(reply))
+}
+
+pub async fn poll_channel_transport(
+    endpoint: String,
+    adapter_id: String,
+    cursor: Option<String>,
+    limit: usize,
+) -> Result<ChannelTransportPollSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .poll_channel_transport(PollChannelTransportRequest {
+            adapter_id,
+            cursor: cursor.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(map_channel_transport_poll_snapshot(reply))
+}
+
 pub async fn submit_channel_ingress(
     endpoint: String,
     adapter_id: String,
@@ -1180,6 +1232,22 @@ pub async fn tick_channel_delivery(
         .await?
         .into_inner();
     Ok(map_channel_delivery_tick_snapshot(reply))
+}
+
+pub async fn tick_channel_transport_delivery(
+    endpoint: String,
+    adapter_id: String,
+    limit: usize,
+) -> Result<ChannelDeliveryTickSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .tick_channel_transport_delivery(TickChannelTransportDeliveryRequest {
+            adapter_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(map_channel_transport_delivery_tick_snapshot(reply))
 }
 
 pub async fn create_stewardship_goal(
@@ -2367,6 +2435,44 @@ fn map_channel_delivery_attempt_snapshot(
 }
 
 fn map_channel_delivery_tick_snapshot(reply: TickChannelDeliveryReply) -> ChannelDeliveryTickSnapshot {
+    ChannelDeliveryTickSnapshot {
+        processed_attempts: reply.processed_attempts,
+        sent: reply.sent,
+        retry_scheduled: reply.retry_scheduled,
+        degraded: reply.degraded,
+        failed: reply.failed,
+    }
+}
+
+fn map_channel_transport_test_snapshot(
+    reply: TestChannelTransportReply,
+) -> ChannelTransportTestResultSnapshot {
+    ChannelTransportTestResultSnapshot {
+        adapter_id: reply.adapter_id,
+        status: reply.status,
+        details: reply.details,
+        checked_at: reply.checked_at,
+    }
+}
+
+fn map_channel_transport_poll_snapshot(
+    reply: PollChannelTransportReply,
+) -> ChannelTransportPollSnapshot {
+    ChannelTransportPollSnapshot {
+        adapter_id: reply.adapter_id,
+        cursor: reply.cursor,
+        next_cursor: reply.next_cursor,
+        polled_messages: reply.polled_messages,
+        accepted_messages: reply.accepted_messages,
+        review_needed: reply.review_needed,
+        duplicate_messages: reply.duplicate_messages,
+        degraded_reason: reply.degraded_reason,
+    }
+}
+
+fn map_channel_transport_delivery_tick_snapshot(
+    reply: TickChannelTransportDeliveryReply,
+) -> ChannelDeliveryTickSnapshot {
     ChannelDeliveryTickSnapshot {
         processed_attempts: reply.processed_attempts,
         sent: reply.sent,

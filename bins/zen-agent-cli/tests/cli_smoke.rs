@@ -323,6 +323,40 @@ async fn cli_channel_binding_review_commands_round_trip() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cli_email_transport_pilot_commands_render_service_owned_snapshots() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let enabled = zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(enabled.contains("adapter_id: email.default"));
+
+    let test = zen_agent_cli::run_channel_transport_test_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+    )
+    .await?;
+    assert!(test.contains("status: PILOT_READY"));
+
+    let poll = zen_agent_cli::run_channel_transport_poll_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        None,
+        10,
+    )
+    .await?;
+    assert!(poll.contains("polled_messages: 1"));
+    assert!(poll.contains("review_needed: 1"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn transcript_command_prints_backend_owned_transcript() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = seed_single_turn(endpoint.clone()).await?;

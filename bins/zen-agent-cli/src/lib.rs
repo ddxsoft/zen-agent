@@ -662,6 +662,48 @@ pub fn format_channel_test_result(result: &client::ChannelTestResultSnapshot) ->
     )
 }
 
+pub fn format_channel_transport_test_result(
+    result: &client::ChannelTransportTestResultSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "adapter_id: {adapter_id}\n",
+            "status: {status}\n",
+            "details: {details}\n",
+            "checked_at: {checked_at}\n"
+        ),
+        adapter_id = result.adapter_id,
+        status = result.status,
+        details = result.details,
+        checked_at = result.checked_at,
+    )
+}
+
+pub fn format_channel_transport_poll_result(
+    snapshot: &client::ChannelTransportPollSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "adapter_id: {adapter_id}\n",
+            "cursor: {cursor}\n",
+            "next_cursor: {next_cursor}\n",
+            "polled_messages: {polled_messages}\n",
+            "accepted_messages: {accepted_messages}\n",
+            "review_needed: {review_needed}\n",
+            "duplicate_messages: {duplicate_messages}\n",
+            "degraded_reason: {degraded_reason}\n"
+        ),
+        adapter_id = snapshot.adapter_id,
+        cursor = snapshot.cursor,
+        next_cursor = snapshot.next_cursor,
+        polled_messages = snapshot.polled_messages,
+        accepted_messages = snapshot.accepted_messages,
+        review_needed = snapshot.review_needed,
+        duplicate_messages = snapshot.duplicate_messages,
+        degraded_reason = snapshot.degraded_reason,
+    )
+}
+
 pub fn format_autonomy_level(snapshot: &client::AutonomyLevelSnapshot) -> String {
     format!(
         "workspace_id: {}\nlevel: {}\n",
@@ -992,6 +1034,14 @@ pub async fn run_channel_test_command(endpoint: String, adapter_id: String) -> R
     Ok(format_channel_test_result(&result))
 }
 
+pub async fn run_channel_transport_test_command(
+    endpoint: String,
+    adapter_id: String,
+) -> Result<String> {
+    let result = client::test_channel_transport(endpoint, adapter_id).await?;
+    Ok(format_channel_transport_test_result(&result))
+}
+
 pub async fn run_channel_submit_command(
     endpoint: String,
     adapter_id: String,
@@ -1138,6 +1188,25 @@ pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Res
 
 pub async fn run_channel_delivery_tick_command(endpoint: String, limit: usize) -> Result<String> {
     let snapshot = client::tick_channel_delivery(endpoint, limit).await?;
+    Ok(format_channel_delivery_tick_result(&snapshot))
+}
+
+pub async fn run_channel_transport_poll_command(
+    endpoint: String,
+    adapter_id: String,
+    cursor: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let snapshot = client::poll_channel_transport(endpoint, adapter_id, cursor, limit).await?;
+    Ok(format_channel_transport_poll_result(&snapshot))
+}
+
+pub async fn run_channel_transport_delivery_tick_command(
+    endpoint: String,
+    adapter_id: String,
+    limit: usize,
+) -> Result<String> {
+    let snapshot = client::tick_channel_transport_delivery(endpoint, adapter_id, limit).await?;
     Ok(format_channel_delivery_tick_result(&snapshot))
 }
 

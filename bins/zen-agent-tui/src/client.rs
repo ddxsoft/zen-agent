@@ -410,6 +410,19 @@ pub struct ChannelDeliveryAttemptSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTransportPilotSnapshot {
+    pub adapter_id: String,
+    pub status: String,
+    pub details: String,
+    pub next_cursor: String,
+    pub polled_messages: u32,
+    pub accepted_messages: u32,
+    pub review_needed: u32,
+    pub duplicate_messages: u32,
+    pub degraded_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutonomyLevelSnapshot {
     pub workspace_id: String,
     pub level: String,

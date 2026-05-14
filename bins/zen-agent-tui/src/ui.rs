@@ -15,7 +15,7 @@ use std::io::{stdout, Stdout};
 use crate::client::{
     ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelBindingDecisionSnapshot,
     ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelSnapshot,
+    ChannelSnapshot, ChannelTransportPilotSnapshot,
     ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
     FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
@@ -1504,6 +1504,51 @@ pub fn render_channel_delivery_attempts_for_test(
             )
         })
         .expect("draw channel delivery diagnostics");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_channel_transport_pilot_for_test(
+    snapshot: &ChannelTransportPilotSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let body = format!(
+        concat!(
+            "{} | {} | next={} | polled={} | accepted={} | ",
+            "review_needed={} | duplicate={} | degraded={} | {}"
+        ),
+        snapshot.adapter_id,
+        snapshot.status,
+        snapshot.next_cursor,
+        snapshot.polled_messages,
+        snapshot.accepted_messages,
+        snapshot.review_needed,
+        snapshot.duplicate_messages,
+        snapshot.degraded_reason,
+        snapshot.details,
+    );
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Channel transport")
+                        .borders(Borders::ALL),
+                ),
+                frame.area(),
+            )
+        })
+        .expect("draw channel transport pilot");
 
     let buffer = terminal.backend().buffer().clone();
     buffer
