@@ -98,7 +98,10 @@ use zen_agent_proto::control::{
     SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
     TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
-    TickChannelDeliveryReply, TickChannelDeliveryRequest, ToolCallSnapshot, TranscriptItem,
+    TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
+    TickChannelTransportDeliveryRequest, PollChannelTransportReply,
+    PollChannelTransportRequest, ToolCallSnapshot, TranscriptItem,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
     WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
@@ -396,6 +399,28 @@ impl ChannelControl for ControlPlaneGrpc {
             adapter_id,
             status: "CONTRACT_READY".to_owned(),
             details: "no-network channel adapter contract ready".to_owned(),
+        }))
+    }
+
+    async fn test_channel_transport(
+        &self,
+        request: tonic::Request<TestChannelTransportRequest>,
+    ) -> Result<tonic::Response<TestChannelTransportReply>, tonic::Status> {
+        let adapter_id = request.into_inner().adapter_id;
+        self.session_runtime
+            .ensure_builtin_channel_seeds()
+            .await
+            .map_err(map_session_runtime_error)?;
+        let snapshot = self
+            .session_runtime
+            .test_channel_transport(&adapter_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(TestChannelTransportReply {
+            adapter_id: snapshot.adapter_id,
+            status: snapshot.status,
+            details: snapshot.details,
+            checked_at: snapshot.checked_at,
         }))
     }
 
@@ -708,6 +733,62 @@ impl ChannelControl for ControlPlaneGrpc {
             .await
             .map_err(map_session_runtime_error)?;
         Ok(tonic::Response::new(TickChannelDeliveryReply {
+            processed_attempts: result.processed_attempts as u32,
+            sent: result.sent as u32,
+            retry_scheduled: result.retry_scheduled as u32,
+            degraded: result.degraded as u32,
+            failed: result.failed as u32,
+        }))
+    }
+
+    async fn poll_channel_transport(
+        &self,
+        request: tonic::Request<PollChannelTransportRequest>,
+    ) -> Result<tonic::Response<PollChannelTransportReply>, tonic::Status> {
+        let request = request.into_inner();
+        let snapshot = self
+            .session_runtime
+            .poll_channel_transport(
+                &request.adapter_id,
+                (!request.cursor.is_empty()).then_some(request.cursor),
+                if request.limit == 0 {
+                    20
+                } else {
+                    request.limit as usize
+                },
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(PollChannelTransportReply {
+            adapter_id: snapshot.adapter_id,
+            cursor: snapshot.cursor.unwrap_or_default(),
+            next_cursor: snapshot.next_cursor.unwrap_or_default(),
+            polled_messages: snapshot.polled_messages as u32,
+            accepted_messages: snapshot.accepted_messages as u32,
+            review_needed: snapshot.review_needed as u32,
+            duplicate_messages: snapshot.duplicate_messages as u32,
+            degraded_reason: snapshot.degraded_reason.unwrap_or_default(),
+        }))
+    }
+
+    async fn tick_channel_transport_delivery(
+        &self,
+        request: tonic::Request<TickChannelTransportDeliveryRequest>,
+    ) -> Result<tonic::Response<TickChannelTransportDeliveryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let result = self
+            .session_runtime
+            .tick_channel_transport_delivery(
+                &request.adapter_id,
+                if request.limit == 0 {
+                    20
+                } else {
+                    request.limit as usize
+                },
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(TickChannelTransportDeliveryReply {
             processed_attempts: result.processed_attempts as u32,
             sent: result.sent as u32,
             retry_scheduled: result.retry_scheduled as u32,

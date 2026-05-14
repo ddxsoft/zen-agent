@@ -253,6 +253,17 @@ message TestChannelReply {
   string details = 3;
 }
 
+message TestChannelTransportRequest {
+  string adapter_id = 1;
+}
+
+message TestChannelTransportReply {
+  string adapter_id = 1;
+  string status = 2;
+  string details = 3;
+  string checked_at = 4;
+}
+
 message SubmitChannelIngressRequest {
   string adapter_id = 1;
   string external_message_id = 2;
@@ -402,6 +413,36 @@ message TickChannelDeliveryRequest {
 }
 
 message TickChannelDeliveryReply {
+  uint32 processed_attempts = 1;
+  uint32 sent = 2;
+  uint32 retry_scheduled = 3;
+  uint32 degraded = 4;
+  uint32 failed = 5;
+}
+
+message PollChannelTransportRequest {
+  string adapter_id = 1;
+  string cursor = 2;
+  uint32 limit = 3;
+}
+
+message PollChannelTransportReply {
+  string adapter_id = 1;
+  string cursor = 2;
+  string next_cursor = 3;
+  uint32 polled_messages = 4;
+  uint32 accepted_messages = 5;
+  uint32 review_needed = 6;
+  uint32 duplicate_messages = 7;
+  string degraded_reason = 8;
+}
+
+message TickChannelTransportDeliveryRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message TickChannelTransportDeliveryReply {
   uint32 processed_attempts = 1;
   uint32 sent = 2;
   uint32 retry_scheduled = 3;
@@ -1154,6 +1195,7 @@ service ChannelControl {
   rpc ListChannels(ListChannelsRequest) returns (ListChannelsReply);
   rpc SetChannelEnabled(SetChannelEnabledRequest) returns (SetChannelEnabledReply);
   rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
+  rpc TestChannelTransport(TestChannelTransportRequest) returns (TestChannelTransportReply);
   rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
   rpc ListChannelBindings(ListChannelBindingsRequest) returns (ListChannelBindingsReply);
   rpc ApproveChannelBinding(ApproveChannelBindingRequest) returns (ApproveChannelBindingReply);
@@ -1165,6 +1207,8 @@ service ChannelControl {
   rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
   rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
   rpc TickChannelDelivery(TickChannelDeliveryRequest) returns (TickChannelDeliveryReply);
+  rpc PollChannelTransport(PollChannelTransportRequest) returns (PollChannelTransportReply);
+  rpc TickChannelTransportDelivery(TickChannelTransportDeliveryRequest) returns (TickChannelTransportDeliveryReply);
 }
 
 service CompatibilityControl {

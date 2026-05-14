@@ -26,7 +26,9 @@ use zen_agent_proto::control::{
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, StartSessionRequest, SubmitChannelIngressRequest,
-    SubmitGatewayPromptRequest, SubmitPromptRequest, TickChannelDeliveryRequest,
+    SubmitGatewayPromptRequest, SubmitPromptRequest, TestChannelTransportRequest,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    PollChannelTransportRequest,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
@@ -358,6 +360,52 @@ async fn grpc_channel_delivery_tick_reports_retry_and_degraded_diagnostics() -> 
         .attempts
         .iter()
         .any(|attempt| attempt.state == "DEGRADED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_email_transport_poll_and_send_surface_pilot_diagnostics() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+
+    let test = client
+        .test_channel_transport(TestChannelTransportRequest {
+            adapter_id: "email.default".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(test.status, "PILOT_READY");
+
+    let poll = client
+        .poll_channel_transport(PollChannelTransportRequest {
+            adapter_id: "email.default".to_owned(),
+            cursor: String::new(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(poll.polled_messages, 1);
+    assert_eq!(poll.review_needed, 1);
+    assert_eq!(poll.next_cursor, "fixture-mail-2");
+
+    let tick = client
+        .tick_channel_transport_delivery(TickChannelTransportDeliveryRequest {
+            adapter_id: "email.default".to_owned(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(tick.processed_attempts, 0);
 
     let _ = shutdown_tx.send(());
     server_task.await??;
