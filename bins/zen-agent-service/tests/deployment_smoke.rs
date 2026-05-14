@@ -5,8 +5,8 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
-    session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, StartSessionRequest,
-    SubmitPromptRequest,
+    session_control_client::SessionControlClient, GetSessionDiagnosticsRequest,
+    StartSessionRequest, SubmitPromptRequest,
 };
 
 #[tokio::test]
@@ -20,14 +20,11 @@ async fn local_profile_bootstrap_allows_service_cli_and_tui_to_share_one_deploym
     write_profile_endpoints(&layout, addr)?;
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
 
-    let cli = zen_agent_cli::run_status_command_with_profile(None, Some(profile_dir.clone())).await?;
-    let tui = zen_agent_tui::run_dashboard_once_with_profile_for_test(
-        None,
-        Some(profile_dir),
-        120,
-        24,
-    )
-    .await?;
+    let cli =
+        zen_agent_cli::run_status_command_with_profile(None, Some(profile_dir.clone())).await?;
+    let tui =
+        zen_agent_tui::run_dashboard_once_with_profile_for_test(None, Some(profile_dir), 120, 24)
+            .await?;
 
     assert!(cli.contains("zen-agent-service"));
     assert!(tui.contains("SERVING"));
@@ -110,13 +107,11 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
             || tui.contains("AssistantDelta")
             || tui.contains("TaskStateChanged")
     );
-    assert!(
-        session_diagnostics
-            .runtime_events
-            .iter()
-            .any(|event| event.event_type == "AssistantTurnCompleted"
-                || event.event_type == "AssistantDelta")
-    );
+    assert!(session_diagnostics
+        .runtime_events
+        .iter()
+        .any(|event| event.event_type == "AssistantTurnCompleted"
+            || event.event_type == "AssistantDelta"));
 
     let _ = shutdown_tx.send(());
     server.await??;
@@ -126,18 +121,17 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
 async fn spawn_profile_service(
     profile_dir: &Path,
 ) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
-    let config =
-        zen_agent_service::config::resolve_service_config(None, None, Some(profile_dir.to_path_buf()))?;
+    let config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(profile_dir.to_path_buf()),
+    )?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(async move {
         let listener = TcpListener::bind(config.bind_address).await?;
-        zen_agent_service::run_with_listener_config_shutdown(
-            listener,
-            config,
-            async move {
-                let _ = shutdown_rx.await;
-            },
-        )
+        zen_agent_service::run_with_listener_config_shutdown(listener, config, async move {
+            let _ = shutdown_rx.await;
+        })
         .await
     });
     Ok((shutdown_tx, server))
@@ -148,7 +142,10 @@ async fn reserve_local_addr() -> Result<SocketAddr> {
     Ok(listener.local_addr()?)
 }
 
-fn write_profile_endpoints(layout: &zen_agent_core::LocalProfileLayout, addr: SocketAddr) -> Result<()> {
+fn write_profile_endpoints(
+    layout: &zen_agent_core::LocalProfileLayout,
+    addr: SocketAddr,
+) -> Result<()> {
     std::fs::write(
         &layout.service_config_path,
         format!(

@@ -37,7 +37,10 @@ async fn list_runtime_events_after_only_returns_unseen_events() -> Result<()> {
         .await?;
 
     assert!(events.len() >= 8);
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"UserPromptSubmitted"));
     assert!(event_types.contains(&"AssistantTurnCompleted"));
     assert!(event_types.contains(&"AssistantDelta"));

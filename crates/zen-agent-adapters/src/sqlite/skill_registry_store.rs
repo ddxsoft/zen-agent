@@ -50,7 +50,12 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
         .bind(entry.description.clone())
         .bind(entry.state.as_str())
         .bind(entry.active_version_id.as_ref().map(|id| id.0.to_string()))
-        .bind(entry.source_candidate_id.as_ref().map(|id| id.0.to_string()))
+        .bind(
+            entry
+                .source_candidate_id
+                .as_ref()
+                .map(|id| id.0.to_string()),
+        )
         .bind(format_timestamp(entry.created_at)?)
         .bind(format_timestamp(entry.updated_at)?)
         .execute(&self.pool)
@@ -90,7 +95,12 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
         .bind(version.skill_version_id.0.to_string())
         .bind(version.skill_registry_entry_id.0.to_string())
         .bind(i64::from(version.version))
-        .bind(version.source_candidate_id.as_ref().map(|id| id.0.to_string()))
+        .bind(
+            version
+                .source_candidate_id
+                .as_ref()
+                .map(|id| id.0.to_string()),
+        )
         .bind(version.content_hash.clone())
         .bind(serde_json::to_string(&version.context_blocks)?)
         .bind(version.rollout_state.as_str())
@@ -261,9 +271,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             return Ok(None);
         };
         if &version.skill_registry_entry_id != entry_id {
-            return Err(anyhow!(
-                "skill version does not belong to registry entry"
-            ));
+            return Err(anyhow!("skill version does not belong to registry entry"));
         }
 
         let now = OffsetDateTime::now_utc();
@@ -434,9 +442,7 @@ fn map_skill_registry_entry_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillReg
 
 fn map_skill_version_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillVersion> {
     Ok(SkillVersion {
-        skill_version_id: SkillVersionId(Uuid::parse_str(
-            row.get::<&str, _>("skill_version_id"),
-        )?),
+        skill_version_id: SkillVersionId(Uuid::parse_str(row.get::<&str, _>("skill_version_id"))?),
         skill_registry_entry_id: SkillRegistryEntryId(Uuid::parse_str(
             row.get::<&str, _>("skill_registry_entry_id"),
         )?),

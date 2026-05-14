@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use zen_agent_domain::{
-    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
-    SkillVersionId,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
 };
 use zen_agent_ports::SkillRegistryStorePort;
 

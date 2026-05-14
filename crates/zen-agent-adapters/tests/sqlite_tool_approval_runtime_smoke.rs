@@ -78,7 +78,14 @@ async fn sqlite_store_persists_approval_safety_context_and_remembered_decision()
         .get_approval_request(&created.approval_request_id)
         .await?
         .expect("approval");
-    assert_eq!(reloaded.safety_context.as_ref().unwrap().estimated_tool_units, 3);
+    assert_eq!(
+        reloaded
+            .safety_context
+            .as_ref()
+            .unwrap()
+            .estimated_tool_units,
+        3
+    );
 
     store
         .remember_approval_decision(zen_agent_domain::RememberedApprovalDecision {

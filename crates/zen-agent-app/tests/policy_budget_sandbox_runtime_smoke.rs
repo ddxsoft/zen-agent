@@ -26,7 +26,10 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
         .as_deref()
         .unwrap()
         .contains("\"sandbox_profile\":\"NO_EXTERNAL_ACCESS\""));
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"UserPromptSubmitted"));
     assert!(event_types.contains(&"PolicyDecisionRecorded"));
     assert!(event_types.contains(&"SandboxProfileSelected"));
@@ -44,7 +47,8 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
 async fn native_fs_read_executes_without_approval_and_persists_file_content() -> Result<()> {
     let workspace = unique_workspace("runtime-fs-read")?;
     std::fs::write(workspace.join("note.txt"), "hello runtime")?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -67,7 +71,8 @@ async fn native_fs_read_executes_without_approval_and_persists_file_content() ->
 }
 
 #[tokio::test]
-async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful_tool_output() -> Result<()> {
+async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful_tool_output(
+) -> Result<()> {
     let workspace = unique_workspace("runtime-fs-boundary")?;
     let outside = workspace
         .parent()
@@ -75,7 +80,8 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
         .join(format!("outside-{}.txt", uuid::Uuid::new_v4()));
     std::fs::write(&outside, "outside")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
     let started = service.start_session().await?;
 
     let error = service
@@ -98,7 +104,9 @@ async fn native_fs_read_workspace_boundary_failure_fails_task_without_successful
     let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
-    assert!(tool_calls.iter().all(|call| call.lifecycle_state != "COMPLETED"));
+    assert!(tool_calls
+        .iter()
+        .all(|call| call.lifecycle_state != "COMPLETED"));
     Ok(())
 }
 
@@ -181,7 +189,9 @@ async fn denied_policy_fails_before_tool_call_is_persisted() -> Result<()> {
         .await
         .expect_err("unknown tool should be rejected by policy");
 
-    assert!(err.to_string().contains("policy rejected tool: unknown.tool"));
+    assert!(err
+        .to_string()
+        .contains("policy rejected tool: unknown.tool"));
     let session = service
         .get_session(started.session_id.clone())
         .await?

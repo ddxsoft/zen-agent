@@ -43,7 +43,8 @@ fn workspace_dependency_dag_matches_phase1_closure_contract() {
     let tui = read_workspace_file("bins/zen-agent-tui/Cargo.toml");
     let app = read_workspace_file("crates/zen-agent-app/Cargo.toml");
     let proto = read_workspace_file("crates/zen-agent-proto/Cargo.toml");
-    let closure = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-closure.md");
+    let closure =
+        read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-closure.md");
 
     assert!(workspace.contains("\"bins/zen-agent-service\""));
     assert!(workspace.contains("\"bins/zen-agent-tui\""));
@@ -86,7 +87,8 @@ fn phase2_entry_surface_doc_freezes_additive_extension_path() {
 
 #[test]
 fn roadmap_and_phase_milestones_link_phase1_closure_artifacts() {
-    let roadmap = read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
+    let roadmap =
+        read_workspace_file("docs/architecture/v0.1/2026-05-04-zen-agent-project-roadmap.md");
     let phase1 = read_workspace_file(
         "docs/architecture/v0.1/2026-05-04-zen-agent-phase-1-development-milestones.md",
     );

@@ -1,6 +1,6 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    AutonomyDecisionRequest, GrantDelegationScopeRequest, build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service, AutonomyDecisionRequest, GrantDelegationScopeRequest,
 };
 
 #[tokio::test]
@@ -60,10 +60,8 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
     assert_eq!(allowed.decision_kind, "ALLOWED");
 
     let audit = service.list_autonomy_audit_events("default", 20).await?;
-    assert!(
-        audit
-            .iter()
-            .any(|event| event.event_kind == "DECISION_RECORDED")
-    );
+    assert!(audit
+        .iter()
+        .any(|event| event.event_kind == "DECISION_RECORDED"));
     Ok(())
 }

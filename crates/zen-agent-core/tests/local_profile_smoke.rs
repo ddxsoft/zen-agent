@@ -3,9 +3,18 @@ use std::path::PathBuf;
 
 #[test]
 fn capability_taxonomy_exposes_stable_operator_names() {
-    assert_eq!(zen_agent_core::CapabilityName::Streaming.as_str(), "streaming");
-    assert_eq!(zen_agent_core::CapabilityName::ToolCalls.as_str(), "tool_calls");
-    assert_eq!(zen_agent_core::CapabilityName::MaxContext.as_str(), "max_context");
+    assert_eq!(
+        zen_agent_core::CapabilityName::Streaming.as_str(),
+        "streaming"
+    );
+    assert_eq!(
+        zen_agent_core::CapabilityName::ToolCalls.as_str(),
+        "tool_calls"
+    );
+    assert_eq!(
+        zen_agent_core::CapabilityName::MaxContext.as_str(),
+        "max_context"
+    );
     assert_eq!(
         zen_agent_core::CapabilitySupportState::Supported.as_str(),
         "supported"
@@ -14,7 +23,10 @@ fn capability_taxonomy_exposes_stable_operator_names() {
         zen_agent_core::CapabilitySupportState::Unsupported.as_str(),
         "unsupported"
     );
-    assert_eq!(zen_agent_core::CapabilitySupportState::Unknown.as_str(), "unknown");
+    assert_eq!(
+        zen_agent_core::CapabilitySupportState::Unknown.as_str(),
+        "unknown"
+    );
     assert_eq!(
         zen_agent_core::UnsupportedCapabilityReason::ProviderUnsupported.as_str(),
         "provider_unsupported"
@@ -186,7 +198,12 @@ fn service_profile_round_trips_chat_model_capabilities_and_model_entries() -> Re
     let decoded: zen_agent_core::ServiceProfileConfig = serde_json::from_str(&encoded)?;
 
     assert_eq!(
-        decoded.chat_model.capabilities.as_ref().unwrap().max_context_units,
+        decoded
+            .chat_model
+            .capabilities
+            .as_ref()
+            .unwrap()
+            .max_context_units,
         Some(32_000)
     );
     assert_eq!(decoded.chat_model.models.len(), 2);

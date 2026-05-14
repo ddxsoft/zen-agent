@@ -1,8 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{
-    GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
-};
+use zen_agent_domain::{GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[tokio::test]

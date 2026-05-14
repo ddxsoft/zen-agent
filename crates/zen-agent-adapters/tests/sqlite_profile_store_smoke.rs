@@ -60,7 +60,9 @@ async fn sqlite_profile_store_lists_only_active_context_facts() -> Result<()> {
         .list_active_profile_facts_for_context("default", 16)
         .await?;
     assert_eq!(facts.len(), 2);
-    assert!(facts.iter().any(|fact| fact.profile_key == "preference.output.concise_plans"));
+    assert!(facts
+        .iter()
+        .any(|fact| fact.profile_key == "preference.output.concise_plans"));
     assert!(facts
         .iter()
         .any(|fact| fact.profile_key == "workspace.default.validation_commands"));
@@ -87,7 +89,10 @@ async fn sqlite_profile_store_disables_and_resets_profile_facts() -> Result<()> 
         .await?
         .expect("disabled fact");
     assert_eq!(disabled.state, ProfileFactState::Disabled);
-    assert_eq!(disabled.disabled_reason.as_deref(), Some("operator disabled"));
+    assert_eq!(
+        disabled.disabled_reason.as_deref(),
+        Some("operator disabled")
+    );
 
     let active = store
         .list_active_profile_facts_for_context("default", 16)
@@ -115,8 +120,7 @@ async fn sqlite_profile_store_lists_latest_facts_first_with_limit() -> Result<()
     let mut first = make_user_fact("preference.output.concise_plans", ProfileFactState::Active);
     first.updated_at = OffsetDateTime::UNIX_EPOCH;
 
-    let mut second =
-        make_user_fact("risk.approval.denied_actions", ProfileFactState::Candidate);
+    let mut second = make_user_fact("risk.approval.denied_actions", ProfileFactState::Candidate);
     second.created_at = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1);
     second.updated_at = OffsetDateTime::UNIX_EPOCH + Duration::seconds(1);
 
@@ -161,7 +165,11 @@ fn make_user_fact(profile_key: &str, state: ProfileFactState) -> ProfileFact {
     }
 }
 
-fn make_workspace_fact(profile_key: &str, workspace_id: &str, state: ProfileFactState) -> ProfileFact {
+fn make_workspace_fact(
+    profile_key: &str,
+    workspace_id: &str,
+    state: ProfileFactState,
+) -> ProfileFact {
     let now = OffsetDateTime::now_utc();
     ProfileFact {
         profile_fact_id: ProfileFactId(Uuid::new_v4()),

@@ -128,13 +128,13 @@ impl SkillCandidate {
             return Err(anyhow!("skill candidate rationale must not be empty"));
         }
         if self.proposed_blocks.is_empty() {
-            return Err(anyhow!(
-                "skill candidate proposed_blocks must not be empty"
-            ));
+            return Err(anyhow!("skill candidate proposed_blocks must not be empty"));
         }
-        if self.proposed_blocks.iter().any(|block| {
-            block.title.trim().is_empty() || block.content.trim().is_empty()
-        }) {
+        if self
+            .proposed_blocks
+            .iter()
+            .any(|block| block.title.trim().is_empty() || block.content.trim().is_empty())
+        {
             return Err(anyhow!(
                 "skill candidate proposed block title/content must not be empty"
             ));
@@ -142,7 +142,11 @@ impl SkillCandidate {
         if self.source_links.is_empty() {
             return Err(anyhow!("skill candidate source_links must not be empty"));
         }
-        if self.source_links.iter().any(|source| source.source_id.trim().is_empty()) {
+        if self
+            .source_links
+            .iter()
+            .any(|source| source.source_id.trim().is_empty())
+        {
             return Err(anyhow!("skill candidate source_id must not be empty"));
         }
         if self.confidence > 100 {

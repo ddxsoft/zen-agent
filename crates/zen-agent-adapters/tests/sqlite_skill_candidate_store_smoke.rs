@@ -10,7 +10,8 @@ use zen_agent_ports::SkillCandidateStorePort;
 
 #[tokio::test]
 async fn sqlite_skill_candidate_store_upserts_lists_and_reviews_candidate() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("skill-candidate")).await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("skill-candidate")).await?;
     let now = OffsetDateTime::now_utc();
     let candidate = SkillCandidate {
         skill_candidate_id: SkillCandidateId(Uuid::new_v4()),

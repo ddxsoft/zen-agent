@@ -55,11 +55,15 @@ async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<
 }
 
 #[tokio::test]
-async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval() -> Result<()> {
+async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval(
+) -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     let submitted = service
-        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
     let approval_id = submitted.approval_request_id.expect("approval id");
 
@@ -111,10 +115,7 @@ async fn disabled_profile_fact_stays_excluded_after_another_matching_experience(
         .await?;
 
     let captured = service
-        .submit_prompt_and_capture_messages(
-            started.session_id,
-            "use my preferences".to_owned(),
-        )
+        .submit_prompt_and_capture_messages(started.session_id, "use my preferences".to_owned())
         .await?;
     assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
     Ok(())
@@ -126,12 +127,18 @@ async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> R
     let started = service.start_session().await?;
 
     let reply = service
-        .submit_prompt(started.session_id.clone(), "hello degraded profile".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello degraded profile".to_owned(),
+        )
         .await?;
     let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert_eq!(diagnostics.profile_context_state.as_deref(), Some("DEGRADED"));
+    assert_eq!(
+        diagnostics.profile_context_state.as_deref(),
+        Some("DEGRADED")
+    );
     assert_eq!(diagnostics.profile_context_count, Some(0));
     Ok(())
 }

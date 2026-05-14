@@ -34,14 +34,15 @@ async fn sqlite_gateway_binding_persists_across_reopen() -> Result<()> {
 
 async fn persist_session(store: &SqliteRuntimeStateStore) -> Result<SessionRecord> {
     let now = OffsetDateTime::now_utc();
-    store.create_session(SessionRecord {
-        session_id: SessionId(Uuid::new_v4()),
-        workspace_id: "default".to_owned(),
-        lifecycle_state: SessionLifecycleState::Idle,
-        created_at: now,
-        updated_at: now,
-    })
-    .await
+    store
+        .create_session(SessionRecord {
+            session_id: SessionId(Uuid::new_v4()),
+            workspace_id: "default".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

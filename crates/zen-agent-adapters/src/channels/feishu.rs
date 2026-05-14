@@ -3,8 +3,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use zen_agent_domain::EgressEvent;
 use zen_agent_ports::{
-    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound,
-    OutboundChannelMessage,
+    ChannelAdapterPort, ChannelAdapterTestResult, NormalizedChannelInbound, OutboundChannelMessage,
 };
 
 #[derive(Debug, Clone)]
@@ -22,7 +21,10 @@ impl FeishuChannelAdapter {
 
 #[async_trait]
 impl ChannelAdapterPort for FeishuChannelAdapter {
-    async fn normalize_inbound(&self, raw_payload_json: String) -> Result<NormalizedChannelInbound> {
+    async fn normalize_inbound(
+        &self,
+        raw_payload_json: String,
+    ) -> Result<NormalizedChannelInbound> {
         let payload: serde_json::Value = serde_json::from_str(&raw_payload_json)?;
         Ok(NormalizedChannelInbound {
             external_message_id: required_string(&payload, "message_id")?,

@@ -18,7 +18,10 @@ fn experience_contract_names_are_stable() {
 
     assert_eq!(LearningSignalKind::TaskSucceeded.as_str(), "task_succeeded");
     assert_eq!(LearningSignalKind::ToolFailed.as_str(), "tool_failed");
-    assert_eq!(LearningSignalKind::ProviderFailed.as_str(), "provider_failed");
+    assert_eq!(
+        LearningSignalKind::ProviderFailed.as_str(),
+        "provider_failed"
+    );
 }
 
 #[test]

@@ -24,12 +24,14 @@ async fn repeated_successful_experiences_create_needs_review_skill_candidate() -
     assert_eq!(candidate.state, "NEEDS_REVIEW");
     assert_eq!(candidate.risk_label, "LOW");
     assert!(candidate.confidence >= 70);
-    assert!(candidate
-        .source_links
-        .iter()
-        .filter(|s| s.source_kind == "EXPERIENCE_RECORD")
-        .count()
-        >= 2);
+    assert!(
+        candidate
+            .source_links
+            .iter()
+            .filter(|s| s.source_kind == "EXPERIENCE_RECORD")
+            .count()
+            >= 2
+    );
     Ok(())
 }
 

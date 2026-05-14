@@ -1,7 +1,8 @@
 use anyhow::Result;
 
 #[tokio::test]
-async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_activate() -> Result<()> {
+async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_activate(
+) -> Result<()> {
     let app = zen_agent_app::build_sqlite_backed_app_service().await?;
     let session = app.start_session().await?;
 
@@ -100,7 +101,8 @@ async fn non_accepted_skill_candidate_cannot_be_imported_into_lifecycle_registry
 }
 
 #[tokio::test]
-async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_version_evidence() -> Result<()> {
+async fn submit_prompt_auto_attaches_active_lifecycle_skill_context_and_emits_version_evidence(
+) -> Result<()> {
     let app = zen_agent_app::build_memory_aware_test_service().await?;
     let session = app.start_session().await?;
     let imported = seed_and_activate_lifecycle_skill(&app, &session.session_id).await?;

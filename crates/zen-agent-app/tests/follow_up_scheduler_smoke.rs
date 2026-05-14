@@ -1,12 +1,12 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
-    build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    CreateWatchTriggerRequest,
 };
 
 #[tokio::test]
-async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous_action()
--> anyhow::Result<()> {
+async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous_action(
+) -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let session = service.start_session().await?;
     let goal = service
@@ -46,12 +46,10 @@ async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous
         .expect("follow-up");
     assert_eq!(ready.state, "READY");
     assert!(ready.ready_reason.contains("TIME"));
-    assert!(
-        service
-            .list_ready_follow_ups(10)
-            .await?
-            .iter()
-            .any(|item| item.follow_up_task_id == follow_up.follow_up_task_id)
-    );
+    assert!(service
+        .list_ready_follow_ups(10)
+        .await?
+        .iter()
+        .any(|item| item.follow_up_task_id == follow_up.follow_up_task_id));
     Ok(())
 }

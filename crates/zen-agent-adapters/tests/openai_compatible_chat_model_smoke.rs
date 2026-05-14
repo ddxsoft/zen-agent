@@ -4,8 +4,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall, ToolInputSchema,
-    ToolSpec, NormalizedProviderError,
+    ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, ModelToolCall,
+    NormalizedProviderError, ToolInputSchema, ToolSpec,
 };
 use zen_agent_ports::{ChatModelPort, ToolRegistryPort, ToolSpecQuery};
 
@@ -104,7 +104,8 @@ async fn openai_compatible_chat_model_includes_registry_backed_m3_tools_in_reque
 }
 
 #[tokio::test]
-async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool_calls() -> Result<()> {
+async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool_calls(
+) -> Result<()> {
     let captured = Arc::new(Mutex::new(Vec::new()));
     let server = TestHttpServer::spawn(
         vec![
@@ -126,21 +127,19 @@ async fn openai_compatible_chat_model_maps_tool_replay_messages_and_decodes_tool
         "test-key".to_owned(),
         std::time::Duration::from_secs(5),
     )?;
-    let tools = vec![
-        ToolSpec::native(
-            "native.echo",
-            "Echoes text",
-            ToolInputSchema::object(vec![
-                ("text".to_owned(), "string".to_owned()),
-                ("metadata".to_owned(), "object".to_owned()),
-                ("count".to_owned(), "integer".to_owned()),
-                ("ratio".to_owned(), "number".to_owned()),
-                ("enabled".to_owned(), "boolean".to_owned()),
-                ("tags".to_owned(), "array".to_owned()),
-                ("mystery".to_owned(), "mystery".to_owned()),
-            ]),
-        ),
-    ];
+    let tools = vec![ToolSpec::native(
+        "native.echo",
+        "Echoes text",
+        ToolInputSchema::object(vec![
+            ("text".to_owned(), "string".to_owned()),
+            ("metadata".to_owned(), "object".to_owned()),
+            ("count".to_owned(), "integer".to_owned()),
+            ("ratio".to_owned(), "number".to_owned()),
+            ("enabled".to_owned(), "boolean".to_owned()),
+            ("tags".to_owned(), "array".to_owned()),
+            ("mystery".to_owned(), "mystery".to_owned()),
+        ]),
+    )];
 
     let first = model
         .complete(ChatCompletionRequest {
@@ -275,10 +274,15 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
         .downcast_ref::<NormalizedProviderError>()
         .expect("normalized http");
     assert_eq!(http_normalized.category, "http_error");
-    assert!(http_err.to_string().contains("provider returned http status 502"));
+    assert!(http_err
+        .to_string()
+        .contains("provider returned http status 502"));
 
     let schema_server = TestHttpServer::spawn(
-        vec![HttpResponseSpec::json(200, r#"{"choices":[{"message":{"role":"assistant"}}]}"#)],
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant"}}]}"#,
+        )],
         Arc::new(Mutex::new(Vec::new())),
     )
     .await?;
@@ -299,7 +303,9 @@ async fn openai_compatible_chat_model_classifies_http_and_schema_failures() -> R
         .downcast_ref::<NormalizedProviderError>()
         .expect("normalized schema");
     assert_eq!(schema_normalized.category, "schema_mismatch");
-    assert!(schema_err.to_string().contains("provider response missing assistant content"));
+    assert!(schema_err
+        .to_string()
+        .contains("provider response missing assistant content"));
     Ok(())
 }
 
@@ -370,8 +376,7 @@ async fn openai_compatible_chat_model_returns_normalized_auth_error() -> Result<
 }
 
 #[tokio::test]
-async fn openai_compatible_chat_model_returns_normalized_timeout_and_schema_errors() -> Result<()>
-{
+async fn openai_compatible_chat_model_returns_normalized_timeout_and_schema_errors() -> Result<()> {
     let timeout_server = TestHttpServer::spawn(
         vec![HttpResponseSpec::delayed_json(
             200,

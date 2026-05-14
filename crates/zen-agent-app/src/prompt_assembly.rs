@@ -100,7 +100,8 @@ pub fn assemble_turn_messages_with_trace(
     )?;
     messages.push(ModelMessage::user(new_prompt));
     trace.used_context_units = estimate_context_units(&messages);
-    trace.pressure_state = classify_pressure_state(trace.used_context_units, trace.max_context_units);
+    trace.pressure_state =
+        classify_pressure_state(trace.used_context_units, trace.max_context_units);
     Ok((messages, trace))
 }
 

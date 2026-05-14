@@ -5,8 +5,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use zen_agent_core::{
     load_service_profile_config, BackgroundSchedulerProfileConfig, CapabilitySupportState,
-    ChatModelProfileConfig, LocalProfileLayout, ModelProfileEntry,
-    ProviderCapabilityProfileConfig, UnsupportedCapabilityReason,
+    ChatModelProfileConfig, LocalProfileLayout, ModelProfileEntry, ProviderCapabilityProfileConfig,
+    UnsupportedCapabilityReason,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,7 +517,9 @@ fn resolve_models_from_profile(
     capabilities: &ResolvedProviderCapability,
     default_display_name: &str,
 ) -> Result<Vec<ResolvedModelEntry>> {
-    let explicit_models_configured = profile.map(|config| !config.models.is_empty()).unwrap_or(false);
+    let explicit_models_configured = profile
+        .map(|config| !config.models.is_empty())
+        .unwrap_or(false);
     let mut models: Vec<ResolvedModelEntry> = profile
         .map(|config| {
             config
@@ -548,7 +550,9 @@ fn resolve_models_from_profile(
         });
     }
     validate_configured_model_set(
-        profile.map(|config| config.provider.as_str()).unwrap_or("stub"),
+        profile
+            .map(|config| config.provider.as_str())
+            .unwrap_or("stub"),
         active_model,
         &models,
         explicit_models_configured,
@@ -647,10 +651,7 @@ fn support_state(supported: bool) -> String {
     }
 }
 
-fn unsupported_reason_from_capability(
-    supported: bool,
-    reason: Option<String>,
-) -> Option<String> {
+fn unsupported_reason_from_capability(supported: bool, reason: Option<String>) -> Option<String> {
     if supported {
         None
     } else {

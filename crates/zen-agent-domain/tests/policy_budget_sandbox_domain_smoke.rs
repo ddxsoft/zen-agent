@@ -52,17 +52,17 @@ fn policy_decision_can_explain_approval_pattern_and_risk() {
         "WORKSPACE_SHELL",
     )
     .with_risk("shell command can read workspace state")
-    .with_pattern_key("profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q");
+    .with_pattern_key(
+        "profile:local|tool:native.shell.run|sandbox:WORKSPACE_SHELL|command:cargo test -q",
+    );
 
     assert_eq!(
         decision.risk_reason.as_deref(),
         Some("shell command can read workspace state")
     );
-    assert!(
-        decision
-            .approval_pattern_key
-            .as_deref()
-            .unwrap()
-            .contains("native.shell.run")
-    );
+    assert!(decision
+        .approval_pattern_key
+        .as_deref()
+        .unwrap()
+        .contains("native.shell.run"));
 }

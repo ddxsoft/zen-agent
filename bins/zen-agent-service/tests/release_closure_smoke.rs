@@ -378,8 +378,7 @@ async fn v0_4_release_validation_covers_learning_profile_candidate_and_lifecycle
 }
 
 #[tokio::test]
-async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surfaces() -> Result<()>
-{
+async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surfaces() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
     seed_default_skill_descriptors(&layout)?;
@@ -399,8 +398,9 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
     assert!(channels.contains("adapter_id: feishu.default"));
     assert!(channels.contains("adapter_id: email.default"));
 
-    let test = zen_agent_cli::run_channel_test_command(endpoint.clone(), "feishu.default".to_owned())
-        .await?;
+    let test =
+        zen_agent_cli::run_channel_test_command(endpoint.clone(), "feishu.default".to_owned())
+            .await?;
     assert!(test.contains("status: CONTRACT_READY"));
 
     let enabled = zen_agent_cli::run_channel_set_enabled_command(
@@ -449,7 +449,8 @@ async fn v0_5_release_validation_covers_channel_stewardship_and_autonomy_surface
     assert!(follow_up.contains("state: PENDING"));
 
     let explain =
-        zen_agent_cli::run_follow_up_explain_command(endpoint.clone(), follow_up_id.clone()).await?;
+        zen_agent_cli::run_follow_up_explain_command(endpoint.clone(), follow_up_id.clone())
+            .await?;
     assert!(explain.contains("follow_up_task_id:"));
 
     let trigger = zen_agent_cli::run_trigger_create_time_command(

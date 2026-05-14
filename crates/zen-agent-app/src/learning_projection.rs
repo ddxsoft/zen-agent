@@ -4,8 +4,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
-    LearningSignal, LearningSignalKind, RuntimeEventKind, RuntimeEventRecord, SessionId,
-    TaskId, TaskLifecycleState, TaskRecord,
+    LearningSignal, LearningSignalKind, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
+    TaskLifecycleState, TaskRecord,
 };
 
 pub(crate) fn build_experience_record_from_terminal_task(
@@ -49,13 +49,16 @@ pub(crate) fn build_experience_record_from_terminal_task(
         }
     };
 
-    if latest_tool_outcome == Some("FAILED") || has_failed_tool_event(runtime_events, &task.task_id) {
+    if latest_tool_outcome == Some("FAILED") || has_failed_tool_event(runtime_events, &task.task_id)
+    {
         signals.push(LearningSignal {
             kind: LearningSignalKind::ToolFailed,
             detail: "tool_outcome=FAILED".to_owned(),
         });
     }
-    if latest_provider_error_category.is_some() || has_provider_error_event(runtime_events, &task.task_id) {
+    if latest_provider_error_category.is_some()
+        || has_provider_error_event(runtime_events, &task.task_id)
+    {
         signals.push(LearningSignal {
             kind: LearningSignalKind::ProviderFailed,
             detail: latest_provider_error_category

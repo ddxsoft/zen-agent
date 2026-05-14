@@ -692,7 +692,10 @@ async fn inspect_session_surfaces_latest_experience_extraction_status() -> Resul
         snapshot.latest_experience_extraction_status.as_deref(),
         Some("EXTRACTED")
     );
-    assert_eq!(snapshot.latest_experience_outcome.as_deref(), Some("SUCCEEDED"));
+    assert_eq!(
+        snapshot.latest_experience_outcome.as_deref(),
+        Some("SUCCEEDED")
+    );
     assert!(snapshot.latest_experience_summary.is_some());
     Ok(())
 }
@@ -763,8 +766,11 @@ async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> 
     let session = app.start_session().await?;
     let imported = seed_and_activate_lifecycle_skill_for_test(&app, &session.session_id).await?;
 
-    app.submit_prompt(session.session_id.clone(), "use lifecycle diagnostics".to_owned())
-        .await?;
+    app.submit_prompt(
+        session.session_id.clone(),
+        "use lifecycle diagnostics".to_owned(),
+    )
+    .await?;
     let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
     assert_eq!(diagnostics.active_skill_version_count, Some(1));
     assert!(diagnostics

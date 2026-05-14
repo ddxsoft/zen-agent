@@ -1,10 +1,10 @@
 use zen_agent_app::{
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
 };
 
 #[tokio::test]
-async fn stewardship_service_creates_lists_cancels_and_explains_goal_followups()
--> anyhow::Result<()> {
+async fn stewardship_service_creates_lists_cancels_and_explains_goal_followups(
+) -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
 
@@ -25,20 +25,16 @@ async fn stewardship_service_creates_lists_cancels_and_explains_goal_followups()
 
     assert_eq!(goal.state, "ACTIVE");
     assert_eq!(follow_up.state, "PENDING");
-    assert!(
-        service
-            .list_stewardship_goals(None, 10)
-            .await?
-            .iter()
-            .any(|item| item.goal_id == goal.goal_id)
-    );
-    assert!(
-        service
-            .list_follow_ups_for_goal(&goal.goal_id, 10)
-            .await?
-            .iter()
-            .any(|item| item.follow_up_task_id == follow_up.follow_up_task_id)
-    );
+    assert!(service
+        .list_stewardship_goals(None, 10)
+        .await?
+        .iter()
+        .any(|item| item.goal_id == goal.goal_id));
+    assert!(service
+        .list_follow_ups_for_goal(&goal.goal_id, 10)
+        .await?
+        .iter()
+        .any(|item| item.follow_up_task_id == follow_up.follow_up_task_id));
 
     let explained = service
         .explain_follow_up(&follow_up.follow_up_task_id)

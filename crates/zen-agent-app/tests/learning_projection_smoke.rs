@@ -20,7 +20,10 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
     assert!(experience.source_first_sequence_no >= 1);
     assert!(experience.source_last_sequence_no >= experience.source_first_sequence_no);
     assert!(experience.summary.contains("SUCCEEDED"));
-    assert!(experience.signals.iter().any(|signal| signal == "task_succeeded"));
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "task_succeeded"));
     Ok(())
 }
 
@@ -51,8 +54,14 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
     assert_eq!(experience.task_id, task_id);
     assert_eq!(experience.outcome, "FAILED");
     assert_eq!(experience.extraction_status, "EXTRACTED");
-    assert!(experience.signals.iter().any(|signal| signal == "task_failed"));
-    assert!(experience.signals.iter().any(|signal| signal == "tool_failed"));
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "task_failed"));
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "tool_failed"));
 
     let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
@@ -73,7 +82,9 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
     let first = service
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;
-    service.inspect_session(started.session_id.clone(), 0, 16).await?;
+    service
+        .inspect_session(started.session_id.clone(), 0, 16)
+        .await?;
     let second = service
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;

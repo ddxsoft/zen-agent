@@ -114,7 +114,10 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
     let started = service.start_session().await?;
 
     let waiting = service
-        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
 
     let denied = service
@@ -131,8 +134,7 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
     assert!(transcript
         .items
         .iter()
-        .any(|item| item.role == "assistant"
-            && item.text == "stub-approval-denied: deploy prod"));
+        .any(|item| item.role == "assistant" && item.text == "stub-approval-denied: deploy prod"));
     Ok(())
 }
 
@@ -140,7 +142,8 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
 async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome() -> Result<()> {
     let workspace = unique_workspace("deny-fs-write")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -196,7 +199,8 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
 async fn native_shell_approval_contains_safety_context() -> Result<()> {
     let workspace = unique_workspace("approval-shell-safety")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
     let started = service.start_session().await?;
     let waiting = service
         .submit_prompt(
@@ -232,9 +236,13 @@ async fn policy_rejected_tool_records_non_executed_outcome_contract() -> Result<
         .submit_prompt(started.session_id.clone(), prompt)
         .await
         .expect_err("unknown tool should be policy rejected");
-    assert!(err.to_string().contains("policy rejected tool: unknown.tool"));
+    assert!(err
+        .to_string()
+        .contains("policy rejected tool: unknown.tool"));
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let rejected = events
         .iter()
         .find(|event| {
@@ -278,7 +286,9 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
         .expect_err("write without create_dirs should fail");
     assert!(err.to_string().contains("parent directory does not exist"));
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let failed = events
         .iter()
         .find(|event| {
@@ -323,11 +333,11 @@ async fn approved_shell_timeout_records_tool_failed_contract() -> Result<()> {
         )
         .await
         .expect_err("shell timeout should fail");
-    assert!(
-        err.to_string().contains("timed out") || err.to_string().contains("elapsed")
-    );
+    assert!(err.to_string().contains("timed out") || err.to_string().contains("elapsed"));
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let completed = events
         .iter()
         .find(|event| {
@@ -373,9 +383,10 @@ async fn denied_model_requested_tool_does_not_continue_as_executed_result() -> R
             && item.text.contains("approval_denied")
             && item.text.contains("\"not_executed\":true")
     }));
-    assert!(transcript.items.iter().any(|item| {
-        item.role == "assistant" && item.text.contains("stub-approval-denied:")
-    }));
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| { item.role == "assistant" && item.text.contains("stub-approval-denied:") }));
     assert!(!transcript
         .items
         .iter()
@@ -415,7 +426,8 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
         event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"SUCCEEDED\"")
     }));
     assert!(!events.iter().any(|event| {
-        event.event_kind == "ToolCallCompleted" && event.payload_json.contains("\"not_executed\":true")
+        event.event_kind == "ToolCallCompleted"
+            && event.payload_json.contains("\"not_executed\":true")
     }));
     assert!(transcript
         .items
@@ -428,7 +440,8 @@ async fn model_requested_tool_approval_can_resume_to_final_answer() -> Result<()
 async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
     let workspace = unique_workspace("approval-fs-write")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -446,10 +459,15 @@ async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
 
     assert_eq!(approved.task_lifecycle_state, "COMPLETED");
-    assert_eq!(std::fs::read_to_string(workspace.join("note.txt"))?, "updated");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "updated"
+    );
     assert!(tool_calls[0]
         .output_json
         .as_deref()
@@ -462,7 +480,8 @@ async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
 async fn native_shell_run_requires_approval_then_returns_structured_output() -> Result<()> {
     let workspace = unique_workspace("approval-shell")?;
     let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone()).await?;
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
     let started = service.start_session().await?;
     let command = if cfg!(windows) {
         "Get-Location | Select-Object -ExpandProperty Path"
@@ -485,7 +504,9 @@ async fn native_shell_run_requires_approval_then_returns_structured_output() -> 
             "ok".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
     let output: serde_json::Value =
         serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
 
@@ -503,7 +524,10 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
     let started = service.start_session().await?;
 
     let waiting = service
-        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
 
     service
@@ -514,8 +538,13 @@ async fn approval_events_share_runtime_cursor_with_task_and_tool_events() -> Res
         )
         .await?;
 
-    let events = service.list_runtime_events_after(started.session_id, 1).await?;
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let events = service
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"ApprovalRequired"));
     assert!(event_types.contains(&"ApprovalResolved"));
     assert!(event_types.contains(&"TaskStateChanged"));
@@ -582,7 +611,9 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
         .await?;
 
     assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));
-    let events = service.list_runtime_events_after(waiting.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(waiting.session_id, 0)
+        .await?;
     assert!(events.iter().any(|event| {
         event.event_kind == "ApprovalRememberedDecisionRejected"
             && event.payload_json.contains("collision")
@@ -591,7 +622,8 @@ async fn remembered_approval_collision_falls_back_to_manual_approval() -> Result
 }
 
 #[tokio::test]
-async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_policy() -> Result<()> {
+async fn accepted_skill_candidate_does_not_create_remembered_approval_or_bypass_policy(
+) -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     service
@@ -637,7 +669,10 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
 
     for _ in 0..2 {
         let waiting = service
-            .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+            .submit_prompt(
+                started.session_id.clone(),
+                "approval:deploy prod".to_owned(),
+            )
             .await?;
         service
             .respond_approval(
@@ -651,12 +686,15 @@ async fn active_risk_profile_fact_does_not_auto_approve_later_high_risk_request(
     let facts = service
         .list_profile_facts(Some("ACTIVE".to_owned()), 16)
         .await?;
-    assert!(facts.iter().any(|fact| {
-        fact.kind == "RISK" && fact.profile_key == "risk.approval.denied_actions"
-    }));
+    assert!(facts
+        .iter()
+        .any(|fact| { fact.kind == "RISK" && fact.profile_key == "risk.approval.denied_actions" }));
 
     let waiting = service
-        .submit_prompt(started.session_id.clone(), "approval:deploy prod".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "approval:deploy prod".to_owned(),
+        )
         .await?;
 
     assert_eq!(waiting.approval_request_state.as_deref(), Some("PENDING"));

@@ -2,15 +2,18 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision,
-    AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId,
-    DelegationScopeState, StewardshipGoalId,
+    AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId, DelegationScopeState,
+    StewardshipGoalId,
 };
 
 #[test]
 fn autonomy_domain_validates_levels_delegations_decisions_and_audit_events() {
     let now = OffsetDateTime::now_utc();
     assert_eq!(AutonomyLevel::ObserveOnly.as_str(), "OBSERVE_ONLY");
-    assert_eq!(AutonomyLevel::ScopedAutoAction.as_str(), "SCOPED_AUTO_ACTION");
+    assert_eq!(
+        AutonomyLevel::ScopedAutoAction.as_str(),
+        "SCOPED_AUTO_ACTION"
+    );
 
     let scope = DelegationScope::new(
         DelegationScopeId(Uuid::new_v4()),

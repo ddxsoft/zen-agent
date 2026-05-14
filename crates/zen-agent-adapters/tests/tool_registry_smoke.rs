@@ -6,7 +6,10 @@ use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
     let registry = StaticToolRegistry::for_p4_m3();
     let tools = registry.list_tools(ToolSpecQuery::all()).await?;
-    let names = tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>();
+    let names = tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect::<Vec<_>>();
 
     assert_eq!(
         names,
@@ -24,7 +27,10 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
     assert!(fs_read.input_schema.requires_field("path"));
 
-    let fs_write = registry.get_tool("native.fs.write").await?.expect("fs write");
+    let fs_write = registry
+        .get_tool("native.fs.write")
+        .await?
+        .expect("fs write");
     assert!(fs_write.input_schema.requires_field("path"));
     assert!(fs_write.input_schema.requires_field("content"));
 

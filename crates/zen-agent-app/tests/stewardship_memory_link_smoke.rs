@@ -1,10 +1,10 @@
 use zen_agent_app::{
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
 };
 
 #[tokio::test]
-async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth()
--> anyhow::Result<()> {
+async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
+) -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let session = service.start_session().await?;
     let prompt = service

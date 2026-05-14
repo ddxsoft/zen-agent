@@ -44,8 +44,14 @@ async fn main() -> Result<()> {
         Command::InitProfile { root_dir } => {
             let layout = zen_agent_service::initialize_profile(root_dir.as_deref())?;
             println!("profile_dir: {}", layout.profile_dir.display());
-            println!("service_config_path: {}", layout.service_config_path.display());
-            println!("client_config_path: {}", layout.client_config_path.display());
+            println!(
+                "service_config_path: {}",
+                layout.service_config_path.display()
+            );
+            println!(
+                "client_config_path: {}",
+                layout.client_config_path.display()
+            );
             println!("state_db_path: {}", layout.state_db_path.display());
             Ok(())
         }

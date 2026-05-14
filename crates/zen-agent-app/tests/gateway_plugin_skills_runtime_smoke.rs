@@ -80,10 +80,15 @@ async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() ->
 
     assert_eq!(reply.assistant_text, "tool-finished: hello");
     assert_eq!(requests.len(), 2);
-    assert!(requests[0].tools.iter().any(|tool| tool.name == "native.echo"));
+    assert!(requests[0]
+        .tools
+        .iter()
+        .any(|tool| tool.name == "native.echo"));
     assert_eq!(requests[1].messages.len(), requests[0].messages.len() + 2);
     assert_eq!(
-        requests[1].messages[requests[1].messages.len() - 2].tool_calls.len(),
+        requests[1].messages[requests[1].messages.len() - 2]
+            .tool_calls
+            .len(),
         1
     );
     assert_eq!(

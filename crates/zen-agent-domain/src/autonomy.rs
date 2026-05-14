@@ -247,9 +247,7 @@ impl DelegationScope {
     }
 
     pub fn is_active_at(&self, now: OffsetDateTime) -> bool {
-        self.state == DelegationScopeState::Active
-            && now >= self.starts_at
-            && now < self.expires_at
+        self.state == DelegationScopeState::Active && now >= self.starts_at && now < self.expires_at
     }
 
     pub fn covers_action(
@@ -272,7 +270,11 @@ impl DelegationScope {
             }
         }
         if let Some(tool_name) = tool_name {
-            if !self.allowed_tools.iter().any(|allowed| allowed == tool_name) {
+            if !self
+                .allowed_tools
+                .iter()
+                .any(|allowed| allowed == tool_name)
+            {
                 return false;
             }
         }

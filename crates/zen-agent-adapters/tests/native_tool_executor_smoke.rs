@@ -60,7 +60,10 @@ async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_eq!(output["path"], "note.txt");
     assert_eq!(output["bytes_written"], 7);
-    assert_eq!(std::fs::read_to_string(workspace.join("note.txt"))?, "updated");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "updated"
+    );
     Ok(())
 }
 
@@ -114,10 +117,7 @@ async fn native_fs_read_truncates_large_file() -> Result<()> {
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_eq!(output["bytes"], 70_000);
     assert_eq!(output["truncated"], true);
-    assert_eq!(
-        output["content"].as_str().expect("content").len(),
-        65_536
-    );
+    assert_eq!(output["content"].as_str().expect("content").len(), 65_536);
     Ok(())
 }
 
@@ -140,13 +140,11 @@ async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
 
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_eq!(output["exit_code"], 0);
-    assert!(
-        output["stdout"]
-            .as_str()
-            .expect("stdout")
-            .trim()
-            .contains(&workspace.to_string_lossy().to_string())
-    );
+    assert!(output["stdout"]
+        .as_str()
+        .expect("stdout")
+        .trim()
+        .contains(&workspace.to_string_lossy().to_string()));
     Ok(())
 }
 

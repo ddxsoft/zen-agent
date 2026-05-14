@@ -1,7 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    AutonomyDecisionRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-    GrantDelegationScopeRequest, build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service, AutonomyDecisionRequest, CreateFollowUpRequest,
+    CreateStewardshipGoalRequest, GrantDelegationScopeRequest,
 };
 
 #[tokio::test]

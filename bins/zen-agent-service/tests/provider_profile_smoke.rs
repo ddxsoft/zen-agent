@@ -4,8 +4,8 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
-    provider_control_client::ProviderControlClient, GetProviderStatusRequest, ListModelsRequest,
-    session_control_client::SessionControlClient, GetSessionDiagnosticsRequest, StartSessionRequest,
+    provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, ListModelsRequest, StartSessionRequest,
     SubmitPromptRequest, SwitchModelRequest,
 };
 
@@ -72,7 +72,10 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
         .await?;
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
-    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     let _ = session
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
@@ -101,7 +104,9 @@ async fn switched_model_is_reflected_in_model_call_started_event() -> Result<()>
     assert!(inspected.runtime_events.iter().any(|event| {
         event.event_type == "ModelCallStarted"
             && event.payload_json.contains("\"model\":\"stub-alt\"")
-            && event.payload_json.contains("\"tool_calls_state\":\"unsupported\"")
+            && event
+                .payload_json
+                .contains("\"tool_calls_state\":\"unsupported\"")
             && event
                 .payload_json
                 .contains("\"tool_calls_unsupported_reason\":\"model_unsupported\"")
@@ -124,7 +129,10 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         .await?;
 
     let mut session = SessionControlClient::connect(endpoint.clone()).await?;
-    let started = session.start_session(StartSessionRequest {}).await?.into_inner();
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
     let error = session
         .submit_prompt(SubmitPromptRequest {
             session_id: started.session_id.clone(),
@@ -134,7 +142,9 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         .await
         .expect_err("stub-alt should reject tool capability path");
     assert_eq!(error.code(), tonic::Code::FailedPrecondition);
-    assert!(error.message().contains("tool calls unsupported for active model"));
+    assert!(error
+        .message()
+        .contains("tool calls unsupported for active model"));
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
     let inspected = diagnostics
@@ -152,7 +162,9 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
     );
     assert_eq!(inspected.latest_provider_error_provider, "stub");
     assert_eq!(inspected.latest_provider_error_model, "stub-alt");
-    assert!(inspected.latest_provider_error_note.contains("requested capability"));
+    assert!(inspected
+        .latest_provider_error_note
+        .contains("requested capability"));
     assert_eq!(inspected.active_model, "stub-alt");
     assert!(inspected.runtime_events.iter().any(|event| {
         event.event_type == "ProviderErrorClassified"
@@ -179,7 +191,9 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
         .await
         .expect_err("unconfigured model should fail");
     assert_eq!(error.code(), tonic::Code::InvalidArgument);
-    assert!(error.message().contains("requested model is not configured"));
+    assert!(error
+        .message()
+        .contains("requested model is not configured"));
 
     let status = provider
         .get_provider_status(GetProviderStatusRequest {})
@@ -194,8 +208,11 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
     Ok(())
 }
 
-async fn spawn_provider_profile_service(
-) -> Result<(String, oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
+async fn spawn_provider_profile_service() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
     let temp_root = std::env::temp_dir().join(format!(
         "zen-agent-provider-profile-smoke-{}",
         Uuid::new_v4()

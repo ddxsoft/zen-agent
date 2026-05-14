@@ -1,5 +1,5 @@
 use anyhow::Result;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zen_agent_domain::{FollowUpTask, GoalMemoryLink, StewardshipGoal, WatchTrigger};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -34,7 +34,10 @@ where
     E: RuntimeEventStorePort,
     P: ContextProjectionStorePort,
 {
-    match projection_store.get_latest_session_projection(session_id).await {
+    match projection_store
+        .get_latest_session_projection(session_id)
+        .await
+    {
         Ok(Some(projection)) => {
             let replay_events = event_store
                 .list_session_events_after(session_id, projection.through_sequence_no)
@@ -97,17 +100,16 @@ where
             .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
                 session_id.clone(),
                 workspace_id.to_owned(),
-                decision.source_first_sequence_no.unwrap_or(through_sequence_no),
+                decision
+                    .source_first_sequence_no
+                    .unwrap_or(through_sequence_no),
                 through_sequence_no,
                 decision.source_event_count.max(1),
-                decision
-                    .compression_reason
-                    .clone()
-                    .unwrap_or_else(|| {
-                        CompressionTriggerReason::ThresholdExceeded
-                            .as_str()
-                            .to_owned()
-                    }),
+                decision.compression_reason.clone().unwrap_or_else(|| {
+                    CompressionTriggerReason::ThresholdExceeded
+                        .as_str()
+                        .to_owned()
+                }),
                 compressed_transcript,
                 now,
             ))

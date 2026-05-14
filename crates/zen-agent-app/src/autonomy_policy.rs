@@ -1,7 +1,5 @@
 use anyhow::Result;
-use zen_agent_domain::{
-    AutonomyAuditEvent, AutonomyDecision, AutonomyLevel, DelegationScope,
-};
+use zen_agent_domain::{AutonomyAuditEvent, AutonomyDecision, AutonomyLevel, DelegationScope};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutonomyLevelSnapshot {

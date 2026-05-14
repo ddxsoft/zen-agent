@@ -50,15 +50,10 @@ pub(crate) fn derive_skill_candidate_update(
         let source_links = build_source_links(experience, active_profile_facts);
         let proposed_blocks = vec![SkillCandidateContentBlock {
             title: "Planning workflow".to_owned(),
-            content:
-                "Prefer concise implementation plans and include focused validation commands."
-                    .to_owned(),
+            content: "Prefer concise implementation plans and include focused validation commands."
+                .to_owned(),
         }];
-        let experience_count = existing
-            .as_ref()
-            .map(count_experience_sources)
-            .unwrap_or(0)
-            + 1;
+        let experience_count = existing.as_ref().map(count_experience_sources).unwrap_or(0) + 1;
         let state = if experience_count >= 2 {
             SkillCandidateState::NeedsReview
         } else {
@@ -113,7 +108,10 @@ fn build_source_links(
     )];
     for fact in active_profile_facts {
         if fact.state == ProfileFactState::Active
-            && matches!(fact.kind, ProfileFactKind::Preference | ProfileFactKind::Workspace)
+            && matches!(
+                fact.kind,
+                ProfileFactKind::Preference | ProfileFactKind::Workspace
+            )
         {
             let link = SkillCandidateSourceLink::profile_fact(fact.profile_fact_id.clone());
             if !links.iter().any(|existing| existing == &link) {
@@ -149,7 +147,11 @@ fn merge_or_create_candidate(
         }
         Some(mut candidate) => {
             for link in source_links {
-                if !candidate.source_links.iter().any(|existing| existing == &link) {
+                if !candidate
+                    .source_links
+                    .iter()
+                    .any(|existing| existing == &link)
+                {
                     candidate.source_links.push(link);
                 }
             }

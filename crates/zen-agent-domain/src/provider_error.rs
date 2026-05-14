@@ -12,8 +12,7 @@ impl NormalizedProviderError {
         Self {
             category: "auth_missing".to_owned(),
             message: format!("missing api key env value for {api_key_env}"),
-            operator_note: "Set the configured api_key_env before starting the service."
-                .to_owned(),
+            operator_note: "Set the configured api_key_env before starting the service.".to_owned(),
         }
     }
 
@@ -21,8 +20,7 @@ impl NormalizedProviderError {
         Self {
             category: "auth_rejected".to_owned(),
             message: format!("provider rejected credentials with http status {status}"),
-            operator_note: "Check the API key/token and provider account permissions."
-                .to_owned(),
+            operator_note: "Check the API key/token and provider account permissions.".to_owned(),
         }
     }
 
@@ -30,8 +28,7 @@ impl NormalizedProviderError {
         Self {
             category: "timeout".to_owned(),
             message: message.into(),
-            operator_note: "Retry or increase timeout_secs if the provider is healthy."
-                .to_owned(),
+            operator_note: "Retry or increase timeout_secs if the provider is healthy.".to_owned(),
         }
     }
 
@@ -39,8 +36,7 @@ impl NormalizedProviderError {
         Self {
             category: "http_error".to_owned(),
             message: message.into(),
-            operator_note: "Check provider reachability, base_url, and upstream health."
-                .to_owned(),
+            operator_note: "Check provider reachability, base_url, and upstream health.".to_owned(),
         }
     }
 
@@ -48,8 +44,7 @@ impl NormalizedProviderError {
         Self {
             category: "schema_mismatch".to_owned(),
             message: message.into(),
-            operator_note: "Check provider compatibility or adapter response decoding."
-                .to_owned(),
+            operator_note: "Check provider compatibility or adapter response decoding.".to_owned(),
         }
     }
 
@@ -57,8 +52,8 @@ impl NormalizedProviderError {
         Self {
             category: "unsupported_capability".to_owned(),
             message: message.into(),
-            operator_note:
-                "Switch to a model/profile that supports the requested capability.".to_owned(),
+            operator_note: "Switch to a model/profile that supports the requested capability."
+                .to_owned(),
         }
     }
 

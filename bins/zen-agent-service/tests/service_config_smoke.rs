@@ -284,11 +284,8 @@ fn resolved_service_config_carries_provider_capabilities_and_model_entries() -> 
 }"#,
     )?;
 
-    let config = zen_agent_service::config::resolve_service_config(
-        None,
-        None,
-        Some(layout.profile_dir),
-    )?;
+    let config =
+        zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))?;
 
     let status = config.chat_model.provider_status();
     assert_eq!(status.provider, "openai-compatible");
@@ -443,7 +440,9 @@ fn explicit_model_set_rejects_missing_active_model() -> anyhow::Result<()> {
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
             .expect_err("missing active model should fail");
 
-    assert!(error.to_string().contains("active model `missing-active-model`"));
+    assert!(error
+        .to_string()
+        .contains("active model `missing-active-model`"));
     assert!(error.to_string().contains("configured models"));
     Ok(())
 }
@@ -495,7 +494,9 @@ fn explicit_model_set_rejects_duplicate_model_ids() -> anyhow::Result<()> {
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
             .expect_err("duplicate model ids should fail");
 
-    assert!(error.to_string().contains("duplicate configured model `stub`"));
+    assert!(error
+        .to_string()
+        .contains("duplicate configured model `stub`"));
     Ok(())
 }
 
@@ -532,7 +533,9 @@ fn provider_capability_rejects_supported_state_with_unsupported_reason() -> anyh
             .expect_err("supported provider capabilities should not carry unsupported reason");
 
     assert!(error.to_string().contains("unsupported_feature_reason"));
-    assert!(error.to_string().contains("supported provider capabilities"));
+    assert!(error
+        .to_string()
+        .contains("supported provider capabilities"));
     Ok(())
 }
 
@@ -613,6 +616,8 @@ fn model_capability_rejects_non_positive_max_context() -> anyhow::Result<()> {
         zen_agent_service::config::resolve_service_config(None, None, Some(layout.profile_dir))
             .expect_err("zero max context should fail");
 
-    assert!(error.to_string().contains("max_context_units must be greater than 0"));
+    assert!(error
+        .to_string()
+        .contains("max_context_units must be greater than 0"));
     Ok(())
 }

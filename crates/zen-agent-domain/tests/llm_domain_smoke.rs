@@ -77,7 +77,13 @@ fn llm_domain_smoke() {
     assert_eq!(assistant_tool_replay.role, ModelMessageRole::Assistant);
     assert!(assistant_tool_replay.content.is_empty());
     assert_eq!(assistant_tool_replay.tool_calls.len(), 1);
-    assert_eq!(assistant_tool_replay.tool_calls[0].tool_call_id, "tool-call-1");
+    assert_eq!(
+        assistant_tool_replay.tool_calls[0].tool_call_id,
+        "tool-call-1"
+    );
     assert_eq!(tool_result_message.role, ModelMessageRole::Tool);
-    assert_eq!(tool_result_message.tool_call_id.as_deref(), Some("tool-call-1"));
+    assert_eq!(
+        tool_result_message.tool_call_id.as_deref(),
+        Some("tool-call-1")
+    );
 }

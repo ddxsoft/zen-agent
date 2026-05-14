@@ -64,11 +64,7 @@ impl ProfileFactStorePort for SqliteRuntimeStateStore {
         .bind(i64::from(fact.stable_evidence_count))
         .bind(serde_json::to_string(&fact.source_experience_ids)?)
         .bind(fact.disabled_reason.clone())
-        .bind(
-            fact.reset_at
-                .map(format_timestamp)
-                .transpose()?,
-        )
+        .bind(fact.reset_at.map(format_timestamp).transpose()?)
         .bind(format_timestamp(fact.created_at)?)
         .bind(format_timestamp(fact.updated_at)?)
         .execute(&self.pool)

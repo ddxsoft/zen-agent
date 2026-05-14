@@ -22,17 +22,11 @@ async fn autonomy_store_port_covers_level_delegation_revocation_and_audit() -> R
             Ok(level)
         }
 
-        async fn get_workspace_autonomy_level(
-            &self,
-            _workspace_id: &str,
-        ) -> Result<AutonomyLevel> {
+        async fn get_workspace_autonomy_level(&self, _workspace_id: &str) -> Result<AutonomyLevel> {
             Ok(AutonomyLevel::ObserveOnly)
         }
 
-        async fn upsert_delegation_scope(
-            &self,
-            scope: DelegationScope,
-        ) -> Result<DelegationScope> {
+        async fn upsert_delegation_scope(&self, scope: DelegationScope) -> Result<DelegationScope> {
             Ok(scope)
         }
 

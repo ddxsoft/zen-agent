@@ -67,14 +67,11 @@ impl ChatModelPort for OpenAiCompatibleChatModel {
             .map_err(classify_transport_error)?;
 
         let status = response.status();
-        let response_text = response
-            .text()
-            .await
-            .map_err(|error| {
-                NormalizedProviderError::http_error(format!(
-                    "failed to read provider response body: {error}"
-                ))
-            })?;
+        let response_text = response.text().await.map_err(|error| {
+            NormalizedProviderError::http_error(format!(
+                "failed to read provider response body: {error}"
+            ))
+        })?;
 
         if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
             return Err(NormalizedProviderError::auth_rejected(status.as_u16()).into());

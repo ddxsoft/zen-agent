@@ -50,8 +50,7 @@ fn accepted_candidate_requires_operator_decision() {
         rationale: "Operator denied a similar action before.".to_owned(),
         proposed_blocks: vec![SkillCandidateContentBlock {
             title: "Review gate".to_owned(),
-            content: "Ask for explicit operator review before repeating denied actions."
-                .to_owned(),
+            content: "Ask for explicit operator review before repeating denied actions.".to_owned(),
         }],
         source_links: vec![SkillCandidateSourceLink::experience(ExperienceRecordId(
             Uuid::new_v4(),

@@ -120,9 +120,7 @@ impl ExperienceRecordStorePort for SqliteRuntimeStateStore {
 
 fn map_experience_row(row: sqlx::sqlite::SqliteRow) -> Result<ExperienceRecord> {
     Ok(ExperienceRecord {
-        experience_id: ExperienceRecordId(Uuid::parse_str(
-            row.get::<&str, _>("experience_id"),
-        )?),
+        experience_id: ExperienceRecordId(Uuid::parse_str(row.get::<&str, _>("experience_id"))?),
         session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
         task_id: TaskId(Uuid::parse_str(row.get::<&str, _>("task_id"))?),
         outcome: parse_outcome(row.get::<&str, _>("outcome"))?,

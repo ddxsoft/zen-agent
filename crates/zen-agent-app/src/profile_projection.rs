@@ -33,7 +33,9 @@ pub(crate) fn derive_profile_fact_update(
             None,
             "Treat previously denied actions as requiring explicit operator review.",
         ))
-    } else if lower.contains("cargo test") || lower.contains("pytest") || lower.contains("workspace")
+    } else if lower.contains("cargo test")
+        || lower.contains("pytest")
+        || lower.contains("workspace")
     {
         Some((
             "workspace.default.validation_commands",
@@ -81,7 +83,8 @@ pub(crate) fn derive_profile_fact_update(
                 2 => 75,
                 count => (75 + ((count - 2) * 5)).min(95) as u8,
             };
-            existing.explanation = build_explanation(profile_key, existing.source_experience_ids.as_slice());
+            existing.explanation =
+                build_explanation(profile_key, existing.source_experience_ids.as_slice());
             existing.updated_at = now;
             Some(existing)
         }

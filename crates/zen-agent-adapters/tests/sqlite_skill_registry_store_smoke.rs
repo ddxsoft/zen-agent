@@ -11,7 +11,8 @@ use zen_agent_ports::SkillRegistryStorePort;
 
 #[tokio::test]
 async fn sqlite_skill_registry_store_versions_activation_and_rollback() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("skill-registry")).await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("skill-registry")).await?;
     let now = OffsetDateTime::now_utc();
     let entry_id = SkillRegistryEntryId(Uuid::new_v4());
     let candidate_id = SkillCandidateId(Uuid::new_v4());
@@ -60,7 +61,10 @@ async fn sqlite_skill_registry_store_versions_activation_and_rollback() -> Resul
 
     let active_versions = store.list_active_skill_versions().await?;
     assert_eq!(active_versions.len(), 1);
-    assert_eq!(active_versions[0].skill_version_id, version2.skill_version_id);
+    assert_eq!(
+        active_versions[0].skill_version_id,
+        version2.skill_version_id
+    );
 
     store
         .mark_skill_version_rolled_back(&version2.skill_version_id, &version1.skill_version_id)
@@ -70,7 +74,10 @@ async fn sqlite_skill_registry_store_versions_activation_and_rollback() -> Resul
         .get_skill_version(&version2.skill_version_id)
         .await?
         .expect("version 2");
-    assert_eq!(rolled_back.rollout_state, SkillVersionRolloutState::RolledBack);
+    assert_eq!(
+        rolled_back.rollout_state,
+        SkillVersionRolloutState::RolledBack
+    );
     assert_eq!(
         rolled_back.rollback_target_version_id,
         Some(version1.skill_version_id)

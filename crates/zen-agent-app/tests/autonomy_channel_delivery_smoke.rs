@@ -1,4 +1,4 @@
-use zen_agent_app::{AutonomyDecisionRequest, build_sqlite_backed_app_service};
+use zen_agent_app::{build_sqlite_backed_app_service, AutonomyDecisionRequest};
 
 #[tokio::test]
 async fn channel_send_requires_approval_without_matching_delegation() -> anyhow::Result<()> {

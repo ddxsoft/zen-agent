@@ -27,7 +27,8 @@ pub struct ChannelAdapterTestResult {
 
 #[async_trait]
 pub trait ChannelAdapterPort: Send + Sync {
-    async fn normalize_inbound(&self, raw_payload_json: String) -> Result<NormalizedChannelInbound>;
+    async fn normalize_inbound(&self, raw_payload_json: String)
+        -> Result<NormalizedChannelInbound>;
     async fn render_outbound(&self, event: &EgressEvent) -> Result<OutboundChannelMessage>;
     async fn test_channel(&self) -> Result<ChannelAdapterTestResult>;
 }

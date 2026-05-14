@@ -70,13 +70,19 @@ pub struct SkillRegistryEntry {
 impl SkillRegistryEntry {
     pub fn validate(&self) -> Result<()> {
         if self.stable_name.trim().is_empty() {
-            return Err(anyhow!("skill registry entry stable_name must not be empty"));
+            return Err(anyhow!(
+                "skill registry entry stable_name must not be empty"
+            ));
         }
         if self.display_name.trim().is_empty() {
-            return Err(anyhow!("skill registry entry display_name must not be empty"));
+            return Err(anyhow!(
+                "skill registry entry display_name must not be empty"
+            ));
         }
         if self.description.trim().is_empty() {
-            return Err(anyhow!("skill registry entry description must not be empty"));
+            return Err(anyhow!(
+                "skill registry entry description must not be empty"
+            ));
         }
         Ok(())
     }

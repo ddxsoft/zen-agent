@@ -62,7 +62,11 @@ pub fn compress_transcript_for_context(
         through_sequence_no: head.last().map(|item| item.sequence_no),
         source_first_sequence_no: head.first().map(|item| item.sequence_no),
         source_event_count: head.len(),
-        compression_reason: Some(CompressionTriggerReason::ThresholdExceeded.as_str().to_owned()),
+        compression_reason: Some(
+            CompressionTriggerReason::ThresholdExceeded
+                .as_str()
+                .to_owned(),
+        ),
         tail_items,
     }
 }

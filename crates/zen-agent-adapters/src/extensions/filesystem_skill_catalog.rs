@@ -23,12 +23,18 @@ impl FilesystemSkillCatalog {
         }
     }
 
-    fn load_skills_from_dir(path: &Path, merged: &mut BTreeMap<String, SkillDescriptor>) -> Result<()> {
+    fn load_skills_from_dir(
+        path: &Path,
+        merged: &mut BTreeMap<String, SkillDescriptor>,
+    ) -> Result<()> {
         if !path.exists() {
             return Ok(());
         }
         if !path.is_dir() {
-            return Err(anyhow!("skills path is not a directory: {}", path.display()));
+            return Err(anyhow!(
+                "skills path is not a directory: {}",
+                path.display()
+            ));
         }
 
         let mut entries = std::fs::read_dir(path)?.collect::<std::result::Result<Vec<_>, _>>()?;

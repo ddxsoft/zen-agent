@@ -75,9 +75,6 @@ async fn sqlite_autonomy_store_persists_level_scope_revocation_and_audit() -> Re
 
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
-    path.push(format!(
-        "zen-agent-{name}-{}.sqlite3",
-        uuid::Uuid::new_v4()
-    ));
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

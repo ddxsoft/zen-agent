@@ -10,15 +10,15 @@ async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
 
     assert_eq!(reply.assistant_text, "stub-echo: hello world");
     assert!(reply.runtime_event_count >= 8);
-    assert_eq!(
-        reply.last_event_type.as_deref(),
-        Some("TaskStateChanged")
-    );
+    assert_eq!(reply.last_event_type.as_deref(), Some("TaskStateChanged"));
     assert!(fetched.unwrap().runtime_event_count >= 8);
     let events = service
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"TaskStateChanged"));
     assert!(event_types.contains(&"AssistantDelta"));
     assert!(event_types.contains(&"ModelCallStarted"));
@@ -46,10 +46,7 @@ async fn submit_prompt_rebuilds_history_from_runtime_events() -> Result<()> {
     assert_eq!(first.assistant_text, "stub-echo: first");
     assert_eq!(second.assistant_text, "stub-echo: second");
     assert!(second.runtime_event_count >= 13);
-    assert_eq!(
-        second.last_event_type.as_deref(),
-        Some("TaskStateChanged")
-    );
+    assert_eq!(second.last_event_type.as_deref(), Some("TaskStateChanged"));
     Ok(())
 }
 
@@ -65,7 +62,10 @@ async fn submit_prompt_records_streaming_model_and_assistant_delta_events() -> R
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
 
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"UserPromptSubmitted"));
     assert!(event_types.contains(&"TaskStateChanged"));
     assert!(event_types.contains(&"ContextSignalEmitted"));

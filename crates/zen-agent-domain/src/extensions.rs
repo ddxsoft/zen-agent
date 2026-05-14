@@ -16,10 +16,7 @@ pub struct GatewayDescriptor {
 }
 
 impl GatewayDescriptor {
-    pub fn session_prompt_ingress(
-        name: impl Into<String>,
-        description: impl Into<String>,
-    ) -> Self {
+    pub fn session_prompt_ingress(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
@@ -39,10 +36,7 @@ pub struct PluginDescriptor {
 }
 
 impl PluginDescriptor {
-    pub fn control_plane_consumer(
-        name: impl Into<String>,
-        allowed_rpcs: Vec<String>,
-    ) -> Self {
+    pub fn control_plane_consumer(name: impl Into<String>, allowed_rpcs: Vec<String>) -> Self {
         Self {
             name: name.into(),
             description: "Plugin consumes zen-agent through public control-plane RPCs.".to_owned(),

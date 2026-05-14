@@ -1,9 +1,8 @@
 use zen_agent_domain::{
-    ApprovalRequiredPayload, ApprovalResolvedPayload,
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
-    AssistantDeltaPayload, ContextSignalEmittedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, NormalizedProviderError, ProviderErrorClassifiedPayload,
-    RuntimeEventKind,
+    ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
+    ContextSignalEmittedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    NormalizedProviderError, ProviderErrorClassifiedPayload, RuntimeEventKind,
     SessionInterruptedPayload, SessionResumedPayload, TaskStateChangedPayload,
     ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
 };
@@ -173,7 +172,10 @@ fn provider_error_event_payload_classifies_operator_visible_error() {
         operator_note: "Set the configured api_key_env before starting the service.".to_owned(),
     };
 
-    assert_eq!(RuntimeEventKind::ProviderErrorClassified.as_str(), "ProviderErrorClassified");
+    assert_eq!(
+        RuntimeEventKind::ProviderErrorClassified.as_str(),
+        "ProviderErrorClassified"
+    );
     assert_eq!(payload.category, "auth_missing");
     assert!(payload.message.contains("OPENAI_API_KEY"));
 }

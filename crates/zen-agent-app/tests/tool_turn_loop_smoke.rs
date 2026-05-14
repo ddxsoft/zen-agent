@@ -21,7 +21,10 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(tool_calls[0].tool_name, "native.echo");
     assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
-    let event_types: Vec<_> = events.iter().map(|event| event.event_kind.as_str()).collect();
+    let event_types: Vec<_> = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect();
     assert!(event_types.contains(&"UserPromptSubmitted"));
     assert!(event_types.contains(&"TaskStateChanged"));
     assert!(event_types.contains(&"ContextSignalEmitted"));
@@ -51,7 +54,10 @@ async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
 
     assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(reply.approval_request_state.as_deref(), Some("PENDING"));
-    assert!(service.list_task_tool_calls(reply.task_id.clone()).await?.is_empty());
+    assert!(service
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?
+        .is_empty());
     Ok(())
 }
 
@@ -132,7 +138,10 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
     let started = service.start_session().await?;
 
     let err = service
-        .submit_prompt(started.session_id.clone(), "please call a failing tool".to_owned())
+        .submit_prompt(
+            started.session_id.clone(),
+            "please call a failing tool".to_owned(),
+        )
         .await
         .expect_err("failing model tool should fail");
 
@@ -146,7 +155,9 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .await?
         .expect("task should exist");
     let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 1);
@@ -197,7 +208,9 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 4);
-    assert!(tool_calls.iter().all(|call| call.lifecycle_state == "SUCCEEDED"));
+    assert!(tool_calls
+        .iter()
+        .all(|call| call.lifecycle_state == "SUCCEEDED"));
     Ok(())
 }
 
@@ -205,7 +218,8 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
 async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> Result<()> {
     let workspace = unique_workspace("model-fs-read")?;
     std::fs::write(workspace.join("note.txt"), "from file")?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
     let started = service.start_session().await?;
 
     let reply = service
@@ -248,11 +262,17 @@ async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Resul
         .expect("completed event");
 
     assert!(requested.payload_json.contains(&reply.task_id));
-    assert!(requested.payload_json.contains("\"tool_name\":\"native.echo\""));
+    assert!(requested
+        .payload_json
+        .contains("\"tool_name\":\"native.echo\""));
     assert!(started_event.payload_json.contains(&reply.task_id));
-    assert!(started_event.payload_json.contains("\"tool_name\":\"native.echo\""));
+    assert!(started_event
+        .payload_json
+        .contains("\"tool_name\":\"native.echo\""));
     assert!(completed.payload_json.contains(&reply.task_id));
-    assert!(completed.payload_json.contains("\"tool_name\":\"native.echo\""));
+    assert!(completed
+        .payload_json
+        .contains("\"tool_name\":\"native.echo\""));
     Ok(())
 }
 
@@ -271,7 +291,9 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
             "tool:native.fs.read {\"path\":\"large.txt\"}".to_owned(),
         )
         .await?;
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let completed = events
         .iter()
         .find(|event| event.event_kind == "ToolCallCompleted")
