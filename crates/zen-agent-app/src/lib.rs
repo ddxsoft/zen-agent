@@ -58,6 +58,7 @@ pub use compatibility::{
 pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use follow_up_scheduler::{
     CreateWatchTriggerRequest, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
+    NonTimeTriggerFireResult,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

@@ -592,7 +592,9 @@ pub struct AutonomyDecisionSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutonomyAuditEventSnapshot {
     pub autonomy_audit_event_id: String,
+    pub workspace_id: String,
     pub event_kind: String,
+    pub delegation_scope_id: String,
     pub decision_kind: String,
     pub action_kind: String,
     pub reason: String,
@@ -2453,7 +2455,9 @@ fn map_autonomy_audit_event_snapshot(
 ) -> AutonomyAuditEventSnapshot {
     AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: event.autonomy_audit_event_id,
+        workspace_id: event.workspace_id,
         event_kind: event.event_kind,
+        delegation_scope_id: event.delegation_scope_id,
         decision_kind: event.decision_kind,
         action_kind: event.action_kind,
         reason: event.reason,

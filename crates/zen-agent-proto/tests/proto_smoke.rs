@@ -511,7 +511,9 @@ fn proto_exposes_m3_autonomy_control_contract() {
     };
     let audit = AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: "audit-1".to_owned(),
+        workspace_id: "default".to_owned(),
         event_kind: "DECISION_RECORDED".to_owned(),
+        delegation_scope_id: "scope-1".to_owned(),
         decision_kind: decision.decision_kind.clone(),
         action_kind: decision.action_kind.clone(),
         reason: decision.reason.clone(),
@@ -528,10 +530,46 @@ fn proto_exposes_m3_autonomy_control_contract() {
     assert_eq!(scope.state, "ACTIVE");
     assert_eq!(listed.scopes[0].allowed_actions, vec!["DRAFT_RESPONSE"]);
     assert_eq!(audit_list.events[0].event_kind, "DECISION_RECORDED");
+    assert_eq!(audit_list.events[0].workspace_id, "default");
+    assert_eq!(audit_list.events[0].delegation_scope_id, "scope-1");
     let _ = zen_agent_proto::control::SetAutonomyLevelRequest {
         workspace_id: level.workspace_id,
         level: level.level,
     };
+}
+
+#[test]
+fn proto_exposes_m3_watch_trigger_reason_fields_and_autonomy_workspace_contract() {
+    let trigger = zen_agent_proto::control::WatchTriggerSnapshot {
+        watch_trigger_id: "trigger-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        follow_up_task_id: "follow-1".to_owned(),
+        kind: "CHANNEL_MESSAGE".to_owned(),
+        state: "FIRED".to_owned(),
+        due_at: String::new(),
+        channel_adapter_id: "email.default".to_owned(),
+        external_thread_id: "subject:renewal".to_owned(),
+        task_id: String::new(),
+        fire_reason: "CHANNEL_MESSAGE trigger fired: message=mail-1".to_owned(),
+        cancel_reason: String::new(),
+        created_at: "2026-05-14T00:00:00Z".to_owned(),
+        updated_at: "2026-05-14T00:00:00Z".to_owned(),
+    };
+    let audit = AutonomyAuditEventSnapshot {
+        autonomy_audit_event_id: "audit-1".to_owned(),
+        workspace_id: "workspace-a".to_owned(),
+        event_kind: "ACTION_BLOCKED".to_owned(),
+        delegation_scope_id: String::new(),
+        decision_kind: "BLOCKED".to_owned(),
+        action_kind: "CHANNEL_SEND".to_owned(),
+        reason: "audit write failed".to_owned(),
+        evidence: "workspace=workspace-a".to_owned(),
+    };
+
+    assert_eq!(trigger.kind, "CHANNEL_MESSAGE");
+    assert_eq!(trigger.state, "FIRED");
+    assert!(trigger.fire_reason.contains("mail-1"));
+    assert_eq!(audit.workspace_id, "workspace-a");
 }
 
 #[test]

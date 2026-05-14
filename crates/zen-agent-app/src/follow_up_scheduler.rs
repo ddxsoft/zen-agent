@@ -18,6 +18,13 @@ pub struct FollowUpSchedulerTickResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NonTimeTriggerFireResult {
+    pub fired_trigger_count: usize,
+    pub ready_follow_up_count: usize,
+    pub conflict_trigger_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualFollowUpResumeRequest {
     pub follow_up_task_id: String,
     pub reason: String,

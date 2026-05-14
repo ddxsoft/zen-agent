@@ -34,6 +34,7 @@ async fn unbound_channel_ingress_records_review_and_does_not_create_task() -> an
         .await?;
     assert_eq!(diagnostics[0].external_message_id, "review-m1");
     assert_eq!(diagnostics[0].binding_state, "REVIEW_NEEDED");
+    assert!(service.list_ready_follow_ups(10).await?.is_empty());
     Ok(())
 }
 
@@ -109,6 +110,32 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
             operator_id: "operator:test".to_owned(),
         })
         .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Duplicate guard".to_owned(),
+            success_criteria: "ready once".to_owned(),
+            stewardship_scope: "channel".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "ready once when new message arrives".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:dup".to_owned()),
+            task_id: None,
+        })
+        .await?;
 
     let first = service
         .submit_channel_ingress(test_email_ingress("dup-msg", "first"))
@@ -123,6 +150,9 @@ async fn duplicate_ingress_records_duplicate_reason_without_duplicate_task() -> 
         duplicate.duplicate_reason.as_deref(),
         Some("external_message_id already recorded")
     );
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
 }
 

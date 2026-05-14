@@ -506,6 +506,202 @@ async fn grpc_autonomy_control_grants_revokes_and_audits_delegations() -> Result
 }
 
 #[tokio::test]
+async fn grpc_autonomy_audit_reports_explicit_workspace() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut autonomy =
+        zen_agent_proto::control::autonomy_control_client::AutonomyControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+
+    autonomy
+        .set_autonomy_level(zen_agent_proto::control::SetAutonomyLevelRequest {
+            workspace_id: "workspace-a".to_owned(),
+            level: "ASK_BEFORE_ACTION".to_owned(),
+        })
+        .await?;
+    let audit = autonomy
+        .list_autonomy_audit_events(zen_agent_proto::control::ListAutonomyAuditEventsRequest {
+            workspace_id: "workspace-a".to_owned(),
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+
+    assert!(audit.events.iter().any(|event| {
+        event.workspace_id == "workspace-a" && event.evidence.contains("workspace=workspace-a")
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_channel_message_trigger_reports_fired_reason() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &config.database_url,
+        config.workspace_root.clone(),
+        StubChatModel::default(),
+    )
+    .await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Customer reply".to_owned(),
+            success_criteria: "becomes ready on reply".to_owned(),
+            stewardship_scope: "channel".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "draft response".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
+            goal_id: goal.goal_id.clone(),
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:grpc-trigger".to_owned()),
+            task_id: None,
+        })
+        .await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "grpc-trigger@example.com".to_owned(),
+            external_thread_id: "subject:grpc-trigger".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approved by grpc trigger smoke".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "grpc-trigger-mail-1".to_owned(),
+            external_thread_id: "subject:grpc-trigger".to_owned(),
+            external_user_id: "grpc-trigger@example.com".to_owned(),
+            text: "reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let triggers = stewardship
+        .list_watch_triggers(zen_agent_proto::control::ListWatchTriggersRequest {
+            goal_id: goal.goal_id,
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert!(triggers.triggers.iter().any(|trigger| {
+        trigger.kind == "CHANNEL_MESSAGE"
+            && trigger.state == "FIRED"
+            && trigger.fire_reason.contains("grpc-trigger-mail-1")
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_task_outcome_trigger_reports_fired_reason() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &config.database_url,
+        config.workspace_root.clone(),
+        StubChatModel::default(),
+    )
+    .await?;
+
+    let session = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"grpc-task-trigger.txt\",\"content\":\"ok\"}"
+                .to_owned(),
+        )
+        .await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Task outcome".to_owned(),
+            success_criteria: "follow-up is ready".to_owned(),
+            stewardship_scope: "task".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "inspect outcome".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(zen_agent_app::CreateWatchTriggerRequest {
+            goal_id: goal.goal_id.clone(),
+            follow_up_task_id: service
+                .list_follow_ups_for_goal(&goal.goal_id, 10)
+                .await?[0]
+                .follow_up_task_id
+                .clone(),
+            kind: "TASK_OUTCOME".to_owned(),
+            due_at: None,
+            channel_adapter_id: None,
+            external_thread_id: None,
+            task_id: Some(waiting.task_id.clone()),
+        })
+        .await?;
+    service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "complete task".to_owned(),
+        )
+        .await?;
+
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let triggers = stewardship
+        .list_watch_triggers(zen_agent_proto::control::ListWatchTriggersRequest {
+            goal_id: goal.goal_id,
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert!(triggers.triggers.iter().any(|trigger| {
+        trigger.kind == "TASK_OUTCOME"
+            && trigger.state == "FIRED"
+            && trigger.fire_reason.contains(&waiting.task_id)
+    }));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_version_reports_workspace_version() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = RuntimeControlClient::connect(endpoint.clone()).await?;

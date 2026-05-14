@@ -1,4 +1,8 @@
 use anyhow::Result;
+use zen_agent_app::{
+    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    RespondApprovalOptions,
+};
 
 #[tokio::test]
 async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Result<()> {
@@ -103,5 +107,70 @@ async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Resul
         event.payload_json.contains(&reply.task_id)
             && event.payload_json.contains("\"to_state\":\"COMPLETED\"")
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_action() -> Result<()>
+{
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"task-trigger-no-action.txt\",\"content\":\"ok\"}"
+                .to_owned(),
+        )
+        .await?;
+
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Task outcome only".to_owned(),
+            success_criteria: "follow-up becomes ready".to_owned(),
+            stewardship_scope: "task".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: started.session_id,
+            action_summary: "observe task completion".to_owned(),
+        })
+        .await?;
+    service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "TASK_OUTCOME".to_owned(),
+            due_at: None,
+            channel_adapter_id: None,
+            external_thread_id: None,
+            task_id: Some(waiting.task_id.clone()),
+        })
+        .await?;
+
+    let approval_id = waiting.approval_request_id.expect("approval request");
+    service
+        .respond_approval_with_options(
+            approval_id,
+            "approve".to_owned(),
+            "complete source task".to_owned(),
+            RespondApprovalOptions {
+                remember_for_profile: false,
+            },
+        )
+        .await?;
+
+    let tasks = service.list_tasks().await?;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].task_id, waiting.task_id);
+
+    let deliveries = service.list_channel_delivery_attempts(10).await?;
+    assert!(deliveries.is_empty());
+    assert!(service.list_autonomy_audit_events("default", 10).await?.is_empty());
+
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
 }

@@ -1,7 +1,8 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-    CreateWatchTriggerRequest,
+    build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
+    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    RespondApprovalOptions,
 };
 
 #[tokio::test]
@@ -51,5 +52,145 @@ async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous
         .await?
         .iter()
         .any(|item| item.follow_up_task_id == follow_up.follow_up_task_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_message_trigger_marks_followup_ready_without_action() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Customer reply".to_owned(),
+            success_criteria: "reply makes follow-up ready".to_owned(),
+            stewardship_scope: "channel".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "draft response when customer replies".to_owned(),
+        })
+        .await?;
+    let trigger = service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "CHANNEL_MESSAGE".to_owned(),
+            due_at: None,
+            channel_adapter_id: Some("email.default".to_owned()),
+            external_thread_id: Some("subject:renewal".to_owned()),
+            task_id: None,
+        })
+        .await?;
+
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "user@example.com".to_owned(),
+            external_thread_id: "subject:renewal".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve channel trigger".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let ingress = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "mail-trigger-1".to_owned(),
+            external_thread_id: "subject:renewal".to_owned(),
+            external_user_id: "user@example.com".to_owned(),
+            text: "customer replied".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    assert!(!ingress.duplicate_ingress);
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
+    assert!(ready[0].ready_reason.contains("CHANNEL_MESSAGE"));
+
+    let fired = service
+        .get_watch_trigger(&trigger.watch_trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(fired.state, "FIRED");
+    assert!(fired.fire_reason.contains("mail-trigger-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let session = service.start_session().await?;
+    let waiting = service
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:native.fs.write {\"path\":\"approval-m3.txt\",\"content\":\"ok\"}".to_owned(),
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Task done follow-up".to_owned(),
+            success_criteria: "ready when source task completes".to_owned(),
+            stewardship_scope: "task".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "inspect completed task outcome".to_owned(),
+        })
+        .await?;
+    let trigger = service
+        .create_watch_trigger(CreateWatchTriggerRequest {
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: "TASK_OUTCOME".to_owned(),
+            due_at: None,
+            channel_adapter_id: None,
+            external_thread_id: None,
+            task_id: Some(waiting.task_id.clone()),
+        })
+        .await?;
+
+    let approval = waiting
+        .approval_request_id
+        .clone()
+        .expect("approval request id");
+    service
+        .respond_approval_with_options(
+            approval,
+            "approve".to_owned(),
+            "trigger task outcome".to_owned(),
+            RespondApprovalOptions {
+                remember_for_profile: false,
+            },
+        )
+        .await?;
+
+    let ready = service.list_ready_follow_ups(10).await?;
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
+    assert!(ready[0].ready_reason.contains("TASK_OUTCOME"));
+
+    let fired = service
+        .get_watch_trigger(&trigger.watch_trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(fired.state, "FIRED");
+    assert!(fired.fire_reason.contains(&waiting.task_id));
     Ok(())
 }

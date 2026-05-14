@@ -2490,6 +2490,8 @@ fn map_autonomy_audit_event_snapshot(
         action_kind: event.action_kind,
         reason: event.reason,
         evidence: event.evidence,
+        workspace_id: event.workspace_id,
+        delegation_scope_id: event.delegation_scope_id,
     }
 }
 

@@ -65,7 +65,9 @@ use crate::{
         ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
     },
     context_recovery::load_or_rebuild_session_prompt_context,
-    follow_up_scheduler::{CreateWatchTriggerRequest, FollowUpSchedulerTickResult},
+    follow_up_scheduler::{
+        CreateWatchTriggerRequest, FollowUpSchedulerTickResult, NonTimeTriggerFireResult,
+    },
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
     profile_projection::derive_profile_fact_update,
@@ -1300,6 +1302,113 @@ where
         })
     }
 
+    async fn fire_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        external_message_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<NonTimeTriggerFireResult> {
+        let triggers = self
+            .stewardship_store
+            .list_active_channel_message_watch_triggers(
+                channel_adapter_id,
+                external_thread_id,
+                100,
+            )
+            .await?;
+        let fire_reason = format!(
+            "CHANNEL_MESSAGE fired: adapter={channel_adapter_id} thread={external_thread_id} message={external_message_id}"
+        );
+        let conflict_reason =
+            format!("CHANNEL_MESSAGE conflict: duplicate active trigger for thread {external_thread_id}");
+        self.fire_non_time_watch_triggers(triggers, fire_reason, conflict_reason, now)
+            .await
+    }
+
+    async fn fire_task_outcome_watch_triggers(
+        &self,
+        task_id: &TaskId,
+        task_state: &TaskLifecycleState,
+        now: OffsetDateTime,
+    ) -> Result<NonTimeTriggerFireResult> {
+        if !is_terminal_task_state(task_state) {
+            return Ok(NonTimeTriggerFireResult {
+                fired_trigger_count: 0,
+                ready_follow_up_count: 0,
+                conflict_trigger_count: 0,
+            });
+        }
+        let triggers = self
+            .stewardship_store
+            .list_active_task_outcome_watch_triggers(task_id, 100)
+            .await?;
+        let fire_reason = format!(
+            "TASK_OUTCOME fired: task_id={} state={}",
+            task_id.0,
+            task_state.as_str()
+        );
+        let conflict_reason = format!(
+            "TASK_OUTCOME conflict: duplicate active trigger for task {}",
+            task_id.0
+        );
+        self.fire_non_time_watch_triggers(triggers, fire_reason, conflict_reason, now)
+            .await
+    }
+
+    async fn fire_non_time_watch_triggers(
+        &self,
+        triggers: Vec<WatchTrigger>,
+        fire_reason: String,
+        conflict_reason: String,
+        now: OffsetDateTime,
+    ) -> Result<NonTimeTriggerFireResult> {
+        let mut fired_trigger_count = 0;
+        let mut ready_follow_up_count = 0;
+        let mut conflict_trigger_count = 0;
+        let mut seen_follow_up_ids = std::collections::BTreeSet::new();
+        for mut trigger in triggers {
+            let follow_up_key = trigger.follow_up_task_id.0;
+            if !seen_follow_up_ids.insert(follow_up_key) {
+                trigger.cancel(conflict_reason.clone(), now);
+                self.stewardship_store.upsert_watch_trigger(trigger).await?;
+                conflict_trigger_count += 1;
+                continue;
+            }
+            let Some(mut follow_up) = self
+                .stewardship_store
+                .get_follow_up(&trigger.follow_up_task_id)
+                .await?
+            else {
+                continue;
+            };
+            if follow_up.state.as_str() != "PENDING" {
+                trigger.cancel(
+                    format!(
+                        "{}; follow-up already {}",
+                        conflict_reason,
+                        follow_up.state.as_str()
+                    ),
+                    now,
+                );
+                self.stewardship_store.upsert_watch_trigger(trigger).await?;
+                conflict_trigger_count += 1;
+                continue;
+            }
+            trigger.fire(fire_reason.clone(), now);
+            follow_up.mark_ready(fire_reason.clone(), now);
+            self.stewardship_store.upsert_watch_trigger(trigger).await?;
+            self.stewardship_store.upsert_follow_up(follow_up).await?;
+            fired_trigger_count += 1;
+            ready_follow_up_count += 1;
+        }
+        Ok(NonTimeTriggerFireResult {
+            fired_trigger_count,
+            ready_follow_up_count,
+            conflict_trigger_count,
+        })
+    }
+
     pub async fn manual_resume_follow_up(
         &self,
         follow_up_task_id: &str,
@@ -1922,6 +2031,9 @@ where
         let result = self
             .submit_prompt_for_session(session, request.text.clone(), attachments, None)
             .await?;
+        let trigger_adapter_id = request.adapter_id.clone();
+        let trigger_external_thread_id = request.external_thread_id.clone();
+        let trigger_external_message_id = request.external_message_id.clone();
 
         let mut event = IngressEvent::received_text(
             Uuid::new_v4(),
@@ -1955,6 +2067,13 @@ where
             .gateway_binding_store
             .record_ingress_diagnostic(diagnostic)
             .await?;
+        self.fire_channel_message_watch_triggers(
+            &trigger_adapter_id,
+            &trigger_external_thread_id,
+            &trigger_external_message_id,
+            now,
+        )
+        .await?;
 
         Ok(ChannelIngressResult {
             session_id: result.session_id,
@@ -3137,6 +3256,12 @@ where
             completion_reason,
         )
         .await?;
+        self.fire_task_outcome_watch_triggers(
+            &completed_task.task_id,
+            &completed_task.lifecycle_state,
+            OffsetDateTime::now_utc(),
+        )
+        .await?;
         Ok(ToolExecutionAppOutcome {
             task: completed_task,
             assistant_text,
@@ -3212,6 +3337,14 @@ where
             reason,
         )
         .await?;
+        if is_terminal_task_state(&updated.lifecycle_state) {
+            self.fire_task_outcome_watch_triggers(
+                &updated.task_id,
+                &updated.lifecycle_state,
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+        }
         Ok(updated)
     }
 
