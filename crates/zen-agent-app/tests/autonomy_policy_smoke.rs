@@ -1,6 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
-    build_sqlite_backed_app_service, AutonomyDecisionRequest, GrantDelegationScopeRequest,
+    build_autonomy_audit_write_failing_test_service, build_sqlite_backed_app_service,
+    AutonomyDecisionRequest, GrantDelegationScopeRequest,
 };
 
 #[tokio::test]
@@ -63,5 +64,62 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
     assert!(audit
         .iter()
         .any(|event| event.event_kind == "DECISION_RECORDED"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn autonomy_audit_snapshots_preserve_workspace_evidence() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Audit ownership".to_owned(),
+            success_criteria: "audit workspace is explicit".to_owned(),
+            stewardship_scope: "autonomy".to_owned(),
+        })
+        .await?;
+
+    service
+        .decide_autonomy(AutonomyDecisionRequest {
+            workspace_id: "workspace-a".to_owned(),
+            goal_id: Some(goal.goal_id),
+            session_id: None,
+            action_kind: "CHANNEL_SEND".to_owned(),
+            channel_adapter_id: Some("email.default".to_owned()),
+            tool_name: None,
+            reason: "verify explicit workspace".to_owned(),
+        })
+        .await?;
+
+    let audit = service
+        .list_autonomy_audit_events("workspace-a", 20)
+        .await?;
+    assert!(audit.iter().any(|event| {
+        event.workspace_id == "workspace-a"
+            && event.evidence.contains("workspace=workspace-a")
+            && event.evidence.contains("channel=email.default")
+    }));
+    assert!(service
+        .list_autonomy_audit_events("default", 20)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn autonomy_audit_write_failure_blocks_decision() -> anyhow::Result<()> {
+    let service = build_autonomy_audit_write_failing_test_service().await?;
+    let decision = service
+        .decide_autonomy(AutonomyDecisionRequest {
+            workspace_id: "workspace-a".to_owned(),
+            goal_id: None,
+            session_id: None,
+            action_kind: "CHANNEL_SEND".to_owned(),
+            channel_adapter_id: Some("email.default".to_owned()),
+            tool_name: None,
+            reason: "audit failure must block".to_owned(),
+        })
+        .await?;
+    assert_eq!(decision.decision_kind, "BLOCKED");
+    assert!(decision.reason.contains("autonomy audit write failed"));
     Ok(())
 }

@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, WatchTrigger,
-    WatchTriggerId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, TaskId,
+    WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -67,6 +67,23 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
         async fn list_active_watch_triggers_due_before(
             &self,
             _now: OffsetDateTime,
+            _limit: usize,
+        ) -> Result<Vec<WatchTrigger>> {
+            Ok(vec![])
+        }
+
+        async fn list_active_channel_message_watch_triggers(
+            &self,
+            _channel_adapter_id: &str,
+            _external_thread_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<WatchTrigger>> {
+            Ok(vec![])
+        }
+
+        async fn list_active_task_outcome_watch_triggers(
+            &self,
+            _task_id: &TaskId,
             _limit: usize,
         ) -> Result<Vec<WatchTrigger>> {
             Ok(vec![])

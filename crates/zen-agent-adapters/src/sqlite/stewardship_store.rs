@@ -281,6 +281,59 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_watch_trigger_row).collect()
     }
 
+    async fn list_active_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
+                   channel_adapter_id, external_thread_id, task_id, fire_reason,
+                   cancel_reason, created_at, updated_at
+            FROM watch_triggers
+            WHERE state = 'ACTIVE'
+              AND kind = 'CHANNEL_MESSAGE'
+              AND channel_adapter_id = ?1
+              AND external_thread_id = ?2
+            ORDER BY updated_at ASC, watch_trigger_id ASC
+            LIMIT ?3
+            "#,
+        )
+        .bind(channel_adapter_id)
+        .bind(external_thread_id)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_watch_trigger_row).collect()
+    }
+
+    async fn list_active_task_outcome_watch_triggers(
+        &self,
+        task_id: &TaskId,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
+                   channel_adapter_id, external_thread_id, task_id, fire_reason,
+                   cancel_reason, created_at, updated_at
+            FROM watch_triggers
+            WHERE state = 'ACTIVE'
+              AND kind = 'TASK_OUTCOME'
+              AND task_id = ?1
+            ORDER BY updated_at ASC, watch_trigger_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(task_id.0.to_string())
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_watch_trigger_row).collect()
+    }
+
     async fn list_watch_triggers_for_goal(
         &self,
         goal_id: &StewardshipGoalId,

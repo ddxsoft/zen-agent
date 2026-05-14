@@ -29,13 +29,15 @@ use zen_agent_adapters::{
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
-    MemoryId, MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
-    WorkspaceId,
+    AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryId, MemoryRecord, PersonalBudgetLimit,
+    ProfileFact, ProfileFactId, ProfileFactState, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
-    ChatModelPort, ExtensionCatalogPort, MemoryStorePort, ProfileFactStorePort,
-    RuntimeEventStorePort,
+    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, MemoryStorePort, ProfileFactStorePort,
+    RuntimeEventStorePort, StewardshipStorePort,
 };
 
 pub use autonomy_policy::{
@@ -199,6 +201,196 @@ pub struct FaultInjectingProfileFactStore {
 impl FaultInjectingProfileFactStore {
     fn recall_failing(inner: SqliteRuntimeStateStore) -> Self {
         Self { inner }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FaultInjectingAutonomyStore {
+    inner: SqliteRuntimeStateStore,
+}
+
+impl FaultInjectingAutonomyStore {
+    fn audit_write_failing(inner: SqliteRuntimeStateStore) -> Self {
+        Self { inner }
+    }
+}
+
+#[async_trait]
+impl StewardshipStorePort for FaultInjectingAutonomyStore {
+    async fn upsert_goal(&self, goal: StewardshipGoal) -> Result<StewardshipGoal> {
+        self.inner.upsert_goal(goal).await
+    }
+
+    async fn get_goal(&self, goal_id: &StewardshipGoalId) -> Result<Option<StewardshipGoal>> {
+        self.inner.get_goal(goal_id).await
+    }
+
+    async fn list_goals(&self, state: Option<&str>, limit: usize) -> Result<Vec<StewardshipGoal>> {
+        self.inner.list_goals(state, limit).await
+    }
+
+    async fn upsert_follow_up(&self, follow_up: FollowUpTask) -> Result<FollowUpTask> {
+        self.inner.upsert_follow_up(follow_up).await
+    }
+
+    async fn get_follow_up(
+        &self,
+        follow_up_task_id: &FollowUpTaskId,
+    ) -> Result<Option<FollowUpTask>> {
+        self.inner.get_follow_up(follow_up_task_id).await
+    }
+
+    async fn list_follow_ups_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<FollowUpTask>> {
+        self.inner.list_follow_ups_for_goal(goal_id, limit).await
+    }
+
+    async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTask>> {
+        self.inner.list_ready_follow_ups(limit).await
+    }
+
+    async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger> {
+        self.inner.upsert_watch_trigger(trigger).await
+    }
+
+    async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &WatchTriggerId,
+    ) -> Result<Option<WatchTrigger>> {
+        self.inner.get_watch_trigger(watch_trigger_id).await
+    }
+
+    async fn list_active_watch_triggers_due_before(
+        &self,
+        now: time::OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        self.inner
+            .list_active_watch_triggers_due_before(now, limit)
+            .await
+    }
+
+    async fn list_active_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        self.inner
+            .list_active_channel_message_watch_triggers(
+                channel_adapter_id,
+                external_thread_id,
+                limit,
+            )
+            .await
+    }
+
+    async fn list_active_task_outcome_watch_triggers(
+        &self,
+        task_id: &zen_agent_domain::TaskId,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        self.inner
+            .list_active_task_outcome_watch_triggers(task_id, limit)
+            .await
+    }
+
+    async fn list_watch_triggers_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        self.inner
+            .list_watch_triggers_for_goal(goal_id, limit)
+            .await
+    }
+
+    async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
+        self.inner.record_goal_memory_link(link).await
+    }
+
+    async fn list_goal_memory_links(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<GoalMemoryLink>> {
+        self.inner.list_goal_memory_links(goal_id, limit).await
+    }
+}
+
+#[async_trait]
+impl AutonomyStorePort for FaultInjectingAutonomyStore {
+    async fn set_workspace_autonomy_level(
+        &self,
+        workspace_id: &str,
+        level: AutonomyLevel,
+    ) -> Result<AutonomyLevel> {
+        self.inner
+            .set_workspace_autonomy_level(workspace_id, level)
+            .await
+    }
+
+    async fn get_workspace_autonomy_level(&self, workspace_id: &str) -> Result<AutonomyLevel> {
+        self.inner.get_workspace_autonomy_level(workspace_id).await
+    }
+
+    async fn upsert_delegation_scope(&self, scope: DelegationScope) -> Result<DelegationScope> {
+        self.inner.upsert_delegation_scope(scope).await
+    }
+
+    async fn get_delegation_scope(
+        &self,
+        scope_id: &DelegationScopeId,
+    ) -> Result<Option<DelegationScope>> {
+        self.inner.get_delegation_scope(scope_id).await
+    }
+
+    async fn list_delegation_scopes(
+        &self,
+        workspace_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DelegationScope>> {
+        self.inner
+            .list_delegation_scopes(workspace_id, state, limit)
+            .await
+    }
+
+    async fn list_active_delegations_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        now: time::OffsetDateTime,
+    ) -> Result<Vec<DelegationScope>> {
+        self.inner
+            .list_active_delegations_for_goal(goal_id, now)
+            .await
+    }
+
+    async fn record_autonomy_audit_event(
+        &self,
+        _event: AutonomyAuditEvent,
+    ) -> Result<AutonomyAuditEvent> {
+        Err(anyhow!("autonomy audit write fault injected"))
+    }
+
+    async fn get_autonomy_audit_event(
+        &self,
+        event_id: &AutonomyAuditEventId,
+    ) -> Result<Option<AutonomyAuditEvent>> {
+        self.inner.get_autonomy_audit_event(event_id).await
+    }
+
+    async fn list_autonomy_audit_events(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<AutonomyAuditEvent>> {
+        self.inner
+            .list_autonomy_audit_events(workspace_id, limit)
+            .await
     }
 }
 
@@ -418,6 +610,30 @@ pub type ProfileRecallFailingTestAppService = SessionRuntimeAppService<
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
     SqliteRuntimeStateStore,
+>;
+pub type AutonomyAuditWriteFailingTestAppService = SessionRuntimeAppService<
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    StaticToolRegistry,
+    NativeAndLegacyToolExecutor,
+    RecordingChatModel,
+    StaticPersonalPolicyEvaluator,
+    SqliteRuntimeStateStore,
+    StaticSandboxProfileCatalog,
+    StaticExtensionCatalog,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    SqliteRuntimeStateStore,
+    FaultInjectingAutonomyStore,
 >;
 
 pub async fn build_sqlite_backed_app_service() -> anyhow::Result<SqliteSessionRuntimeAppService> {
@@ -780,6 +996,48 @@ pub async fn build_profile_recall_failing_test_service(
         store.clone(),
         store.clone(),
         store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_autonomy_audit_write_failing_test_service(
+) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-autonomy-audit-write-failing-app-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let workspace_root = unique_temp_workspace_root("zen-agent-autonomy-audit-write-failing");
+    std::fs::create_dir_all(&workspace_root)?;
+    let autonomy_store = FaultInjectingAutonomyStore::audit_write_failing(store.clone());
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        RecordingChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        autonomy_store.clone(),
+        autonomy_store,
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     ))

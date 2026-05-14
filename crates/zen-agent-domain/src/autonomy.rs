@@ -380,6 +380,7 @@ pub struct AutonomyAuditEvent {
 impl AutonomyAuditEvent {
     pub fn new(
         autonomy_audit_event_id: Uuid,
+        workspace_id: impl Into<String>,
         event_kind: AutonomyAuditEventKind,
         delegation_scope_id: Option<DelegationScopeId>,
         decision: Option<AutonomyDecision>,
@@ -388,7 +389,7 @@ impl AutonomyAuditEvent {
     ) -> Self {
         Self {
             autonomy_audit_event_id: AutonomyAuditEventId(autonomy_audit_event_id),
-            workspace_id: "default".to_owned(),
+            workspace_id: workspace_id.into(),
             event_kind,
             delegation_scope_id,
             decision,

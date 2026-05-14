@@ -31,7 +31,9 @@ pub struct AutonomyDecisionSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutonomyAuditEventSnapshot {
     pub autonomy_audit_event_id: String,
+    pub workspace_id: String,
     pub event_kind: String,
+    pub delegation_scope_id: String,
     pub decision_kind: String,
     pub action_kind: String,
     pub reason: String,
@@ -120,7 +122,12 @@ pub fn build_audit_event_snapshot(event: AutonomyAuditEvent) -> Result<AutonomyA
         .unwrap_or_default();
     Ok(AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: event.autonomy_audit_event_id.0.to_string(),
+        workspace_id: event.workspace_id,
         event_kind: event.event_kind.as_str().to_owned(),
+        delegation_scope_id: event
+            .delegation_scope_id
+            .map(|delegation_scope_id| delegation_scope_id.0.to_string())
+            .unwrap_or_default(),
         decision_kind,
         action_kind,
         reason,

@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, WatchTrigger,
-    WatchTriggerId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, TaskId,
+    WatchTrigger, WatchTriggerId,
 };
 
 #[async_trait]
@@ -32,6 +32,17 @@ pub trait StewardshipStorePort: Send + Sync {
     async fn list_active_watch_triggers_due_before(
         &self,
         now: OffsetDateTime,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>>;
+    async fn list_active_channel_message_watch_triggers(
+        &self,
+        channel_adapter_id: &str,
+        external_thread_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>>;
+    async fn list_active_task_outcome_watch_triggers(
+        &self,
+        task_id: &TaskId,
         limit: usize,
     ) -> Result<Vec<WatchTrigger>>;
     async fn list_watch_triggers_for_goal(

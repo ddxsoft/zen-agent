@@ -51,3 +51,46 @@ fn stewardship_domain_validates_goal_followup_trigger_and_memory_link_contract()
     );
     assert!(link.validate().is_ok());
 }
+
+#[test]
+fn non_time_watch_triggers_validate_required_signal_evidence() {
+    let now = OffsetDateTime::now_utc();
+    let goal_id = StewardshipGoalId(Uuid::new_v4());
+    let follow_up_task_id = FollowUpTaskId(Uuid::new_v4());
+
+    let mut channel_trigger = WatchTrigger {
+        watch_trigger_id: zen_agent_domain::WatchTriggerId(Uuid::new_v4()),
+        goal_id: goal_id.clone(),
+        follow_up_task_id: follow_up_task_id.clone(),
+        kind: WatchTriggerKind::ChannelMessage,
+        state: WatchTriggerState::Active,
+        due_at: None,
+        channel_adapter_id: "email.default".to_owned(),
+        external_thread_id: "subject:renewal".to_owned(),
+        task_id: None,
+        fire_reason: String::new(),
+        cancel_reason: String::new(),
+        created_at: now,
+        updated_at: now,
+    };
+    assert!(channel_trigger.validate().is_ok());
+    channel_trigger.external_thread_id.clear();
+    assert!(channel_trigger.validate().is_err());
+
+    let task_trigger = WatchTrigger {
+        watch_trigger_id: zen_agent_domain::WatchTriggerId(Uuid::new_v4()),
+        goal_id,
+        follow_up_task_id,
+        kind: WatchTriggerKind::TaskOutcome,
+        state: WatchTriggerState::Active,
+        due_at: None,
+        channel_adapter_id: String::new(),
+        external_thread_id: String::new(),
+        task_id: Some(TaskId(Uuid::new_v4())),
+        fire_reason: String::new(),
+        cancel_reason: String::new(),
+        created_at: now,
+        updated_at: now,
+    };
+    assert!(task_trigger.validate().is_ok());
+}

@@ -557,7 +557,13 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     ensure_column(pool, "channel_delivery_attempts", "next_attempt_at", "TEXT").await?;
     ensure_column(pool, "channel_delivery_attempts", "last_error", "TEXT").await?;
     ensure_column(pool, "channel_delivery_attempts", "terminal_reason", "TEXT").await?;
-    ensure_column(pool, "channel_delivery_attempts", "adapter_payload_hash", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_delivery_attempts",
+        "adapter_payload_hash",
+        "TEXT",
+    )
+    .await?;
 
     sqlx::query(
         r#"
@@ -838,6 +844,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_watch_triggers_due_state
         ON watch_triggers(state, due_at, watch_trigger_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_channel_signal
+        ON watch_triggers(state, kind, channel_adapter_id, external_thread_id, updated_at, watch_trigger_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_task_signal
+        ON watch_triggers(state, kind, task_id, updated_at, watch_trigger_id);
         "#,
     )
     .execute(pool)

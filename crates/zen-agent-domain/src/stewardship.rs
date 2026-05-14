@@ -292,11 +292,30 @@ impl WatchTrigger {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.kind == WatchTriggerKind::Time {
-            ensure!(
-                self.due_at.is_some(),
-                "time watch trigger due_at is required"
-            );
+        match self.kind {
+            WatchTriggerKind::Time => {
+                ensure!(
+                    self.due_at.is_some(),
+                    "time watch trigger due_at is required"
+                );
+            }
+            WatchTriggerKind::ChannelMessage => {
+                ensure!(
+                    !self.channel_adapter_id.trim().is_empty(),
+                    "channel message watch trigger channel_adapter_id is required"
+                );
+                ensure!(
+                    !self.external_thread_id.trim().is_empty(),
+                    "channel message watch trigger external_thread_id is required"
+                );
+            }
+            WatchTriggerKind::TaskOutcome => {
+                ensure!(
+                    self.task_id.is_some(),
+                    "task outcome watch trigger task_id is required"
+                );
+            }
+            WatchTriggerKind::Manual => {}
         }
         Ok(())
     }

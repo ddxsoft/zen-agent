@@ -34,6 +34,7 @@ async fn sqlite_autonomy_store_persists_level_scope_revocation_and_audit() -> Re
     first
         .record_autonomy_audit_event(AutonomyAuditEvent::new(
             Uuid::new_v4(),
+            "default",
             AutonomyAuditEventKind::DelegationGranted,
             Some(scope.delegation_scope_id.clone()),
             Some(AutonomyDecision::allowed(

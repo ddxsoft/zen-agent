@@ -49,6 +49,7 @@ fn autonomy_domain_validates_levels_delegations_decisions_and_audit_events() {
 
     let audit = AutonomyAuditEvent::new(
         Uuid::new_v4(),
+        "default",
         AutonomyAuditEventKind::DecisionRecorded,
         Some(scope.delegation_scope_id.clone()),
         Some(decision.clone()),
@@ -56,4 +57,38 @@ fn autonomy_domain_validates_levels_delegations_decisions_and_audit_events() {
         now,
     );
     assert!(audit.validate().is_ok());
+}
+
+#[test]
+fn autonomy_audit_event_requires_explicit_workspace_at_construction() {
+    let now = OffsetDateTime::now_utc();
+    let decision = AutonomyDecision::blocked(
+        AutonomyActionKind::ChannelSend,
+        "missing channel delegation",
+        now,
+    );
+
+    let audit = AutonomyAuditEvent::new(
+        Uuid::new_v4(),
+        "workspace-a",
+        AutonomyAuditEventKind::ActionBlocked,
+        None,
+        Some(decision),
+        "workspace=workspace-a; channel=email.default",
+        now,
+    );
+
+    assert_eq!(audit.workspace_id, "workspace-a");
+    assert!(audit.validate().is_ok());
+
+    let invalid = AutonomyAuditEvent::new(
+        Uuid::new_v4(),
+        "   ",
+        AutonomyAuditEventKind::ActionBlocked,
+        None,
+        None,
+        "workspace missing",
+        now,
+    );
+    assert!(invalid.validate().is_err());
 }

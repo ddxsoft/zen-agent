@@ -4,7 +4,7 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind, SessionId, StewardshipGoal,
-    StewardshipGoalId, TaskId, WatchTrigger,
+    StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -74,6 +74,87 @@ async fn sqlite_stewardship_store_persists_goal_followup_trigger_and_memory_link
     assert_eq!(
         reopened
             .list_active_watch_triggers_due_before(now + Duration::hours(1), 10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_stewardship_store_lists_non_time_trigger_signals() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "stewardship-non-time-triggers",
+    ))
+    .await?;
+    let now = OffsetDateTime::now_utc();
+
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Renewal follow-up",
+            "ready when customer replies or task completes",
+            "channel",
+            now,
+        ))
+        .await?;
+    let follow_up = store
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "draft reply",
+            now,
+        ))
+        .await?;
+    let task_id = TaskId(Uuid::new_v4());
+
+    store
+        .upsert_watch_trigger(WatchTrigger {
+            watch_trigger_id: WatchTriggerId(Uuid::new_v4()),
+            goal_id: goal.goal_id.clone(),
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            kind: WatchTriggerKind::ChannelMessage,
+            state: WatchTriggerState::Active,
+            due_at: None,
+            channel_adapter_id: "email.default".to_owned(),
+            external_thread_id: "subject:renewal".to_owned(),
+            task_id: None,
+            fire_reason: String::new(),
+            cancel_reason: String::new(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    store
+        .upsert_watch_trigger(WatchTrigger {
+            watch_trigger_id: WatchTriggerId(Uuid::new_v4()),
+            goal_id: goal.goal_id,
+            follow_up_task_id: follow_up.follow_up_task_id,
+            kind: WatchTriggerKind::TaskOutcome,
+            state: WatchTriggerState::Active,
+            due_at: None,
+            channel_adapter_id: String::new(),
+            external_thread_id: String::new(),
+            task_id: Some(task_id.clone()),
+            fire_reason: String::new(),
+            cancel_reason: String::new(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+
+    assert_eq!(
+        store
+            .list_active_channel_message_watch_triggers("email.default", "subject:renewal", 10)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_active_task_outcome_watch_triggers(&task_id, 10)
             .await?
             .len(),
         1

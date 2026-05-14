@@ -39,12 +39,13 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChatModelPort, ContextProjectionStorePort,
-    ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort, MemoryStorePort,
-    PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
-    ToolExecutionRequest, ToolExecutorPort, ToolRegistryPort, ToolSpecQuery,
+    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChatModelPort,
+    ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -847,15 +848,15 @@ where
             .autonomy_store
             .set_workspace_autonomy_level(workspace_id, level.clone())
             .await?;
-        let mut audit = AutonomyAuditEvent::new(
+        let audit = AutonomyAuditEvent::new(
             Uuid::new_v4(),
+            workspace_id,
             AutonomyAuditEventKind::LevelSet,
             None,
             None,
             format!("workspace={workspace_id}; level={}", persisted.as_str()),
             OffsetDateTime::now_utc(),
         );
-        audit.workspace_id = workspace_id.to_owned();
         self.autonomy_store
             .record_autonomy_audit_event(audit)
             .await?;
@@ -896,8 +897,9 @@ where
             request.grant_reason,
         );
         let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
-        let mut audit = AutonomyAuditEvent::new(
+        let audit = AutonomyAuditEvent::new(
             Uuid::new_v4(),
+            persisted.workspace_id.clone(),
             AutonomyAuditEventKind::DelegationGranted,
             Some(persisted.delegation_scope_id.clone()),
             None,
@@ -907,7 +909,6 @@ where
             ),
             OffsetDateTime::now_utc(),
         );
-        audit.workspace_id = persisted.workspace_id.clone();
         self.autonomy_store
             .record_autonomy_audit_event(audit)
             .await?;
@@ -925,8 +926,9 @@ where
         };
         scope.revoke(reason, OffsetDateTime::now_utc());
         let persisted = self.autonomy_store.upsert_delegation_scope(scope).await?;
-        let mut audit = AutonomyAuditEvent::new(
+        let audit = AutonomyAuditEvent::new(
             Uuid::new_v4(),
+            persisted.workspace_id.clone(),
             AutonomyAuditEventKind::DelegationRevoked,
             Some(persisted.delegation_scope_id.clone()),
             None,
@@ -936,7 +938,6 @@ where
             ),
             OffsetDateTime::now_utc(),
         );
-        audit.workspace_id = persisted.workspace_id.clone();
         self.autonomy_store
             .record_autonomy_audit_event(audit)
             .await?;
@@ -1070,23 +1071,26 @@ where
             AutonomyDecisionKind::RequiresApproval => AutonomyAuditEventKind::ApprovalEscalated,
             AutonomyDecisionKind::Blocked => AutonomyAuditEventKind::ActionBlocked,
         };
-        let mut audit = AutonomyAuditEvent::new(
+        let audit = AutonomyAuditEvent::new(
             Uuid::new_v4(),
+            request.workspace_id.clone(),
             event_kind,
             matching_scope.map(|scope| scope.delegation_scope_id.clone()),
             Some(decision.clone()),
             format!(
-                "workspace={}; goal={}; session={}; channel={}; tool={}; request_reason={}",
+                "workspace={}; goal={}; session={}; channel={}; tool={}; delegation_scope={}; request_reason={}",
                 request.workspace_id,
                 request.goal_id.as_deref().unwrap_or(""),
                 request.session_id.as_deref().unwrap_or(""),
                 request.channel_adapter_id.as_deref().unwrap_or(""),
                 request.tool_name.as_deref().unwrap_or(""),
+                matching_scope
+                    .map(|scope| scope.delegation_scope_id.0.to_string())
+                    .unwrap_or_default(),
                 request.reason
             ),
             now,
         );
-        audit.workspace_id = request.workspace_id;
         if let Err(error) = self.autonomy_store.record_autonomy_audit_event(audit).await {
             return build_decision_snapshot(AutonomyDecision::blocked(
                 decision.action_kind,
@@ -2527,9 +2531,7 @@ where
                     if in_progress.retry_count + 1 < max_attempts {
                         let _ = self
                             .gateway_binding_store
-                            .update_delivery_attempt(
-                                in_progress.retry_scheduled(message, now, now),
-                            )
+                            .update_delivery_attempt(in_progress.retry_scheduled(message, now, now))
                             .await?;
                         result.retry_scheduled += 1;
                     } else {
