@@ -1,8 +1,8 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
 use std::fs;
+use std::path::{Path, PathBuf};
 use zen_agent_domain::SandboxCapability;
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
@@ -12,7 +12,7 @@ pub struct NativeToolExecutor;
 const MAX_FILE_READ_BYTES: usize = 65_536;
 const MAX_FILE_WRITE_BYTES: usize = 65_536;
 const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
-const MAX_SHELL_EXECUTION_SECS: u64 = 5;
+const MAX_SHELL_EXECUTION_SECS: u64 = 8;
 
 impl NativeToolExecutor {
     pub fn for_p4_m3() -> Self {
@@ -134,7 +134,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("sandbox missing FilesystemRead"));
                 }
                 let input: FsReadInput = serde_json::from_str(&request.input_json)?;
-                let path = resolve_workspace_path(&request.context.workspace_root, &input.path, false)?;
+                let path =
+                    resolve_workspace_path(&request.context.workspace_root, &input.path, false)?;
                 let metadata = fs::metadata(&path)?;
                 if metadata.is_dir() {
                     return Err(anyhow!("path is a directory"));
@@ -173,7 +174,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("write exceeds byte limit"));
                 }
 
-                let path = resolve_workspace_path(&request.context.workspace_root, &input.path, true)?;
+                let path =
+                    resolve_workspace_path(&request.context.workspace_root, &input.path, true)?;
                 if path.exists() && fs::metadata(&path)?.is_dir() {
                     return Err(anyhow!("path is a directory"));
                 }
@@ -197,7 +199,11 @@ impl ToolExecutorPort for NativeToolExecutor {
                 })
             }
             "native.shell.run" => {
-                if !request.context.sandbox_profile.allows(SandboxCapability::Shell) {
+                if !request
+                    .context
+                    .sandbox_profile
+                    .allows(SandboxCapability::Shell)
+                {
                     return Err(anyhow!("sandbox missing Shell"));
                 }
                 let input: ShellRunInput = serde_json::from_str(&request.input_json)?;

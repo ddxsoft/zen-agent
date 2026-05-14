@@ -1,37 +1,40 @@
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision,
-    AutonomyDecisionKind, AutonomyLevel, DelegationScope, DelegationScopeId,
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
-    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobScheduledPayload,
-    BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel,
-    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind, ChannelRiskClass,
-    ChannelState, ChannelThreadBinding, ChatCompletionOutcome, ChatCompletionRequest,
-    ContextSignalEmittedPayload, DeliveryAttempt, EgressEvent, ExperienceRecord,
-    ExperienceRecordId, FollowUpTask, FollowUpTaskId, GatewayIngressReceivedPayload,
-    GoalMemoryLink, GoalMemoryLinkKind, IngressEvent, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
-    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId,
-    SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind,
+    AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, BackgroundJobCompletedPayload,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord,
+    BudgetChargedPayload, Channel, ChannelBindingDecision, ChannelBindingDecisionId,
+    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest,
+    ContextSignalEmittedPayload, DelegationScope, DelegationScopeId, DeliveryAttempt, EgressEvent,
+    ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId,
+    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
+    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
+    ProfileFactState, ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
+    SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
+    ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -45,15 +48,17 @@ use zen_agent_ports::{
 
 use crate::{
     autonomy_policy::{
-        AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
-        AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
         build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot,
+        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionRequest,
+        AutonomyDecisionSnapshot, AutonomyLevelSnapshot, DelegationScopeSnapshot,
+        GrantDelegationScopeRequest,
     },
     build_bootstrap_workspace,
     channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot},
     channel_ingress::{
-        ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
+        ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest,
+        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelIngressRequest,
+        ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{CreateWatchTriggerRequest, FollowUpSchedulerTickResult},
@@ -61,14 +66,14 @@ use crate::{
     memory_context::CapturedMessagesPort,
     profile_projection::derive_profile_fact_update,
     prompt_assembly::{
-        PromptAssemblyTrace, assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     stewardship::{
-        CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
-        GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
         build_follow_up_snapshot, build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
+        build_watch_trigger_snapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, StewardshipGoalSnapshot,
+        WatchTriggerSnapshot,
     },
     transcript_projection::project_transcript,
 };
@@ -963,7 +968,10 @@ where
             .await?;
         let scopes = if let Some(goal_id) = &request.goal_id {
             self.autonomy_store
-                .list_active_delegations_for_goal(&StewardshipGoalId(Uuid::parse_str(goal_id)?), now)
+                .list_active_delegations_for_goal(
+                    &StewardshipGoalId(Uuid::parse_str(goal_id)?),
+                    now,
+                )
                 .await?
         } else {
             Vec::new()
@@ -978,20 +986,14 @@ where
             )
         });
         let decision = match level {
-            AutonomyLevel::ObserveOnly => AutonomyDecision::blocked(
-                action_kind,
-                "workspace autonomy is OBSERVE_ONLY",
-                now,
-            ),
+            AutonomyLevel::ObserveOnly => {
+                AutonomyDecision::blocked(action_kind, "workspace autonomy is OBSERVE_ONLY", now)
+            }
             AutonomyLevel::DraftOnly => {
                 if action_kind == AutonomyActionKind::DraftResponse {
                     AutonomyDecision::draft_only(action_kind, "draft generation only", now)
                 } else {
-                    AutonomyDecision::blocked(
-                        action_kind,
-                        "workspace autonomy is DRAFT_ONLY",
-                        now,
-                    )
+                    AutonomyDecision::blocked(action_kind, "workspace autonomy is DRAFT_ONLY", now)
                 }
             }
             AutonomyLevel::AskBeforeAction => AutonomyDecision::requires_approval(
@@ -1042,7 +1044,11 @@ where
                             ),
                         }
                     } else {
-                        AutonomyDecision::allowed(action_kind, "active delegation scope matched", now)
+                        AutonomyDecision::allowed(
+                            action_kind,
+                            "active delegation scope matched",
+                            now,
+                        )
                     }
                 } else {
                     AutonomyDecision::blocked(
@@ -1684,72 +1690,222 @@ where
             return Err(anyhow!("channel disabled: {}", request.adapter_id));
         }
 
+        let now = OffsetDateTime::now_utc();
+        let cursor = request.cursor.clone().unwrap_or_default();
+        let received_at = parse_optional_rfc3339(request.received_at.as_deref()).unwrap_or(now);
+        let payload_hash = compute_channel_payload_hash(
+            &request.adapter_id,
+            &request.external_message_id,
+            &request.external_thread_id,
+            &request.external_user_id,
+            &request.text,
+            &request.attachments_json,
+        );
+        let attachment_skipped_reason = detect_attachment_skipped_reason(&request.attachments_json);
+
+        let identity_binding = self
+            .gateway_binding_store
+            .get_identity_binding(&channel.channel_id, &request.external_user_id)
+            .await?;
+        let thread_binding = self
+            .gateway_binding_store
+            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+            .await?;
+
         if self
             .gateway_binding_store
-            .get_ingress_event_by_external_message_id(
-                &channel.channel_id,
-                &request.external_message_id,
-            )
+            .get_latest_ingress_diagnostic(&channel.channel_id, &request.external_message_id)
             .await?
             .is_some()
         {
-            let Some(thread) = self
+            let _ = self
                 .gateway_binding_store
-                .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-                .await?
-            else {
-                return Err(anyhow!("duplicate channel ingress missing thread binding"));
-            };
-            let Some(task) = self
-                .task_store
-                .get_latest_task_for_session(&thread.session_id)
-                .await?
-            else {
-                return Err(anyhow!("duplicate channel ingress missing task"));
+                .record_ingress_diagnostic(
+                    ChannelIngressDiagnostic::new(
+                        ChannelIngressDiagnosticId(Uuid::new_v4()),
+                        channel.channel_id.clone(),
+                        request.external_message_id.clone(),
+                        request.external_thread_id.clone(),
+                        request.external_user_id.clone(),
+                        cursor,
+                        payload_hash,
+                        received_at,
+                        now,
+                    )
+                    .with_duplicate_reason("external_message_id already recorded"),
+                )
+                .await?;
+            let (session_id, task_id, task_state) = if let Some(thread) = thread_binding.as_ref() {
+                if let Some(task) = self
+                    .task_store
+                    .get_latest_task_for_session(&thread.session_id)
+                    .await?
+                {
+                    (
+                        thread.session_id.0.to_string(),
+                        task.task_id.0.to_string(),
+                        task.lifecycle_state.as_str().to_owned(),
+                    )
+                } else {
+                    (String::new(), String::new(), String::new())
+                }
+            } else {
+                (String::new(), String::new(), String::new())
             };
             return Ok(ChannelIngressResult {
-                session_id: thread.session_id.0.to_string(),
-                task_id: task.task_id.0.to_string(),
-                task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+                session_id,
+                task_id,
+                task_lifecycle_state: task_state,
                 created_session: false,
                 duplicate_ingress: true,
+                binding_state: derive_binding_state(
+                    identity_binding.as_ref(),
+                    thread_binding.as_ref(),
+                ),
+                binding_decision_id: None,
+                ingress_diagnostic_id: None,
+                duplicate_reason: Some("external_message_id already recorded".to_owned()),
             });
         }
 
-        let now = OffsetDateTime::now_utc();
-        self.gateway_binding_store
-            .upsert_identity_binding(ChannelIdentityBinding::new(
+        let mut binding_decision_id = None;
+
+        if matches!(
+            identity_binding.as_ref().map(|binding| &binding.state),
+            Some(ChannelIdentityBindingState::Rejected)
+        ) || matches!(
+            thread_binding.as_ref().map(|binding| &binding.state),
+            Some(ChannelThreadBindingState::Rejected)
+        ) {
+            let decision = ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: channel.channel_id.clone(),
+                external_user_id: request.external_user_id.clone(),
+                external_thread_id: request.external_thread_id.clone(),
+                identity_binding_id: identity_binding
+                    .as_ref()
+                    .map(|binding| binding.identity_binding_id.clone()),
+                thread_binding_id: thread_binding
+                    .as_ref()
+                    .map(|binding| binding.thread_binding_id.clone()),
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rejected,
+                reason: "binding previously rejected".to_owned(),
+                operator_id: "system".to_owned(),
+                created_at: now,
+            };
+            self.gateway_binding_store
+                .record_binding_decision(decision.clone())
+                .await?;
+            binding_decision_id = Some(decision.binding_decision_id.0.to_string());
+            let diagnostic = self
+                .gateway_binding_store
+                .record_ingress_diagnostic(
+                    ChannelIngressDiagnostic::new(
+                        ChannelIngressDiagnosticId(Uuid::new_v4()),
+                        channel.channel_id.clone(),
+                        request.external_message_id,
+                        request.external_thread_id,
+                        request.external_user_id,
+                        cursor,
+                        payload_hash,
+                        received_at,
+                        now,
+                    )
+                    .with_binding_decision_id(decision.binding_decision_id),
+                )
+                .await?;
+            return Ok(ChannelIngressResult {
+                session_id: String::new(),
+                task_id: String::new(),
+                task_lifecycle_state: String::new(),
+                created_session: false,
+                duplicate_ingress: false,
+                binding_state: "REJECTED".to_owned(),
+                binding_decision_id,
+                ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+                duplicate_reason: None,
+            });
+        }
+
+        let identity_binding = if let Some(binding) = identity_binding {
+            binding
+        } else {
+            let mut binding = ChannelIdentityBinding::new(
                 Uuid::new_v4(),
                 channel.channel_id.clone(),
                 request.external_user_id.clone(),
                 "default",
                 now,
-            ))
-            .await?;
-
-        let existing_thread = self
-            .gateway_binding_store
-            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
-            .await?;
-        let (session, created_session) = if let Some(thread) = existing_thread {
-            let Some(session) = self.session_store.get_session(&thread.session_id).await? else {
-                return Err(anyhow!("channel thread binding session not found"));
-            };
-            (session, false)
-        } else {
-            let session = self.create_session_record().await?;
+            );
+            binding.state = ChannelIdentityBindingState::ReviewNeeded;
             self.gateway_binding_store
-                .upsert_thread_binding(ChannelThreadBinding::new(
-                    Uuid::new_v4(),
-                    channel.channel_id.clone(),
-                    request.external_thread_id.clone(),
-                    session.session_id.clone(),
-                    session.workspace_id.clone(),
-                    now,
-                ))
-                .await?;
-            (session, true)
+                .upsert_identity_binding(binding)
+                .await?
         };
+
+        let thread_binding = thread_binding;
+        let active_identity = identity_binding.state == ChannelIdentityBindingState::Active;
+        let active_thread = matches!(
+            thread_binding.as_ref().map(|binding| &binding.state),
+            Some(ChannelThreadBindingState::Active)
+        );
+        if !(active_identity && active_thread) {
+            let decision = ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: channel.channel_id.clone(),
+                external_user_id: request.external_user_id.clone(),
+                external_thread_id: request.external_thread_id.clone(),
+                identity_binding_id: Some(identity_binding.identity_binding_id.clone()),
+                thread_binding_id: thread_binding
+                    .as_ref()
+                    .map(|binding| binding.thread_binding_id.clone()),
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Observed,
+                reason: "binding review required before runtime task creation".to_owned(),
+                operator_id: "system".to_owned(),
+                created_at: now,
+            };
+            self.gateway_binding_store
+                .record_binding_decision(decision.clone())
+                .await?;
+            let mut diagnostic = ChannelIngressDiagnostic::new(
+                ChannelIngressDiagnosticId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                request.external_message_id,
+                request.external_thread_id,
+                request.external_user_id,
+                cursor,
+                payload_hash,
+                received_at,
+                now,
+            )
+            .with_binding_decision_id(decision.binding_decision_id.clone());
+            if let Some(reason) = attachment_skipped_reason {
+                diagnostic = diagnostic.with_attachment_skipped_reason(reason);
+            }
+            let diagnostic = self
+                .gateway_binding_store
+                .record_ingress_diagnostic(diagnostic)
+                .await?;
+            return Ok(ChannelIngressResult {
+                session_id: String::new(),
+                task_id: String::new(),
+                task_lifecycle_state: String::new(),
+                created_session: false,
+                duplicate_ingress: false,
+                binding_state: "REVIEW_NEEDED".to_owned(),
+                binding_decision_id: Some(decision.binding_decision_id.0.to_string()),
+                ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+                duplicate_reason: None,
+            });
+        }
+
+        let Some(thread) = thread_binding else {
+            return Err(anyhow!("active channel thread binding missing"));
+        };
+        let Some(session) = self.session_store.get_session(&thread.session_id).await? else {
+            return Err(anyhow!("channel thread binding session not found"));
+        };
+        let created_session = false;
 
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
@@ -1762,16 +1918,35 @@ where
 
         let mut event = IngressEvent::received_text(
             Uuid::new_v4(),
+            channel.channel_id.clone(),
+            request.external_message_id.clone(),
+            request.external_thread_id.clone(),
+            request.external_user_id.clone(),
+            request.text,
+            now,
+        );
+        event.attachments_json = request.attachments_json.clone();
+        self.gateway_binding_store
+            .record_ingress_event(event)
+            .await?;
+
+        let mut diagnostic = ChannelIngressDiagnostic::new(
+            ChannelIngressDiagnosticId(Uuid::new_v4()),
             channel.channel_id,
             request.external_message_id,
             request.external_thread_id,
             request.external_user_id,
-            request.text,
+            cursor,
+            payload_hash,
+            received_at,
             now,
         );
-        event.attachments_json = request.attachments_json;
-        self.gateway_binding_store
-            .record_ingress_event(event)
+        if let Some(reason) = attachment_skipped_reason {
+            diagnostic = diagnostic.with_attachment_skipped_reason(reason);
+        }
+        let diagnostic = self
+            .gateway_binding_store
+            .record_ingress_diagnostic(diagnostic)
             .await?;
 
         Ok(ChannelIngressResult {
@@ -1780,7 +1955,335 @@ where
             task_lifecycle_state: result.task_lifecycle_state,
             created_session,
             duplicate_ingress: false,
+            binding_state: "ACTIVE".to_owned(),
+            binding_decision_id,
+            ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+            duplicate_reason: None,
         })
+    }
+
+    pub async fn list_channel_identity_bindings(
+        &self,
+        adapter_id: Option<&str>,
+    ) -> Result<Vec<ChannelIdentityBindingSnapshot>> {
+        let channels = match adapter_id {
+            Some(value) => self
+                .gateway_binding_store
+                .get_channel_by_adapter_id(value)
+                .await?
+                .into_iter()
+                .collect::<Vec<_>>(),
+            None => self.gateway_binding_store.list_channels().await?,
+        };
+        let mut snapshots = Vec::new();
+        for channel in channels {
+            let diagnostics = self
+                .gateway_binding_store
+                .list_binding_decisions(Some(&channel.channel_id), 256)
+                .await?;
+            let mut seen = std::collections::BTreeSet::new();
+            for decision in diagnostics {
+                if !seen.insert(decision.external_user_id.clone()) {
+                    continue;
+                }
+                if let Some(binding) = self
+                    .gateway_binding_store
+                    .get_identity_binding(&channel.channel_id, &decision.external_user_id)
+                    .await?
+                {
+                    snapshots.push(ChannelIdentityBindingSnapshot {
+                        identity_binding_id: binding.identity_binding_id.0.to_string(),
+                        adapter_id: channel.adapter_id.clone(),
+                        external_user_id: binding.external_user_id,
+                        workspace_id: binding.workspace_id,
+                        state: binding.state.as_str().to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn approve_channel_binding(
+        &self,
+        request: ChannelBindingReviewRequest,
+    ) -> Result<ChannelBindingDecisionSnapshot> {
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(&request.adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {}", request.adapter_id));
+        };
+        let now = OffsetDateTime::now_utc();
+        let identity = match self
+            .gateway_binding_store
+            .get_identity_binding(&channel.channel_id, &request.external_user_id)
+            .await?
+        {
+            Some(mut binding) => {
+                binding.state = ChannelIdentityBindingState::Active;
+                binding.workspace_id = request.workspace_id.clone();
+                self.gateway_binding_store
+                    .upsert_identity_binding(binding)
+                    .await?
+            }
+            None => {
+                self.gateway_binding_store
+                    .upsert_identity_binding(ChannelIdentityBinding::new(
+                        Uuid::new_v4(),
+                        channel.channel_id.clone(),
+                        request.external_user_id.clone(),
+                        request.workspace_id.clone(),
+                        now,
+                    ))
+                    .await?
+            }
+        };
+        let session = if let Some(session_id) = request.session_id.as_deref() {
+            let session_id = SessionId(Uuid::parse_str(session_id)?);
+            self.session_store
+                .get_session(&session_id)
+                .await?
+                .ok_or_else(|| anyhow!("session not found"))?
+        } else {
+            self.create_session_record().await?
+        };
+        let thread = match self
+            .gateway_binding_store
+            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+            .await?
+        {
+            Some(mut binding) => {
+                binding.session_id = session.session_id.clone();
+                binding.workspace_id = request.workspace_id.clone();
+                binding.state = ChannelThreadBindingState::Active;
+                self.gateway_binding_store
+                    .upsert_thread_binding(binding)
+                    .await?
+            }
+            None => {
+                self.gateway_binding_store
+                    .upsert_thread_binding(ChannelThreadBinding::new(
+                        Uuid::new_v4(),
+                        channel.channel_id.clone(),
+                        request.external_thread_id.clone(),
+                        session.session_id.clone(),
+                        request.workspace_id.clone(),
+                        now,
+                    ))
+                    .await?
+            }
+        };
+        let decision = self
+            .gateway_binding_store
+            .record_binding_decision(ChannelBindingDecision::approved(
+                ChannelBindingDecisionId(Uuid::new_v4()),
+                channel.channel_id,
+                request.external_user_id,
+                request.external_thread_id,
+                Some(identity.identity_binding_id),
+                Some(thread.thread_binding_id),
+                request.reason,
+                request.operator_id,
+                now,
+            ))
+            .await?;
+        build_channel_binding_decision_snapshot(decision, channel.adapter_id)
+    }
+
+    pub async fn reject_channel_binding(
+        &self,
+        request: ChannelBindingReviewRequest,
+    ) -> Result<ChannelBindingDecisionSnapshot> {
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(&request.adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {}", request.adapter_id));
+        };
+        let now = OffsetDateTime::now_utc();
+        let identity = match self
+            .gateway_binding_store
+            .get_identity_binding(&channel.channel_id, &request.external_user_id)
+            .await?
+        {
+            Some(mut binding) => {
+                binding.state = ChannelIdentityBindingState::Rejected;
+                self.gateway_binding_store
+                    .upsert_identity_binding(binding)
+                    .await?
+            }
+            None => {
+                let mut binding = ChannelIdentityBinding::new(
+                    Uuid::new_v4(),
+                    channel.channel_id.clone(),
+                    request.external_user_id.clone(),
+                    request.workspace_id.clone(),
+                    now,
+                );
+                binding.state = ChannelIdentityBindingState::Rejected;
+                self.gateway_binding_store
+                    .upsert_identity_binding(binding)
+                    .await?
+            }
+        };
+        if let Some(mut binding) = self
+            .gateway_binding_store
+            .get_thread_binding(&channel.channel_id, &request.external_thread_id)
+            .await?
+        {
+            binding.state = ChannelThreadBindingState::Rejected;
+            self.gateway_binding_store
+                .upsert_thread_binding(binding)
+                .await?;
+        }
+        let decision = self
+            .gateway_binding_store
+            .record_binding_decision(ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: channel.channel_id,
+                external_user_id: request.external_user_id,
+                external_thread_id: request.external_thread_id,
+                identity_binding_id: Some(identity.identity_binding_id),
+                thread_binding_id: None,
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rejected,
+                reason: request.reason,
+                operator_id: request.operator_id,
+                created_at: now,
+            })
+            .await?;
+        build_channel_binding_decision_snapshot(decision, channel.adapter_id)
+    }
+
+    pub async fn reset_channel_identity_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelIdentityBindingSnapshot>> {
+        let binding_id = ChannelIdentityBindingId(Uuid::parse_str(binding_id)?);
+        let Some(binding) = self
+            .gateway_binding_store
+            .update_identity_binding_state(&binding_id, ChannelIdentityBindingState::Reset)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel(&binding.channel_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.gateway_binding_store
+            .record_binding_decision(ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: binding.channel_id.clone(),
+                external_user_id: binding.external_user_id.clone(),
+                external_thread_id: "*".to_owned(),
+                identity_binding_id: Some(binding.identity_binding_id.clone()),
+                thread_binding_id: None,
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Reset,
+                reason,
+                operator_id,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(Some(ChannelIdentityBindingSnapshot {
+            identity_binding_id: binding.identity_binding_id.0.to_string(),
+            adapter_id: channel.adapter_id,
+            external_user_id: binding.external_user_id,
+            workspace_id: binding.workspace_id,
+            state: binding.state.as_str().to_owned(),
+        }))
+    }
+
+    pub async fn reset_channel_thread_binding(
+        &self,
+        binding_id: &str,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        let binding_id = ChannelThreadBindingId(Uuid::parse_str(binding_id)?);
+        let Some(binding) = self
+            .gateway_binding_store
+            .update_thread_binding_state(&binding_id, ChannelThreadBindingState::Reset)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel(&binding.channel_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.gateway_binding_store
+            .record_binding_decision(ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: binding.channel_id.clone(),
+                external_user_id: "*".to_owned(),
+                external_thread_id: binding.external_thread_id.clone(),
+                identity_binding_id: None,
+                thread_binding_id: Some(binding.thread_binding_id.clone()),
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Reset,
+                reason,
+                operator_id,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(Some(build_channel_thread_binding_snapshot(
+            binding,
+            channel.adapter_id,
+        )))
+    }
+
+    pub async fn rebind_channel_thread(
+        &self,
+        binding_id: &str,
+        session_id: &str,
+        workspace_id: String,
+        reason: String,
+        operator_id: String,
+    ) -> Result<Option<ChannelThreadBindingSnapshot>> {
+        let binding_id = ChannelThreadBindingId(Uuid::parse_str(binding_id)?);
+        let session_id = SessionId(Uuid::parse_str(session_id)?);
+        let Some(binding) = self
+            .gateway_binding_store
+            .rebind_thread(&binding_id, session_id, workspace_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(channel) = self
+            .gateway_binding_store
+            .get_channel(&binding.channel_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.gateway_binding_store
+            .record_binding_decision(ChannelBindingDecision {
+                binding_decision_id: ChannelBindingDecisionId(Uuid::new_v4()),
+                channel_id: binding.channel_id.clone(),
+                external_user_id: "*".to_owned(),
+                external_thread_id: binding.external_thread_id.clone(),
+                identity_binding_id: None,
+                thread_binding_id: Some(binding.thread_binding_id.clone()),
+                decision_kind: zen_agent_domain::ChannelBindingDecisionKind::Rebound,
+                reason,
+                operator_id,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(Some(build_channel_thread_binding_snapshot(
+            binding,
+            channel.adapter_id,
+        )))
     }
 
     pub async fn list_channel_thread_bindings(
@@ -1812,6 +2315,83 @@ where
                 binding,
                 channel.adapter_id,
             ));
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn list_channel_binding_decisions(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
+        let channel = match adapter_id {
+            Some(adapter_id) => {
+                self.gateway_binding_store
+                    .get_channel_by_adapter_id(adapter_id)
+                    .await?
+            }
+            None => None,
+        };
+        let decisions = self
+            .gateway_binding_store
+            .list_binding_decisions(channel.as_ref().map(|value| &value.channel_id), limit)
+            .await?;
+        let mut snapshots = Vec::with_capacity(decisions.len());
+        for decision in decisions {
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&decision.channel_id)
+                .await?
+            else {
+                continue;
+            };
+            snapshots.push(build_channel_binding_decision_snapshot(
+                decision,
+                channel.adapter_id,
+            )?);
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn list_channel_ingress_diagnostics(
+        &self,
+        adapter_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
+        let channel = match adapter_id {
+            Some(adapter_id) => {
+                self.gateway_binding_store
+                    .get_channel_by_adapter_id(adapter_id)
+                    .await?
+            }
+            None => None,
+        };
+        let diagnostics = self
+            .gateway_binding_store
+            .list_ingress_diagnostics(channel.as_ref().map(|value| &value.channel_id), limit)
+            .await?;
+        let mut snapshots = Vec::with_capacity(diagnostics.len());
+        for diagnostic in diagnostics {
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&diagnostic.channel_id)
+                .await?
+            else {
+                continue;
+            };
+            let identity_binding = self
+                .gateway_binding_store
+                .get_identity_binding(&diagnostic.channel_id, &diagnostic.external_user_id)
+                .await?;
+            let thread_binding = self
+                .gateway_binding_store
+                .get_thread_binding(&diagnostic.channel_id, &diagnostic.external_thread_id)
+                .await?;
+            snapshots.push(build_channel_ingress_diagnostic_snapshot(
+                diagnostic,
+                channel.adapter_id,
+                derive_binding_state(identity_binding.as_ref(), thread_binding.as_ref()),
+            )?);
         }
         Ok(snapshots)
     }
@@ -5552,6 +6132,45 @@ fn build_channel_thread_binding_snapshot(
     }
 }
 
+fn build_channel_binding_decision_snapshot(
+    decision: ChannelBindingDecision,
+    adapter_id: String,
+) -> Result<ChannelBindingDecisionSnapshot> {
+    Ok(ChannelBindingDecisionSnapshot {
+        binding_decision_id: decision.binding_decision_id.0.to_string(),
+        adapter_id,
+        external_user_id: decision.external_user_id,
+        external_thread_id: decision.external_thread_id,
+        decision_kind: decision.decision_kind.as_str().to_owned(),
+        reason: decision.reason,
+        operator_id: decision.operator_id,
+        created_at: format_rfc3339(decision.created_at)?,
+    })
+}
+
+fn build_channel_ingress_diagnostic_snapshot(
+    diagnostic: ChannelIngressDiagnostic,
+    adapter_id: String,
+    binding_state: String,
+) -> Result<ChannelIngressDiagnosticSnapshot> {
+    Ok(ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id.0.to_string(),
+        adapter_id,
+        external_message_id: diagnostic.external_message_id,
+        external_thread_id: diagnostic.external_thread_id,
+        external_user_id: diagnostic.external_user_id,
+        binding_state,
+        duplicate_reason: diagnostic.duplicate_reason,
+        out_of_order_reason: diagnostic.out_of_order_reason,
+        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
+        payload_hash: diagnostic.payload_hash,
+        cursor: diagnostic.cursor,
+        received_at: format_rfc3339(diagnostic.received_at)?,
+        normalized_at: format_rfc3339(diagnostic.normalized_at)?,
+        binding_decision_id: diagnostic.binding_decision_id.map(|id| id.0.to_string()),
+    })
+}
+
 fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
     MemorySnapshot {
         memory_id: memory.memory_id.0.to_string(),
@@ -5829,6 +6448,81 @@ fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<Background
 
 fn format_rfc3339(value: OffsetDateTime) -> Result<String> {
     Ok(value.format(&time::format_description::well_known::Rfc3339)?)
+}
+
+fn parse_optional_rfc3339(value: Option<&str>) -> Option<OffsetDateTime> {
+    value.and_then(|value| {
+        OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
+    })
+}
+
+fn compute_channel_payload_hash(
+    adapter_id: &str,
+    external_message_id: &str,
+    external_thread_id: &str,
+    external_user_id: &str,
+    text: &str,
+    attachments_json: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(adapter_id.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(external_message_id.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(external_thread_id.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(external_user_id.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(text.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(attachments_json.as_bytes());
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+fn detect_attachment_skipped_reason(attachments_json: &str) -> Option<String> {
+    let attachments = serde_json::from_str::<serde_json::Value>(attachments_json).ok()?;
+    let array = attachments.as_array()?;
+    for attachment in array {
+        let content_type = attachment
+            .get("content_type")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        if matches!(
+            content_type,
+            "application/octet-stream" | "image/png" | "image/jpeg"
+        ) {
+            return Some(format!("unsupported attachment: {content_type}"));
+        }
+    }
+    None
+}
+
+fn derive_binding_state(
+    identity_binding: Option<&ChannelIdentityBinding>,
+    thread_binding: Option<&ChannelThreadBinding>,
+) -> String {
+    if matches!(
+        thread_binding.map(|binding| &binding.state),
+        Some(ChannelThreadBindingState::Rejected)
+    ) || matches!(
+        identity_binding.map(|binding| &binding.state),
+        Some(ChannelIdentityBindingState::Rejected)
+    ) {
+        return "REJECTED".to_owned();
+    }
+    if matches!(
+        thread_binding.map(|binding| &binding.state),
+        Some(ChannelThreadBindingState::Active)
+    ) && matches!(
+        identity_binding.map(|binding| &binding.state),
+        Some(ChannelIdentityBindingState::Active)
+    ) {
+        return "ACTIVE".to_owned();
+    }
+    if identity_binding.is_some() || thread_binding.is_some() {
+        return "REVIEW_NEEDED".to_owned();
+    }
+    "UNBOUND".to_owned()
 }
 
 fn execute_deterministic_background_job(job: &BackgroundJobRecord) -> Result<(String, String)> {
@@ -6315,7 +7009,11 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {

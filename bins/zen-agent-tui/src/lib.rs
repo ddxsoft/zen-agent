@@ -75,6 +75,21 @@ pub async fn run_provider_status_once_for_test(endpoint: String) -> Result<Strin
     Ok(ui::render_provider_status_for_test(&snapshot))
 }
 
+pub async fn run_channel_review_once_for_test(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<String> {
+    let bindings = client::fetch_channel_bindings(endpoint.clone(), adapter_id.clone()).await?;
+    let decisions =
+        client::fetch_channel_binding_decisions(endpoint.clone(), adapter_id.clone(), 12).await?;
+    let diagnostics = client::fetch_channel_ingress_diagnostics(endpoint, adapter_id, 12).await?;
+    Ok(ui::render_channel_review_dashboard_for_test(
+        &bindings,
+        &decisions,
+        &diagnostics,
+    ))
+}
+
 pub async fn run_autonomy_status_once_for_test(
     endpoint: String,
     workspace_id: String,
@@ -131,7 +146,8 @@ pub async fn run_interactive_chat_script_for_test(
     width: u16,
     height: u16,
 ) -> Result<String> {
-    let snapshot = client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+    let snapshot =
+        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
     let mut state = ui::InteractiveChatState::for_session(session_id.clone());
     state.apply_chat_snapshot(&snapshot);
     let mut after_sequence_no = snapshot.session.runtime_event_count;
@@ -162,9 +178,12 @@ pub async fn run_interactive_chat_script_for_test(
                     state.status_line = "no pending approval".to_owned();
                 }
                 let snapshot =
-                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                        .await?;
                 state.apply_chat_snapshot(&snapshot);
-                after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
+                after_sequence_no = state
+                    .latest_sequence_no
+                    .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::Deny(note) => {
                 if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
@@ -179,90 +198,99 @@ pub async fn run_interactive_chat_script_for_test(
                     state.status_line = "no pending approval".to_owned();
                 }
                 let snapshot =
-                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                        .await?;
                 state.apply_chat_snapshot(&snapshot);
-                after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
+                after_sequence_no = state
+                    .latest_sequence_no
+                    .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::Interrupt => {
                 client::interrupt_session(endpoint.clone(), session_id.clone()).await?;
                 let snapshot =
-                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                        .await?;
                 state.apply_chat_snapshot(&snapshot);
                 state.status_line = "SessionInterrupted".to_owned();
-                after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
+                after_sequence_no = state
+                    .latest_sequence_no
+                    .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::Resume => {
                 client::resume_session(endpoint.clone(), session_id.clone()).await?;
                 let snapshot =
-                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                        .await?;
                 state.apply_chat_snapshot(&snapshot);
                 state.status_line = "SessionResumed".to_owned();
-                after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
+                after_sequence_no = state
+                    .latest_sequence_no
+                    .max(snapshot.session.runtime_event_count);
             }
             InteractiveChatTestAction::CancelLatestTask(note) => {
                 if let Some(task_id) = state.latest_task_id.clone() {
                     client::cancel_task(endpoint.clone(), task_id, note).await?;
                 }
                 let snapshot =
-                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
-                state.apply_chat_snapshot(&snapshot);
-                after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
-            }
-            InteractiveChatTestAction::WaitForEvent(kind) => {
-                loop {
-                    let batch = client::watch_session_events_until(
-                        endpoint.clone(),
-                        session_id.clone(),
-                        after_sequence_no,
-                        64,
-                        16,
-                    )
-                    .await?;
-                    if batch.is_empty() {
-                        state.status_line = format!("event wait idle: {kind}");
-                        break;
-                    }
-
-                    let mut saw_kind = false;
-                    let mut saw_terminal = false;
-                    for event in &batch {
-                        if event.event_type == kind {
-                            saw_kind = true;
-                        }
-                        if matches!(
-                            event.event_type.as_str(),
-                            "AssistantTurnCompleted" | "ApprovalRequired"
-                        ) || (event.event_type == "TaskStateChanged"
-                            && event.payload_json.contains("\"to_state\":\"COMPLETED\""))
-                            || event.payload_json.contains("\"to_state\":\"FAILED\"")
-                            || event.payload_json.contains("\"to_state\":\"CANCELED\"")
-                        {
-                            saw_terminal = true;
-                        }
-                        state.apply_runtime_event(event);
-                    }
-                    after_sequence_no = batch
-                        .last()
-                        .map(|event| event.sequence_no)
-                        .unwrap_or(after_sequence_no);
-
-                    if saw_terminal {
-                        let snapshot = client::fetch_chat_workflow_snapshot(
-                            endpoint.clone(),
-                            session_id.clone(),
-                        )
+                    client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
                         .await?;
-                        state.apply_chat_snapshot(&snapshot);
-                        after_sequence_no =
-                            state.latest_sequence_no.max(snapshot.session.runtime_event_count);
-                    }
-
-                    if saw_kind {
-                        state.status_line = format!("observed event: {kind}");
-                        break;
-                    }
-                }
+                state.apply_chat_snapshot(&snapshot);
+                after_sequence_no = state
+                    .latest_sequence_no
+                    .max(snapshot.session.runtime_event_count);
             }
+            InteractiveChatTestAction::WaitForEvent(kind) => loop {
+                let batch = client::watch_session_events_until(
+                    endpoint.clone(),
+                    session_id.clone(),
+                    after_sequence_no,
+                    64,
+                    16,
+                )
+                .await?;
+                if batch.is_empty() {
+                    state.status_line = format!("event wait idle: {kind}");
+                    break;
+                }
+
+                let mut saw_kind = false;
+                let mut saw_terminal = false;
+                for event in &batch {
+                    if event.event_type == kind {
+                        saw_kind = true;
+                    }
+                    if matches!(
+                        event.event_type.as_str(),
+                        "AssistantTurnCompleted" | "ApprovalRequired"
+                    ) || (event.event_type == "TaskStateChanged"
+                        && event.payload_json.contains("\"to_state\":\"COMPLETED\""))
+                        || event.payload_json.contains("\"to_state\":\"FAILED\"")
+                        || event.payload_json.contains("\"to_state\":\"CANCELED\"")
+                    {
+                        saw_terminal = true;
+                    }
+                    state.apply_runtime_event(event);
+                }
+                after_sequence_no = batch
+                    .last()
+                    .map(|event| event.sequence_no)
+                    .unwrap_or(after_sequence_no);
+
+                if saw_terminal {
+                    let snapshot =
+                        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                            .await?;
+                    state.apply_chat_snapshot(&snapshot);
+                    after_sequence_no = state
+                        .latest_sequence_no
+                        .max(snapshot.session.runtime_event_count);
+                }
+
+                if saw_kind {
+                    state.status_line = format!("observed event: {kind}");
+                    break;
+                }
+            },
         }
     }
 
@@ -278,7 +306,8 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
     use ratatui::{backend::CrosstermBackend, Terminal};
     use std::io::stdout;
 
-    let snapshot = client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
+    let snapshot =
+        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone()).await?;
     let mut state = ui::InteractiveChatState::for_session(session_id.clone());
     state.apply_chat_snapshot(&snapshot);
     let mut after_sequence_no = snapshot.session.runtime_event_count;
@@ -302,7 +331,10 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                     sleep(Duration::from_millis(250)).await;
                 }
                 Ok(batch) => {
-                    cursor = batch.last().map(|event| event.sequence_no).unwrap_or(cursor);
+                    cursor = batch
+                        .last()
+                        .map(|event| event.sequence_no)
+                        .unwrap_or(cursor);
                     if event_tx.send(batch).await.is_err() {
                         break;
                     }
@@ -339,7 +371,9 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                     match (key.code, key.modifiers) {
                         (KeyCode::Esc, _) => break,
                         (KeyCode::Char('a'), KeyModifiers::CONTROL) => {
-                            if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
+                            if let Some(approval_request_id) =
+                                state.latest_approval_request_id.clone()
+                            {
                                 client::respond_approval(
                                     endpoint.clone(),
                                     approval_request_id,
@@ -350,7 +384,9 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                             }
                         }
                         (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
-                            if let Some(approval_request_id) = state.latest_approval_request_id.clone() {
+                            if let Some(approval_request_id) =
+                                state.latest_approval_request_id.clone()
+                            {
                                 client::respond_approval(
                                     endpoint.clone(),
                                     approval_request_id,
@@ -391,19 +427,21 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                         (KeyCode::Backspace, _) => {
                             state.composer_text.pop();
                         }
-                        (KeyCode::Char(ch), modifiers) if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT => {
+                        (KeyCode::Char(ch), modifiers)
+                            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+                        {
                             state.composer_text.push(ch);
                         }
                         _ => {}
                     }
 
-                    let snapshot = client::fetch_chat_workflow_snapshot(
-                        endpoint.clone(),
-                        session_id.clone(),
-                    )
-                    .await?;
+                    let snapshot =
+                        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
+                            .await?;
                     state.apply_chat_snapshot(&snapshot);
-                    after_sequence_no = state.latest_sequence_no.max(snapshot.session.runtime_event_count);
+                    after_sequence_no = state
+                        .latest_sequence_no
+                        .max(snapshot.session.runtime_event_count);
                 }
             }
         }

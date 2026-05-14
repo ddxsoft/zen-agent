@@ -364,7 +364,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             updated_at TEXT NOT NULL,
             FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
             UNIQUE(channel_id, external_user_id),
-            CHECK (state IN ('ACTIVE', 'RESET'))
+            CHECK (state IN ('UNBOUND', 'REVIEW_NEEDED', 'ACTIVE', 'REJECTED', 'RESET'))
         );
         "#,
     )
@@ -385,7 +385,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
             FOREIGN KEY(session_id) REFERENCES sessions(session_id),
             UNIQUE(channel_id, external_thread_id),
-            CHECK (state IN ('ACTIVE', 'CLOSED'))
+            CHECK (state IN ('UNBOUND', 'REVIEW_NEEDED', 'ACTIVE', 'REJECTED', 'RESET', 'CLOSED'))
         );
         "#,
     )
@@ -413,6 +413,46 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    ensure_column(
+        pool,
+        "channel_ingress_events",
+        "cursor",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_ingress_events",
+        "payload_hash",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(pool, "channel_ingress_events", "received_at", "TEXT").await?;
+    ensure_column(pool, "channel_ingress_events", "normalized_at", "TEXT").await?;
+    ensure_column(pool, "channel_ingress_events", "duplicate_reason", "TEXT").await?;
+    ensure_column(
+        pool,
+        "channel_ingress_events",
+        "out_of_order_reason",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_ingress_events",
+        "attachment_skipped_reason",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "channel_ingress_events",
+        "binding_decision_id",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "channel_ingress_events", "degraded_marker", "TEXT").await?;
+
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS channel_egress_events (
@@ -425,6 +465,53 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
             FOREIGN KEY(thread_binding_id) REFERENCES channel_thread_bindings(thread_binding_id),
             CHECK (kind IN ('ASSISTANT_RESPONSE'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_binding_decisions (
+            binding_decision_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            identity_binding_id TEXT,
+            thread_binding_id TEXT,
+            decision_kind TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            operator_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            CHECK (decision_kind IN ('OBSERVED', 'APPROVED', 'REJECTED', 'RESET', 'REBOUND'))
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS channel_ingress_diagnostics (
+            ingress_diagnostic_id TEXT PRIMARY KEY,
+            channel_id TEXT NOT NULL,
+            external_message_id TEXT NOT NULL,
+            external_thread_id TEXT NOT NULL,
+            external_user_id TEXT NOT NULL,
+            cursor TEXT NOT NULL,
+            payload_hash TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            normalized_at TEXT NOT NULL,
+            duplicate_reason TEXT,
+            out_of_order_reason TEXT,
+            attachment_skipped_reason TEXT,
+            binding_decision_id TEXT,
+            degraded_marker TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(channel_id) REFERENCES channels(channel_id),
+            FOREIGN KEY(binding_decision_id) REFERENCES channel_binding_decisions(binding_decision_id)
         );
         "#,
     )
@@ -790,6 +877,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_delivery_state
         ON channel_delivery_attempts(state, created_at DESC, delivery_attempt_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_binding_decisions_channel_created
+        ON channel_binding_decisions(channel_id, created_at DESC, binding_decision_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_binding_decisions_identity_thread
+        ON channel_binding_decisions(channel_id, external_user_id, external_thread_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_ingress_diagnostics_channel_message
+        ON channel_ingress_diagnostics(channel_id, external_message_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_channel_ingress_diagnostics_channel_created
+        ON channel_ingress_diagnostics(channel_id, created_at DESC, ingress_diagnostic_id DESC);
         "#,
     )
     .execute(pool)

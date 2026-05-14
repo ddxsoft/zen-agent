@@ -8,6 +8,7 @@ enum View {
     Session,
     Task,
     Chat,
+    ChannelReview,
 }
 
 #[derive(Debug, Parser)]
@@ -23,16 +24,16 @@ struct Cli {
     #[arg(long)]
     task_id: Option<String>,
     #[arg(long)]
+    adapter_id: Option<String>,
+    #[arg(long)]
     once: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let endpoint = zen_agent_tui::config::service_endpoint_with_profile(
-        cli.endpoint,
-        cli.profile_dir,
-    )?;
+    let endpoint =
+        zen_agent_tui::config::service_endpoint_with_profile(cli.endpoint, cli.profile_dir)?;
     match cli.view {
         View::Status => {
             let snapshot = zen_agent_tui::client::fetch_status_snapshot(endpoint).await?;
@@ -65,11 +66,17 @@ async fn main() -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("--session-id is required for --view chat"))?;
             if cli.once {
                 let snapshot =
-                    zen_agent_tui::client::fetch_chat_workflow_snapshot(endpoint, session_id).await?;
+                    zen_agent_tui::client::fetch_chat_workflow_snapshot(endpoint, session_id)
+                        .await?;
                 zen_agent_tui::ui::render_chat_workflow_to_terminal(&snapshot)?;
             } else {
                 zen_agent_tui::run_interactive_chat_terminal(endpoint, session_id).await?;
             }
+        }
+        View::ChannelReview => {
+            let rendered =
+                zen_agent_tui::run_channel_review_once_for_test(endpoint, cli.adapter_id).await?;
+            print!("{rendered}");
         }
     }
     Ok(())

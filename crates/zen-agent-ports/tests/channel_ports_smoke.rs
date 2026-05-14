@@ -2,8 +2,11 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelKind, ChannelRiskClass, DeliveryAttempt,
-    EgressEvent, IngressEvent,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, EgressEvent, IngressEvent,
+    SessionId,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, NormalizedChannelInbound,
@@ -83,41 +86,63 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         }
         async fn upsert_identity_binding(
             &self,
-            binding: zen_agent_domain::ChannelIdentityBinding,
-        ) -> anyhow::Result<zen_agent_domain::ChannelIdentityBinding> {
+            binding: ChannelIdentityBinding,
+        ) -> anyhow::Result<ChannelIdentityBinding> {
             Ok(binding)
         }
         async fn reset_identity_binding(
             &self,
-            _binding_id: &zen_agent_domain::ChannelIdentityBindingId,
-        ) -> anyhow::Result<Option<zen_agent_domain::ChannelIdentityBinding>> {
+            _binding_id: &ChannelIdentityBindingId,
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
             Ok(None)
         }
         async fn get_identity_binding(
             &self,
             _channel_id: &ChannelId,
             _external_user_id: &str,
-        ) -> anyhow::Result<Option<zen_agent_domain::ChannelIdentityBinding>> {
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
             Ok(None)
         }
         async fn upsert_thread_binding(
             &self,
-            binding: zen_agent_domain::ChannelThreadBinding,
-        ) -> anyhow::Result<zen_agent_domain::ChannelThreadBinding> {
+            binding: ChannelThreadBinding,
+        ) -> anyhow::Result<ChannelThreadBinding> {
             Ok(binding)
         }
         async fn get_thread_binding(
             &self,
             _channel_id: &ChannelId,
             _external_thread_id: &str,
-        ) -> anyhow::Result<Option<zen_agent_domain::ChannelThreadBinding>> {
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
             Ok(None)
         }
         async fn list_thread_bindings(
             &self,
             _channel_id: Option<&ChannelId>,
-        ) -> anyhow::Result<Vec<zen_agent_domain::ChannelThreadBinding>> {
+        ) -> anyhow::Result<Vec<ChannelThreadBinding>> {
             Ok(vec![])
+        }
+        async fn update_identity_binding_state(
+            &self,
+            _binding_id: &ChannelIdentityBindingId,
+            _state: ChannelIdentityBindingState,
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
+            Ok(None)
+        }
+        async fn update_thread_binding_state(
+            &self,
+            _binding_id: &ChannelThreadBindingId,
+            _state: ChannelThreadBindingState,
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
+            Ok(None)
+        }
+        async fn rebind_thread(
+            &self,
+            _binding_id: &ChannelThreadBindingId,
+            _session_id: SessionId,
+            _workspace_id: String,
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
+            Ok(None)
         }
         async fn record_ingress_event(&self, event: IngressEvent) -> anyhow::Result<IngressEvent> {
             Ok(event)
@@ -142,6 +167,45 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
             &self,
             _limit: usize,
         ) -> anyhow::Result<Vec<DeliveryAttempt>> {
+            Ok(vec![])
+        }
+        async fn record_binding_decision(
+            &self,
+            decision: ChannelBindingDecision,
+        ) -> anyhow::Result<ChannelBindingDecision> {
+            Ok(decision)
+        }
+        async fn get_binding_decision(
+            &self,
+            _decision_id: &ChannelBindingDecisionId,
+        ) -> anyhow::Result<Option<ChannelBindingDecision>> {
+            Ok(None)
+        }
+        async fn list_binding_decisions(
+            &self,
+            _channel_id: Option<&ChannelId>,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<ChannelBindingDecision>> {
+            Ok(vec![])
+        }
+        async fn record_ingress_diagnostic(
+            &self,
+            diagnostic: ChannelIngressDiagnostic,
+        ) -> anyhow::Result<ChannelIngressDiagnostic> {
+            Ok(diagnostic)
+        }
+        async fn get_latest_ingress_diagnostic(
+            &self,
+            _channel_id: &ChannelId,
+            _external_message_id: &str,
+        ) -> anyhow::Result<Option<ChannelIngressDiagnostic>> {
+            Ok(None)
+        }
+        async fn list_ingress_diagnostics(
+            &self,
+            _channel_id: Option<&ChannelId>,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<ChannelIngressDiagnostic>> {
             Ok(vec![])
         }
     }

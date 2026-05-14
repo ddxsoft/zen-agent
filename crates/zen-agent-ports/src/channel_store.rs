@@ -1,8 +1,10 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    Channel, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId, ChannelThreadBinding,
-    DeliveryAttempt, EgressEvent, IngressEvent,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
+    EgressEvent, IngressEvent, SessionId,
 };
 
 #[async_trait]
@@ -29,6 +31,11 @@ pub trait ChannelStorePort: Send + Sync {
         channel_id: &ChannelId,
         external_user_id: &str,
     ) -> Result<Option<ChannelIdentityBinding>>;
+    async fn update_identity_binding_state(
+        &self,
+        binding_id: &ChannelIdentityBindingId,
+        state: ChannelIdentityBindingState,
+    ) -> Result<Option<ChannelIdentityBinding>>;
     async fn upsert_thread_binding(
         &self,
         binding: ChannelThreadBinding,
@@ -42,13 +49,51 @@ pub trait ChannelStorePort: Send + Sync {
         &self,
         channel_id: Option<&ChannelId>,
     ) -> Result<Vec<ChannelThreadBinding>>;
+    async fn update_thread_binding_state(
+        &self,
+        binding_id: &ChannelThreadBindingId,
+        state: ChannelThreadBindingState,
+    ) -> Result<Option<ChannelThreadBinding>>;
+    async fn rebind_thread(
+        &self,
+        binding_id: &ChannelThreadBindingId,
+        session_id: SessionId,
+        workspace_id: String,
+    ) -> Result<Option<ChannelThreadBinding>>;
     async fn record_ingress_event(&self, event: IngressEvent) -> Result<IngressEvent>;
     async fn get_ingress_event_by_external_message_id(
         &self,
         channel_id: &ChannelId,
         external_message_id: &str,
     ) -> Result<Option<IngressEvent>>;
+    async fn record_ingress_diagnostic(
+        &self,
+        diagnostic: ChannelIngressDiagnostic,
+    ) -> Result<ChannelIngressDiagnostic>;
+    async fn get_latest_ingress_diagnostic(
+        &self,
+        channel_id: &ChannelId,
+        external_message_id: &str,
+    ) -> Result<Option<ChannelIngressDiagnostic>>;
+    async fn list_ingress_diagnostics(
+        &self,
+        channel_id: Option<&ChannelId>,
+        limit: usize,
+    ) -> Result<Vec<ChannelIngressDiagnostic>>;
     async fn record_egress_event(&self, event: EgressEvent) -> Result<EgressEvent>;
     async fn enqueue_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt>;
     async fn list_delivery_attempts(&self, limit: usize) -> Result<Vec<DeliveryAttempt>>;
+    async fn record_binding_decision(
+        &self,
+        decision: ChannelBindingDecision,
+    ) -> Result<ChannelBindingDecision>;
+    async fn get_binding_decision(
+        &self,
+        decision_id: &ChannelBindingDecisionId,
+    ) -> Result<Option<ChannelBindingDecision>>;
+    async fn list_binding_decisions(
+        &self,
+        channel_id: Option<&ChannelId>,
+        limit: usize,
+    ) -> Result<Vec<ChannelBindingDecision>>;
 }

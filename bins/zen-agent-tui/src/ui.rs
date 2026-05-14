@@ -1,23 +1,24 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
-    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph},
+    Terminal,
 };
-use std::io::{Stdout, stdout};
+use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelSnapshot, ChatWorkflowSnapshot,
-    ControlPlaneStatusSnapshot, DelegationScopeSnapshot, FollowUpTaskSnapshot, ProfileFactSnapshot,
-    ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelBindingDecisionSnapshot,
+    ChannelBindingsSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
+    FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1329,6 +1330,143 @@ pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
         .join("")
 }
 
+pub fn render_channel_ingress_diagnostics_for_test(
+    diagnostics: &[ChannelIngressDiagnosticSnapshot],
+) -> String {
+    let backend = TestBackend::new(160, 18);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let body = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                "{} | {} | {} | {} | dup={} | attach={} | hash={}",
+                diagnostic.external_message_id,
+                diagnostic.external_thread_id,
+                diagnostic.external_user_id,
+                diagnostic.binding_state,
+                diagnostic.duplicate_reason,
+                diagnostic.attachment_skipped_reason,
+                diagnostic.payload_hash,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Channel diagnostics")
+                        .borders(Borders::ALL),
+                ),
+                frame.area(),
+            )
+        })
+        .expect("draw channel diagnostics");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_channel_review_dashboard_for_test(
+    bindings: &ChannelBindingsSnapshot,
+    decisions: &[ChannelBindingDecisionSnapshot],
+    diagnostics: &[ChannelIngressDiagnosticSnapshot],
+) -> String {
+    let backend = TestBackend::new(180, 24);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let identity_lines = bindings
+        .identity_bindings
+        .iter()
+        .map(|binding| {
+            format!(
+                "identity {} | {} | {} | {}",
+                binding.identity_binding_id,
+                binding.adapter_id,
+                binding.external_user_id,
+                binding.state
+            )
+        })
+        .collect::<Vec<_>>();
+    let thread_lines = bindings
+        .thread_bindings
+        .iter()
+        .map(|binding| {
+            format!(
+                "thread {} | {} | {} | {} | {}",
+                binding.thread_binding_id,
+                binding.adapter_id,
+                binding.external_thread_id,
+                binding.session_id,
+                binding.state
+            )
+        })
+        .collect::<Vec<_>>();
+    let decision_lines = decisions
+        .iter()
+        .map(|decision| {
+            format!(
+                "decision {} | {} | {} | {} | {}",
+                decision.binding_decision_id,
+                decision.adapter_id,
+                decision.external_user_id,
+                decision.external_thread_id,
+                decision.decision_kind
+            )
+        })
+        .collect::<Vec<_>>();
+    let diagnostic_lines = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                "diagnostic {} | {} | {} | {} | {}",
+                diagnostic.ingress_diagnostic_id,
+                diagnostic.adapter_id,
+                diagnostic.external_message_id,
+                diagnostic.binding_state,
+                diagnostic.payload_hash
+            )
+        })
+        .collect::<Vec<_>>();
+    let body = [
+        identity_lines,
+        thread_lines,
+        decision_lines,
+        diagnostic_lines,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Channel review")
+                        .borders(Borders::ALL),
+                ),
+                frame.area(),
+            )
+        })
+        .expect("draw channel review");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 pub fn render_autonomy_status_for_test(
     level: &str,
     scopes: &[DelegationScopeSnapshot],
@@ -1392,8 +1530,11 @@ pub fn render_autonomy_status_for_test(
                 areas[1],
             );
             frame.render_widget(
-                Paragraph::new(audit_lines)
-                    .block(Block::default().title("Autonomy Audit").borders(Borders::ALL)),
+                Paragraph::new(audit_lines).block(
+                    Block::default()
+                        .title("Autonomy Audit")
+                        .borders(Borders::ALL),
+                ),
                 areas[2],
             );
         })
@@ -1519,7 +1660,11 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn format_provider_error(

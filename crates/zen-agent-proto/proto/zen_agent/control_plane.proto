@@ -263,6 +263,116 @@ message SubmitChannelIngressReply {
   string task_lifecycle_state = 3;
   bool created_session = 4;
   bool duplicate_ingress = 5;
+  string binding_state = 6;
+  string binding_decision_id = 7;
+  string ingress_diagnostic_id = 8;
+  string duplicate_reason = 9;
+}
+
+message ChannelBindingDecisionSnapshot {
+  string binding_decision_id = 1;
+  string adapter_id = 2;
+  string external_user_id = 3;
+  string external_thread_id = 4;
+  string decision_kind = 5;
+  string reason = 6;
+  string operator_id = 7;
+  string created_at = 8;
+}
+
+message ChannelIngressDiagnosticSnapshot {
+  string ingress_diagnostic_id = 1;
+  string adapter_id = 2;
+  string external_message_id = 3;
+  string external_thread_id = 4;
+  string external_user_id = 5;
+  string binding_state = 6;
+  string duplicate_reason = 7;
+  string out_of_order_reason = 8;
+  string attachment_skipped_reason = 9;
+  string payload_hash = 10;
+  string cursor = 11;
+  string received_at = 12;
+  string normalized_at = 13;
+  string binding_decision_id = 14;
+}
+
+message ListChannelBindingsRequest {
+  string adapter_id = 1;
+}
+
+message ListChannelBindingsReply {
+  repeated ChannelIdentityBindingSnapshot identity_bindings = 1;
+  repeated ChannelThreadBindingSnapshot thread_bindings = 2;
+}
+
+message ApproveChannelBindingRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string workspace_id = 4;
+  string session_id = 5;
+  string reason = 6;
+  string operator_id = 7;
+}
+
+message ApproveChannelBindingReply {
+  optional ChannelBindingDecisionSnapshot decision = 1;
+}
+
+message RejectChannelBindingRequest {
+  string adapter_id = 1;
+  string external_user_id = 2;
+  string external_thread_id = 3;
+  string workspace_id = 4;
+  string reason = 5;
+  string operator_id = 6;
+}
+
+message RejectChannelBindingReply {
+  optional ChannelBindingDecisionSnapshot decision = 1;
+}
+
+message ResetChannelBindingRequest {
+  string binding_kind = 1;
+  string binding_id = 2;
+  string reason = 3;
+  string operator_id = 4;
+}
+
+message ResetChannelBindingReply {
+  optional ChannelIdentityBindingSnapshot identity_binding = 1;
+  optional ChannelThreadBindingSnapshot thread_binding = 2;
+}
+
+message RebindChannelThreadRequest {
+  string thread_binding_id = 1;
+  string session_id = 2;
+  string workspace_id = 3;
+  string reason = 4;
+  string operator_id = 5;
+}
+
+message RebindChannelThreadReply {
+  optional ChannelThreadBindingSnapshot thread_binding = 1;
+}
+
+message ListChannelBindingDecisionsRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelBindingDecisionsReply {
+  repeated ChannelBindingDecisionSnapshot decisions = 1;
+}
+
+message ListChannelIngressDiagnosticsRequest {
+  string adapter_id = 1;
+  uint32 limit = 2;
+}
+
+message ListChannelIngressDiagnosticsReply {
+  repeated ChannelIngressDiagnosticSnapshot diagnostics = 1;
 }
 
 message ListChannelThreadBindingsRequest {
@@ -1025,6 +1135,13 @@ service ChannelControl {
   rpc SetChannelEnabled(SetChannelEnabledRequest) returns (SetChannelEnabledReply);
   rpc TestChannel(TestChannelRequest) returns (TestChannelReply);
   rpc SubmitChannelIngress(SubmitChannelIngressRequest) returns (SubmitChannelIngressReply);
+  rpc ListChannelBindings(ListChannelBindingsRequest) returns (ListChannelBindingsReply);
+  rpc ApproveChannelBinding(ApproveChannelBindingRequest) returns (ApproveChannelBindingReply);
+  rpc RejectChannelBinding(RejectChannelBindingRequest) returns (RejectChannelBindingReply);
+  rpc ResetChannelBinding(ResetChannelBindingRequest) returns (ResetChannelBindingReply);
+  rpc RebindChannelThread(RebindChannelThreadRequest) returns (RebindChannelThreadReply);
+  rpc ListChannelBindingDecisions(ListChannelBindingDecisionsRequest) returns (ListChannelBindingDecisionsReply);
+  rpc ListChannelIngressDiagnostics(ListChannelIngressDiagnosticsRequest) returns (ListChannelIngressDiagnosticsReply);
   rpc ListChannelThreadBindings(ListChannelThreadBindingsRequest) returns (ListChannelThreadBindingsReply);
   rpc ListChannelDeliveryAttempts(ListChannelDeliveryAttemptsRequest) returns (ListChannelDeliveryAttemptsReply);
 }

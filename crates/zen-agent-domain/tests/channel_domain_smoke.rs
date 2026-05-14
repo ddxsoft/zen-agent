@@ -1,11 +1,11 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingState, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelThreadBinding, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptState, EgressEvent, EgressEventKind, IngressEvent, IngressEventKind,
-    SessionId,
+    Channel, ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
+    DeliveryAttempt, DeliveryAttemptState, EgressEvent, EgressEventKind, IngressEvent,
+    IngressEventKind, SessionId,
 };
 
 #[test]
@@ -73,4 +73,57 @@ fn channel_domain_validates_ingress_identity_thread_and_delivery_contract() {
     let attempt = DeliveryAttempt::queued(Uuid::new_v4(), egress.egress_event_id.clone(), now);
     assert_eq!(attempt.state, DeliveryAttemptState::Queued);
     assert!(attempt.validate().is_ok());
+}
+
+#[test]
+fn channel_binding_states_support_operator_review_and_rejection() {
+    assert_eq!(ChannelIdentityBindingState::Unbound.as_str(), "UNBOUND");
+    assert_eq!(
+        ChannelIdentityBindingState::ReviewNeeded.as_str(),
+        "REVIEW_NEEDED"
+    );
+    assert_eq!(ChannelIdentityBindingState::Active.as_str(), "ACTIVE");
+    assert_eq!(ChannelIdentityBindingState::Rejected.as_str(), "REJECTED");
+    assert_eq!(ChannelIdentityBindingState::Reset.as_str(), "RESET");
+
+    assert_eq!(ChannelThreadBindingState::Unbound.as_str(), "UNBOUND");
+    assert_eq!(
+        ChannelThreadBindingState::ReviewNeeded.as_str(),
+        "REVIEW_NEEDED"
+    );
+    assert_eq!(ChannelThreadBindingState::Active.as_str(), "ACTIVE");
+    assert_eq!(ChannelThreadBindingState::Rejected.as_str(), "REJECTED");
+    assert_eq!(ChannelThreadBindingState::Reset.as_str(), "RESET");
+    assert_eq!(ChannelThreadBindingState::Closed.as_str(), "CLOSED");
+}
+
+#[test]
+fn channel_ingress_diagnostics_validate_payload_and_binding_evidence() {
+    let now = OffsetDateTime::now_utc();
+    let channel_id = ChannelId(Uuid::new_v4());
+    let decision_id = ChannelBindingDecisionId(Uuid::new_v4());
+    let diagnostic = ChannelIngressDiagnostic::new(
+        ChannelIngressDiagnosticId(Uuid::new_v4()),
+        channel_id,
+        "msg-1",
+        "thread-1",
+        "user-1",
+        "cursor-42",
+        "payload-hash-1",
+        now,
+        now,
+    )
+    .with_attachment_skipped_reason("unsupported attachment: image/png")
+    .with_binding_decision_id(decision_id)
+    .with_duplicate_reason("external_message_id already recorded");
+
+    assert_eq!(
+        diagnostic.duplicate_reason.as_deref(),
+        Some("external_message_id already recorded")
+    );
+    assert_eq!(
+        diagnostic.attachment_skipped_reason.as_deref(),
+        Some("unsupported attachment: image/png")
+    );
+    assert!(diagnostic.validate().is_ok());
 }

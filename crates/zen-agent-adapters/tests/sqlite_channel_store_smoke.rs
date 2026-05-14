@@ -3,9 +3,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, DeliveryAttempt, DeliveryAttemptState,
-    EgressEvent, IngressEvent, SessionId, SessionLifecycleState, SessionRecord,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    DeliveryAttempt, DeliveryAttemptState, EgressEvent, IngressEvent, SessionId,
+    SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{ChannelStorePort, SessionStorePort};
 
@@ -128,9 +130,88 @@ async fn sqlite_channel_store_persists_channel_bindings_events_and_delivery_acro
 
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
-    path.push(format!(
-        "zen-agent-{name}-{}.sqlite3",
-        uuid::Uuid::new_v4()
-    ));
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_binding_decisions_and_ingress_diagnostics() -> Result<()> {
+    let db_url = temp_sqlite_database_url("channel-review-store");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.review",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::InboundText],
+            now,
+        ))
+        .await?;
+
+    let identity = store
+        .upsert_identity_binding(ChannelIdentityBinding::unbound(
+            Uuid::new_v4(),
+            channel.channel_id.clone(),
+            "user-review",
+            "default",
+            now,
+        ))
+        .await?;
+    assert_eq!(identity.state, ChannelIdentityBindingState::Unbound);
+
+    let decision = store
+        .record_binding_decision(ChannelBindingDecision::approved(
+            ChannelBindingDecisionId(Uuid::new_v4()),
+            channel.channel_id.clone(),
+            "user-review",
+            "thread-review",
+            Some(identity.identity_binding_id.clone()),
+            None,
+            "operator approved known teammate",
+            "operator:test",
+            now,
+        ))
+        .await?;
+
+    let diagnostic = store
+        .record_ingress_diagnostic(
+            ChannelIngressDiagnostic::new(
+                ChannelIngressDiagnosticId(Uuid::new_v4()),
+                channel.channel_id.clone(),
+                "msg-review",
+                "thread-review",
+                "user-review",
+                "cursor-review",
+                "hash-review",
+                now,
+                now,
+            )
+            .with_binding_decision_id(decision.binding_decision_id.clone())
+            .with_attachment_skipped_reason("unsupported attachment: application/octet-stream"),
+        )
+        .await?;
+
+    assert_eq!(diagnostic.payload_hash, "hash-review");
+    assert!(store
+        .get_latest_ingress_diagnostic(&channel.channel_id, "msg-review")
+        .await?
+        .is_some());
+    assert_eq!(
+        store
+            .list_binding_decisions(Some(&channel.channel_id), 10)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_ingress_diagnostics(Some(&channel.channel_id), 10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
 }

@@ -3,11 +3,13 @@ use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
-    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelKind, ChannelRiskClass, ChannelState,
-    ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    IngressEvent, IngressEventId, IngressEventKind, SessionId,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
+    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
+    EgressEvent, EgressEventId, EgressEventKind, IngressEvent, IngressEventId, IngressEventKind,
+    SessionId,
 };
 use zen_agent_ports::ChannelStorePort;
 
@@ -186,6 +188,25 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         row.map(map_identity_binding_row).transpose()
     }
 
+    async fn update_identity_binding_state(
+        &self,
+        binding_id: &ChannelIdentityBindingId,
+        state: ChannelIdentityBindingState,
+    ) -> Result<Option<ChannelIdentityBinding>> {
+        sqlx::query(
+            r#"
+            UPDATE channel_identity_bindings
+            SET state = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE identity_binding_id = ?1
+            "#,
+        )
+        .bind(binding_id.0.to_string())
+        .bind(state.as_str())
+        .execute(&self.pool)
+        .await?;
+        get_identity_binding_by_id(&self.pool, binding_id).await
+    }
+
     async fn upsert_thread_binding(
         &self,
         binding: ChannelThreadBinding,
@@ -266,6 +287,46 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_thread_binding_row).collect()
     }
 
+    async fn update_thread_binding_state(
+        &self,
+        binding_id: &ChannelThreadBindingId,
+        state: ChannelThreadBindingState,
+    ) -> Result<Option<ChannelThreadBinding>> {
+        sqlx::query(
+            r#"
+            UPDATE channel_thread_bindings
+            SET state = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE thread_binding_id = ?1
+            "#,
+        )
+        .bind(binding_id.0.to_string())
+        .bind(state.as_str())
+        .execute(&self.pool)
+        .await?;
+        get_thread_binding_by_id(&self.pool, binding_id).await
+    }
+
+    async fn rebind_thread(
+        &self,
+        binding_id: &ChannelThreadBindingId,
+        session_id: SessionId,
+        workspace_id: String,
+    ) -> Result<Option<ChannelThreadBinding>> {
+        sqlx::query(
+            r#"
+            UPDATE channel_thread_bindings
+            SET session_id = ?2, workspace_id = ?3, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE thread_binding_id = ?1
+            "#,
+        )
+        .bind(binding_id.0.to_string())
+        .bind(session_id.0.to_string())
+        .bind(workspace_id)
+        .execute(&self.pool)
+        .await?;
+        get_thread_binding_by_id(&self.pool, binding_id).await
+    }
+
     async fn record_ingress_event(&self, event: IngressEvent) -> Result<IngressEvent> {
         event.validate()?;
         sqlx::query(
@@ -310,6 +371,112 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .fetch_optional(&self.pool)
         .await?;
         row.map(map_ingress_event_row).transpose()
+    }
+
+    async fn record_ingress_diagnostic(
+        &self,
+        diagnostic: ChannelIngressDiagnostic,
+    ) -> Result<ChannelIngressDiagnostic> {
+        diagnostic.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO channel_ingress_diagnostics (
+                ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                external_user_id, cursor, payload_hash, received_at, normalized_at,
+                duplicate_reason, out_of_order_reason, attachment_skipped_reason,
+                binding_decision_id, degraded_marker, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "#,
+        )
+        .bind(diagnostic.ingress_diagnostic_id.0.to_string())
+        .bind(diagnostic.channel_id.0.to_string())
+        .bind(diagnostic.external_message_id.clone())
+        .bind(diagnostic.external_thread_id.clone())
+        .bind(diagnostic.external_user_id.clone())
+        .bind(diagnostic.cursor.clone())
+        .bind(diagnostic.payload_hash.clone())
+        .bind(format_timestamp(diagnostic.received_at)?)
+        .bind(format_timestamp(diagnostic.normalized_at)?)
+        .bind(diagnostic.duplicate_reason.clone())
+        .bind(diagnostic.out_of_order_reason.clone())
+        .bind(diagnostic.attachment_skipped_reason.clone())
+        .bind(
+            diagnostic
+                .binding_decision_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
+        .bind(diagnostic.degraded_marker.clone())
+        .bind(format_timestamp(diagnostic.normalized_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(diagnostic)
+    }
+
+    async fn get_latest_ingress_diagnostic(
+        &self,
+        channel_id: &ChannelId,
+        external_message_id: &str,
+    ) -> Result<Option<ChannelIngressDiagnostic>> {
+        let row = sqlx::query(
+            r#"
+            SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                   external_user_id, cursor, payload_hash, received_at, normalized_at,
+                   duplicate_reason, out_of_order_reason, attachment_skipped_reason,
+                   binding_decision_id, degraded_marker, created_at
+            FROM channel_ingress_diagnostics
+            WHERE channel_id = ?1 AND external_message_id = ?2
+            ORDER BY created_at DESC, ingress_diagnostic_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(channel_id.0.to_string())
+        .bind(external_message_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_ingress_diagnostic_row).transpose()
+    }
+
+    async fn list_ingress_diagnostics(
+        &self,
+        channel_id: Option<&ChannelId>,
+        limit: usize,
+    ) -> Result<Vec<ChannelIngressDiagnostic>> {
+        let rows = if let Some(channel_id) = channel_id {
+            sqlx::query(
+                r#"
+                SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                       external_user_id, cursor, payload_hash, received_at, normalized_at,
+                       duplicate_reason, out_of_order_reason, attachment_skipped_reason,
+                       binding_decision_id, degraded_marker, created_at
+                FROM channel_ingress_diagnostics
+                WHERE channel_id = ?1
+                ORDER BY created_at DESC, ingress_diagnostic_id DESC
+                LIMIT ?2
+                "#,
+            )
+            .bind(channel_id.0.to_string())
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT ingress_diagnostic_id, channel_id, external_message_id, external_thread_id,
+                       external_user_id, cursor, payload_hash, received_at, normalized_at,
+                       duplicate_reason, out_of_order_reason, attachment_skipped_reason,
+                       binding_decision_id, degraded_marker, created_at
+                FROM channel_ingress_diagnostics
+                ORDER BY created_at DESC, ingress_diagnostic_id DESC
+                LIMIT ?1
+                "#,
+            )
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        };
+        rows.into_iter().map(map_ingress_diagnostic_row).collect()
     }
 
     async fn record_egress_event(&self, event: EgressEvent) -> Result<EgressEvent> {
@@ -368,6 +535,100 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .await?;
         rows.into_iter().map(map_delivery_attempt_row).collect()
     }
+
+    async fn record_binding_decision(
+        &self,
+        decision: ChannelBindingDecision,
+    ) -> Result<ChannelBindingDecision> {
+        decision.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO channel_binding_decisions (
+                binding_decision_id, channel_id, external_user_id, external_thread_id,
+                identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+        )
+        .bind(decision.binding_decision_id.0.to_string())
+        .bind(decision.channel_id.0.to_string())
+        .bind(decision.external_user_id.clone())
+        .bind(decision.external_thread_id.clone())
+        .bind(
+            decision
+                .identity_binding_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
+        .bind(
+            decision
+                .thread_binding_id
+                .as_ref()
+                .map(|value| value.0.to_string()),
+        )
+        .bind(decision.decision_kind.as_str())
+        .bind(decision.reason.clone())
+        .bind(decision.operator_id.clone())
+        .bind(format_timestamp(decision.created_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(decision)
+    }
+
+    async fn get_binding_decision(
+        &self,
+        decision_id: &ChannelBindingDecisionId,
+    ) -> Result<Option<ChannelBindingDecision>> {
+        let row = sqlx::query(
+            r#"
+            SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+                   identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+            FROM channel_binding_decisions
+            WHERE binding_decision_id = ?1
+            "#,
+        )
+        .bind(decision_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_binding_decision_row).transpose()
+    }
+
+    async fn list_binding_decisions(
+        &self,
+        channel_id: Option<&ChannelId>,
+        limit: usize,
+    ) -> Result<Vec<ChannelBindingDecision>> {
+        let rows = if let Some(channel_id) = channel_id {
+            sqlx::query(
+                r#"
+                SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+                       identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                FROM channel_binding_decisions
+                WHERE channel_id = ?1
+                ORDER BY created_at DESC, binding_decision_id DESC
+                LIMIT ?2
+                "#,
+            )
+            .bind(channel_id.0.to_string())
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT binding_decision_id, channel_id, external_user_id, external_thread_id,
+                       identity_binding_id, thread_binding_id, decision_kind, reason, operator_id, created_at
+                FROM channel_binding_decisions
+                ORDER BY created_at DESC, binding_decision_id DESC
+                LIMIT ?1
+                "#,
+            )
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        };
+        rows.into_iter().map(map_binding_decision_row).collect()
+    }
 }
 
 fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
@@ -414,9 +675,7 @@ fn map_thread_binding_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelThreadB
 
 fn map_ingress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<IngressEvent> {
     Ok(IngressEvent {
-        ingress_event_id: IngressEventId(Uuid::parse_str(
-            row.get::<&str, _>("ingress_event_id"),
-        )?),
+        ingress_event_id: IngressEventId(Uuid::parse_str(row.get::<&str, _>("ingress_event_id"))?),
         channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
         kind: parse_ingress_kind(row.get::<&str, _>("kind"))?,
         external_message_id: row.get("external_message_id"),
@@ -425,6 +684,53 @@ fn map_ingress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<IngressEvent> {
         text: row.get("text"),
         attachments_json: row.get("attachments_json"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    })
+}
+
+fn map_binding_decision_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelBindingDecision> {
+    Ok(ChannelBindingDecision {
+        binding_decision_id: ChannelBindingDecisionId(Uuid::parse_str(
+            row.get::<&str, _>("binding_decision_id"),
+        )?),
+        channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
+        external_user_id: row.get("external_user_id"),
+        external_thread_id: row.get("external_thread_id"),
+        identity_binding_id: match row.get::<Option<String>, _>("identity_binding_id") {
+            Some(value) => Some(ChannelIdentityBindingId(Uuid::parse_str(&value)?)),
+            None => None,
+        },
+        thread_binding_id: match row.get::<Option<String>, _>("thread_binding_id") {
+            Some(value) => Some(ChannelThreadBindingId(Uuid::parse_str(&value)?)),
+            None => None,
+        },
+        decision_kind: parse_binding_decision_kind(row.get::<&str, _>("decision_kind"))?,
+        reason: row.get("reason"),
+        operator_id: row.get("operator_id"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    })
+}
+
+fn map_ingress_diagnostic_row(row: sqlx::sqlite::SqliteRow) -> Result<ChannelIngressDiagnostic> {
+    Ok(ChannelIngressDiagnostic {
+        ingress_diagnostic_id: ChannelIngressDiagnosticId(Uuid::parse_str(
+            row.get::<&str, _>("ingress_diagnostic_id"),
+        )?),
+        channel_id: ChannelId(Uuid::parse_str(row.get::<&str, _>("channel_id"))?),
+        external_message_id: row.get("external_message_id"),
+        external_thread_id: row.get("external_thread_id"),
+        external_user_id: row.get("external_user_id"),
+        cursor: row.get("cursor"),
+        payload_hash: row.get("payload_hash"),
+        received_at: parse_timestamp(row.get::<&str, _>("received_at"))?,
+        normalized_at: parse_timestamp(row.get::<&str, _>("normalized_at"))?,
+        duplicate_reason: row.get("duplicate_reason"),
+        out_of_order_reason: row.get("out_of_order_reason"),
+        attachment_skipped_reason: row.get("attachment_skipped_reason"),
+        binding_decision_id: match row.get::<Option<String>, _>("binding_decision_id") {
+            Some(value) => Some(ChannelBindingDecisionId(Uuid::parse_str(&value)?)),
+            None => None,
+        },
+        degraded_marker: row.get("degraded_marker"),
     })
 }
 
@@ -488,7 +794,10 @@ fn parse_risk_class(value: &str) -> Result<ChannelRiskClass> {
 
 fn parse_identity_state(value: &str) -> Result<ChannelIdentityBindingState> {
     match value {
+        "UNBOUND" => Ok(ChannelIdentityBindingState::Unbound),
+        "REVIEW_NEEDED" => Ok(ChannelIdentityBindingState::ReviewNeeded),
         "ACTIVE" => Ok(ChannelIdentityBindingState::Active),
+        "REJECTED" => Ok(ChannelIdentityBindingState::Rejected),
         "RESET" => Ok(ChannelIdentityBindingState::Reset),
         _ => Err(anyhow!("unknown channel identity binding state: {value}")),
     }
@@ -496,9 +805,24 @@ fn parse_identity_state(value: &str) -> Result<ChannelIdentityBindingState> {
 
 fn parse_thread_state(value: &str) -> Result<ChannelThreadBindingState> {
     match value {
+        "UNBOUND" => Ok(ChannelThreadBindingState::Unbound),
+        "REVIEW_NEEDED" => Ok(ChannelThreadBindingState::ReviewNeeded),
         "ACTIVE" => Ok(ChannelThreadBindingState::Active),
+        "REJECTED" => Ok(ChannelThreadBindingState::Rejected),
+        "RESET" => Ok(ChannelThreadBindingState::Reset),
         "CLOSED" => Ok(ChannelThreadBindingState::Closed),
         _ => Err(anyhow!("unknown channel thread binding state: {value}")),
+    }
+}
+
+fn parse_binding_decision_kind(value: &str) -> Result<ChannelBindingDecisionKind> {
+    match value {
+        "OBSERVED" => Ok(ChannelBindingDecisionKind::Observed),
+        "APPROVED" => Ok(ChannelBindingDecisionKind::Approved),
+        "REJECTED" => Ok(ChannelBindingDecisionKind::Rejected),
+        "RESET" => Ok(ChannelBindingDecisionKind::Reset),
+        "REBOUND" => Ok(ChannelBindingDecisionKind::Rebound),
+        _ => Err(anyhow!("unknown channel binding decision kind: {value}")),
     }
 }
 
@@ -524,4 +848,38 @@ fn parse_delivery_state(value: &str) -> Result<DeliveryAttemptState> {
         "FAILED" => Ok(DeliveryAttemptState::Failed),
         _ => Err(anyhow!("unknown channel delivery attempt state: {value}")),
     }
+}
+
+async fn get_identity_binding_by_id(
+    pool: &sqlx::SqlitePool,
+    binding_id: &ChannelIdentityBindingId,
+) -> Result<Option<ChannelIdentityBinding>> {
+    let row = sqlx::query(
+        r#"
+        SELECT identity_binding_id, channel_id, external_user_id, workspace_id, state, created_at, updated_at
+        FROM channel_identity_bindings
+        WHERE identity_binding_id = ?1
+        "#,
+    )
+    .bind(binding_id.0.to_string())
+    .fetch_optional(pool)
+    .await?;
+    row.map(map_identity_binding_row).transpose()
+}
+
+async fn get_thread_binding_by_id(
+    pool: &sqlx::SqlitePool,
+    binding_id: &ChannelThreadBindingId,
+) -> Result<Option<ChannelThreadBinding>> {
+    let row = sqlx::query(
+        r#"
+        SELECT thread_binding_id, channel_id, external_thread_id, session_id, workspace_id, state, created_at, updated_at
+        FROM channel_thread_bindings
+        WHERE thread_binding_id = ?1
+        "#,
+    )
+    .bind(binding_id.0.to_string())
+    .fetch_optional(pool)
+    .await?;
+    row.map(map_thread_binding_row).transpose()
 }

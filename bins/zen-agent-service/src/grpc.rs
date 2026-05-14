@@ -8,69 +8,24 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use tokio_stream::{
-    Stream,
     wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
     FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
-    AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelIngressRequest,
-    CompatibilityAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
+    AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
+    ChannelIngressRequest, CompatibilityAppService,
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
-    ActivateSkillVersionRequest, ApprovalRequestSnapshot, BackgroundJobSnapshot,
-    BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelTaskReply,
-    CancelTaskRequest, ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
-    CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
-    CreateWatchTriggerRequest, DeliveryAttemptSnapshot, DisableProfileFactReply,
-    DisableProfileFactRequest, DisableSkillRegistryEntryRequest, EvaluateFollowUpTriggersReply,
-    EvaluateFollowUpTriggersRequest, ExplainFollowUpReply, ExplainFollowUpRequest,
-    ExplainProfileFactReply, ExplainProfileFactRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetFollowUpReply, GetFollowUpRequest,
-    GetProfileFactReply, GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
-    InterruptSessionRequest, ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
-    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
-    ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
-    ListGoalMemoryLinksRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
-    ListProfileFactsRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillRegistryEntriesReply,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
-    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
-    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, ModelDescriptor,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
-    RememberedApprovalDecisionSnapshot, ResetProfileFactsReply, ResetProfileFactsRequest,
-    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
-    RetireSkillRegistryEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot, SetChannelEnabledReply,
-    SetChannelEnabledRequest, SkillCandidateContentBlock,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
-    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
-    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
-    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest, ToolCallSnapshot,
-    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     autonomy_control_server::{AutonomyControl, AutonomyControlServer},
     channel_control_server::{ChannelControl, ChannelControlServer},
@@ -86,14 +41,65 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
-    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
+    ApproveChannelBindingRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
-    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, DecideAutonomyReply,
-    DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
-    GetAutonomyLevelReply, GetAutonomyLevelRequest, GrantDelegationScopeReply,
-    GrantDelegationScopeRequest, ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest,
-    ListDelegationScopesReply, ListDelegationScopesRequest, RevokeDelegationScopeReply,
-    RevokeDelegationScopeRequest, SetAutonomyLevelReply, SetAutonomyLevelRequest,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
+    BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelTaskReply,
+    CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
+    CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
+    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
+    DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
+    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExplainFollowUpReply,
+    ExplainFollowUpRequest, ExplainProfileFactReply, ExplainProfileFactRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAutonomyLevelReply,
+    GetAutonomyLevelRequest, GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply,
+    GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
+    GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, InterruptSessionReply, InterruptSessionRequest,
+    ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsReply,
+    ListChannelBindingDecisionsRequest, ListChannelBindingsReply, ListChannelBindingsRequest,
+    ListChannelDeliveryAttemptsReply, ListChannelDeliveryAttemptsRequest,
+    ListChannelIngressDiagnosticsReply, ListChannelIngressDiagnosticsRequest,
+    ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
+    ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest,
+    ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
+    ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
+    ListGoalMemoryLinksRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
+    ListProfileFactsRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
+    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, ModelDescriptor,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
+    RebindChannelThreadReply, RebindChannelThreadRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot, ResetChannelBindingReply,
+    ResetChannelBindingRequest, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot,
+    SetAutonomyLevelReply, SetAutonomyLevelRequest, SetChannelEnabledReply,
+    SetChannelEnabledRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
+    SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
+    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest, ToolCallSnapshot,
+    TranscriptItem, WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    WatchTaskEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone)]
@@ -356,6 +362,10 @@ impl ChannelControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<SetChannelEnabledRequest>,
     ) -> Result<tonic::Response<SetChannelEnabledReply>, tonic::Status> {
+        self.session_runtime
+            .ensure_builtin_channel_seeds()
+            .await
+            .map_err(map_session_runtime_error)?;
         let request = request.into_inner();
         let channel = if request.enabled {
             self.session_runtime
@@ -402,6 +412,8 @@ impl ChannelControl for ControlPlaneGrpc {
                 external_user_id: request.external_user_id,
                 text: request.text,
                 attachments_json: request.attachments_json,
+                cursor: None,
+                received_at: None,
                 skill_names: request.skill_names,
             })
             .await
@@ -412,6 +424,220 @@ impl ChannelControl for ControlPlaneGrpc {
             task_lifecycle_state: result.task_lifecycle_state,
             created_session: result.created_session,
             duplicate_ingress: result.duplicate_ingress,
+            binding_state: result.binding_state,
+            binding_decision_id: result.binding_decision_id.unwrap_or_default(),
+            ingress_diagnostic_id: result.ingress_diagnostic_id.unwrap_or_default(),
+            duplicate_reason: result.duplicate_reason.unwrap_or_default(),
+        }))
+    }
+
+    async fn list_channel_bindings(
+        &self,
+        request: tonic::Request<ListChannelBindingsRequest>,
+    ) -> Result<tonic::Response<ListChannelBindingsReply>, tonic::Status> {
+        let adapter_id = request.into_inner().adapter_id;
+        let identity_bindings = self
+            .session_runtime
+            .list_channel_identity_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
+            .await
+            .map_err(map_session_runtime_error)?;
+        let thread_bindings = self
+            .session_runtime
+            .list_channel_thread_bindings((!adapter_id.is_empty()).then_some(adapter_id.as_str()))
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelBindingsReply {
+            identity_bindings: identity_bindings
+                .into_iter()
+                .map(
+                    |binding| zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+                        identity_binding_id: binding.identity_binding_id,
+                        adapter_id: binding.adapter_id,
+                        external_user_id: binding.external_user_id,
+                        state: binding.state,
+                    },
+                )
+                .collect(),
+            thread_bindings: thread_bindings
+                .into_iter()
+                .map(
+                    |binding| zen_agent_proto::control::ChannelThreadBindingSnapshot {
+                        thread_binding_id: binding.thread_binding_id,
+                        adapter_id: binding.adapter_id,
+                        external_thread_id: binding.external_thread_id,
+                        session_id: binding.session_id,
+                        state: binding.state,
+                    },
+                )
+                .collect(),
+        }))
+    }
+
+    async fn approve_channel_binding(
+        &self,
+        request: tonic::Request<ApproveChannelBindingRequest>,
+    ) -> Result<tonic::Response<ApproveChannelBindingReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decision = self
+            .session_runtime
+            .approve_channel_binding(ChannelBindingReviewRequest {
+                adapter_id: request.adapter_id,
+                external_user_id: request.external_user_id,
+                external_thread_id: request.external_thread_id,
+                workspace_id: request.workspace_id,
+                session_id: (!request.session_id.is_empty()).then_some(request.session_id),
+                reason: request.reason,
+                operator_id: request.operator_id,
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ApproveChannelBindingReply {
+            decision: Some(map_channel_binding_decision_snapshot(decision)),
+        }))
+    }
+
+    async fn reject_channel_binding(
+        &self,
+        request: tonic::Request<RejectChannelBindingRequest>,
+    ) -> Result<tonic::Response<RejectChannelBindingReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decision = self
+            .session_runtime
+            .reject_channel_binding(ChannelBindingReviewRequest {
+                adapter_id: request.adapter_id,
+                external_user_id: request.external_user_id,
+                external_thread_id: request.external_thread_id,
+                workspace_id: request.workspace_id,
+                session_id: None,
+                reason: request.reason,
+                operator_id: request.operator_id,
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(RejectChannelBindingReply {
+            decision: Some(map_channel_binding_decision_snapshot(decision)),
+        }))
+    }
+
+    async fn reset_channel_binding(
+        &self,
+        request: tonic::Request<ResetChannelBindingRequest>,
+    ) -> Result<tonic::Response<ResetChannelBindingReply>, tonic::Status> {
+        let request = request.into_inner();
+        let (identity_binding, thread_binding) = match request.binding_kind.as_str() {
+            "IDENTITY" => (
+                self.session_runtime
+                    .reset_channel_identity_binding(
+                        &request.binding_id,
+                        request.reason,
+                        request.operator_id,
+                    )
+                    .await
+                    .map_err(map_session_runtime_error)?,
+                None,
+            ),
+            "THREAD" => (
+                None,
+                self.session_runtime
+                    .reset_channel_thread_binding(
+                        &request.binding_id,
+                        request.reason,
+                        request.operator_id,
+                    )
+                    .await
+                    .map_err(map_session_runtime_error)?,
+            ),
+            _ => return Err(tonic::Status::invalid_argument("unsupported binding_kind")),
+        };
+        Ok(tonic::Response::new(ResetChannelBindingReply {
+            identity_binding: identity_binding.map(|binding| {
+                zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+                    identity_binding_id: binding.identity_binding_id,
+                    adapter_id: binding.adapter_id,
+                    external_user_id: binding.external_user_id,
+                    state: binding.state,
+                }
+            }),
+            thread_binding: thread_binding.map(|binding| {
+                zen_agent_proto::control::ChannelThreadBindingSnapshot {
+                    thread_binding_id: binding.thread_binding_id,
+                    adapter_id: binding.adapter_id,
+                    external_thread_id: binding.external_thread_id,
+                    session_id: binding.session_id,
+                    state: binding.state,
+                }
+            }),
+        }))
+    }
+
+    async fn rebind_channel_thread(
+        &self,
+        request: tonic::Request<RebindChannelThreadRequest>,
+    ) -> Result<tonic::Response<RebindChannelThreadReply>, tonic::Status> {
+        let request = request.into_inner();
+        let thread_binding = self
+            .session_runtime
+            .rebind_channel_thread(
+                &request.thread_binding_id,
+                &request.session_id,
+                request.workspace_id,
+                request.reason,
+                request.operator_id,
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(RebindChannelThreadReply {
+            thread_binding: thread_binding.map(|binding| {
+                zen_agent_proto::control::ChannelThreadBindingSnapshot {
+                    thread_binding_id: binding.thread_binding_id,
+                    adapter_id: binding.adapter_id,
+                    external_thread_id: binding.external_thread_id,
+                    session_id: binding.session_id,
+                    state: binding.state,
+                }
+            }),
+        }))
+    }
+
+    async fn list_channel_binding_decisions(
+        &self,
+        request: tonic::Request<ListChannelBindingDecisionsRequest>,
+    ) -> Result<tonic::Response<ListChannelBindingDecisionsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decisions = self
+            .session_runtime
+            .list_channel_binding_decisions(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelBindingDecisionsReply {
+            decisions: decisions
+                .into_iter()
+                .map(map_channel_binding_decision_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn list_channel_ingress_diagnostics(
+        &self,
+        request: tonic::Request<ListChannelIngressDiagnosticsRequest>,
+    ) -> Result<tonic::Response<ListChannelIngressDiagnosticsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let diagnostics = self
+            .session_runtime
+            .list_channel_ingress_diagnostics(
+                (!request.adapter_id.is_empty()).then_some(request.adapter_id.as_str()),
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListChannelIngressDiagnosticsReply {
+            diagnostics: diagnostics
+                .into_iter()
+                .map(map_channel_ingress_diagnostic_snapshot)
+                .collect(),
         }))
     }
 
@@ -823,7 +1049,10 @@ impl AutonomyControl for ControlPlaneGrpc {
             .await
             .map_err(map_session_runtime_error)?;
         Ok(tonic::Response::new(ListDelegationScopesReply {
-            scopes: scopes.into_iter().map(map_delegation_scope_snapshot).collect(),
+            scopes: scopes
+                .into_iter()
+                .map(map_delegation_scope_snapshot)
+                .collect(),
         }))
     }
 
@@ -2019,7 +2248,11 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 { default } else { limit as usize }
+    if limit == 0 {
+        default
+    } else {
+        limit as usize
+    }
 }
 
 fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
@@ -2081,6 +2314,42 @@ fn map_channel_snapshot(channel: zen_agent_app::ChannelSnapshot) -> ProtoChannel
         state: channel.state,
         risk_class: channel.risk_class,
         capabilities: channel.capabilities,
+    }
+}
+
+fn map_channel_binding_decision_snapshot(
+    decision: zen_agent_app::ChannelBindingDecisionSnapshot,
+) -> ChannelBindingDecisionSnapshot {
+    ChannelBindingDecisionSnapshot {
+        binding_decision_id: decision.binding_decision_id,
+        adapter_id: decision.adapter_id,
+        external_user_id: decision.external_user_id,
+        external_thread_id: decision.external_thread_id,
+        decision_kind: decision.decision_kind,
+        reason: decision.reason,
+        operator_id: decision.operator_id,
+        created_at: decision.created_at,
+    }
+}
+
+fn map_channel_ingress_diagnostic_snapshot(
+    diagnostic: zen_agent_app::ChannelIngressDiagnosticSnapshot,
+) -> ChannelIngressDiagnosticSnapshot {
+    ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id,
+        adapter_id: diagnostic.adapter_id,
+        external_message_id: diagnostic.external_message_id,
+        external_thread_id: diagnostic.external_thread_id,
+        external_user_id: diagnostic.external_user_id,
+        binding_state: diagnostic.binding_state,
+        duplicate_reason: diagnostic.duplicate_reason.unwrap_or_default(),
+        out_of_order_reason: diagnostic.out_of_order_reason.unwrap_or_default(),
+        attachment_skipped_reason: diagnostic.attachment_skipped_reason.unwrap_or_default(),
+        payload_hash: diagnostic.payload_hash,
+        cursor: diagnostic.cursor,
+        received_at: diagnostic.received_at,
+        normalized_at: diagnostic.normalized_at,
+        binding_decision_id: diagnostic.binding_decision_id.unwrap_or_default(),
     }
 }
 

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -230,7 +230,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -240,6 +240,82 @@ async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     let mut client = HealthControlClient::connect(endpoint.clone()).await?;
     let reply = client.check(HealthCheckRequest {}).await?.into_inner();
     assert_eq!(reply.status, "SERVING");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_channel_binding_review_commands_round_trip() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let _ = zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        true,
+    )
+    .await?;
+
+    let blocked = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "cli-review-msg-1".to_owned(),
+        "cli-review-thread".to_owned(),
+        "cli-review-user".to_owned(),
+        "needs review".to_owned(),
+    )
+    .await?;
+    assert!(blocked.contains("binding_state: REVIEW_NEEDED"));
+
+    let bindings = zen_agent_cli::run_channel_bindings_command(
+        endpoint.clone(),
+        Some("feishu.default".to_owned()),
+    )
+    .await?;
+    assert!(bindings.contains("cli-review-user"));
+    assert!(bindings.contains("REVIEW_NEEDED"));
+
+    let approved = zen_agent_cli::run_channel_approve_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "cli-review-user".to_owned(),
+        "cli-review-thread".to_owned(),
+        "default".to_owned(),
+        None,
+        "approved by cli smoke".to_owned(),
+        "operator:test".to_owned(),
+    )
+    .await?;
+    assert!(approved.contains("decision_kind: APPROVED"));
+
+    let decisions = zen_agent_cli::run_channel_decisions_command(
+        endpoint.clone(),
+        Some("feishu.default".to_owned()),
+        10,
+    )
+    .await?;
+    assert!(decisions.contains("approved by cli smoke"));
+
+    let diagnostics = zen_agent_cli::run_channel_ingress_diagnostics_command(
+        endpoint.clone(),
+        Some("feishu.default".to_owned()),
+        10,
+    )
+    .await?;
+    assert!(diagnostics.contains("cli-review-msg-1"));
+    assert!(diagnostics.contains("adapter_id: feishu.default"));
+
+    let accepted = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "feishu.default".to_owned(),
+        "cli-review-msg-2".to_owned(),
+        "cli-review-thread".to_owned(),
+        "cli-review-user".to_owned(),
+        "accepted now".to_owned(),
+    )
+    .await?;
+    assert!(accepted.contains("binding_state: ACTIVE"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -488,6 +564,44 @@ fn cli_formats_channel_list_and_delivery_attempts() {
         details: "".to_owned(),
     }];
     assert!(zen_agent_cli::format_channel_delivery_attempts(&attempts).contains("QUEUED"));
+}
+
+#[test]
+fn cli_formats_channel_bindings_and_ingress_diagnostics() {
+    let bindings = zen_agent_cli::client::ChannelBindingsSnapshot {
+        identity_bindings: vec![zen_agent_cli::client::ChannelIdentityBindingSnapshot {
+            identity_binding_id: "identity-binding-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "user-1".to_owned(),
+            state: "REVIEW_NEEDED".to_owned(),
+        }],
+        thread_bindings: vec![zen_agent_cli::client::ChannelThreadBindingSnapshot {
+            thread_binding_id: "thread-binding-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_thread_id: "thread-1".to_owned(),
+            session_id: String::new(),
+            state: "REVIEW_NEEDED".to_owned(),
+        }],
+    };
+    assert!(zen_agent_cli::format_channel_bindings(&bindings).contains("REVIEW_NEEDED"));
+
+    let diagnostics = vec![zen_agent_cli::client::ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: "diag-1".to_owned(),
+        adapter_id: "feishu.default".to_owned(),
+        external_message_id: "msg-1".to_owned(),
+        external_thread_id: "thread-1".to_owned(),
+        external_user_id: "user-1".to_owned(),
+        binding_state: "REVIEW_NEEDED".to_owned(),
+        duplicate_reason: String::new(),
+        out_of_order_reason: String::new(),
+        attachment_skipped_reason: "unsupported attachment: image/png".to_owned(),
+        payload_hash: "hash-1".to_owned(),
+        cursor: "cursor-1".to_owned(),
+        received_at: "2026-05-14T00:00:00Z".to_owned(),
+        normalized_at: "2026-05-14T00:00:01Z".to_owned(),
+        binding_decision_id: "decision-1".to_owned(),
+    }];
+    assert!(zen_agent_cli::format_channel_ingress_diagnostics(&diagnostics).contains("msg-1"));
 }
 
 #[test]
@@ -1155,7 +1269,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        StartSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, StartSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1168,7 +1282,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1188,7 +1302,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

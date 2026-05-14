@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -452,6 +452,29 @@ fn tui_renders_channel_status_panel() {
 }
 
 #[test]
+fn tui_renders_channel_review_diagnostics_panel() {
+    let diagnostics = vec![zen_agent_tui::client::ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: "diag-1".to_owned(),
+        adapter_id: "email.default".to_owned(),
+        external_message_id: "mail-1".to_owned(),
+        external_thread_id: "subject:review".to_owned(),
+        external_user_id: "sender@example.com".to_owned(),
+        binding_state: "REVIEW_NEEDED".to_owned(),
+        duplicate_reason: String::new(),
+        out_of_order_reason: String::new(),
+        attachment_skipped_reason: "unsupported attachment".to_owned(),
+        payload_hash: "hash-1".to_owned(),
+        cursor: "cursor-1".to_owned(),
+        received_at: "2026-05-14T00:00:00Z".to_owned(),
+        normalized_at: "2026-05-14T00:00:01Z".to_owned(),
+        binding_decision_id: "decision-1".to_owned(),
+    }];
+    let rendered = zen_agent_tui::ui::render_channel_ingress_diagnostics_for_test(&diagnostics);
+    assert!(rendered.contains("mail-1"));
+    assert!(rendered.contains("REVIEW_NEEDED"));
+}
+
+#[test]
 fn tui_renders_stewardship_status_panel() {
     let goals = vec![zen_agent_tui::client::StewardshipGoalSnapshot {
         goal_id: "goal-1".to_owned(),
@@ -789,12 +812,10 @@ fn tui_chat_state_reduces_tool_completed_contract() {
         stream_terminal: false,
     });
 
-    assert!(
-        state
-            .latest_tool_activity
-            .iter()
-            .any(|line| line.contains("native.fs.write FAILED tool_failed"))
-    );
+    assert!(state
+        .latest_tool_activity
+        .iter()
+        .any(|line| line.contains("native.fs.write FAILED tool_failed")));
 }
 
 #[test]
@@ -949,7 +970,7 @@ fn tui_renders_provider_status_with_normalized_capability_metadata() {
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
 
-    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 120, 24).await?;
+    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 220, 40).await?;
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
@@ -974,9 +995,51 @@ async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn tui_channel_review_view_renders_service_owned_diagnostics() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let mut channels =
+        zen_agent_proto::control::channel_control_client::ChannelControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    channels
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    channels
+        .submit_channel_ingress(zen_agent_proto::control::SubmitChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "tui-review-msg-1".to_owned(),
+            external_thread_id: "subject:tui-review".to_owned(),
+            external_user_id: "sender@example.com".to_owned(),
+            text: "needs tui review".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let rendered = zen_agent_tui::run_channel_review_once_for_test(
+        endpoint.clone(),
+        Some("email.default".to_owned()),
+    )
+    .await?;
+
+    assert!(rendered.contains("tui-review-msg-1"));
+    assert!(rendered.contains("sender@example.com"));
+    assert!(rendered.contains("REVIEW_NEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn tui_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1183,11 +1246,9 @@ async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> 
     .await?;
 
     assert_eq!(reply.assistant_text, "stub-echo: hello tui client");
-    assert!(
-        events
-            .iter()
-            .any(|event| event.event_type == "AssistantDelta")
-    );
+    assert!(events
+        .iter()
+        .any(|event| event.event_type == "AssistantDelta"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -1335,7 +1396,7 @@ async fn tui_streaming_render_smoke() -> Result<()> {
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        StartSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, StartSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1348,7 +1409,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1364,7 +1425,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
 
 async fn interrupt_session(endpoint: String, session_id: String) -> Result<()> {
     use zen_agent_proto::control::{
-        InterruptSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, InterruptSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1386,7 +1447,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

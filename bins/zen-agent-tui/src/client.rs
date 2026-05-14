@@ -1,34 +1,6 @@
 use anyhow::Result;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
-    ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
-    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
-    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
-    ChannelSnapshot as ProtoChannelSnapshot,
-    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
-    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
-    DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAutonomyLevelRequest,
-    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetTaskDiagnosticsRequest,
-    GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
-    ImportSkillCandidateRequest, InterruptSessionRequest, ListAutonomyAuditEventsRequest,
-    ListChannelDeliveryAttemptsRequest, ListChannelThreadBindingsRequest, ListChannelsRequest,
-    ListDelegationScopesRequest, ListFollowUpsRequest,
-    ListGoalMemoryLinksRequest, ListProfileFactsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
-    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
-    SkillVersionSnapshot as ProtoSkillVersionSnapshot,
-    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
-    TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
-    WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
     approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
     channel_control_client::ChannelControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
@@ -38,6 +10,39 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
+    ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
+    ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
+    ChannelSnapshot as ProtoChannelSnapshot,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
+    DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAutonomyLevelRequest,
+    GetProviderStatusRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetTaskDiagnosticsRequest, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
+    ImportSkillCandidateRequest, InterruptSessionRequest, ListAutonomyAuditEventsRequest,
+    ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
+    ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
+    ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListProfileFactsRequest,
+    ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTasksRequest, ListWatchTriggersRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
+    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
+    SkillVersionSnapshot as ProtoSkillVersionSnapshot,
+    StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
+    TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
+    WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,6 +349,50 @@ pub struct ChannelThreadBindingSnapshot {
     pub external_thread_id: String,
     pub session_id: String,
     pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIdentityBindingSnapshot {
+    pub identity_binding_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingsSnapshot {
+    pub identity_bindings: Vec<ChannelIdentityBindingSnapshot>,
+    pub thread_bindings: Vec<ChannelThreadBindingSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingDecisionSnapshot {
+    pub binding_decision_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub decision_kind: String,
+    pub reason: String,
+    pub operator_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIngressDiagnosticSnapshot {
+    pub ingress_diagnostic_id: String,
+    pub adapter_id: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub binding_state: String,
+    pub duplicate_reason: String,
+    pub out_of_order_reason: String,
+    pub attachment_skipped_reason: String,
+    pub payload_hash: String,
+    pub cursor: String,
+    pub received_at: String,
+    pub normalized_at: String,
+    pub binding_decision_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -741,6 +790,71 @@ pub async fn fetch_channel_thread_bindings(
         .bindings
         .into_iter()
         .map(map_channel_thread_binding_snapshot)
+        .collect())
+}
+
+pub async fn fetch_channel_bindings(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<ChannelBindingsSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_bindings(ListChannelBindingsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    Ok(ChannelBindingsSnapshot {
+        identity_bindings: reply
+            .identity_bindings
+            .into_iter()
+            .map(map_channel_identity_binding_snapshot)
+            .collect(),
+        thread_bindings: reply
+            .thread_bindings
+            .into_iter()
+            .map(map_channel_thread_binding_snapshot)
+            .collect(),
+    })
+}
+
+pub async fn fetch_channel_binding_decisions(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_binding_decisions(ListChannelBindingDecisionsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .decisions
+        .into_iter()
+        .map(map_channel_binding_decision_snapshot)
+        .collect())
+}
+
+pub async fn fetch_channel_ingress_diagnostics(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_ingress_diagnostics(ListChannelIngressDiagnosticsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .diagnostics
+        .into_iter()
+        .map(map_channel_ingress_diagnostic_snapshot)
         .collect())
 }
 
@@ -1360,6 +1474,17 @@ fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
     }
 }
 
+fn map_channel_identity_binding_snapshot(
+    binding: ProtoChannelIdentityBindingSnapshot,
+) -> ChannelIdentityBindingSnapshot {
+    ChannelIdentityBindingSnapshot {
+        identity_binding_id: binding.identity_binding_id,
+        adapter_id: binding.adapter_id,
+        external_user_id: binding.external_user_id,
+        state: binding.state,
+    }
+}
+
 fn map_channel_thread_binding_snapshot(
     binding: ProtoChannelThreadBindingSnapshot,
 ) -> ChannelThreadBindingSnapshot {
@@ -1369,6 +1494,42 @@ fn map_channel_thread_binding_snapshot(
         external_thread_id: binding.external_thread_id,
         session_id: binding.session_id,
         state: binding.state,
+    }
+}
+
+fn map_channel_binding_decision_snapshot(
+    decision: ProtoChannelBindingDecisionSnapshot,
+) -> ChannelBindingDecisionSnapshot {
+    ChannelBindingDecisionSnapshot {
+        binding_decision_id: decision.binding_decision_id,
+        adapter_id: decision.adapter_id,
+        external_user_id: decision.external_user_id,
+        external_thread_id: decision.external_thread_id,
+        decision_kind: decision.decision_kind,
+        reason: decision.reason,
+        operator_id: decision.operator_id,
+        created_at: decision.created_at,
+    }
+}
+
+fn map_channel_ingress_diagnostic_snapshot(
+    diagnostic: ProtoChannelIngressDiagnosticSnapshot,
+) -> ChannelIngressDiagnosticSnapshot {
+    ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id,
+        adapter_id: diagnostic.adapter_id,
+        external_message_id: diagnostic.external_message_id,
+        external_thread_id: diagnostic.external_thread_id,
+        external_user_id: diagnostic.external_user_id,
+        binding_state: diagnostic.binding_state,
+        duplicate_reason: diagnostic.duplicate_reason,
+        out_of_order_reason: diagnostic.out_of_order_reason,
+        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
+        payload_hash: diagnostic.payload_hash,
+        cursor: diagnostic.cursor,
+        received_at: diagnostic.received_at,
+        normalized_at: diagnostic.normalized_at,
+        binding_decision_id: diagnostic.binding_decision_id,
     }
 }
 
@@ -1538,9 +1699,17 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 { None } else { Some(value) }
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }

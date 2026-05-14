@@ -225,12 +225,81 @@ pub(crate) enum ChannelCommand {
         external_user_id: String,
         text: String,
     },
+    Bindings {
+        adapter_id: Option<String>,
+    },
+    Approve {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+        #[arg(long = "workspace")]
+        workspace_id: String,
+        #[arg(long = "session")]
+        session_id: Option<String>,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "operator:cli")]
+        operator: String,
+    },
+    Reject {
+        adapter_id: String,
+        external_user_id: String,
+        external_thread_id: String,
+        #[arg(long = "workspace", default_value = "default")]
+        workspace_id: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "operator:cli")]
+        operator: String,
+    },
+    Reset {
+        #[command(subcommand)]
+        command: ChannelResetCommand,
+    },
+    Rebind {
+        thread_binding_id: String,
+        session_id: String,
+        #[arg(long = "workspace")]
+        workspace_id: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "operator:cli")]
+        operator: String,
+    },
+    Decisions {
+        adapter_id: Option<String>,
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
+    IngressDiagnostics {
+        adapter_id: Option<String>,
+        #[arg(default_value_t = 20)]
+        limit: usize,
+    },
     Threads {
         adapter_id: Option<String>,
     },
     Delivery {
         #[arg(default_value_t = 20)]
         limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ChannelResetCommand {
+    Identity {
+        binding_id: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "operator:cli")]
+        operator: String,
+    },
+    Thread {
+        binding_id: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, default_value = "operator:cli")]
+        operator: String,
     },
 }
 
@@ -413,9 +482,9 @@ pub(crate) enum MemoryCommand {
 #[cfg(test)]
 mod tests {
     use super::{
-        AutonomyCommand, AutonomyLevelCommand, ChannelCommand, Cli, Command, DelegationCommand,
-        ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand, StewardshipCommand,
-        StewardshipGoalCommand,
+        AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
+        DelegationCommand, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand,
+        StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -659,6 +728,70 @@ mod tests {
             Command::Channel {
                 command: ChannelCommand::Enable { adapter_id },
             } => assert_eq!(adapter_id, "feishu.default"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "channel",
+            "approve",
+            "feishu.default",
+            "user-1",
+            "thread-1",
+            "--workspace",
+            "default",
+            "--reason",
+            "operator approved",
+        ]);
+        match cli.command {
+            Command::Channel {
+                command:
+                    ChannelCommand::Approve {
+                        adapter_id,
+                        external_user_id,
+                        external_thread_id,
+                        workspace_id,
+                        session_id,
+                        reason,
+                        operator,
+                    },
+            } => {
+                assert_eq!(adapter_id, "feishu.default");
+                assert_eq!(external_user_id, "user-1");
+                assert_eq!(external_thread_id, "thread-1");
+                assert_eq!(workspace_id, "default");
+                assert_eq!(session_id, None);
+                assert_eq!(reason, "operator approved");
+                assert_eq!(operator, "operator:cli");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "channel",
+            "reset",
+            "thread",
+            "thread-binding-1",
+            "--reason",
+            "operator reset",
+        ]);
+        match cli.command {
+            Command::Channel {
+                command:
+                    ChannelCommand::Reset {
+                        command:
+                            ChannelResetCommand::Thread {
+                                binding_id,
+                                reason,
+                                operator,
+                            },
+                    },
+            } => {
+                assert_eq!(binding_id, "thread-binding-1");
+                assert_eq!(reason, "operator reset");
+                assert_eq!(operator, "operator:cli");
+            }
             other => panic!("unexpected command: {other:?}"),
         }
 
@@ -922,6 +1055,130 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         external_thread_id,
                         external_user_id,
                         text,
+                    )
+                    .await?
+                );
+            }
+            ChannelCommand::Bindings { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_bindings_command(endpoint, adapter_id).await?
+                );
+            }
+            ChannelCommand::Approve {
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                session_id,
+                reason,
+                operator,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_approve_command(
+                        endpoint,
+                        adapter_id,
+                        external_user_id,
+                        external_thread_id,
+                        workspace_id,
+                        session_id,
+                        reason,
+                        operator,
+                    )
+                    .await?
+                );
+            }
+            ChannelCommand::Reject {
+                adapter_id,
+                external_user_id,
+                external_thread_id,
+                workspace_id,
+                reason,
+                operator,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_reject_command(
+                        endpoint,
+                        adapter_id,
+                        external_user_id,
+                        external_thread_id,
+                        workspace_id,
+                        reason,
+                        operator,
+                    )
+                    .await?
+                );
+            }
+            ChannelCommand::Reset { command } => match command {
+                ChannelResetCommand::Identity {
+                    binding_id,
+                    reason,
+                    operator,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_channel_reset_command(
+                            endpoint,
+                            "identity".to_owned(),
+                            binding_id,
+                            reason,
+                            operator,
+                        )
+                        .await?
+                    );
+                }
+                ChannelResetCommand::Thread {
+                    binding_id,
+                    reason,
+                    operator,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_channel_reset_command(
+                            endpoint,
+                            "thread".to_owned(),
+                            binding_id,
+                            reason,
+                            operator,
+                        )
+                        .await?
+                    );
+                }
+            },
+            ChannelCommand::Rebind {
+                thread_binding_id,
+                session_id,
+                workspace_id,
+                reason,
+                operator,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_rebind_command(
+                        endpoint,
+                        thread_binding_id,
+                        session_id,
+                        workspace_id,
+                        reason,
+                        operator,
+                    )
+                    .await?
+                );
+            }
+            ChannelCommand::Decisions { adapter_id, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_decisions_command(endpoint, adapter_id, limit)
+                        .await?
+                );
+            }
+            ChannelCommand::IngressDiagnostics { adapter_id, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_channel_ingress_diagnostics_command(
+                        endpoint, adapter_id, limit
                     )
                     .await?
                 );

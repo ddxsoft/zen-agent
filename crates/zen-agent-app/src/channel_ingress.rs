@@ -6,6 +6,8 @@ pub struct ChannelIngressRequest {
     pub external_user_id: String,
     pub text: String,
     pub attachments_json: String,
+    pub cursor: Option<String>,
+    pub received_at: Option<String>,
     pub skill_names: Vec<String>,
 }
 
@@ -16,6 +18,10 @@ pub struct ChannelIngressResult {
     pub task_lifecycle_state: String,
     pub created_session: bool,
     pub duplicate_ingress: bool,
+    pub binding_state: String,
+    pub binding_decision_id: Option<String>,
+    pub ingress_diagnostic_id: Option<String>,
+    pub duplicate_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,4 +40,54 @@ pub struct ChannelThreadBindingSnapshot {
     pub external_thread_id: String,
     pub session_id: String,
     pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIdentityBindingSnapshot {
+    pub identity_binding_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub workspace_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingReviewRequest {
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub workspace_id: String,
+    pub session_id: Option<String>,
+    pub reason: String,
+    pub operator_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingDecisionSnapshot {
+    pub binding_decision_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub decision_kind: String,
+    pub reason: String,
+    pub operator_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIngressDiagnosticSnapshot {
+    pub ingress_diagnostic_id: String,
+    pub adapter_id: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub binding_state: String,
+    pub duplicate_reason: Option<String>,
+    pub out_of_order_reason: Option<String>,
+    pub attachment_skipped_reason: Option<String>,
+    pub payload_hash: String,
+    pub cursor: String,
+    pub received_at: String,
+    pub normalized_at: String,
+    pub binding_decision_id: Option<String>,
 }

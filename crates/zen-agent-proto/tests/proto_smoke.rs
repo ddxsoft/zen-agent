@@ -1,26 +1,26 @@
 use zen_agent_proto::control::{
-    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-    CancelTaskReply, ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply,
-    GetProviderStatusRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
-    GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply, ModelDescriptor,
-    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, TaskSnapshot, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply, approval_control_client::ApprovalControlClient,
-    autonomy_control_client::AutonomyControlClient,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
     extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
+    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
+    ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
+    GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
+    InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
+    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListTasksReply, ModelDescriptor, ProfileFactSnapshot,
+    ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -174,6 +174,71 @@ fn proto_exposes_phase5_extension_ingress_contract() {
 }
 
 #[test]
+fn proto_exposes_v051_channel_binding_review_contract() {
+    let _client = std::any::type_name::<ChannelControlClient<tonic::transport::Channel>>();
+    let submit = zen_agent_proto::control::SubmitChannelIngressReply {
+        binding_state: "REVIEW_NEEDED".to_owned(),
+        binding_decision_id: "decision-1".to_owned(),
+        ingress_diagnostic_id: "diag-1".to_owned(),
+        duplicate_reason: String::new(),
+        ..Default::default()
+    };
+    let bindings = zen_agent_proto::control::ListChannelBindingsReply {
+        identity_bindings: vec![zen_agent_proto::control::ChannelIdentityBindingSnapshot {
+            identity_binding_id: "identity-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "user-1".to_owned(),
+            state: "REVIEW_NEEDED".to_owned(),
+        }],
+        thread_bindings: vec![zen_agent_proto::control::ChannelThreadBindingSnapshot {
+            thread_binding_id: "thread-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_thread_id: "thread-1".to_owned(),
+            session_id: String::new(),
+            state: "REVIEW_NEEDED".to_owned(),
+        }],
+    };
+    let decision = zen_agent_proto::control::ApproveChannelBindingReply {
+        decision: Some(zen_agent_proto::control::ChannelBindingDecisionSnapshot {
+            binding_decision_id: "decision-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "user-1".to_owned(),
+            external_thread_id: "thread-1".to_owned(),
+            decision_kind: "APPROVED".to_owned(),
+            reason: "operator approved".to_owned(),
+            operator_id: "operator:test".to_owned(),
+            created_at: "2026-05-14T00:00:00Z".to_owned(),
+        }),
+    };
+    let diagnostics = zen_agent_proto::control::ListChannelIngressDiagnosticsReply {
+        diagnostics: vec![zen_agent_proto::control::ChannelIngressDiagnosticSnapshot {
+            ingress_diagnostic_id: "diag-1".to_owned(),
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "msg-1".to_owned(),
+            external_thread_id: "thread-1".to_owned(),
+            external_user_id: "user-1".to_owned(),
+            binding_state: "REVIEW_NEEDED".to_owned(),
+            duplicate_reason: String::new(),
+            out_of_order_reason: String::new(),
+            attachment_skipped_reason: "unsupported attachment".to_owned(),
+            payload_hash: "sha256:abc".to_owned(),
+            cursor: "cursor-1".to_owned(),
+            received_at: "2026-05-14T00:00:00Z".to_owned(),
+            normalized_at: "2026-05-14T00:00:00Z".to_owned(),
+            binding_decision_id: "decision-1".to_owned(),
+        }],
+    };
+
+    assert_eq!(submit.binding_state, "REVIEW_NEEDED");
+    assert_eq!(bindings.identity_bindings[0].state, "REVIEW_NEEDED");
+    assert_eq!(
+        decision.decision.as_ref().expect("decision").decision_kind,
+        "APPROVED"
+    );
+    assert_eq!(diagnostics.diagnostics[0].payload_hash, "sha256:abc");
+}
+
+#[test]
 fn proto_exposes_direct_prompt_skill_injection_contract() {
     let submit = SubmitPromptRequest {
         session_id: "session-1".to_owned(),
@@ -296,17 +361,13 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
-    assert!(
-        reply
-            .latest_failure_chain
-            .contains("provider_error: timeout")
-    );
+    assert!(reply
+        .latest_failure_chain
+        .contains("provider_error: timeout"));
     assert!(reply.latest_recovery_path.contains("projection=REBUILT"));
-    assert!(
-        reply
-            .latest_replay_rebuild_source
-            .contains("projection=REBUILT")
-    );
+    assert!(reply
+        .latest_replay_rebuild_source
+        .contains("projection=REBUILT"));
 }
 
 #[test]

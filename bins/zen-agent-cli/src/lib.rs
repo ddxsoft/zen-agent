@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -476,6 +476,126 @@ pub fn format_channel_thread_bindings(bindings: &[client::ChannelThreadBindingSn
         .join("\n")
 }
 
+pub fn format_channel_bindings(snapshot: &client::ChannelBindingsSnapshot) -> String {
+    let identity = snapshot
+        .identity_bindings
+        .iter()
+        .map(|binding| {
+            format!(
+                concat!(
+                    "identity_binding_id: {identity_binding_id}\n",
+                    "adapter_id: {adapter_id}\n",
+                    "external_user_id: {external_user_id}\n",
+                    "state: {state}\n"
+                ),
+                identity_binding_id = binding.identity_binding_id,
+                adapter_id = binding.adapter_id,
+                external_user_id = binding.external_user_id,
+                state = binding.state,
+            )
+        })
+        .collect::<Vec<_>>();
+    let thread = snapshot
+        .thread_bindings
+        .iter()
+        .map(|binding| {
+            format!(
+                concat!(
+                    "thread_binding_id: {thread_binding_id}\n",
+                    "adapter_id: {adapter_id}\n",
+                    "external_thread_id: {external_thread_id}\n",
+                    "session_id: {session_id}\n",
+                    "state: {state}\n"
+                ),
+                thread_binding_id = binding.thread_binding_id,
+                adapter_id = binding.adapter_id,
+                external_thread_id = binding.external_thread_id,
+                session_id = binding.session_id,
+                state = binding.state,
+            )
+        })
+        .collect::<Vec<_>>();
+    [identity, thread]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_channel_binding_decisions(
+    decisions: &[client::ChannelBindingDecisionSnapshot],
+) -> String {
+    decisions
+        .iter()
+        .map(|decision| {
+            format!(
+                concat!(
+                    "binding_decision_id: {binding_decision_id}\n",
+                    "adapter_id: {adapter_id}\n",
+                    "external_user_id: {external_user_id}\n",
+                    "external_thread_id: {external_thread_id}\n",
+                    "decision_kind: {decision_kind}\n",
+                    "reason: {reason}\n",
+                    "operator_id: {operator_id}\n",
+                    "created_at: {created_at}\n"
+                ),
+                binding_decision_id = decision.binding_decision_id,
+                adapter_id = decision.adapter_id,
+                external_user_id = decision.external_user_id,
+                external_thread_id = decision.external_thread_id,
+                decision_kind = decision.decision_kind,
+                reason = decision.reason,
+                operator_id = decision.operator_id,
+                created_at = decision.created_at,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_channel_ingress_diagnostics(
+    diagnostics: &[client::ChannelIngressDiagnosticSnapshot],
+) -> String {
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                concat!(
+                    "ingress_diagnostic_id: {ingress_diagnostic_id}\n",
+                    "adapter_id: {adapter_id}\n",
+                    "external_message_id: {external_message_id}\n",
+                    "external_thread_id: {external_thread_id}\n",
+                    "external_user_id: {external_user_id}\n",
+                    "binding_state: {binding_state}\n",
+                    "duplicate_reason: {duplicate_reason}\n",
+                    "out_of_order_reason: {out_of_order_reason}\n",
+                    "attachment_skipped_reason: {attachment_skipped_reason}\n",
+                    "payload_hash: {payload_hash}\n",
+                    "cursor: {cursor}\n",
+                    "received_at: {received_at}\n",
+                    "normalized_at: {normalized_at}\n",
+                    "binding_decision_id: {binding_decision_id}\n"
+                ),
+                ingress_diagnostic_id = diagnostic.ingress_diagnostic_id,
+                adapter_id = diagnostic.adapter_id,
+                external_message_id = diagnostic.external_message_id,
+                external_thread_id = diagnostic.external_thread_id,
+                external_user_id = diagnostic.external_user_id,
+                binding_state = diagnostic.binding_state,
+                duplicate_reason = diagnostic.duplicate_reason,
+                out_of_order_reason = diagnostic.out_of_order_reason,
+                attachment_skipped_reason = diagnostic.attachment_skipped_reason,
+                payload_hash = diagnostic.payload_hash,
+                cursor = diagnostic.cursor,
+                received_at = diagnostic.received_at,
+                normalized_at = diagnostic.normalized_at,
+                binding_decision_id = diagnostic.binding_decision_id,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_channel_delivery_attempts(
     attempts: &[client::ChannelDeliveryAttemptSnapshot],
 ) -> String {
@@ -597,13 +717,21 @@ pub fn format_channel_ingress_submit(result: &client::ChannelIngressSubmitSnapsh
             "task_id: {task_id}\n",
             "task_state: {task_state}\n",
             "created_session: {created_session}\n",
-            "duplicate_ingress: {duplicate_ingress}\n"
+            "duplicate_ingress: {duplicate_ingress}\n",
+            "binding_state: {binding_state}\n",
+            "binding_decision_id: {binding_decision_id}\n",
+            "ingress_diagnostic_id: {ingress_diagnostic_id}\n",
+            "duplicate_reason: {duplicate_reason}\n"
         ),
         session_id = result.session_id,
         task_id = result.task_id,
         task_state = result.task_lifecycle_state,
         created_session = result.created_session,
         duplicate_ingress = result.duplicate_ingress,
+        binding_state = result.binding_state,
+        binding_decision_id = result.binding_decision_id,
+        ingress_diagnostic_id = result.ingress_diagnostic_id,
+        duplicate_reason = result.duplicate_reason,
     )
 }
 
@@ -850,6 +978,117 @@ pub async fn run_channel_threads_command(
 ) -> Result<String> {
     let bindings = client::list_channel_thread_bindings(endpoint, adapter_id).await?;
     Ok(format_channel_thread_bindings(&bindings))
+}
+
+pub async fn run_channel_bindings_command(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<String> {
+    let bindings = client::list_channel_bindings(endpoint, adapter_id).await?;
+    Ok(format_channel_bindings(&bindings))
+}
+
+pub async fn run_channel_approve_command(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+    workspace_id: String,
+    session_id: Option<String>,
+    reason: String,
+    operator_id: String,
+) -> Result<String> {
+    let decision = client::approve_channel_binding(
+        endpoint,
+        adapter_id,
+        external_user_id,
+        external_thread_id,
+        workspace_id,
+        session_id,
+        reason,
+        operator_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("channel binding not approved"))?;
+    Ok(format_channel_binding_decisions(&[decision]))
+}
+
+pub async fn run_channel_reject_command(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+    workspace_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<String> {
+    let decision = client::reject_channel_binding(
+        endpoint,
+        adapter_id,
+        external_user_id,
+        external_thread_id,
+        workspace_id,
+        reason,
+        operator_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("channel binding not rejected"))?;
+    Ok(format_channel_binding_decisions(&[decision]))
+}
+
+pub async fn run_channel_reset_command(
+    endpoint: String,
+    binding_kind: String,
+    binding_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<String> {
+    let reset =
+        client::reset_channel_binding(endpoint, binding_kind, binding_id, reason, operator_id)
+            .await?;
+    Ok(format_channel_bindings(&client::ChannelBindingsSnapshot {
+        identity_bindings: reset.identity_binding.into_iter().collect(),
+        thread_bindings: reset.thread_binding.into_iter().collect(),
+    }))
+}
+
+pub async fn run_channel_rebind_command(
+    endpoint: String,
+    thread_binding_id: String,
+    session_id: String,
+    workspace_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<String> {
+    let binding = client::rebind_channel_thread(
+        endpoint,
+        thread_binding_id,
+        session_id,
+        workspace_id,
+        reason,
+        operator_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("thread binding not rebound"))?;
+    Ok(format_channel_thread_bindings(&[binding]))
+}
+
+pub async fn run_channel_decisions_command(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let decisions = client::list_channel_binding_decisions(endpoint, adapter_id, limit).await?;
+    Ok(format_channel_binding_decisions(&decisions))
+}
+
+pub async fn run_channel_ingress_diagnostics_command(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let diagnostics = client::list_channel_ingress_diagnostics(endpoint, adapter_id, limit).await?;
+    Ok(format_channel_ingress_diagnostics(&diagnostics))
 }
 
 pub async fn run_channel_delivery_command(endpoint: String, limit: usize) -> Result<String> {

@@ -1,4 +1,6 @@
-use zen_agent_app::{build_sqlite_backed_app_service, ChannelIngressRequest};
+use zen_agent_app::{
+    build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
+};
 
 #[tokio::test]
 async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_truth(
@@ -7,6 +9,17 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
     service.ensure_builtin_channel_seeds().await?;
     service
         .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "user@example.com".to_owned(),
+            external_thread_id: "subject:demo".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approved delivery path".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
         .await?;
 
     let result = service
@@ -17,6 +30,8 @@ async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_tr
             external_user_id: "user@example.com".to_owned(),
             text: "please draft a reply".to_owned(),
             attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
             skill_names: vec![],
         })
         .await?;

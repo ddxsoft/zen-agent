@@ -1,12 +1,25 @@
 use anyhow::Result;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ApproveChannelBindingRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelFollowUpRequest, CancelTaskRequest,
+    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
+    ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, CreateFollowUpRequest,
@@ -19,23 +32,26 @@ use zen_agent_proto::control::{
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
-    GrantDelegationScopeRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
-    ListAutonomyAuditEventsRequest, ListChannelDeliveryAttemptsRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
+    ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
+    ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
-    ListGoalMemoryLinksRequest, ListModelsRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
+    ListGoalMemoryLinksRequest, ListModelsRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
+    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
+    ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RebindChannelThreadRequest,
+    RejectChannelBindingRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
-    ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
-    RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, SetAutonomyLevelRequest,
-    SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    SetAutonomyLevelRequest, SetChannelEnabledRequest,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
@@ -43,16 +59,6 @@ use zen_agent_proto::control::{
     TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,6 +422,56 @@ pub struct ChannelThreadBindingSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIdentityBindingSnapshot {
+    pub identity_binding_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingsSnapshot {
+    pub identity_bindings: Vec<ChannelIdentityBindingSnapshot>,
+    pub thread_bindings: Vec<ChannelThreadBindingSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingResetSnapshot {
+    pub identity_binding: Option<ChannelIdentityBindingSnapshot>,
+    pub thread_binding: Option<ChannelThreadBindingSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBindingDecisionSnapshot {
+    pub binding_decision_id: String,
+    pub adapter_id: String,
+    pub external_user_id: String,
+    pub external_thread_id: String,
+    pub decision_kind: String,
+    pub reason: String,
+    pub operator_id: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelIngressDiagnosticSnapshot {
+    pub ingress_diagnostic_id: String,
+    pub adapter_id: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub binding_state: String,
+    pub duplicate_reason: String,
+    pub out_of_order_reason: String,
+    pub attachment_skipped_reason: String,
+    pub payload_hash: String,
+    pub cursor: String,
+    pub received_at: String,
+    pub normalized_at: String,
+    pub binding_decision_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelDeliveryAttemptSnapshot {
     pub delivery_attempt_id: String,
     pub egress_event_id: String,
@@ -437,6 +493,10 @@ pub struct ChannelIngressSubmitSnapshot {
     pub task_lifecycle_state: String,
     pub created_session: bool,
     pub duplicate_ingress: bool,
+    pub binding_state: String,
+    pub binding_decision_id: String,
+    pub ingress_diagnostic_id: String,
+    pub duplicate_reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -878,7 +938,177 @@ pub async fn submit_channel_ingress(
         task_lifecycle_state: reply.task_lifecycle_state,
         created_session: reply.created_session,
         duplicate_ingress: reply.duplicate_ingress,
+        binding_state: reply.binding_state,
+        binding_decision_id: reply.binding_decision_id,
+        ingress_diagnostic_id: reply.ingress_diagnostic_id,
+        duplicate_reason: reply.duplicate_reason,
     })
+}
+
+pub async fn list_channel_bindings(
+    endpoint: String,
+    adapter_id: Option<String>,
+) -> Result<ChannelBindingsSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_bindings(ListChannelBindingsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    Ok(ChannelBindingsSnapshot {
+        identity_bindings: reply
+            .identity_bindings
+            .into_iter()
+            .map(map_channel_identity_binding_snapshot)
+            .collect(),
+        thread_bindings: reply
+            .thread_bindings
+            .into_iter()
+            .map(map_channel_thread_binding_snapshot)
+            .collect(),
+    })
+}
+
+pub async fn approve_channel_binding(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+    workspace_id: String,
+    session_id: Option<String>,
+    reason: String,
+    operator_id: String,
+) -> Result<Option<ChannelBindingDecisionSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .approve_channel_binding(ApproveChannelBindingRequest {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            session_id: session_id.unwrap_or_default(),
+            reason,
+            operator_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.decision.map(map_channel_binding_decision_snapshot))
+}
+
+pub async fn reject_channel_binding(
+    endpoint: String,
+    adapter_id: String,
+    external_user_id: String,
+    external_thread_id: String,
+    workspace_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<Option<ChannelBindingDecisionSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .reject_channel_binding(RejectChannelBindingRequest {
+            adapter_id,
+            external_user_id,
+            external_thread_id,
+            workspace_id,
+            reason,
+            operator_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.decision.map(map_channel_binding_decision_snapshot))
+}
+
+pub async fn reset_channel_binding(
+    endpoint: String,
+    binding_kind: String,
+    binding_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<ChannelBindingResetSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .reset_channel_binding(ResetChannelBindingRequest {
+            binding_kind,
+            binding_id,
+            reason,
+            operator_id,
+        })
+        .await?
+        .into_inner();
+    Ok(ChannelBindingResetSnapshot {
+        identity_binding: reply
+            .identity_binding
+            .map(map_channel_identity_binding_snapshot),
+        thread_binding: reply
+            .thread_binding
+            .map(map_channel_thread_binding_snapshot),
+    })
+}
+
+pub async fn rebind_channel_thread(
+    endpoint: String,
+    thread_binding_id: String,
+    session_id: String,
+    workspace_id: String,
+    reason: String,
+    operator_id: String,
+) -> Result<Option<ChannelThreadBindingSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .rebind_channel_thread(RebindChannelThreadRequest {
+            thread_binding_id,
+            session_id,
+            workspace_id,
+            reason,
+            operator_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .thread_binding
+        .map(map_channel_thread_binding_snapshot))
+}
+
+pub async fn list_channel_binding_decisions(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<ChannelBindingDecisionSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_binding_decisions(ListChannelBindingDecisionsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .decisions
+        .into_iter()
+        .map(map_channel_binding_decision_snapshot)
+        .collect())
+}
+
+pub async fn list_channel_ingress_diagnostics(
+    endpoint: String,
+    adapter_id: Option<String>,
+    limit: usize,
+) -> Result<Vec<ChannelIngressDiagnosticSnapshot>> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .list_channel_ingress_diagnostics(ListChannelIngressDiagnosticsRequest {
+            adapter_id: adapter_id.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .diagnostics
+        .into_iter()
+        .map(map_channel_ingress_diagnostic_snapshot)
+        .collect())
 }
 
 pub async fn list_channel_thread_bindings(
@@ -2025,6 +2255,17 @@ fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
     }
 }
 
+fn map_channel_identity_binding_snapshot(
+    binding: ProtoChannelIdentityBindingSnapshot,
+) -> ChannelIdentityBindingSnapshot {
+    ChannelIdentityBindingSnapshot {
+        identity_binding_id: binding.identity_binding_id,
+        adapter_id: binding.adapter_id,
+        external_user_id: binding.external_user_id,
+        state: binding.state,
+    }
+}
+
 fn map_channel_thread_binding_snapshot(
     binding: ProtoChannelThreadBindingSnapshot,
 ) -> ChannelThreadBindingSnapshot {
@@ -2034,6 +2275,42 @@ fn map_channel_thread_binding_snapshot(
         external_thread_id: binding.external_thread_id,
         session_id: binding.session_id,
         state: binding.state,
+    }
+}
+
+fn map_channel_binding_decision_snapshot(
+    decision: ProtoChannelBindingDecisionSnapshot,
+) -> ChannelBindingDecisionSnapshot {
+    ChannelBindingDecisionSnapshot {
+        binding_decision_id: decision.binding_decision_id,
+        adapter_id: decision.adapter_id,
+        external_user_id: decision.external_user_id,
+        external_thread_id: decision.external_thread_id,
+        decision_kind: decision.decision_kind,
+        reason: decision.reason,
+        operator_id: decision.operator_id,
+        created_at: decision.created_at,
+    }
+}
+
+fn map_channel_ingress_diagnostic_snapshot(
+    diagnostic: ProtoChannelIngressDiagnosticSnapshot,
+) -> ChannelIngressDiagnosticSnapshot {
+    ChannelIngressDiagnosticSnapshot {
+        ingress_diagnostic_id: diagnostic.ingress_diagnostic_id,
+        adapter_id: diagnostic.adapter_id,
+        external_message_id: diagnostic.external_message_id,
+        external_thread_id: diagnostic.external_thread_id,
+        external_user_id: diagnostic.external_user_id,
+        binding_state: diagnostic.binding_state,
+        duplicate_reason: diagnostic.duplicate_reason,
+        out_of_order_reason: diagnostic.out_of_order_reason,
+        attachment_skipped_reason: diagnostic.attachment_skipped_reason,
+        payload_hash: diagnostic.payload_hash,
+        cursor: diagnostic.cursor,
+        received_at: diagnostic.received_at,
+        normalized_at: diagnostic.normalized_at,
+        binding_decision_id: diagnostic.binding_decision_id,
     }
 }
 
@@ -2233,9 +2510,17 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 { None } else { Some(value) }
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }

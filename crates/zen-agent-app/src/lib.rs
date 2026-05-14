@@ -15,13 +15,13 @@ mod skill_context;
 mod stewardship;
 mod transcript_projection;
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zen_agent_adapters::{
     NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
     StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
@@ -38,18 +38,20 @@ use zen_agent_ports::{
     RuntimeEventStorePort,
 };
 
-pub use channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot};
 pub use autonomy_policy::{
     AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
     AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
 };
+pub use channel_delivery::{ChannelDeliveryAttemptSnapshot, QueuedChannelDeliverySnapshot};
 pub use channel_ingress::{
-    ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
+    ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest, ChannelIdentityBindingSnapshot,
+    ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot,
+    ChannelThreadBindingSnapshot,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
-pub use context_recovery::{SessionPromptContext, load_or_rebuild_session_prompt_context};
+pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use follow_up_scheduler::{
     CreateWatchTriggerRequest, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
 };
@@ -649,8 +651,8 @@ pub async fn build_projection_read_test_service_with_database_url(
     ))
 }
 
-pub async fn build_memory_recall_failing_test_service()
--> anyhow::Result<RecallFailingTestAppService> {
+pub async fn build_memory_recall_failing_test_service(
+) -> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-recall-failing-app-{}.sqlite3",
@@ -739,8 +741,8 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
     ))
 }
 
-pub async fn build_profile_recall_failing_test_service()
--> anyhow::Result<ProfileRecallFailingTestAppService> {
+pub async fn build_profile_recall_failing_test_service(
+) -> anyhow::Result<ProfileRecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-profile-recall-failing-app-{}.sqlite3",

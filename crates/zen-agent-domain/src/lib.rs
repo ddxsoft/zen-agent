@@ -39,11 +39,12 @@ pub use budget::{
     BudgetChargeId, BudgetChargeRecord, BudgetScope, BudgetUsageSnapshot, PersonalBudgetLimit,
 };
 pub use channel::{
-    Channel, ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
-    DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind, IngressEvent,
-    IngressEventId, IngressEventKind,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelBindingDecisionKind,
+    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
+    EgressEvent, EgressEventId, EgressEventKind, IngressEvent, IngressEventId, IngressEventKind,
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
