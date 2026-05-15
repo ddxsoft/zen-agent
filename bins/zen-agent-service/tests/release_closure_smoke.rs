@@ -755,6 +755,173 @@ async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_tr
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggregate() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+
+    let status =
+        zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone()))
+            .await?;
+    assert!(status.contains("SubmitChannelIngress"));
+    assert!(status.contains("GetTaskDiagnostics"));
+    assert!(status.contains("ListWatchTriggers"));
+
+    let enabled = zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(enabled.contains("adapter_id: email.default"));
+
+    let transport = zen_agent_cli::run_channel_transport_test_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+    )
+    .await?;
+    assert!(transport.contains("status: PILOT_READY"));
+
+    let review = zen_agent_cli::run_channel_transport_poll_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        None,
+        10,
+    )
+    .await?;
+    assert!(review.contains("polled_messages: 1"));
+    assert!(review.contains("review_needed: 1"));
+
+    let _approved = zen_agent_cli::run_channel_approve_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        "pilot@example.com".to_owned(),
+        "subject:v0.5.2-pilot".to_owned(),
+        "default".to_owned(),
+        None,
+        "approve v0.5.2 pilot sender".to_owned(),
+        "operator:m5".to_owned(),
+    )
+    .await?;
+
+    let accepted_poll = zen_agent_cli::run_channel_transport_poll_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        None,
+        10,
+    )
+    .await?;
+    assert!(accepted_poll.contains("accepted_messages: 1"));
+    assert!(accepted_poll.contains("review_needed: 0"));
+
+    let accepted = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        "m5-msg-1".to_owned(),
+        "subject:v0.5.2-pilot".to_owned(),
+        "pilot@example.com".to_owned(),
+        "pilot evidence for release validation".to_owned(),
+    )
+    .await?;
+    let session_id = extract_field(&accepted, "session_id");
+    let task_id = extract_field(&accepted, "task_id");
+    assert!(accepted.contains("binding_state: ACTIVE"));
+    assert!(!session_id.is_empty());
+    assert!(!task_id.is_empty());
+
+    let task = zen_agent_cli::run_inspect_task_command(endpoint.clone(), task_id, 0, 50).await?;
+    assert!(task.contains("channel_source.adapter_id: email.default"));
+    assert!(task.contains("channel_source.external_thread_id: subject:v0.5.2-pilot"));
+    assert!(task.contains("channel_source.external_message_id: m5-msg-1"));
+
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "v0.5.2 release goal".to_owned(),
+        "pilot evidence is linked".to_owned(),
+        "release closure".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+
+    let follow_up = zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id.clone(),
+        session_id.clone(),
+        "prepare a draft reply".to_owned(),
+    )
+    .await?;
+    let follow_up_id = extract_field(&follow_up, "follow_up_task_id");
+
+    let level = zen_agent_cli::run_autonomy_level_set_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        "DRAFT_ONLY".to_owned(),
+    )
+    .await?;
+    assert!(level.contains("level: DRAFT_ONLY"));
+
+    let ready = zen_agent_cli::run_trigger_resume_command(
+        endpoint.clone(),
+        follow_up_id.clone(),
+        "release validation ready".to_owned(),
+    )
+    .await?;
+    assert!(ready.contains("state: READY"));
+
+    let draft = zen_agent_cli::run_follow_up_draft_resume_command(
+        endpoint.clone(),
+        follow_up_id,
+        "prepare release validation draft".to_owned(),
+    )
+    .await?;
+    let draft_task_id = extract_field(&draft, "draft_task_id");
+    assert!(draft.contains("draft_status: DRAFT_CREATED"));
+    assert!(!draft_task_id.is_empty());
+
+    let delivery = zen_agent_cli::run_channel_delivery_command(endpoint.clone(), 20).await?;
+    assert!(!delivery.contains(&draft_task_id));
+
+    let memory = zen_agent_cli::run_goal_memory_list_command(endpoint.clone(), goal_id, 20).await?;
+    assert!(memory.contains("FOLLOW_UP_TASK"));
+    assert!(memory.contains("TASK"));
+
+    let aggregate = zen_agent_cli::run_aggregated_diagnostics_command(
+        endpoint.clone(),
+        Some(session_id.clone()),
+        None,
+        None,
+        20,
+    )
+    .await?;
+    assert!(aggregate.contains("scope_kind: SESSION"));
+    assert!(aggregate.contains("latest_channel_adapter_id: email.default"));
+    assert!(aggregate.contains("latest_draft_status: DRAFT_CREATED"));
+    assert!(aggregate.contains("goal_memory_link_count: "));
+
+    let tui = zen_agent_tui::run_aggregated_diagnostics_once_for_test(
+        endpoint.clone(),
+        Some(session_id),
+        None,
+        None,
+        20,
+        120,
+        24,
+    )
+    .await?;
+    assert!(tui.contains("SESSION"));
+    assert!(tui.contains("DRAFT_CREATED"));
+
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
