@@ -15,7 +15,7 @@ use std::io::{stdout, Stdout};
 use crate::client::{
     ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelBindingDecisionSnapshot,
     ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelSnapshot, ChannelTransportPilotSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelTransportPilotSnapshot,
     ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
     FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
@@ -904,7 +904,7 @@ pub fn render_session_diagnostics_to_string(
 pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnosticsSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(7),
+        Constraint::Length(8),
         Constraint::Min(8),
     ])
     .split(frame.area());
@@ -920,7 +920,7 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
 
     frame.render_widget(
         Paragraph::new(format!(
-            "latest_approval: {}\napproval_safety: {}\nexplain: {}\nbackground_jobs: {}\ntool_calls: {}",
+            "latest_approval: {}\napproval_safety: {}\nchannel_source: {}\nexplain: {}\nbackground_jobs: {}\ntool_calls: {}",
             snapshot
                 .latest_approval
                 .as_ref()
@@ -930,6 +930,11 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
                 .latest_approval
                 .as_ref()
                 .map(format_approval_safety_summary)
+                .unwrap_or_default(),
+            snapshot
+                .channel_prompt_evidence
+                .as_ref()
+                .map(format_channel_prompt_evidence_summary)
                 .unwrap_or_default(),
             format_explainability_summary(
                 non_empty_str(&snapshot.latest_failure_chain),
@@ -993,6 +998,33 @@ pub fn render_task_diagnostics_to_string(
     terminal
         .draw(|frame| draw_task_diagnostics_dashboard(frame, snapshot))
         .expect("draw task diagnostics");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_channel_prompt_evidence_for_test(
+    snapshot: &ChannelPromptEvidenceSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(format_channel_prompt_evidence_summary(snapshot))
+                    .block(Block::default().title("Channel Source").borders(Borders::ALL)),
+                frame.area(),
+            );
+        })
+        .expect("draw channel prompt evidence");
 
     let buffer = terminal.backend().buffer().clone();
     buffer
@@ -1740,6 +1772,17 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_contract_kind,
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
+    )
+}
+
+fn format_channel_prompt_evidence_summary(snapshot: &ChannelPromptEvidenceSnapshot) -> String {
+    format!(
+        "{} {} {} {} {}",
+        snapshot.adapter_id,
+        snapshot.external_message_id,
+        snapshot.external_thread_id,
+        snapshot.binding_state,
+        snapshot.attachment_skipped_reason
     )
 }
 

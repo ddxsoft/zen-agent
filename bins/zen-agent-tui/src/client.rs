@@ -258,6 +258,13 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
     pub latest_replay_rebuild_source: Option<String>,
+    pub latest_channel_message_id: Option<String>,
+    pub latest_channel_user_id: Option<String>,
+    pub latest_channel_identity_binding_id: Option<String>,
+    pub latest_channel_thread_binding_id: Option<String>,
+    pub latest_channel_attachment_skipped_reason: Option<String>,
+    pub latest_channel_ingress_diagnostic_id: Option<String>,
+    pub latest_channel_source_event_id: Option<String>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
 }
@@ -310,6 +317,13 @@ impl SessionDiagnosticsSnapshot {
             latest_stuck_reason: None,
             latest_recovery_path: None,
             latest_replay_rebuild_source: None,
+            latest_channel_message_id: None,
+            latest_channel_user_id: None,
+            latest_channel_identity_binding_id: None,
+            latest_channel_thread_binding_id: None,
+            latest_channel_attachment_skipped_reason: None,
+            latest_channel_ingress_diagnostic_id: None,
+            latest_channel_source_event_id: None,
             profile_context_state: None,
             profile_context_count: None,
         }
@@ -393,6 +407,23 @@ pub struct ChannelIngressDiagnosticSnapshot {
     pub received_at: String,
     pub normalized_at: String,
     pub binding_decision_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelPromptEvidenceSnapshot {
+    pub task_id: String,
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub risk_class: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub identity_binding_id: String,
+    pub thread_binding_id: String,
+    pub binding_state: String,
+    pub attachment_skipped_reason: String,
+    pub ingress_diagnostic_id: String,
+    pub source_ingress_event_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -546,6 +577,7 @@ pub struct TaskDiagnosticsSnapshot {
     pub background_jobs: Vec<BackgroundJobSnapshot>,
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventSnapshot>,
+    pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
     pub latest_failure_chain: String,
     pub latest_stuck_reason: String,
     pub latest_recovery_path: String,
@@ -770,6 +802,17 @@ pub async fn fetch_session_diagnostics(
         latest_stuck_reason: non_empty(reply.latest_stuck_reason),
         latest_recovery_path: non_empty(reply.latest_recovery_path),
         latest_replay_rebuild_source: non_empty(reply.latest_replay_rebuild_source),
+        latest_channel_message_id: non_empty(reply.latest_channel_message_id),
+        latest_channel_user_id: non_empty(reply.latest_channel_user_id),
+        latest_channel_identity_binding_id: non_empty(reply.latest_channel_identity_binding_id),
+        latest_channel_thread_binding_id: non_empty(reply.latest_channel_thread_binding_id),
+        latest_channel_attachment_skipped_reason: non_empty(
+            reply.latest_channel_attachment_skipped_reason,
+        ),
+        latest_channel_ingress_diagnostic_id: non_empty(
+            reply.latest_channel_ingress_diagnostic_id,
+        ),
+        latest_channel_source_event_id: non_empty(reply.latest_channel_source_event_id),
         profile_context_state: non_empty(reply.profile_context_state),
         profile_context_count: non_zero(reply.profile_context_count),
     })
@@ -1327,11 +1370,34 @@ pub async fn fetch_task_diagnostics(
             .into_iter()
             .map(map_task_event_snapshot)
             .collect(),
+        channel_prompt_evidence: reply
+            .channel_prompt_evidence
+            .map(map_channel_prompt_evidence_snapshot),
         latest_failure_chain: reply.latest_failure_chain,
         latest_stuck_reason: reply.latest_stuck_reason,
         latest_recovery_path: reply.latest_recovery_path,
         latest_replay_rebuild_source: reply.latest_replay_rebuild_source,
     })
+}
+
+fn map_channel_prompt_evidence_snapshot(
+    snapshot: zen_agent_proto::control::ChannelPromptEvidenceSnapshot,
+) -> ChannelPromptEvidenceSnapshot {
+    ChannelPromptEvidenceSnapshot {
+        task_id: snapshot.task_id,
+        adapter_id: snapshot.adapter_id,
+        channel_kind: snapshot.channel_kind,
+        risk_class: snapshot.risk_class,
+        external_message_id: snapshot.external_message_id,
+        external_thread_id: snapshot.external_thread_id,
+        external_user_id: snapshot.external_user_id,
+        identity_binding_id: snapshot.identity_binding_id,
+        thread_binding_id: snapshot.thread_binding_id,
+        binding_state: snapshot.binding_state,
+        attachment_skipped_reason: snapshot.attachment_skipped_reason,
+        ingress_diagnostic_id: snapshot.ingress_diagnostic_id,
+        source_ingress_event_id: snapshot.source_ingress_event_id,
+    }
 }
 
 pub async fn interrupt_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {

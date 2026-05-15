@@ -1,4 +1,7 @@
-use crate::{memory_context::render_memory_context, skill_context::render_skill_context};
+use crate::{
+    channel_ingress::ChannelPromptEvidenceSnapshot, memory_context::render_memory_context,
+    skill_context::render_skill_context,
+};
 use anyhow::Result;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, MemoryRecord, ModelMessage, ProfileFact, RuntimeEventKind,
@@ -36,11 +39,47 @@ pub struct RecoveryPromptInputs<'a> {
     pub replay_event_count: usize,
 }
 
+pub fn render_channel_prompt_evidence(
+    evidence: Option<&ChannelPromptEvidenceSnapshot>,
+) -> String {
+    let Some(evidence) = evidence else {
+        return String::new();
+    };
+
+    let mut lines = vec![
+        "CHANNEL SOURCE EVIDENCE".to_owned(),
+        format!(
+            "- adapter={} kind={} risk={}",
+            evidence.adapter_id, evidence.channel_kind, evidence.risk_class
+        ),
+        format!(
+            "- message={} thread={} user={}",
+            evidence.external_message_id, evidence.external_thread_id, evidence.external_user_id
+        ),
+        format!(
+            "- binding_state={} identity_binding={} thread_binding={}",
+            evidence.binding_state,
+            evidence.identity_binding_id.as_deref().unwrap_or(""),
+            evidence.thread_binding_id.as_deref().unwrap_or("")
+        ),
+        format!(
+            "- ingress_diagnostic={} source_ingress_event={}",
+            evidence.ingress_diagnostic_id.as_deref().unwrap_or(""),
+            evidence.source_ingress_event_id.as_deref().unwrap_or("")
+        ),
+    ];
+    if let Some(reason) = evidence.attachment_skipped_reason.as_deref() {
+        lines.push(format!("- attachment_skipped={reason}"));
+    }
+    format!("\n\n{}", lines.join("\n"))
+}
+
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
@@ -50,6 +89,7 @@ pub fn assemble_turn_messages(
         memories,
         profile_facts,
         skill_blocks,
+        channel_evidence,
         compressed_context,
         replay_events,
         false,
@@ -71,6 +111,7 @@ pub fn assemble_turn_messages_with_trace(
     memories: &[MemoryRecord],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
@@ -86,6 +127,7 @@ pub fn assemble_turn_messages_with_trace(
         memories,
         profile_facts,
         skill_blocks,
+        channel_evidence,
         compressed_context,
         replay_events,
         used_compressed_projection,
@@ -110,6 +152,7 @@ pub fn assemble_replay_messages(
     memories: &[MemoryRecord],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
 ) -> Result<Vec<ModelMessage>> {
@@ -118,6 +161,7 @@ pub fn assemble_replay_messages(
         memories,
         profile_facts,
         skill_blocks,
+        channel_evidence,
         compressed_context,
         replay_events,
         false,
@@ -138,6 +182,7 @@ pub fn assemble_replay_messages_with_trace(
     memories: &[MemoryRecord],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
     used_compressed_projection: bool,
@@ -154,6 +199,7 @@ pub fn assemble_replay_messages_with_trace(
     system.push_str(&render_memory_context(memories));
     system.push_str(&render_profile_context(profile_facts));
     system.push_str(&render_skill_context(skill_blocks));
+    system.push_str(&render_channel_prompt_evidence(channel_evidence));
     if let Some(block) = compressed_context {
         system.push_str("\n\n");
         system.push_str(block);
@@ -181,7 +227,9 @@ pub fn assemble_replay_messages_with_trace(
         match event.event_kind {
             RuntimeEventKind::SessionStarted => {}
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
-            RuntimeEventKind::GatewayIngressReceived | RuntimeEventKind::SkillContextAttached => {}
+            RuntimeEventKind::GatewayIngressReceived
+            | RuntimeEventKind::ChannelPromptEvidenceRecorded
+            | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 messages.push(ModelMessage::tool(

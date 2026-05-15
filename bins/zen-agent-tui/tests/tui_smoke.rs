@@ -768,6 +768,7 @@ fn tui_task_diagnostics_renders_explainability_summaries() {
         background_jobs: vec![],
         tool_calls: vec![],
         task_events: vec![],
+        channel_prompt_evidence: None,
         latest_failure_chain: String::new(),
         latest_stuck_reason: "latest_stuck_reason: waiting_approval approval_state=PENDING"
             .to_owned(),
@@ -1410,6 +1411,33 @@ fn tui_renders_channel_transport_pilot_status() {
     assert!(rendered.contains("email.default"));
     assert!(rendered.contains("PILOT_READY"));
     assert!(rendered.contains("review_needed=1"));
+}
+
+#[test]
+fn tui_renders_channel_source_evidence_in_task_diagnostics() {
+    let rendered = zen_agent_tui::ui::render_channel_prompt_evidence_for_test(
+        &zen_agent_tui::client::ChannelPromptEvidenceSnapshot {
+            task_id: "task-1".to_owned(),
+            adapter_id: "email.default".to_owned(),
+            channel_kind: "EMAIL".to_owned(),
+            risk_class: "USER_EXTERNAL".to_owned(),
+            external_message_id: "tui-m2-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            identity_binding_id: "identity-1".to_owned(),
+            thread_binding_id: "thread-1".to_owned(),
+            binding_state: "ACTIVE".to_owned(),
+            attachment_skipped_reason: String::new(),
+            ingress_diagnostic_id: "diag-1".to_owned(),
+            source_ingress_event_id: "ingress-1".to_owned(),
+        },
+        100,
+        20,
+    );
+
+    assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("tui-m2-msg"));
+    assert!(rendered.contains("subject:v0.5.2-pilot"));
 }
 
 #[tokio::test]

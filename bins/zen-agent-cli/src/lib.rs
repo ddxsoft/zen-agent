@@ -2250,6 +2250,40 @@ pub async fn run_inspect_task_command(
         .map(|event| format!("{} {}", event.sequence_no, event.event_type))
         .collect::<Vec<_>>()
         .join("\n");
+    let channel_prompt_evidence = snapshot
+        .channel_prompt_evidence
+        .as_ref()
+        .map(|evidence| {
+            format!(
+                concat!(
+                    "channel_source.adapter_id: {}\n",
+                    "channel_source.channel_kind: {}\n",
+                    "channel_source.risk_class: {}\n",
+                    "channel_source.external_message_id: {}\n",
+                    "channel_source.external_thread_id: {}\n",
+                    "channel_source.external_user_id: {}\n",
+                    "channel_source.binding_state: {}\n",
+                    "channel_source.identity_binding_id: {}\n",
+                    "channel_source.thread_binding_id: {}\n",
+                    "channel_source.attachment_skipped_reason: {}\n",
+                    "channel_source.ingress_diagnostic_id: {}\n",
+                    "channel_source.source_ingress_event_id: {}\n"
+                ),
+                evidence.adapter_id,
+                evidence.channel_kind,
+                evidence.risk_class,
+                evidence.external_message_id,
+                evidence.external_thread_id,
+                evidence.external_user_id,
+                evidence.binding_state,
+                evidence.identity_binding_id,
+                evidence.thread_binding_id,
+                evidence.attachment_skipped_reason,
+                evidence.ingress_diagnostic_id,
+                evidence.source_ingress_event_id,
+            )
+        })
+        .unwrap_or_default();
 
     Ok(format!(
         concat!(
@@ -2270,6 +2304,7 @@ pub async fn run_inspect_task_command(
             "latest_stuck_reason: {latest_stuck_reason}\n",
             "latest_recovery_path: {latest_recovery_path}\n",
             "latest_replay_rebuild_source: {latest_replay_rebuild_source}\n",
+            "{channel_prompt_evidence}",
             "background_jobs:\n{background_jobs}\n",
             "tool_calls:\n{tool_calls}\n",
             "task_events:\n{task_events}\n"
@@ -2291,6 +2326,7 @@ pub async fn run_inspect_task_command(
         latest_stuck_reason = snapshot.latest_stuck_reason,
         latest_recovery_path = snapshot.latest_recovery_path,
         latest_replay_rebuild_source = snapshot.latest_replay_rebuild_source,
+        channel_prompt_evidence = channel_prompt_evidence,
         background_jobs = background_jobs,
         tool_calls = tool_calls,
         task_events = task_events,

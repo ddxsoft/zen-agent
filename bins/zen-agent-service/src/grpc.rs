@@ -47,6 +47,7 @@ use zen_agent_proto::control::{
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelTaskReply,
     CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
     CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
     CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
@@ -2079,6 +2080,23 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             active_skill_version_count: snapshot.active_skill_version_count.unwrap_or_default(),
             latest_active_skill_version_ids: snapshot.latest_active_skill_version_ids,
             skill_context_state: snapshot.skill_context_state.unwrap_or_default(),
+            latest_channel_message_id: snapshot.latest_channel_message_id.unwrap_or_default(),
+            latest_channel_user_id: snapshot.latest_channel_user_id.unwrap_or_default(),
+            latest_channel_identity_binding_id: snapshot
+                .latest_channel_identity_binding_id
+                .unwrap_or_default(),
+            latest_channel_thread_binding_id: snapshot
+                .latest_channel_thread_binding_id
+                .unwrap_or_default(),
+            latest_channel_attachment_skipped_reason: snapshot
+                .latest_channel_attachment_skipped_reason
+                .unwrap_or_default(),
+            latest_channel_ingress_diagnostic_id: snapshot
+                .latest_channel_ingress_diagnostic_id
+                .unwrap_or_default(),
+            latest_channel_source_event_id: snapshot
+                .latest_channel_source_event_id
+                .unwrap_or_default(),
         }))
     }
 
@@ -2119,6 +2137,9 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_stuck_reason: snapshot.latest_stuck_reason.unwrap_or_default(),
             latest_recovery_path: snapshot.latest_recovery_path.unwrap_or_default(),
             latest_replay_rebuild_source: snapshot.latest_replay_rebuild_source.unwrap_or_default(),
+            channel_prompt_evidence: snapshot
+                .channel_prompt_evidence
+                .map(map_channel_prompt_evidence_snapshot),
         }))
     }
 }
@@ -2457,6 +2478,26 @@ fn map_channel_ingress_diagnostic_snapshot(
         received_at: diagnostic.received_at,
         normalized_at: diagnostic.normalized_at,
         binding_decision_id: diagnostic.binding_decision_id.unwrap_or_default(),
+    }
+}
+
+fn map_channel_prompt_evidence_snapshot(
+    snapshot: zen_agent_app::ChannelPromptEvidenceSnapshot,
+) -> ChannelPromptEvidenceSnapshot {
+    ChannelPromptEvidenceSnapshot {
+        task_id: snapshot.task_id,
+        adapter_id: snapshot.adapter_id,
+        channel_kind: snapshot.channel_kind,
+        risk_class: snapshot.risk_class,
+        external_message_id: snapshot.external_message_id,
+        external_thread_id: snapshot.external_thread_id,
+        external_user_id: snapshot.external_user_id,
+        identity_binding_id: snapshot.identity_binding_id.unwrap_or_default(),
+        thread_binding_id: snapshot.thread_binding_id.unwrap_or_default(),
+        binding_state: snapshot.binding_state,
+        attachment_skipped_reason: snapshot.attachment_skipped_reason.unwrap_or_default(),
+        ingress_diagnostic_id: snapshot.ingress_diagnostic_id.unwrap_or_default(),
+        source_ingress_event_id: snapshot.source_ingress_event_id.unwrap_or_default(),
     }
 }
 

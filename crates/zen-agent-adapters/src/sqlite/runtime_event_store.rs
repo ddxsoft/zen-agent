@@ -101,6 +101,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
     match value {
         "SessionStarted" => Ok(RuntimeEventKind::SessionStarted),
         "UserPromptSubmitted" => Ok(RuntimeEventKind::UserPromptSubmitted),
+        "ChannelPromptEvidenceRecorded" => Ok(RuntimeEventKind::ChannelPromptEvidenceRecorded),
         "ModelCallStarted" => Ok(RuntimeEventKind::ModelCallStarted),
         "ModelCallCompleted" => Ok(RuntimeEventKind::ModelCallCompleted),
         "AssistantDelta" => Ok(RuntimeEventKind::AssistantDelta),

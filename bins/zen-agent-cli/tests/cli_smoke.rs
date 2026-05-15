@@ -357,6 +357,48 @@ async fn cli_email_transport_pilot_commands_render_service_owned_snapshots() -> 
 }
 
 #[tokio::test]
+async fn cli_task_diagnostics_renders_channel_source_evidence() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    zen_agent_cli::run_channel_set_enabled_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        true,
+    )
+    .await?;
+    zen_agent_cli::run_channel_approve_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        "pilot@example.com".to_owned(),
+        "subject:v0.5.2-pilot".to_owned(),
+        "default".to_owned(),
+        None,
+        "approve pilot sender".to_owned(),
+        "operator:test".to_owned(),
+    )
+    .await?;
+    let accepted = zen_agent_cli::run_channel_submit_command(
+        endpoint.clone(),
+        "email.default".to_owned(),
+        "cli-m2-msg".to_owned(),
+        "subject:v0.5.2-pilot".to_owned(),
+        "pilot@example.com".to_owned(),
+        "cli evidence".to_owned(),
+    )
+    .await?;
+    let task_id = extract_field(&accepted, "task_id");
+
+    let rendered = zen_agent_cli::run_inspect_task_command(endpoint.clone(), task_id, 0, 50).await?;
+    assert!(rendered.contains("channel_source.adapter_id: email.default"));
+    assert!(rendered.contains("channel_source.external_message_id: cli-m2-msg"));
+    assert!(rendered.contains("channel_source.external_thread_id: subject:v0.5.2-pilot"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn transcript_command_prints_backend_owned_transcript() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = seed_single_turn(endpoint.clone()).await?;

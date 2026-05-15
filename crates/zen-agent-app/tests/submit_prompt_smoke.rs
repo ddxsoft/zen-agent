@@ -105,3 +105,30 @@ async fn submit_prompt_rejects_interrupted_session() -> Result<()> {
     assert!(err.to_string().contains("session interrupted"));
     Ok(())
 }
+
+#[test]
+fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts() {
+    let evidence = zen_agent_app::ChannelPromptEvidenceSnapshot {
+        task_id: "task-1".to_owned(),
+        adapter_id: "email.default".to_owned(),
+        channel_kind: "EMAIL".to_owned(),
+        risk_class: "USER_EXTERNAL".to_owned(),
+        external_message_id: "fixture-mail-1".to_owned(),
+        external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+        external_user_id: "pilot@example.com".to_owned(),
+        identity_binding_id: Some("identity-1".to_owned()),
+        thread_binding_id: Some("thread-1".to_owned()),
+        binding_state: "ACTIVE".to_owned(),
+        attachment_skipped_reason: Some("unsupported attachment content_type".to_owned()),
+        ingress_diagnostic_id: Some("diag-1".to_owned()),
+        source_ingress_event_id: Some("ingress-1".to_owned()),
+    };
+
+    let block = zen_agent_app::render_channel_prompt_evidence(Some(&evidence));
+    assert!(block.contains("CHANNEL SOURCE EVIDENCE"));
+    assert!(block.contains("adapter=email.default"));
+    assert!(block.contains("thread=subject:v0.5.2-pilot"));
+    assert!(block.contains("attachment_skipped=unsupported attachment content_type"));
+
+    assert_eq!(zen_agent_app::render_channel_prompt_evidence(None), "");
+}

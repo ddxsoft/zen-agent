@@ -242,6 +242,52 @@ async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Resul
     Ok(())
 }
 
+#[tokio::test]
+async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let accepted = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "m2-evidence-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "carry channel evidence".to_owned(),
+            attachments_json: r#"[{"content_type":"application/octet-stream"}]"#.to_owned(),
+            cursor: Some("fixture-mail-2".to_owned()),
+            received_at: Some("2026-05-15T00:00:00Z".to_owned()),
+            skill_names: vec![],
+        })
+        .await?;
+
+    let events = service
+        .list_runtime_events_after(accepted.session_id.clone(), 0)
+        .await?;
+    let evidence = events
+        .iter()
+        .find(|event| event.event_kind == "ChannelPromptEvidenceRecorded")
+        .expect("channel evidence event");
+    assert!(evidence.payload_json.contains(&accepted.task_id));
+    assert!(evidence.payload_json.contains("email.default"));
+    assert!(evidence.payload_json.contains("m2-evidence-msg"));
+    assert!(evidence.payload_json.contains("subject:v0.5.2-pilot"));
+    assert!(evidence.payload_json.contains("unsupported"));
+    Ok(())
+}
+
 fn test_email_ingress(external_message_id: &str, text: &str) -> ChannelIngressRequest {
     ChannelIngressRequest {
         adapter_id: "email.default".to_owned(),

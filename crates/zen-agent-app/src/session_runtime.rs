@@ -17,25 +17,26 @@ use zen_agent_domain::{
     BudgetChargedPayload, Channel, ChannelBindingDecision, ChannelBindingDecisionId,
     ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest,
-    ContextSignalEmittedPayload, DelegationScope, DelegationScopeId, DeliveryAttempt, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId,
-    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
-    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
-    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
-    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
-    ProfileFactState, ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
-    SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome,
-    UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
+    ChatCompletionRequest, ContextSignalEmittedPayload, DelegationScope, DelegationScopeId,
+    DeliveryAttempt, EgressEvent, ExperienceRecord, ExperienceRecordId, FollowUpTask,
+    FollowUpTaskId, GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind,
+    IngressEvent, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProfileFact, ProfileFactId, ProfileFactState, ProviderErrorClassifiedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -62,8 +63,8 @@ use crate::{
     channel_ingress::{
         ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelIngressRequest,
-        ChannelIngressResult, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+        ChannelIngressResult, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
+        ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{
@@ -367,6 +368,13 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_skill_candidate_state: Option<String>,
     pub latest_skill_candidate_risk_label: Option<String>,
     pub latest_skill_candidate_summary: Option<String>,
+    pub latest_channel_message_id: Option<String>,
+    pub latest_channel_user_id: Option<String>,
+    pub latest_channel_identity_binding_id: Option<String>,
+    pub latest_channel_thread_binding_id: Option<String>,
+    pub latest_channel_attachment_skipped_reason: Option<String>,
+    pub latest_channel_ingress_diagnostic_id: Option<String>,
+    pub latest_channel_source_event_id: Option<String>,
     pub latest_channel_adapter_id: Option<String>,
     pub latest_channel_thread_id: Option<String>,
     pub latest_channel_delivery_state: Option<String>,
@@ -438,6 +446,7 @@ pub struct TaskDiagnosticsSnapshot {
     pub background_jobs: Vec<BackgroundJobSnapshot>,
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventDeltaSnapshot>,
+    pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
     pub latest_failure_chain: Option<String>,
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
@@ -494,6 +503,29 @@ struct SkillAttachment {
     blocks: Vec<SkillContextBlock>,
     skill_version_id: Option<String>,
     source: String,
+}
+
+#[derive(Debug, Clone)]
+struct GatewayIngressContext {
+    gateway_name: String,
+    external_thread_id: String,
+    binding_state: String,
+}
+
+#[derive(Debug, Clone)]
+struct ChannelPromptEvidenceInput {
+    adapter_id: String,
+    channel_kind: String,
+    risk_class: String,
+    external_message_id: String,
+    external_thread_id: String,
+    external_user_id: String,
+    identity_binding_id: Option<String>,
+    thread_binding_id: Option<String>,
+    binding_state: String,
+    attachment_skipped_reason: Option<String>,
+    ingress_diagnostic_id: Option<String>,
+    source_ingress_event_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1610,7 +1642,7 @@ where
             return Err(anyhow!("session interrupted"));
         }
         let attachments = self.resolve_skill_attachments(&skill_names).await?;
-        self.submit_prompt_for_session(session, prompt_text, attachments, None)
+        self.submit_prompt_for_session(session, prompt_text, attachments, None, None)
             .await
     }
 
@@ -1697,7 +1729,12 @@ where
                 session,
                 prompt_text,
                 attachments,
-                Some((gateway_name, external_thread_id, binding_state)),
+                Some(GatewayIngressContext {
+                    gateway_name,
+                    external_thread_id,
+                    binding_state,
+                }),
+                None,
             )
             .await?;
 
@@ -2111,46 +2148,77 @@ where
             return Err(anyhow!("session interrupted"));
         }
 
-        let attachments = self.resolve_skill_attachments(&request.skill_names).await?;
-        let result = self
-            .submit_prompt_for_session(session, request.text.clone(), attachments, None)
-            .await?;
-        let trigger_adapter_id = request.adapter_id.clone();
-        let trigger_external_thread_id = request.external_thread_id.clone();
-        let trigger_external_message_id = request.external_message_id.clone();
+        let adapter_id = request.adapter_id.clone();
+        let external_message_id = request.external_message_id.clone();
+        let external_thread_id = request.external_thread_id.clone();
+        let external_user_id = request.external_user_id.clone();
+        let prompt_text = request.text.clone();
+        let attachments_json = request.attachments_json.clone();
+        let skill_names = request.skill_names.clone();
 
         let mut event = IngressEvent::received_text(
             Uuid::new_v4(),
             channel.channel_id.clone(),
-            request.external_message_id.clone(),
-            request.external_thread_id.clone(),
-            request.external_user_id.clone(),
-            request.text,
+            external_message_id.clone(),
+            external_thread_id.clone(),
+            external_user_id.clone(),
+            prompt_text.clone(),
             now,
         );
-        event.attachments_json = request.attachments_json.clone();
-        self.gateway_binding_store
+        event.attachments_json = attachments_json;
+        let recorded_ingress_event = self
+            .gateway_binding_store
             .record_ingress_event(event)
             .await?;
 
         let mut diagnostic = ChannelIngressDiagnostic::new(
             ChannelIngressDiagnosticId(Uuid::new_v4()),
-            channel.channel_id,
-            request.external_message_id,
-            request.external_thread_id,
-            request.external_user_id,
+            channel.channel_id.clone(),
+            external_message_id.clone(),
+            external_thread_id.clone(),
+            external_user_id.clone(),
             cursor,
             payload_hash,
             received_at,
             now,
         );
-        if let Some(reason) = attachment_skipped_reason {
-            diagnostic = diagnostic.with_attachment_skipped_reason(reason);
+        if let Some(reason) = attachment_skipped_reason.as_ref() {
+            diagnostic = diagnostic.with_attachment_skipped_reason(reason.clone());
         }
         let diagnostic = self
             .gateway_binding_store
             .record_ingress_diagnostic(diagnostic)
             .await?;
+        let attachments = self.resolve_skill_attachments(&skill_names).await?;
+        let result = self
+            .submit_prompt_for_session(
+                session,
+                prompt_text,
+                attachments,
+                Some(GatewayIngressContext {
+                    gateway_name: adapter_id.clone(),
+                    external_thread_id: external_thread_id.clone(),
+                    binding_state: "ACTIVE".to_owned(),
+                }),
+                Some(ChannelPromptEvidenceInput {
+                    adapter_id: adapter_id.clone(),
+                    channel_kind: channel.kind.as_str().to_owned(),
+                    risk_class: channel.risk_class.as_str().to_owned(),
+                    external_message_id: external_message_id.clone(),
+                    external_thread_id: external_thread_id.clone(),
+                    external_user_id: external_user_id.clone(),
+                    identity_binding_id: Some(identity_binding.identity_binding_id.0.to_string()),
+                    thread_binding_id: Some(thread.thread_binding_id.0.to_string()),
+                    binding_state: "ACTIVE".to_owned(),
+                    attachment_skipped_reason: attachment_skipped_reason.clone(),
+                    ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
+                    source_ingress_event_id: Some(recorded_ingress_event.ingress_event_id.0.to_string()),
+                }),
+            )
+            .await?;
+        let trigger_adapter_id = adapter_id;
+        let trigger_external_thread_id = external_thread_id;
+        let trigger_external_message_id = external_message_id;
         self.fire_channel_message_watch_triggers(
             &trigger_adapter_id,
             &trigger_external_thread_id,
@@ -2900,7 +2968,8 @@ where
         session: SessionRecord,
         prompt_text: String,
         skill_attachments: Vec<SkillAttachment>,
-        gateway_ingress: Option<(String, String, String)>,
+        gateway_ingress: Option<GatewayIngressContext>,
+        channel_evidence: Option<ChannelPromptEvidenceInput>,
     ) -> Result<SubmitPromptResult> {
         let prompt_context = load_or_rebuild_session_prompt_context(
             &session.session_id,
@@ -2989,7 +3058,7 @@ where
             .await?;
 
         let mut next_sequence_no = prompt_context.latest_sequence_no + 1;
-        if let Some((gateway_name, external_thread_id, binding_state)) = gateway_ingress.clone() {
+        if let Some(gateway_ingress) = gateway_ingress.as_ref() {
             self.runtime_event_store
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -2997,12 +3066,63 @@ where
                     sequence_no: next_sequence_no,
                     event_kind: RuntimeEventKind::GatewayIngressReceived,
                     payload_json: serde_json::to_string(&GatewayIngressReceivedPayload {
-                        gateway_name,
-                        external_thread_id,
+                        gateway_name: gateway_ingress.gateway_name.clone(),
+                        external_thread_id: gateway_ingress.external_thread_id.clone(),
                         session_id: session.session_id.0.to_string(),
                         task_id: planned_task.task_id.0.to_string(),
-                        binding_state,
+                        binding_state: gateway_ingress.binding_state.clone(),
                     })?,
+                    recorded_at: now,
+                })
+                .await?;
+            next_sequence_no += 1;
+        }
+
+        let channel_evidence_snapshot = channel_evidence.as_ref().map(|input| {
+            ChannelPromptEvidenceSnapshot {
+                task_id: planned_task.task_id.0.to_string(),
+                adapter_id: input.adapter_id.clone(),
+                channel_kind: input.channel_kind.clone(),
+                risk_class: input.risk_class.clone(),
+                external_message_id: input.external_message_id.clone(),
+                external_thread_id: input.external_thread_id.clone(),
+                external_user_id: input.external_user_id.clone(),
+                identity_binding_id: input.identity_binding_id.clone(),
+                thread_binding_id: input.thread_binding_id.clone(),
+                binding_state: input.binding_state.clone(),
+                attachment_skipped_reason: input.attachment_skipped_reason.clone(),
+                ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
+                source_ingress_event_id: input.source_ingress_event_id.clone(),
+            }
+        });
+        if let Some(channel_evidence) = channel_evidence_snapshot.as_ref() {
+            self.runtime_event_store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session.session_id.clone(),
+                    sequence_no: next_sequence_no,
+                    event_kind: RuntimeEventKind::ChannelPromptEvidenceRecorded,
+                    payload_json: serde_json::to_string(
+                        &ChannelPromptEvidenceRecordedPayload {
+                            task_id: channel_evidence.task_id.clone(),
+                            adapter_id: channel_evidence.adapter_id.clone(),
+                            channel_kind: channel_evidence.channel_kind.clone(),
+                            risk_class: channel_evidence.risk_class.clone(),
+                            external_message_id: channel_evidence.external_message_id.clone(),
+                            external_thread_id: channel_evidence.external_thread_id.clone(),
+                            external_user_id: channel_evidence.external_user_id.clone(),
+                            identity_binding_id: channel_evidence.identity_binding_id.clone(),
+                            thread_binding_id: channel_evidence.thread_binding_id.clone(),
+                            binding_state: channel_evidence.binding_state.clone(),
+                            attachment_skipped_reason: channel_evidence
+                                .attachment_skipped_reason
+                                .clone(),
+                            ingress_diagnostic_id: channel_evidence.ingress_diagnostic_id.clone(),
+                            source_ingress_event_id: channel_evidence
+                                .source_ingress_event_id
+                                .clone(),
+                        },
+                    )?,
                     recorded_at: now,
                 })
                 .await?;
@@ -3135,6 +3255,7 @@ where
             &memories,
             &profile_facts,
             &skill_blocks,
+            channel_evidence_snapshot.as_ref(),
             prompt_context.compressed_block.as_deref(),
             &prompt_context.replay_events,
             &prompt_text,
@@ -4125,6 +4246,7 @@ where
             .ok()
             .and_then(|mut attempts| attempts.pop())
             .map(|attempt| attempt.state.as_str().to_owned());
+        let latest_channel_prompt_evidence = latest_channel_prompt_evidence(&all_runtime_events, None);
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -4238,6 +4360,27 @@ where
             latest_skill_candidate_summary: latest_skill_candidate
                 .as_ref()
                 .map(|candidate| candidate.title.clone()),
+            latest_channel_message_id: latest_channel_prompt_evidence
+                .as_ref()
+                .map(|evidence| evidence.external_message_id.clone()),
+            latest_channel_user_id: latest_channel_prompt_evidence
+                .as_ref()
+                .map(|evidence| evidence.external_user_id.clone()),
+            latest_channel_identity_binding_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.identity_binding_id.clone()),
+            latest_channel_thread_binding_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.thread_binding_id.clone()),
+            latest_channel_attachment_skipped_reason: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.attachment_skipped_reason.clone()),
+            latest_channel_ingress_diagnostic_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.ingress_diagnostic_id.clone()),
+            latest_channel_source_event_id: latest_channel_prompt_evidence
+                .as_ref()
+                .and_then(|evidence| evidence.source_ingress_event_id.clone()),
             latest_channel_adapter_id: latest_channel.map(|channel| channel.adapter_id),
             latest_channel_thread_id: latest_channel_thread
                 .map(|binding| binding.external_thread_id),
@@ -4716,6 +4859,7 @@ where
             .get_task(task_id.clone())
             .await?
             .ok_or_else(|| anyhow!("task not found"))?;
+        let session_id = SessionId(Uuid::parse_str(&task.session_id)?);
         let latest_approval = match task.latest_approval_request_id.clone() {
             Some(approval_id) => self.get_approval_request(approval_id).await?,
             None => None,
@@ -4728,6 +4872,12 @@ where
             .into_iter()
             .take(limit)
             .collect();
+        let session_runtime_events = self
+            .runtime_event_store
+            .list_session_events(&session_id)
+            .await?;
+        let channel_prompt_evidence =
+            latest_channel_prompt_evidence(&session_runtime_events, Some(&task.task_id));
         let latest_failure_chain = build_task_latest_failure_chain(&task, &tool_calls);
         let latest_stuck_reason =
             build_latest_stuck_reason(latest_approval.as_ref(), Some(&task), None);
@@ -4738,6 +4888,7 @@ where
             background_jobs,
             tool_calls,
             task_events,
+            channel_prompt_evidence,
             latest_failure_chain,
             latest_stuck_reason,
             latest_recovery_path: None,
@@ -5177,6 +5328,7 @@ where
                             &memories,
                             &profile_facts,
                             &[],
+                            None,
                             prompt_context.compressed_block.as_deref(),
                             &prompt_context.replay_events,
                             prompt_context.compressed_block.is_some(),
@@ -7270,6 +7422,37 @@ fn latest_provider_error_payload(
         .and_then(|event| {
             serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
         })
+}
+
+fn latest_channel_prompt_evidence(
+    events: &[RuntimeEventRecord],
+    task_id: Option<&str>,
+) -> Option<ChannelPromptEvidenceSnapshot> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ChannelPromptEvidenceRecorded {
+            return None;
+        }
+        let payload: ChannelPromptEvidenceRecordedPayload =
+            serde_json::from_str(&event.payload_json).ok()?;
+        if task_id.is_some_and(|expected| payload.task_id != expected) {
+            return None;
+        }
+        Some(ChannelPromptEvidenceSnapshot {
+            task_id: payload.task_id,
+            adapter_id: payload.adapter_id,
+            channel_kind: payload.channel_kind,
+            risk_class: payload.risk_class,
+            external_message_id: payload.external_message_id,
+            external_thread_id: payload.external_thread_id,
+            external_user_id: payload.external_user_id,
+            identity_binding_id: payload.identity_binding_id,
+            thread_binding_id: payload.thread_binding_id,
+            binding_state: payload.binding_state,
+            attachment_skipped_reason: payload.attachment_skipped_reason,
+            ingress_diagnostic_id: payload.ingress_diagnostic_id,
+            source_ingress_event_id: payload.source_ingress_event_id,
+        })
+    })
 }
 
 fn latest_tool_outcome_projection(

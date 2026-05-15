@@ -49,8 +49,9 @@ pub use channel_delivery::{
 };
 pub use channel_ingress::{
     ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest, ChannelIdentityBindingSnapshot,
-    ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult, ChannelSnapshot,
-    ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+    ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
+    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -60,6 +61,7 @@ pub use follow_up_scheduler::{
     CreateWatchTriggerRequest, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
     NonTimeTriggerFireResult,
 };
+pub use prompt_assembly::render_channel_prompt_evidence;
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };

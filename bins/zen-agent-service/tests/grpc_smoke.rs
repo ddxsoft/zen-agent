@@ -2417,6 +2417,64 @@ async fn grpc_task_diagnostics_returns_tool_calls_and_latest_approval() -> Resul
 }
 
 #[tokio::test]
+async fn grpc_task_diagnostics_returns_channel_source_evidence() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut client = ChannelControlClient::connect(endpoint.clone()).await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    client
+        .set_channel_enabled(zen_agent_proto::control::SetChannelEnabledRequest {
+            adapter_id: "email.default".to_owned(),
+            enabled: true,
+        })
+        .await?;
+    client
+        .approve_channel_binding(zen_agent_proto::control::ApproveChannelBindingRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: String::new(),
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let accepted = client
+        .submit_channel_ingress(SubmitChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "grpc-m2-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "grpc evidence".to_owned(),
+            attachments_json: "[]".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    let diagnostics = diagnostics
+        .get_task_diagnostics(GetTaskDiagnosticsRequest {
+            task_id: accepted.task_id,
+            after_sequence_no: 0,
+            limit: 50,
+        })
+        .await?
+        .into_inner();
+
+    let evidence = diagnostics
+        .channel_prompt_evidence
+        .expect("channel prompt evidence");
+    assert_eq!(evidence.adapter_id, "email.default");
+    assert_eq!(evidence.external_message_id, "grpc-m2-msg");
+    assert_eq!(evidence.external_thread_id, "subject:v0.5.2-pilot");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_task_diagnostics_returns_background_job_history_after_reconnect() -> Result<()> {
     use tokio::time::{sleep, Duration, Instant};
 

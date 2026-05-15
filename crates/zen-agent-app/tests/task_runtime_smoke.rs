@@ -174,3 +174,58 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
     Ok(())
 }
+
+#[tokio::test]
+async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let accepted = service
+        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "diag-m2-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "diagnose channel source".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let diagnostics = service.inspect_task(accepted.task_id, 0, 50).await?;
+    let evidence = diagnostics
+        .channel_prompt_evidence
+        .expect("channel source evidence");
+    assert_eq!(evidence.adapter_id, "email.default");
+    assert_eq!(evidence.external_message_id, "diag-m2-msg");
+    assert_eq!(evidence.external_thread_id, "subject:v0.5.2-pilot");
+    assert_eq!(evidence.binding_state, "ACTIVE");
+    Ok(())
+}
+
+#[tokio::test]
+async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id, "plain prompt".to_owned())
+        .await?;
+
+    let diagnostics = service.inspect_task(submitted.task_id, 0, 50).await?;
+    assert!(diagnostics.channel_prompt_evidence.is_none());
+    Ok(())
+}

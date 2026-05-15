@@ -314,6 +314,22 @@ message ChannelIngressDiagnosticSnapshot {
   string binding_decision_id = 14;
 }
 
+message ChannelPromptEvidenceSnapshot {
+  string task_id = 1;
+  string adapter_id = 2;
+  string channel_kind = 3;
+  string risk_class = 4;
+  string external_message_id = 5;
+  string external_thread_id = 6;
+  string external_user_id = 7;
+  string identity_binding_id = 8;
+  string thread_binding_id = 9;
+  string binding_state = 10;
+  string attachment_skipped_reason = 11;
+  string ingress_diagnostic_id = 12;
+  string source_ingress_event_id = 13;
+}
+
 message ListChannelBindingsRequest {
   string adapter_id = 1;
 }
@@ -853,6 +869,13 @@ message GetSessionDiagnosticsReply {
   uint32 active_skill_version_count = 44;
   repeated string latest_active_skill_version_ids = 45;
   string skill_context_state = 46;
+  string latest_channel_message_id = 47;
+  string latest_channel_user_id = 48;
+  string latest_channel_identity_binding_id = 49;
+  string latest_channel_thread_binding_id = 50;
+  string latest_channel_attachment_skipped_reason = 51;
+  string latest_channel_ingress_diagnostic_id = 52;
+  string latest_channel_source_event_id = 53;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -871,6 +894,7 @@ message GetTaskDiagnosticsReply {
   string latest_stuck_reason = 7;
   string latest_recovery_path = 8;
   string latest_replay_rebuild_source = 9;
+  optional ChannelPromptEvidenceSnapshot channel_prompt_evidence = 10;
 }
 
 message ListCompatibilityRequest {}

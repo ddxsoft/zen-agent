@@ -11,6 +11,7 @@ pub struct RuntimeEventId(pub Uuid);
 pub enum RuntimeEventKind {
     SessionStarted,
     UserPromptSubmitted,
+    ChannelPromptEvidenceRecorded,
     ModelCallStarted,
     ModelCallCompleted,
     AssistantDelta,
@@ -42,6 +43,7 @@ impl RuntimeEventKind {
         match self {
             Self::SessionStarted => "SessionStarted",
             Self::UserPromptSubmitted => "UserPromptSubmitted",
+            Self::ChannelPromptEvidenceRecorded => "ChannelPromptEvidenceRecorded",
             Self::ModelCallStarted => "ModelCallStarted",
             Self::ModelCallCompleted => "ModelCallCompleted",
             Self::AssistantDelta => "AssistantDelta",
@@ -73,6 +75,28 @@ impl RuntimeEventKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserPromptSubmittedPayload {
     pub prompt_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPromptEvidenceRecordedPayload {
+    pub task_id: String,
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub risk_class: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    #[serde(default)]
+    pub identity_binding_id: Option<String>,
+    #[serde(default)]
+    pub thread_binding_id: Option<String>,
+    pub binding_state: String,
+    #[serde(default)]
+    pub attachment_skipped_reason: Option<String>,
+    #[serde(default)]
+    pub ingress_diagnostic_id: Option<String>,
+    #[serde(default)]
+    pub source_ingress_event_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

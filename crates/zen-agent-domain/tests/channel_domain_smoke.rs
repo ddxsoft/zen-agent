@@ -167,3 +167,38 @@ fn delivery_attempt_records_retry_schedule_and_terminal_reason() {
     );
     assert!(attempt.validate().is_ok());
 }
+
+#[test]
+fn channel_prompt_evidence_payload_round_trips_source_metadata() {
+    use zen_agent_domain::{ChannelPromptEvidenceRecordedPayload, RuntimeEventKind};
+
+    assert_eq!(
+        RuntimeEventKind::ChannelPromptEvidenceRecorded.as_str(),
+        "ChannelPromptEvidenceRecorded"
+    );
+
+    let payload = ChannelPromptEvidenceRecordedPayload {
+        task_id: "task-1".to_owned(),
+        adapter_id: "email.default".to_owned(),
+        channel_kind: "EMAIL".to_owned(),
+        risk_class: "USER_EXTERNAL".to_owned(),
+        external_message_id: "fixture-mail-1".to_owned(),
+        external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+        external_user_id: "pilot@example.com".to_owned(),
+        identity_binding_id: Some("identity-1".to_owned()),
+        thread_binding_id: Some("thread-1".to_owned()),
+        binding_state: "ACTIVE".to_owned(),
+        attachment_skipped_reason: Some("unsupported attachment content_type".to_owned()),
+        ingress_diagnostic_id: Some("diag-1".to_owned()),
+        source_ingress_event_id: Some("ingress-1".to_owned()),
+    };
+
+    let json = serde_json::to_string(&payload).unwrap();
+    let decoded: ChannelPromptEvidenceRecordedPayload = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.adapter_id, "email.default");
+    assert_eq!(decoded.external_thread_id, "subject:v0.5.2-pilot");
+    assert_eq!(
+        decoded.attachment_skipped_reason.as_deref(),
+        Some("unsupported attachment content_type")
+    );
+}

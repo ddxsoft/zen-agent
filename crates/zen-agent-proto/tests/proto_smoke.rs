@@ -333,6 +333,7 @@ fn proto_exposes_phase5_diagnostics_contract() {
         latest_stuck_reason: String::new(),
         latest_recovery_path: String::new(),
         latest_replay_rebuild_source: String::new(),
+        channel_prompt_evidence: None,
     };
 
     assert!(session.runtime_events.is_empty());

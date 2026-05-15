@@ -73,13 +73,13 @@ pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
     AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobScheduledPayload,
-    BackgroundJobStartedPayload, BudgetChargedPayload, ContextSignalEmittedPayload,
-    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
-    PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
-    SessionResumedPayload, SkillContextAttachedPayload, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
-    UserPromptSubmittedPayload,
+    BackgroundJobStartedPayload, BudgetChargedPayload, ChannelPromptEvidenceRecordedPayload,
+    ContextSignalEmittedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, PolicyDecisionRecordedPayload, ProviderErrorClassifiedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
+    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    ToolCallStartedPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};

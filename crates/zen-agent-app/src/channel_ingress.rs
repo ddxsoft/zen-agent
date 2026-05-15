@@ -25,6 +25,23 @@ pub struct ChannelIngressResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelPromptEvidenceSnapshot {
+    pub task_id: String,
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub risk_class: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub identity_binding_id: Option<String>,
+    pub thread_binding_id: Option<String>,
+    pub binding_state: String,
+    pub attachment_skipped_reason: Option<String>,
+    pub ingress_diagnostic_id: Option<String>,
+    pub source_ingress_event_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelTransportTestSnapshot {
     pub adapter_id: String,
     pub status: String,
