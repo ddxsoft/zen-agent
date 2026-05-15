@@ -1819,7 +1819,7 @@ where
         if self.task_store.get_task(&task_id).await?.is_none() {
             return Err(anyhow!("task not found"));
         }
-        self.record_goal_memory_link(
+        self.record_goal_memory_link_idempotent(
             goal_id,
             GoalMemoryLinkKind::Task,
             task_id.0,
@@ -1846,7 +1846,7 @@ where
         {
             return Err(anyhow!("experience record not found"));
         }
-        self.record_goal_memory_link(
+        self.record_goal_memory_link_idempotent(
             goal_id,
             GoalMemoryLinkKind::ExperienceRecord,
             experience_id.0,
@@ -1873,7 +1873,7 @@ where
         {
             return Err(anyhow!("profile fact not found"));
         }
-        self.record_goal_memory_link(
+        self.record_goal_memory_link_idempotent(
             goal_id,
             GoalMemoryLinkKind::ProfileFact,
             profile_fact_id.0,
@@ -1900,7 +1900,7 @@ where
         {
             return Err(anyhow!("skill version not found"));
         }
-        self.record_goal_memory_link(
+        self.record_goal_memory_link_idempotent(
             goal_id,
             GoalMemoryLinkKind::SkillVersion,
             skill_version_id.0,
@@ -1935,7 +1935,27 @@ where
         Ok(goal_id)
     }
 
-    async fn record_goal_memory_link(
+    async fn active_goal_for_session(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<StewardshipGoal>> {
+        let goals = self.stewardship_store.list_goals(Some("ACTIVE"), 100).await?;
+        for goal in goals {
+            let follow_ups = self
+                .stewardship_store
+                .list_follow_ups_for_goal(&goal.goal_id, 100)
+                .await?;
+            if follow_ups
+                .iter()
+                .any(|follow_up| &follow_up.session_id == session_id)
+            {
+                return Ok(Some(goal));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn record_goal_memory_link_idempotent(
         &self,
         goal_id: StewardshipGoalId,
         kind: GoalMemoryLinkKind,
@@ -6850,6 +6870,34 @@ where
             .experience_record_store
             .create_experience_record(experience)
             .await?;
+        if let Some(goal) = self.active_goal_for_session(&task.session_id).await? {
+            self.record_goal_memory_link_idempotent(
+                goal.goal_id.clone(),
+                GoalMemoryLinkKind::Task,
+                task.task_id.0,
+                format!(
+                    "Task {} terminal outcome {} for session {}",
+                    task.task_id.0,
+                    task.lifecycle_state.as_str(),
+                    task.session_id.0
+                ),
+                format!("TASK:{}", task.task_id.0),
+                90,
+            )
+            .await?;
+            self.record_goal_memory_link_idempotent(
+                goal.goal_id,
+                GoalMemoryLinkKind::ExperienceRecord,
+                experience.experience_id.0,
+                format!(
+                    "Experience {} derived from task {}",
+                    experience.experience_id.0, task.task_id.0
+                ),
+                format!("EXPERIENCE_RECORD:{}", experience.experience_id.0),
+                experience.confidence,
+            )
+            .await?;
+        }
         self.project_profile_for_experience(task, &experience)
             .await?;
         self.project_skill_candidate_for_experience(task, &experience)
