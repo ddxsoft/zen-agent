@@ -1824,6 +1824,8 @@ where
             GoalMemoryLinkKind::Task,
             task_id.0,
             source_description,
+            format!("TASK:{}", task_id.0),
+            100,
         )
         .await
     }
@@ -1849,6 +1851,8 @@ where
             GoalMemoryLinkKind::ExperienceRecord,
             experience_id.0,
             source_description,
+            format!("EXPERIENCE_RECORD:{}", experience_id.0),
+            100,
         )
         .await
     }
@@ -1874,6 +1878,8 @@ where
             GoalMemoryLinkKind::ProfileFact,
             profile_fact_id.0,
             source_description,
+            format!("PROFILE_FACT:{}", profile_fact_id.0),
+            100,
         )
         .await
     }
@@ -1899,6 +1905,8 @@ where
             GoalMemoryLinkKind::SkillVersion,
             skill_version_id.0,
             source_description,
+            format!("SKILL_VERSION:{}", skill_version_id.0),
+            100,
         )
         .await
     }
@@ -1933,6 +1941,8 @@ where
         kind: GoalMemoryLinkKind,
         source_id: Uuid,
         source_description: String,
+        dedupe_key: String,
+        confidence: u8,
     ) -> Result<GoalMemoryLinkSnapshot> {
         let link = GoalMemoryLink::new(
             Uuid::new_v4(),
@@ -1940,6 +1950,8 @@ where
             kind,
             source_id,
             source_description,
+            dedupe_key,
+            confidence,
             OffsetDateTime::now_utc(),
         );
         link.validate()?;

@@ -47,9 +47,38 @@ fn stewardship_domain_validates_goal_followup_trigger_and_memory_link_contract()
         GoalMemoryLinkKind::Task,
         TaskId(Uuid::new_v4()),
         "initial task outcome",
+        "TASK:initial",
+        100,
         now,
     );
     assert!(link.validate().is_ok());
+}
+
+#[test]
+fn goal_memory_link_supports_m4_source_kinds_and_dedupe_key() {
+    use zen_agent_domain::{GoalMemoryLink, GoalMemoryLinkKind, StewardshipGoalId};
+
+    assert_eq!(GoalMemoryLinkKind::FollowUpTask.as_str(), "FOLLOW_UP_TASK");
+    assert_eq!(
+        GoalMemoryLinkKind::ChannelEvidence.as_str(),
+        "CHANNEL_EVIDENCE"
+    );
+
+    let source_id = Uuid::new_v4();
+    let link = GoalMemoryLink::new(
+        Uuid::new_v4(),
+        StewardshipGoalId(Uuid::new_v4()),
+        GoalMemoryLinkKind::ChannelEvidence,
+        source_id,
+        "channel evidence from email.default".to_owned(),
+        "CHANNEL_EVIDENCE:email.default:message-1".to_owned(),
+        80,
+        time::OffsetDateTime::now_utc(),
+    );
+
+    assert_eq!(link.dedupe_key, "CHANNEL_EVIDENCE:email.default:message-1");
+    assert_eq!(link.confidence, 80);
+    link.validate().unwrap();
 }
 
 #[test]

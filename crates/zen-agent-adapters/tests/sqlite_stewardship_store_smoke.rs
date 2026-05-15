@@ -49,6 +49,8 @@ async fn sqlite_stewardship_store_persists_goal_followup_trigger_and_memory_link
             GoalMemoryLinkKind::Task,
             TaskId(Uuid::new_v4()),
             "source task",
+            "TASK:source-task",
+            100,
             now,
         ))
         .await?;
@@ -78,6 +80,56 @@ async fn sqlite_stewardship_store_persists_goal_followup_trigger_and_memory_link
             .len(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_goal_memory_link_record_is_idempotent_by_goal_and_dedupe_key() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "stewardship-link-dedupe",
+    ))
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Dedupe goal memory",
+            "Record one durable link per source.",
+            "goal memory",
+            now,
+        ))
+        .await?;
+    let source_id = Uuid::new_v4();
+    let dedupe_key = format!("TASK:{source_id}");
+
+    let first = store
+        .record_goal_memory_link(GoalMemoryLink::new(
+            Uuid::new_v4(),
+            goal.goal_id.clone(),
+            GoalMemoryLinkKind::Task,
+            source_id,
+            "task outcome".to_owned(),
+            dedupe_key.clone(),
+            90,
+            now,
+        ))
+        .await?;
+    let second = store
+        .record_goal_memory_link(GoalMemoryLink::new(
+            Uuid::new_v4(),
+            goal.goal_id.clone(),
+            GoalMemoryLinkKind::Task,
+            source_id,
+            "task outcome duplicate".to_owned(),
+            dedupe_key,
+            90,
+            now,
+        ))
+        .await?;
+
+    assert_eq!(first.goal_memory_link_id, second.goal_memory_link_id);
+    assert_eq!(store.list_goal_memory_links(&goal.goal_id, 10).await?.len(), 1);
     Ok(())
 }
 

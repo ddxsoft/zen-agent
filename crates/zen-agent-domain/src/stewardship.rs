@@ -99,6 +99,8 @@ pub enum GoalMemoryLinkKind {
     ProfileFact,
     SkillVersion,
     Task,
+    FollowUpTask,
+    ChannelEvidence,
 }
 
 impl GoalMemoryLinkKind {
@@ -108,6 +110,8 @@ impl GoalMemoryLinkKind {
             Self::ProfileFact => "PROFILE_FACT",
             Self::SkillVersion => "SKILL_VERSION",
             Self::Task => "TASK",
+            Self::FollowUpTask => "FOLLOW_UP_TASK",
+            Self::ChannelEvidence => "CHANNEL_EVIDENCE",
         }
     }
 }
@@ -328,6 +332,8 @@ pub struct GoalMemoryLink {
     pub kind: GoalMemoryLinkKind,
     pub source_id: Uuid,
     pub source_description: String,
+    pub dedupe_key: String,
+    pub confidence: u8,
     pub created_at: OffsetDateTime,
 }
 
@@ -338,6 +344,8 @@ impl GoalMemoryLink {
         kind: GoalMemoryLinkKind,
         source_id: impl GoalMemorySourceId,
         source_description: impl Into<String>,
+        dedupe_key: impl Into<String>,
+        confidence: u8,
         now: OffsetDateTime,
     ) -> Self {
         Self {
@@ -346,6 +354,8 @@ impl GoalMemoryLink {
             kind,
             source_id: source_id.source_uuid(),
             source_description: source_description.into(),
+            dedupe_key: dedupe_key.into(),
+            confidence,
             created_at: now,
         }
     }
@@ -354,6 +364,14 @@ impl GoalMemoryLink {
         ensure!(
             !self.source_description.trim().is_empty(),
             "goal memory link source description is required"
+        );
+        ensure!(
+            !self.dedupe_key.trim().is_empty(),
+            "goal memory link dedupe key is required"
+        );
+        ensure!(
+            self.confidence <= 100,
+            "goal memory link confidence must be <= 100"
         );
         Ok(())
     }

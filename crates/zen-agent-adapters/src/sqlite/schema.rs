@@ -710,15 +710,31 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE TABLE IF NOT EXISTS goal_memory_links (
             goal_memory_link_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK')),
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE')),
             source_id TEXT NOT NULL,
             source_description TEXT NOT NULL,
+            dedupe_key TEXT NOT NULL DEFAULT '',
+            confidence INTEGER NOT NULL DEFAULT 100 CHECK(confidence >= 0 AND confidence <= 100),
             created_at TEXT NOT NULL,
             FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
         );
         "#,
     )
     .execute(pool)
+    .await?;
+    ensure_column(
+        pool,
+        "goal_memory_links",
+        "dedupe_key",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "goal_memory_links",
+        "confidence",
+        "INTEGER NOT NULL DEFAULT 100 CHECK(confidence >= 0 AND confidence <= 100)",
+    )
     .await?;
 
     sqlx::query(
@@ -880,6 +896,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_goal_memory_links_goal_created
         ON goal_memory_links(goal_id, created_at DESC, goal_memory_link_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_goal_memory_links_goal_dedupe
+        ON goal_memory_links(goal_id, dedupe_key);
         "#,
     )
     .execute(pool)

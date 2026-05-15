@@ -362,9 +362,14 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO goal_memory_links (
-                goal_memory_link_id, goal_id, kind, source_id, source_description, created_at
+                goal_memory_link_id, goal_id, kind, source_id, source_description,
+                dedupe_key, confidence, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(goal_id, dedupe_key) DO UPDATE SET
+                source_description = excluded.source_description
+            RETURNING goal_memory_link_id, goal_id, kind, source_id, source_description,
+                      dedupe_key, confidence, created_at
             "#,
         )
         .bind(link.goal_memory_link_id.0.to_string())
@@ -372,10 +377,12 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         .bind(link.kind.as_str())
         .bind(link.source_id.to_string())
         .bind(link.source_description.clone())
+        .bind(link.dedupe_key.clone())
+        .bind(i64::from(link.confidence))
         .bind(format_timestamp(link.created_at)?)
-        .execute(&self.pool)
-        .await?;
-        Ok(link)
+        .fetch_one(&self.pool)
+        .await
+        .map(map_goal_memory_link_row)?
     }
 
     async fn list_goal_memory_links(
@@ -385,7 +392,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
     ) -> Result<Vec<GoalMemoryLink>> {
         let rows = sqlx::query(
             r#"
-            SELECT goal_memory_link_id, goal_id, kind, source_id, source_description, created_at
+            SELECT goal_memory_link_id, goal_id, kind, source_id, source_description,
+                   dedupe_key, confidence, created_at
             FROM goal_memory_links
             WHERE goal_id = ?1
             ORDER BY created_at DESC, goal_memory_link_id DESC
@@ -464,6 +472,8 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
         kind: parse_goal_memory_link_kind(row.get::<&str, _>("kind"))?,
         source_id: Uuid::parse_str(row.get::<&str, _>("source_id"))?,
         source_description: row.get("source_description"),
+        dedupe_key: row.get("dedupe_key"),
+        confidence: row.get::<i64, _>("confidence") as u8,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
 }
@@ -522,6 +532,8 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "PROFILE_FACT" => Ok(GoalMemoryLinkKind::ProfileFact),
         "SKILL_VERSION" => Ok(GoalMemoryLinkKind::SkillVersion),
         "TASK" => Ok(GoalMemoryLinkKind::Task),
+        "FOLLOW_UP_TASK" => Ok(GoalMemoryLinkKind::FollowUpTask),
+        "CHANNEL_EVIDENCE" => Ok(GoalMemoryLinkKind::ChannelEvidence),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
     }
 }
