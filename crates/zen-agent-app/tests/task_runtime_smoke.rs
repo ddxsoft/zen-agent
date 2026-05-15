@@ -229,3 +229,42 @@ async fn plain_prompt_task_diagnostics_have_no_channel_source_evidence() -> Resu
     assert!(diagnostics.channel_prompt_evidence.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn draft_task_diagnostics_include_followup_resume_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Diagnostics".to_owned(),
+            success_criteria: "draft evidence".to_owned(),
+            stewardship_scope: "draft".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "diagnostic draft".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+    let draft = service
+        .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            operator_reason: "inspect evidence".to_owned(),
+        })
+        .await?;
+
+    let diagnostics = service.inspect_task(draft.draft_task_id, 0, 50).await?;
+    let evidence = diagnostics.draft_follow_up_resume.expect("draft evidence");
+    assert_eq!(evidence.follow_up_task_id, follow_up.follow_up_task_id);
+    assert_eq!(evidence.goal_id, goal.goal_id);
+    assert_eq!(evidence.status, "DRAFT_CREATED");
+    Ok(())
+}

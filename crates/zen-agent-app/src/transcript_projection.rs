@@ -13,6 +13,9 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
             RuntimeEventKind::GatewayIngressReceived
             | RuntimeEventKind::ChannelPromptEvidenceRecorded
+            | RuntimeEventKind::DraftFollowUpResumeCreated
+            | RuntimeEventKind::DraftFollowUpResumeBlocked
+            | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected

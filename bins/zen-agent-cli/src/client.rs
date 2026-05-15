@@ -26,8 +26,10 @@ use zen_agent_proto::control::{
     CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest, EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest,
-    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    DisableSkillRegistryEntryRequest, DraftResumeFollowUpRequest,
+    DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot,
+    EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
     GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
@@ -369,6 +371,7 @@ pub struct TaskDiagnosticsSnapshot {
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventSnapshot>,
     pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    pub draft_follow_up_resume: Option<DraftFollowUpResumeSnapshot>,
     pub latest_failure_chain: String,
     pub latest_stuck_reason: String,
     pub latest_recovery_path: String,
@@ -587,6 +590,22 @@ pub struct FollowUpTaskSnapshot {
     pub state: String,
     pub ready_reason: String,
     pub cancel_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFollowUpResumeSnapshot {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub source_session_id: String,
+    pub draft_task_id: String,
+    pub status: String,
+    pub autonomy_decision_kind: String,
+    pub blocked_reason: String,
+    pub delegation_scope_id: String,
+    pub channel_adapter_id: String,
+    pub external_thread_id: String,
+    pub source_channel_message_id: String,
+    pub trigger_evidence: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1499,6 +1518,22 @@ pub async fn manual_resume_follow_up(
     Ok(reply.follow_up.map(map_follow_up_snapshot))
 }
 
+pub async fn draft_resume_follow_up(
+    endpoint: String,
+    follow_up_task_id: String,
+    operator_reason: String,
+) -> Result<Option<DraftFollowUpResumeSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .draft_resume_follow_up(DraftResumeFollowUpRequest {
+            follow_up_task_id,
+            operator_reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.draft.map(map_draft_follow_up_resume_snapshot))
+}
+
 pub async fn list_goal_memory_links(
     endpoint: String,
     goal_id: String,
@@ -2204,6 +2239,9 @@ pub async fn get_task_diagnostics(
         channel_prompt_evidence: reply
             .channel_prompt_evidence
             .map(map_channel_prompt_evidence_snapshot),
+        draft_follow_up_resume: reply
+            .draft_follow_up_resume
+            .map(map_draft_follow_up_resume_snapshot),
         latest_failure_chain: reply.latest_failure_chain,
         latest_stuck_reason: reply.latest_stuck_reason,
         latest_recovery_path: reply.latest_recovery_path,
@@ -2228,6 +2266,25 @@ fn map_channel_prompt_evidence_snapshot(
         attachment_skipped_reason: snapshot.attachment_skipped_reason,
         ingress_diagnostic_id: snapshot.ingress_diagnostic_id,
         source_ingress_event_id: snapshot.source_ingress_event_id,
+    }
+}
+
+fn map_draft_follow_up_resume_snapshot(
+    snapshot: ProtoDraftFollowUpResumeSnapshot,
+) -> DraftFollowUpResumeSnapshot {
+    DraftFollowUpResumeSnapshot {
+        follow_up_task_id: snapshot.follow_up_task_id,
+        goal_id: snapshot.goal_id,
+        source_session_id: snapshot.source_session_id,
+        draft_task_id: snapshot.draft_task_id,
+        status: snapshot.status,
+        autonomy_decision_kind: snapshot.autonomy_decision_kind,
+        blocked_reason: snapshot.blocked_reason,
+        delegation_scope_id: snapshot.delegation_scope_id,
+        channel_adapter_id: snapshot.channel_adapter_id,
+        external_thread_id: snapshot.external_thread_id,
+        source_channel_message_id: snapshot.source_channel_message_id,
+        trigger_evidence: snapshot.trigger_evidence,
     }
 }
 

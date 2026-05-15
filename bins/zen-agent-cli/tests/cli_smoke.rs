@@ -399,6 +399,54 @@ async fn cli_task_diagnostics_renders_channel_source_evidence() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cli_draft_followup_renders_draft_status() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    zen_agent_cli::run_autonomy_level_set_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        "DRAFT_ONLY".to_owned(),
+    )
+    .await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "cli draft".to_owned(),
+        "draft exists".to_owned(),
+        "draft".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+    let follow_up = zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id,
+        session_id,
+        "draft from cli".to_owned(),
+    )
+    .await?;
+    let follow_up_id = extract_field(&follow_up, "follow_up_task_id");
+    zen_agent_cli::run_trigger_resume_command(
+        endpoint.clone(),
+        follow_up_id.clone(),
+        "ready".to_owned(),
+    )
+    .await?;
+
+    let rendered = zen_agent_cli::run_follow_up_draft_resume_command(
+        endpoint.clone(),
+        follow_up_id,
+        "operator draft".to_owned(),
+    )
+    .await?;
+    assert!(rendered.contains("draft_status: DRAFT_CREATED"));
+    assert!(rendered.contains("draft_task_id: "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn transcript_command_prints_backend_owned_transcript() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let session_id = seed_single_turn(endpoint.clone()).await?;

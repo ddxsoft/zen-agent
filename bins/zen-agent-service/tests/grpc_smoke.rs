@@ -1748,15 +1748,26 @@ async fn grpc_background_prompt_completes_after_scheduler_tick_without_client_co
     assert!(!submitted.background_job_id.is_empty());
 
     drop(client);
-    sleep(Duration::from_millis(400)).await;
 
     let mut observer = SessionControlClient::connect(endpoint.clone()).await?;
-    let fetched = observer
-        .get_session(GetSessionRequest {
-            session_id: started.session_id.clone(),
-        })
-        .await?
-        .into_inner();
+    let mut fetched = None;
+    for _ in 0..10 {
+        let session = observer
+            .get_session(GetSessionRequest {
+                session_id: started.session_id.clone(),
+            })
+            .await?
+            .into_inner();
+        if session.latest_task_lifecycle_state == "COMPLETED"
+            && session.latest_background_job_state == "SUCCEEDED"
+        {
+            fetched = Some(session);
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    let fetched = fetched
+        .unwrap_or_else(|| panic!("session did not converge to completed background success"));
 
     assert_eq!(fetched.latest_task_lifecycle_state, "COMPLETED");
     assert_eq!(fetched.latest_background_job_state, "SUCCEEDED");
@@ -2468,6 +2479,72 @@ async fn grpc_task_diagnostics_returns_channel_source_evidence() -> Result<()> {
     assert_eq!(evidence.adapter_id, "email.default");
     assert_eq!(evidence.external_message_id, "grpc-m2-msg");
     assert_eq!(evidence.external_thread_id, "subject:v0.5.2-pilot");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_draft_resume_followup_returns_draft_snapshot() -> Result<()> {
+    use zen_agent_proto::control::{
+        autonomy_control_client::AutonomyControlClient,
+        stewardship_control_client::StewardshipControlClient, CreateFollowUpRequest,
+        CreateStewardshipGoalRequest, DraftResumeFollowUpRequest, ManualResumeFollowUpRequest,
+        SetAutonomyLevelRequest,
+    };
+
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut stewardship = StewardshipControlClient::connect(endpoint.clone()).await?;
+    let mut autonomy = AutonomyControlClient::connect(endpoint.clone()).await?;
+
+    autonomy
+        .set_autonomy_level(SetAutonomyLevelRequest {
+            workspace_id: "default".to_owned(),
+            level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+
+    let session_id = start_session(endpoint.clone()).await?;
+    let goal = stewardship
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "grpc draft".to_owned(),
+            success_criteria: "draft exists".to_owned(),
+            stewardship_scope: "draft".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .goal
+        .expect("goal");
+    let follow_up = stewardship
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id,
+            action_summary: "draft over grpc".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .follow_up
+        .expect("follow-up");
+    stewardship
+        .manual_resume_follow_up(ManualResumeFollowUpRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            reason: "ready".to_owned(),
+        })
+        .await?;
+
+    let drafted = stewardship
+        .draft_resume_follow_up(DraftResumeFollowUpRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "grpc draft".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .draft
+        .expect("draft");
+
+    assert_eq!(drafted.status, "DRAFT_CREATED");
+    assert!(!drafted.draft_task_id.is_empty());
 
     let _ = shutdown_tx.send(());
     server_task.await??;

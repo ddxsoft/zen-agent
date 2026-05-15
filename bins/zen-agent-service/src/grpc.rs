@@ -47,7 +47,8 @@ use zen_agent_proto::control::{
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelTaskReply,
     CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelPromptEvidenceSnapshot,
+    ChannelPromptEvidenceSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
+    DraftFollowUpResumeSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
     CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
     CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
@@ -1053,6 +1054,24 @@ impl StewardshipControl for ControlPlaneGrpc {
             .map_err(map_stewardship_error)?;
         Ok(tonic::Response::new(ManualResumeFollowUpReply {
             follow_up: Some(map_follow_up_snapshot(follow_up)),
+        }))
+    }
+
+    async fn draft_resume_follow_up(
+        &self,
+        request: tonic::Request<DraftResumeFollowUpRequest>,
+    ) -> Result<tonic::Response<DraftResumeFollowUpReply>, tonic::Status> {
+        let request = request.into_inner();
+        let draft = self
+            .session_runtime
+            .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
+                follow_up_task_id: request.follow_up_task_id,
+                operator_reason: request.operator_reason,
+            })
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(DraftResumeFollowUpReply {
+            draft: Some(map_draft_follow_up_resume_snapshot(draft)),
         }))
     }
 
@@ -2140,6 +2159,9 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             channel_prompt_evidence: snapshot
                 .channel_prompt_evidence
                 .map(map_channel_prompt_evidence_snapshot),
+            draft_follow_up_resume: snapshot
+                .draft_follow_up_resume
+                .map(map_draft_follow_up_resume_snapshot),
         }))
     }
 }
@@ -2498,6 +2520,25 @@ fn map_channel_prompt_evidence_snapshot(
         attachment_skipped_reason: snapshot.attachment_skipped_reason.unwrap_or_default(),
         ingress_diagnostic_id: snapshot.ingress_diagnostic_id.unwrap_or_default(),
         source_ingress_event_id: snapshot.source_ingress_event_id.unwrap_or_default(),
+    }
+}
+
+fn map_draft_follow_up_resume_snapshot(
+    snapshot: zen_agent_app::DraftFollowUpResumeSnapshot,
+) -> DraftFollowUpResumeSnapshot {
+    DraftFollowUpResumeSnapshot {
+        follow_up_task_id: snapshot.follow_up_task_id,
+        goal_id: snapshot.goal_id,
+        source_session_id: snapshot.source_session_id,
+        draft_task_id: snapshot.draft_task_id,
+        status: snapshot.status,
+        autonomy_decision_kind: snapshot.autonomy_decision_kind,
+        blocked_reason: snapshot.blocked_reason,
+        delegation_scope_id: snapshot.delegation_scope_id,
+        channel_adapter_id: snapshot.channel_adapter_id,
+        external_thread_id: snapshot.external_thread_id,
+        source_channel_message_id: snapshot.source_channel_message_id,
+        trigger_evidence: snapshot.trigger_evidence,
     }
 }
 

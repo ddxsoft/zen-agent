@@ -94,3 +94,47 @@ fn non_time_watch_triggers_validate_required_signal_evidence() {
     };
     assert!(task_trigger.validate().is_ok());
 }
+
+#[test]
+fn draft_follow_up_resume_payloads_round_trip_evidence() {
+    use zen_agent_domain::{
+        DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, RuntimeEventKind,
+    };
+
+    assert_eq!(
+        RuntimeEventKind::DraftFollowUpResumeCreated.as_str(),
+        "DraftFollowUpResumeCreated"
+    );
+    assert_eq!(
+        RuntimeEventKind::DraftFollowUpResumeBlocked.as_str(),
+        "DraftFollowUpResumeBlocked"
+    );
+
+    let created = DraftFollowUpResumeCreatedPayload {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        source_session_id: "session-1".to_owned(),
+        draft_task_id: "task-1".to_owned(),
+        trigger_kind: "CHANNEL_MESSAGE".to_owned(),
+        trigger_evidence: "mail-1".to_owned(),
+        autonomy_decision_kind: "DRAFT_ONLY".to_owned(),
+        delegation_scope_id: None,
+        channel_adapter_id: Some("email.default".to_owned()),
+        external_thread_id: Some("subject:v0.5.2-pilot".to_owned()),
+        source_channel_message_id: Some("mail-1".to_owned()),
+    };
+    let json = serde_json::to_string(&created).unwrap();
+    let decoded: DraftFollowUpResumeCreatedPayload = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded.draft_task_id, "task-1");
+    assert_eq!(decoded.channel_adapter_id.as_deref(), Some("email.default"));
+
+    let blocked = DraftFollowUpResumeBlockedPayload {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        source_session_id: "session-1".to_owned(),
+        autonomy_decision_kind: "BLOCKED".to_owned(),
+        blocked_reason: "workspace autonomy is OBSERVE_ONLY".to_owned(),
+        trigger_evidence: "manual".to_owned(),
+    };
+    assert!(serde_json::to_string(&blocked).unwrap().contains("OBSERVE_ONLY"));
+}

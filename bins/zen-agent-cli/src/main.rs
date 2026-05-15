@@ -464,6 +464,11 @@ pub(crate) enum FollowUpCommand {
     Explain {
         follow_up_id: String,
     },
+    DraftResume {
+        follow_up_id: String,
+        #[arg(long, default_value = "operator draft resume")]
+        reason: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1340,6 +1345,20 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         "{}",
                         zen_agent_cli::run_follow_up_explain_command(endpoint, follow_up_id)
                             .await?
+                    );
+                }
+                FollowUpCommand::DraftResume {
+                    follow_up_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_follow_up_draft_resume_command(
+                            endpoint,
+                            follow_up_id,
+                            reason,
+                        )
+                        .await?
                     );
                 }
             },

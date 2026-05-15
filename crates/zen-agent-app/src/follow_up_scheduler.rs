@@ -29,3 +29,25 @@ pub struct ManualFollowUpResumeRequest {
     pub follow_up_task_id: String,
     pub reason: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFollowUpResumeRequest {
+    pub follow_up_task_id: String,
+    pub operator_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftFollowUpResumeSnapshot {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub source_session_id: String,
+    pub draft_task_id: String,
+    pub status: String,
+    pub autonomy_decision_kind: String,
+    pub blocked_reason: String,
+    pub delegation_scope_id: String,
+    pub channel_adapter_id: String,
+    pub external_thread_id: String,
+    pub source_channel_message_id: String,
+    pub trigger_evidence: String,
+}

@@ -1,6 +1,7 @@
 use zen_agent_app::{
     build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    DraftFollowUpResumeRequest,
 };
 
 #[tokio::test]
@@ -268,5 +269,44 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
     let attempts = service.list_channel_delivery_attempts(10).await?;
     assert_eq!(attempts[0].state, "SENT");
     assert!(!attempts[0].adapter_payload_hash.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "No delivery side effect".to_owned(),
+            success_criteria: "draft exists only".to_owned(),
+            stewardship_scope: "draft".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id: session.session_id,
+            action_summary: "create draft only".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+
+    let before = service.list_channel_delivery_attempts(10).await?.len();
+    let draft = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "no delivery".to_owned(),
+        })
+        .await?;
+    let after = service.list_channel_delivery_attempts(10).await?.len();
+
+    assert_eq!(draft.status, "DRAFT_CREATED");
+    assert_eq!(before, after);
     Ok(())
 }

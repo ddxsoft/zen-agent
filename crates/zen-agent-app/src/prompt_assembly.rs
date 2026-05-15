@@ -229,6 +229,9 @@ pub fn assemble_replay_messages_with_trace(
             RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
             RuntimeEventKind::GatewayIngressReceived
             | RuntimeEventKind::ChannelPromptEvidenceRecorded
+            | RuntimeEventKind::DraftFollowUpResumeCreated
+            | RuntimeEventKind::DraftFollowUpResumeBlocked
+            | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;

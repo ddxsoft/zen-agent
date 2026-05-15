@@ -17,10 +17,10 @@ use crate::client::{
     ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelTransportPilotSnapshot,
     ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
-    FollowUpTaskSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
-    WatchTriggerSnapshot,
+    DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot, ProfileFactSnapshot,
+    ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,13 +455,13 @@ pub fn draw_task_board(frame: &mut Frame, tasks: &[TaskSnapshot]) {
         .iter()
         .map(|task| {
             format!(
-                "{} | {} | {} | {} | approval={} | background={}",
-                task.task_id,
+                "{} | approval={} | background={} | {} | {} | {}",
                 task.lifecycle_state,
-                task.session_id,
-                task.last_event_type,
                 task.latest_approval_request_state,
-                task.latest_background_job_state
+                task.latest_background_job_state,
+                task.task_id,
+                task.session_id,
+                task.last_event_type
             )
         })
         .collect::<Vec<_>>()
@@ -904,7 +904,7 @@ pub fn render_session_diagnostics_to_string(
 pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnosticsSnapshot) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(8),
+        Constraint::Length(9),
         Constraint::Min(8),
     ])
     .split(frame.area());
@@ -920,7 +920,7 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
 
     frame.render_widget(
         Paragraph::new(format!(
-            "latest_approval: {}\napproval_safety: {}\nchannel_source: {}\nexplain: {}\nbackground_jobs: {}\ntool_calls: {}",
+            "latest_approval: {}\napproval_safety: {}\nchannel_source: {}\ndraft_follow_up: {}\nexplain: {}\nbackground_jobs: {}\ntool_calls: {}",
             snapshot
                 .latest_approval
                 .as_ref()
@@ -935,6 +935,11 @@ pub fn draw_task_diagnostics_dashboard(frame: &mut Frame, snapshot: &TaskDiagnos
                 .channel_prompt_evidence
                 .as_ref()
                 .map(format_channel_prompt_evidence_summary)
+                .unwrap_or_default(),
+            snapshot
+                .draft_follow_up_resume
+                .as_ref()
+                .map(format_draft_follow_up_resume_summary)
                 .unwrap_or_default(),
             format_explainability_summary(
                 non_empty_str(&snapshot.latest_failure_chain),
@@ -1025,6 +1030,33 @@ pub fn render_channel_prompt_evidence_for_test(
             );
         })
         .expect("draw channel prompt evidence");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_draft_follow_up_resume_for_test(
+    snapshot: &DraftFollowUpResumeSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(format_draft_follow_up_resume_summary(snapshot))
+                    .block(Block::default().title("Draft Follow-Up").borders(Borders::ALL)),
+                frame.area(),
+            );
+        })
+        .expect("draw draft follow-up resume");
 
     let buffer = terminal.backend().buffer().clone();
     buffer
@@ -1783,6 +1815,18 @@ fn format_channel_prompt_evidence_summary(snapshot: &ChannelPromptEvidenceSnapsh
         snapshot.external_thread_id,
         snapshot.binding_state,
         snapshot.attachment_skipped_reason
+    )
+}
+
+fn format_draft_follow_up_resume_summary(snapshot: &DraftFollowUpResumeSnapshot) -> String {
+    format!(
+        "{} {} {} {} {} {}",
+        snapshot.status,
+        snapshot.draft_task_id,
+        snapshot.follow_up_task_id,
+        snapshot.channel_adapter_id,
+        snapshot.external_thread_id,
+        snapshot.trigger_evidence
     )
 }
 

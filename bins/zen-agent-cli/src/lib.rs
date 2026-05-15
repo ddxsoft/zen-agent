@@ -923,6 +923,37 @@ pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) 
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }
 
+pub fn format_draft_follow_up_resume(snapshot: &client::DraftFollowUpResumeSnapshot) -> String {
+    format!(
+        concat!(
+            "follow_up_task_id: {follow_up_task_id}\n",
+            "goal_id: {goal_id}\n",
+            "source_session_id: {source_session_id}\n",
+            "draft_status: {status}\n",
+            "autonomy_decision_kind: {autonomy_decision_kind}\n",
+            "draft_task_id: {draft_task_id}\n",
+            "blocked_reason: {blocked_reason}\n",
+            "delegation_scope_id: {delegation_scope_id}\n",
+            "channel_adapter_id: {channel_adapter_id}\n",
+            "external_thread_id: {external_thread_id}\n",
+            "source_channel_message_id: {source_channel_message_id}\n",
+            "trigger_evidence: {trigger_evidence}\n"
+        ),
+        follow_up_task_id = snapshot.follow_up_task_id,
+        goal_id = snapshot.goal_id,
+        source_session_id = snapshot.source_session_id,
+        status = snapshot.status,
+        autonomy_decision_kind = snapshot.autonomy_decision_kind,
+        draft_task_id = snapshot.draft_task_id,
+        blocked_reason = snapshot.blocked_reason,
+        delegation_scope_id = snapshot.delegation_scope_id,
+        channel_adapter_id = snapshot.channel_adapter_id,
+        external_thread_id = snapshot.external_thread_id,
+        source_channel_message_id = snapshot.source_channel_message_id,
+        trigger_evidence = snapshot.trigger_evidence,
+    )
+}
+
 pub async fn run_status_command(endpoint: String) -> Result<String> {
     let snapshot = client::fetch_status_snapshot(endpoint).await?;
     Ok(format!(
@@ -1353,6 +1384,17 @@ pub async fn run_trigger_resume_command(
         .await?
         .ok_or_else(|| anyhow::anyhow!("follow-up not found"))?;
     Ok(format_follow_ups(&[follow_up]))
+}
+
+pub async fn run_follow_up_draft_resume_command(
+    endpoint: String,
+    follow_up_task_id: String,
+    reason: String,
+) -> Result<String> {
+    let draft = client::draft_resume_follow_up(endpoint, follow_up_task_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("follow-up draft not created"))?;
+    Ok(format_draft_follow_up_resume(&draft))
 }
 
 pub async fn run_goal_memory_list_command(
@@ -2284,6 +2326,40 @@ pub async fn run_inspect_task_command(
             )
         })
         .unwrap_or_default();
+    let draft_follow_up_resume = snapshot
+        .draft_follow_up_resume
+        .as_ref()
+        .map(|draft| {
+            format!(
+                concat!(
+                    "draft_follow_up.follow_up_task_id: {}\n",
+                    "draft_follow_up.goal_id: {}\n",
+                    "draft_follow_up.source_session_id: {}\n",
+                    "draft_follow_up.status: {}\n",
+                    "draft_follow_up.autonomy_decision_kind: {}\n",
+                    "draft_follow_up.draft_task_id: {}\n",
+                    "draft_follow_up.blocked_reason: {}\n",
+                    "draft_follow_up.delegation_scope_id: {}\n",
+                    "draft_follow_up.channel_adapter_id: {}\n",
+                    "draft_follow_up.external_thread_id: {}\n",
+                    "draft_follow_up.source_channel_message_id: {}\n",
+                    "draft_follow_up.trigger_evidence: {}\n"
+                ),
+                draft.follow_up_task_id,
+                draft.goal_id,
+                draft.source_session_id,
+                draft.status,
+                draft.autonomy_decision_kind,
+                draft.draft_task_id,
+                draft.blocked_reason,
+                draft.delegation_scope_id,
+                draft.channel_adapter_id,
+                draft.external_thread_id,
+                draft.source_channel_message_id,
+                draft.trigger_evidence,
+            )
+        })
+        .unwrap_or_default();
 
     Ok(format!(
         concat!(
@@ -2305,6 +2381,7 @@ pub async fn run_inspect_task_command(
             "latest_recovery_path: {latest_recovery_path}\n",
             "latest_replay_rebuild_source: {latest_replay_rebuild_source}\n",
             "{channel_prompt_evidence}",
+            "{draft_follow_up_resume}",
             "background_jobs:\n{background_jobs}\n",
             "tool_calls:\n{tool_calls}\n",
             "task_events:\n{task_events}\n"
@@ -2327,6 +2404,7 @@ pub async fn run_inspect_task_command(
         latest_recovery_path = snapshot.latest_recovery_path,
         latest_replay_rebuild_source = snapshot.latest_replay_rebuild_source,
         channel_prompt_evidence = channel_prompt_evidence,
+        draft_follow_up_resume = draft_follow_up_resume,
         background_jobs = background_jobs,
         tool_calls = tool_calls,
         task_events = task_events,

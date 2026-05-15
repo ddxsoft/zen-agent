@@ -1,7 +1,7 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
     build_autonomy_audit_write_failing_test_service, build_sqlite_backed_app_service,
-    AutonomyDecisionRequest, GrantDelegationScopeRequest,
+    AutonomyDecisionRequest, DraftFollowUpResumeRequest, GrantDelegationScopeRequest,
 };
 
 #[tokio::test]
@@ -121,5 +121,63 @@ async fn autonomy_audit_write_failure_blocks_decision() -> anyhow::Result<()> {
         .await?;
     assert_eq!(decision.decision_kind, "BLOCKED");
     assert!(decision.reason.contains("autonomy audit write failed"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_auto_action_requires_draft_response_delegation() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Scoped draft".to_owned(),
+            success_criteria: "delegation required".to_owned(),
+            stewardship_scope: "draft".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "draft only when delegated".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+
+    let blocked = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            operator_reason: "needs delegation".to_owned(),
+        })
+        .await?;
+    assert_eq!(blocked.status, "BLOCKED");
+
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal.goal_id,
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["DRAFT_RESPONSE".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec![],
+            starts_at: OffsetDateTime::now_utc(),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow draft response".to_owned(),
+        })
+        .await?;
+
+    let allowed = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "delegated".to_owned(),
+        })
+        .await?;
+    assert_eq!(allowed.status, "DRAFT_CREATED");
+    assert_eq!(allowed.autonomy_decision_kind, "ALLOWED");
     Ok(())
 }

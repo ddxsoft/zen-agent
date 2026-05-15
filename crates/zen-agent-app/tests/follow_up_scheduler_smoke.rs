@@ -2,7 +2,7 @@ use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
     build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
-    RespondApprovalOptions,
+    DraftFollowUpResumeRequest, RespondApprovalOptions,
 };
 
 #[tokio::test]
@@ -280,5 +280,121 @@ async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::R
     let ready = service.list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].follow_up_task_id, follow_up.follow_up_task_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Draft reply".to_owned(),
+            success_criteria: "operator sees a draft".to_owned(),
+            stewardship_scope: "draft only".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Draft a follow-up response".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready for draft".to_owned())
+        .await?;
+
+    let draft = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            operator_reason: "prepare operator draft".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(draft.status, "DRAFT_CREATED");
+    assert_eq!(draft.autonomy_decision_kind, "DRAFT_ONLY");
+    assert!(!draft.draft_task_id.is_empty());
+    assert_eq!(draft.follow_up_task_id, follow_up.follow_up_task_id);
+    let inspected = service.inspect_task(draft.draft_task_id.clone(), 0, 50).await?;
+    assert!(inspected.task.input_text.contains("Draft a follow-up response"));
+    assert!(inspected.task.input_text.contains(&goal.goal_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn observe_only_followup_blocks_draft_resume() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Blocked draft".to_owned(),
+            success_criteria: "observe only blocks".to_owned(),
+            stewardship_scope: "blocked".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id: session.session_id,
+            action_summary: "do not draft".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+
+    let blocked = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "observe-only should block".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(blocked.status, "BLOCKED");
+    assert_eq!(blocked.autonomy_decision_kind, "BLOCKED");
+    assert!(blocked.blocked_reason.contains("OBSERVE_ONLY"));
+    assert!(blocked.draft_task_id.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_before_action_followup_escalates_without_draft_task() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "ASK_BEFORE_ACTION")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Approval draft".to_owned(),
+            success_criteria: "escalates".to_owned(),
+            stewardship_scope: "approval".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id: session.session_id,
+            action_summary: "needs approval".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+
+    let requires = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "approval expected".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(requires.status, "REQUIRES_APPROVAL");
+    assert_eq!(requires.autonomy_decision_kind, "REQUIRES_APPROVAL");
+    assert!(requires.draft_task_id.is_empty());
     Ok(())
 }

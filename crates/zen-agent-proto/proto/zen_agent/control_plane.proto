@@ -330,6 +330,21 @@ message ChannelPromptEvidenceSnapshot {
   string source_ingress_event_id = 13;
 }
 
+message DraftFollowUpResumeSnapshot {
+  string follow_up_task_id = 1;
+  string goal_id = 2;
+  string source_session_id = 3;
+  string draft_task_id = 4;
+  string status = 5;
+  string autonomy_decision_kind = 6;
+  string blocked_reason = 7;
+  string delegation_scope_id = 8;
+  string channel_adapter_id = 9;
+  string external_thread_id = 10;
+  string source_channel_message_id = 11;
+  string trigger_evidence = 12;
+}
+
 message ListChannelBindingsRequest {
   string adapter_id = 1;
 }
@@ -895,6 +910,7 @@ message GetTaskDiagnosticsReply {
   string latest_recovery_path = 8;
   string latest_replay_rebuild_source = 9;
   optional ChannelPromptEvidenceSnapshot channel_prompt_evidence = 10;
+  optional DraftFollowUpResumeSnapshot draft_follow_up_resume = 11;
 }
 
 message ListCompatibilityRequest {}
@@ -1083,6 +1099,15 @@ message ManualResumeFollowUpReply {
   optional FollowUpTaskSnapshot follow_up = 1;
 }
 
+message DraftResumeFollowUpRequest {
+  string follow_up_task_id = 1;
+  string operator_reason = 2;
+}
+
+message DraftResumeFollowUpReply {
+  optional DraftFollowUpResumeSnapshot draft = 1;
+}
+
 message ListGoalMemoryLinksRequest {
   string goal_id = 1;
   uint32 limit = 2;
@@ -1253,6 +1278,7 @@ service StewardshipControl {
   rpc ListWatchTriggers(ListWatchTriggersRequest) returns (ListWatchTriggersReply);
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
   rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
+  rpc DraftResumeFollowUp(DraftResumeFollowUpRequest) returns (DraftResumeFollowUpReply);
   rpc ListGoalMemoryLinks(ListGoalMemoryLinksRequest) returns (ListGoalMemoryLinksReply);
 }
 

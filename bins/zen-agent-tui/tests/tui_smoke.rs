@@ -769,6 +769,7 @@ fn tui_task_diagnostics_renders_explainability_summaries() {
         tool_calls: vec![],
         task_events: vec![],
         channel_prompt_evidence: None,
+        draft_follow_up_resume: None,
         latest_failure_chain: String::new(),
         latest_stuck_reason: "latest_stuck_reason: waiting_approval approval_state=PENDING"
             .to_owned(),
@@ -1438,6 +1439,28 @@ fn tui_renders_channel_source_evidence_in_task_diagnostics() {
     assert!(rendered.contains("email.default"));
     assert!(rendered.contains("tui-m2-msg"));
     assert!(rendered.contains("subject:v0.5.2-pilot"));
+}
+
+#[test]
+fn tui_renders_draft_followup_status_panel() {
+    let draft = zen_agent_tui::client::DraftFollowUpResumeSnapshot {
+        follow_up_task_id: "follow-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        source_session_id: "session-1".to_owned(),
+        draft_task_id: "task-1".to_owned(),
+        status: "DRAFT_CREATED".to_owned(),
+        autonomy_decision_kind: "DRAFT_ONLY".to_owned(),
+        blocked_reason: String::new(),
+        delegation_scope_id: String::new(),
+        channel_adapter_id: "email.default".to_owned(),
+        external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+        source_channel_message_id: "mail-1".to_owned(),
+        trigger_evidence: "CHANNEL_MESSAGE mail-1".to_owned(),
+    };
+    let rendered = zen_agent_tui::ui::render_draft_follow_up_resume_for_test(&draft, 120, 20);
+    assert!(rendered.contains("DRAFT_CREATED"));
+    assert!(rendered.contains("task-1"));
+    assert!(rendered.contains("email.default"));
 }
 
 #[tokio::test]

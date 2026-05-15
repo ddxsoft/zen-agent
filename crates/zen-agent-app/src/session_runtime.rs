@@ -20,21 +20,23 @@ use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
     ChatCompletionRequest, ContextSignalEmittedPayload, DelegationScope, DelegationScopeId,
-    DeliveryAttempt, EgressEvent, ExperienceRecord, ExperienceRecordId, FollowUpTask,
-    FollowUpTaskId, GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind,
-    IngressEvent, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, ProfileFactState, ProviderErrorClassifiedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
-    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
+    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
+    ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
+    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
+    ProfileFactState, ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
+    SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
     ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
     WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
@@ -68,7 +70,8 @@ use crate::{
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{
-        CreateWatchTriggerRequest, FollowUpSchedulerTickResult, NonTimeTriggerFireResult,
+        CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
+        FollowUpSchedulerTickResult, NonTimeTriggerFireResult,
     },
     learning_projection::build_experience_record_from_terminal_task,
     memory_context::CapturedMessagesPort,
@@ -447,6 +450,7 @@ pub struct TaskDiagnosticsSnapshot {
     pub tool_calls: Vec<ToolCallSnapshot>,
     pub task_events: Vec<TaskEventDeltaSnapshot>,
     pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    pub draft_follow_up_resume: Option<DraftFollowUpResumeSnapshot>,
     pub latest_failure_chain: Option<String>,
     pub latest_stuck_reason: Option<String>,
     pub latest_recovery_path: Option<String>,
@@ -526,6 +530,18 @@ struct ChannelPromptEvidenceInput {
     attachment_skipped_reason: Option<String>,
     ingress_diagnostic_id: Option<String>,
     source_ingress_event_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptExecutionMode {
+    Normal,
+    DraftOnlyNoTools,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FollowUpTriggerEvidence {
+    trigger_kind: String,
+    trigger_evidence: String,
 }
 
 #[derive(Debug, Clone)]
@@ -1473,12 +1489,323 @@ where
         build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
     }
 
+    pub async fn draft_resume_follow_up(
+        &self,
+        request: DraftFollowUpResumeRequest,
+    ) -> Result<DraftFollowUpResumeSnapshot> {
+        let follow_up_task_id = FollowUpTaskId(Uuid::parse_str(&request.follow_up_task_id)?);
+        let Some(follow_up) = self
+            .stewardship_store
+            .get_follow_up(&follow_up_task_id)
+            .await?
+        else {
+            return Err(anyhow!("follow-up task not found"));
+        };
+        if follow_up.state != FollowUpTaskState::Ready {
+            return Err(anyhow!("follow-up task is not ready"));
+        }
+        let Some(goal) = self.stewardship_store.get_goal(&follow_up.goal_id).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        if goal.state.as_str() != "ACTIVE" {
+            return Err(anyhow!("stewardship goal is not active"));
+        }
+        let Some(session) = self.session_store.get_session(&follow_up.session_id).await? else {
+            return Err(anyhow!("source session not found"));
+        };
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Err(anyhow!("session interrupted"));
+        }
+
+        let channel_evidence = self
+            .latest_session_channel_evidence(&follow_up.session_id)
+            .await?;
+        let trigger = self
+            .latest_follow_up_trigger_evidence(&follow_up)
+            .await?
+            .unwrap_or_else(|| FollowUpTriggerEvidence {
+                trigger_kind: "READY".to_owned(),
+                trigger_evidence: follow_up.ready_reason.clone(),
+            });
+        let matching_scope = self
+            .find_matching_draft_delegation(
+                &session.workspace_id,
+                &follow_up.goal_id,
+                channel_evidence.as_ref().map(|value| value.adapter_id.as_str()),
+            )
+            .await?;
+        let decision = self
+            .decide_autonomy(AutonomyDecisionRequest {
+                workspace_id: session.workspace_id.clone(),
+                goal_id: Some(goal.goal_id.0.to_string()),
+                session_id: Some(session.session_id.0.to_string()),
+                action_kind: "DRAFT_RESPONSE".to_owned(),
+                channel_adapter_id: channel_evidence.as_ref().map(|value| value.adapter_id.clone()),
+                tool_name: None,
+                reason: request.operator_reason.clone(),
+            })
+            .await?;
+
+        match decision.decision_kind.as_str() {
+            "DRAFT_ONLY" | "ALLOWED" => {
+                let prompt_text = build_draft_resume_prompt(
+                    &goal,
+                    &follow_up,
+                    &trigger,
+                    channel_evidence.as_ref(),
+                );
+                let result = self
+                    .submit_prompt_for_session(
+                        session,
+                        prompt_text,
+                        Vec::new(),
+                        None,
+                        None,
+                        PromptExecutionMode::DraftOnlyNoTools,
+                    )
+                    .await?;
+
+                let session_events = self
+                    .runtime_event_store
+                    .list_session_events(&follow_up.session_id)
+                    .await?;
+                let mut next_sequence_no = session_events
+                    .last()
+                    .map(|event| event.sequence_no + 1)
+                    .unwrap_or(1);
+                self.append_runtime_event(
+                    &follow_up.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::DraftFollowUpResumeCreated,
+                    serde_json::to_string(&DraftFollowUpResumeCreatedPayload {
+                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                        goal_id: goal.goal_id.0.to_string(),
+                        source_session_id: follow_up.session_id.0.to_string(),
+                        draft_task_id: result.task_id.clone(),
+                        trigger_kind: trigger.trigger_kind.clone(),
+                        trigger_evidence: trigger.trigger_evidence.clone(),
+                        autonomy_decision_kind: decision.decision_kind.clone(),
+                        delegation_scope_id: matching_scope
+                            .as_ref()
+                            .map(|scope| scope.delegation_scope_id.0.to_string()),
+                        channel_adapter_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.adapter_id.clone()),
+                        external_thread_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.external_thread_id.clone()),
+                        source_channel_message_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.external_message_id.clone()),
+                    })?,
+                )
+                .await?;
+
+                Ok(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                    goal_id: goal.goal_id.0.to_string(),
+                    source_session_id: follow_up.session_id.0.to_string(),
+                    draft_task_id: result.task_id,
+                    status: "DRAFT_CREATED".to_owned(),
+                    autonomy_decision_kind: decision.decision_kind,
+                    blocked_reason: String::new(),
+                    delegation_scope_id: matching_scope
+                        .map(|scope| scope.delegation_scope_id.0.to_string())
+                        .unwrap_or_default(),
+                    channel_adapter_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.adapter_id.clone())
+                        .unwrap_or_default(),
+                    external_thread_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_thread_id.clone())
+                        .unwrap_or_default(),
+                    source_channel_message_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_message_id.clone())
+                        .unwrap_or_default(),
+                    trigger_evidence: trigger.trigger_evidence,
+                })
+            }
+            "REQUIRES_APPROVAL" => {
+                self.record_draft_resume_decision_event(
+                    &follow_up,
+                    &goal,
+                    &trigger,
+                    RuntimeEventKind::DraftFollowUpResumeApprovalEscalated,
+                    serde_json::to_string(&DraftFollowUpResumeApprovalEscalatedPayload {
+                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                        goal_id: goal.goal_id.0.to_string(),
+                        source_session_id: follow_up.session_id.0.to_string(),
+                        autonomy_decision_kind: decision.decision_kind.clone(),
+                        approval_reason: decision.reason.clone(),
+                        trigger_evidence: trigger.trigger_evidence.clone(),
+                    })?,
+                )
+                .await?;
+                Ok(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                    goal_id: goal.goal_id.0.to_string(),
+                    source_session_id: follow_up.session_id.0.to_string(),
+                    draft_task_id: String::new(),
+                    status: "REQUIRES_APPROVAL".to_owned(),
+                    autonomy_decision_kind: decision.decision_kind,
+                    blocked_reason: decision.reason,
+                    delegation_scope_id: matching_scope
+                        .map(|scope| scope.delegation_scope_id.0.to_string())
+                        .unwrap_or_default(),
+                    channel_adapter_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.adapter_id.clone())
+                        .unwrap_or_default(),
+                    external_thread_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_thread_id.clone())
+                        .unwrap_or_default(),
+                    source_channel_message_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_message_id.clone())
+                        .unwrap_or_default(),
+                    trigger_evidence: trigger.trigger_evidence,
+                })
+            }
+            _ => {
+                self.record_draft_resume_decision_event(
+                    &follow_up,
+                    &goal,
+                    &trigger,
+                    RuntimeEventKind::DraftFollowUpResumeBlocked,
+                    serde_json::to_string(&DraftFollowUpResumeBlockedPayload {
+                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                        goal_id: goal.goal_id.0.to_string(),
+                        source_session_id: follow_up.session_id.0.to_string(),
+                        autonomy_decision_kind: decision.decision_kind.clone(),
+                        blocked_reason: decision.reason.clone(),
+                        trigger_evidence: trigger.trigger_evidence.clone(),
+                    })?,
+                )
+                .await?;
+                Ok(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                    goal_id: goal.goal_id.0.to_string(),
+                    source_session_id: follow_up.session_id.0.to_string(),
+                    draft_task_id: String::new(),
+                    status: "BLOCKED".to_owned(),
+                    autonomy_decision_kind: decision.decision_kind,
+                    blocked_reason: decision.reason,
+                    delegation_scope_id: matching_scope
+                        .map(|scope| scope.delegation_scope_id.0.to_string())
+                        .unwrap_or_default(),
+                    channel_adapter_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.adapter_id.clone())
+                        .unwrap_or_default(),
+                    external_thread_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_thread_id.clone())
+                        .unwrap_or_default(),
+                    source_channel_message_id: channel_evidence
+                        .as_ref()
+                        .map(|value| value.external_message_id.clone())
+                        .unwrap_or_default(),
+                    trigger_evidence: trigger.trigger_evidence,
+                })
+            }
+        }
+    }
+
     pub async fn list_ready_follow_ups(&self, limit: usize) -> Result<Vec<FollowUpTaskSnapshot>> {
         let follow_ups = self.stewardship_store.list_ready_follow_ups(limit).await?;
         follow_ups
             .into_iter()
             .map(build_follow_up_snapshot)
             .collect()
+    }
+
+    async fn latest_follow_up_trigger_evidence(
+        &self,
+        follow_up: &FollowUpTask,
+    ) -> Result<Option<FollowUpTriggerEvidence>> {
+        let triggers = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&follow_up.goal_id, 100)
+            .await?;
+        Ok(triggers
+            .into_iter()
+            .filter(|trigger| trigger.follow_up_task_id == follow_up.follow_up_task_id)
+            .max_by_key(|trigger| trigger.updated_at)
+            .map(|trigger| FollowUpTriggerEvidence {
+                trigger_kind: trigger.kind.as_str().to_owned(),
+                trigger_evidence: if !trigger.fire_reason.is_empty() {
+                    trigger.fire_reason
+                } else {
+                    follow_up.ready_reason.clone()
+                },
+            }))
+    }
+
+    async fn latest_session_channel_evidence(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<ChannelPromptEvidenceSnapshot>> {
+        let events = self.runtime_event_store.list_session_events(session_id).await?;
+        Ok(latest_channel_prompt_evidence(&events, None))
+    }
+
+    async fn find_matching_draft_delegation(
+        &self,
+        workspace_id: &str,
+        goal_id: &StewardshipGoalId,
+        channel_adapter_id: Option<&str>,
+    ) -> Result<Option<DelegationScope>> {
+        let now = OffsetDateTime::now_utc();
+        let level = self
+            .autonomy_store
+            .get_workspace_autonomy_level(workspace_id)
+            .await?;
+        if level != AutonomyLevel::ScopedAutoAction {
+            return Ok(None);
+        }
+        let scopes = self
+            .autonomy_store
+            .list_active_delegations_for_goal(goal_id, now)
+            .await?;
+        Ok(scopes.into_iter().find(|scope| {
+            scope.covers_action(
+                &AutonomyActionKind::DraftResponse,
+                channel_adapter_id,
+                None,
+                now,
+            )
+        }))
+    }
+
+    async fn record_draft_resume_decision_event(
+        &self,
+        follow_up: &FollowUpTask,
+        goal: &StewardshipGoal,
+        trigger: &FollowUpTriggerEvidence,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> Result<()> {
+        let events = self
+            .runtime_event_store
+            .list_session_events(&follow_up.session_id)
+            .await?;
+        let mut next_sequence_no = events
+            .last()
+            .map(|event| event.sequence_no + 1)
+            .unwrap_or(1);
+        let _ = goal;
+        self.append_runtime_event(
+            &follow_up.session_id,
+            &mut next_sequence_no,
+            event_kind,
+            payload_json,
+        )
+        .await?;
+        let _ = trigger;
+        Ok(())
     }
 
     pub async fn link_task_to_goal_memory(
@@ -1642,7 +1969,14 @@ where
             return Err(anyhow!("session interrupted"));
         }
         let attachments = self.resolve_skill_attachments(&skill_names).await?;
-        self.submit_prompt_for_session(session, prompt_text, attachments, None, None)
+        self.submit_prompt_for_session(
+            session,
+            prompt_text,
+            attachments,
+            None,
+            None,
+            PromptExecutionMode::Normal,
+        )
             .await
     }
 
@@ -1735,6 +2069,7 @@ where
                     binding_state,
                 }),
                 None,
+                PromptExecutionMode::Normal,
             )
             .await?;
 
@@ -2214,6 +2549,7 @@ where
                     ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
                     source_ingress_event_id: Some(recorded_ingress_event.ingress_event_id.0.to_string()),
                 }),
+                PromptExecutionMode::Normal,
             )
             .await?;
         let trigger_adapter_id = adapter_id;
@@ -2970,6 +3306,7 @@ where
         skill_attachments: Vec<SkillAttachment>,
         gateway_ingress: Option<GatewayIngressContext>,
         channel_evidence: Option<ChannelPromptEvidenceInput>,
+        prompt_mode: PromptExecutionMode,
     ) -> Result<SubmitPromptResult> {
         let prompt_context = load_or_rebuild_session_prompt_context(
             &session.session_id,
@@ -3162,28 +3499,30 @@ where
             next_sequence_no += 1;
         }
 
-        if let Some(echo_text) = parse_background_echo_prompt(&prompt_text) {
-            return self
-                .register_background_prompt(
-                    session,
-                    planned_task,
-                    "background:echo".to_owned(),
-                    json!({ "text": echo_text }).to_string(),
-                    next_sequence_no,
-                )
-                .await;
-        }
+        if prompt_mode == PromptExecutionMode::Normal {
+            if let Some(echo_text) = parse_background_echo_prompt(&prompt_text) {
+                return self
+                    .register_background_prompt(
+                        session,
+                        planned_task,
+                        "background:echo".to_owned(),
+                        json!({ "text": echo_text }).to_string(),
+                        next_sequence_no,
+                    )
+                    .await;
+            }
 
-        if let Some(unsupported_text) = parse_background_unsupported_prompt(&prompt_text) {
-            return self
-                .register_background_prompt(
-                    session,
-                    planned_task,
-                    "background:unsupported".to_owned(),
-                    json!({ "text": unsupported_text }).to_string(),
-                    next_sequence_no,
-                )
-                .await;
+            if let Some(unsupported_text) = parse_background_unsupported_prompt(&prompt_text) {
+                return self
+                    .register_background_prompt(
+                        session,
+                        planned_task,
+                        "background:unsupported".to_owned(),
+                        json!({ "text": unsupported_text }).to_string(),
+                        next_sequence_no,
+                    )
+                    .await;
+            }
         }
 
         let executing_task = self
@@ -3195,42 +3534,44 @@ where
             )
             .await?;
 
-        if let Some(tool_prompt) = parse_tool_prompt(&prompt_text) {
-            return self
-                .execute_tool_prompt(
-                    session,
-                    next_sequence_no,
-                    prompt_text,
-                    executing_task,
-                    task_events,
-                    tool_prompt,
-                )
-                .await;
-        }
-        if prompt_text.starts_with("tool:echo ") || prompt_text.trim() == "tool:echo" {
-            let _ = self
-                .transition_task(
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "retired tool alias",
-                    &mut task_events,
-                )
-                .await;
-            return Err(anyhow!(
-                "tool alias `echo` retired in p5-m4; use `tool:native.echo {{\"text\":\"...\"}}` or `tool:legacy.echo ...`"
-            ));
-        }
-        if let Some(requested_action) = parse_approval_prompt(&prompt_text) {
-            return self
-                .execute_approval_prompt(
-                    session,
-                    next_sequence_no,
-                    prompt_text,
-                    executing_task,
-                    task_events,
-                    requested_action,
-                )
-                .await;
+        if prompt_mode == PromptExecutionMode::Normal {
+            if let Some(tool_prompt) = parse_tool_prompt(&prompt_text) {
+                return self
+                    .execute_tool_prompt(
+                        session,
+                        next_sequence_no,
+                        prompt_text,
+                        executing_task,
+                        task_events,
+                        tool_prompt,
+                    )
+                    .await;
+            }
+            if prompt_text.starts_with("tool:echo ") || prompt_text.trim() == "tool:echo" {
+                let _ = self
+                    .transition_task(
+                        executing_task,
+                        TaskLifecycleState::Failed,
+                        "retired tool alias",
+                        &mut task_events,
+                    )
+                    .await;
+                return Err(anyhow!(
+                    "tool alias `echo` retired in p5-m4; use `tool:native.echo {{\"text\":\"...\"}}` or `tool:legacy.echo ...`"
+                ));
+            }
+            if let Some(requested_action) = parse_approval_prompt(&prompt_text) {
+                return self
+                    .execute_approval_prompt(
+                        session,
+                        next_sequence_no,
+                        prompt_text,
+                        executing_task,
+                        task_events,
+                        requested_action,
+                    )
+                    .await;
+            }
         }
 
         let skill_blocks: Vec<SkillContextBlock> = skill_attachments
@@ -3290,6 +3631,7 @@ where
             &mut task_events,
             messages,
             next_sequence_no,
+            prompt_mode,
         )
         .await
     }
@@ -3312,6 +3654,7 @@ where
         task_events: &mut Vec<TaskEventRecord>,
         mut messages: Vec<ModelMessage>,
         mut next_sequence_no: i64,
+        prompt_mode: PromptExecutionMode,
     ) -> Result<SubmitPromptResult> {
         for _ in 0..MAX_MODEL_TOOL_TURNS {
             let metadata = self.chat_model.capability_metadata();
@@ -3333,7 +3676,11 @@ where
                 })?,
             )
             .await?;
-            let tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
+            let tools = if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
+                Vec::new()
+            } else {
+                self.tool_registry.list_tools(ToolSpecQuery::all()).await?
+            };
             if !tools.is_empty() && !self.chat_model.supports_tools() {
                 let normalized = zen_agent_domain::NormalizedProviderError::unsupported_capability(
                     format!("tool calls unsupported for active model {provider}/{model}"),
@@ -3427,6 +3774,17 @@ where
                     });
                 }
                 ChatCompletionOutcome::ToolCalls { tool_calls } => {
+                    if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
+                        let _ = self
+                            .transition_task(
+                                executing_task,
+                                TaskLifecycleState::Failed,
+                                "draft resume does not allow model tool calls",
+                                task_events,
+                            )
+                            .await;
+                        return Err(anyhow!("draft resume does not allow model tool calls"));
+                    }
                     self.append_runtime_event(
                         &session.session_id,
                         &mut next_sequence_no,
@@ -4878,6 +5236,8 @@ where
             .await?;
         let channel_prompt_evidence =
             latest_channel_prompt_evidence(&session_runtime_events, Some(&task.task_id));
+        let draft_follow_up_resume =
+            latest_draft_follow_up_resume(&session_runtime_events, Some(&task.task_id));
         let latest_failure_chain = build_task_latest_failure_chain(&task, &tool_calls);
         let latest_stuck_reason =
             build_latest_stuck_reason(latest_approval.as_ref(), Some(&task), None);
@@ -4889,6 +5249,7 @@ where
             tool_calls,
             task_events,
             channel_prompt_evidence,
+            draft_follow_up_resume,
             latest_failure_chain,
             latest_stuck_reason,
             latest_recovery_path: None,
@@ -5358,6 +5719,7 @@ where
                                 &mut task_events,
                                 messages,
                                 next_sequence_no,
+                                PromptExecutionMode::Normal,
                             )
                             .await?;
                         let continued_task_id = TaskId(
@@ -7453,6 +7815,73 @@ fn latest_channel_prompt_evidence(
             source_ingress_event_id: payload.source_ingress_event_id,
         })
     })
+}
+
+fn latest_draft_follow_up_resume(
+    events: &[RuntimeEventRecord],
+    draft_task_id: Option<&str>,
+) -> Option<DraftFollowUpResumeSnapshot> {
+    events.iter().rev().find_map(|event| match event.event_kind {
+        RuntimeEventKind::DraftFollowUpResumeCreated => {
+            let payload: DraftFollowUpResumeCreatedPayload =
+                serde_json::from_str(&event.payload_json).ok()?;
+            if draft_task_id.is_some_and(|expected| payload.draft_task_id != expected) {
+                return None;
+            }
+            Some(DraftFollowUpResumeSnapshot {
+                follow_up_task_id: payload.follow_up_task_id,
+                goal_id: payload.goal_id,
+                source_session_id: payload.source_session_id,
+                draft_task_id: payload.draft_task_id,
+                status: "DRAFT_CREATED".to_owned(),
+                autonomy_decision_kind: payload.autonomy_decision_kind,
+                blocked_reason: String::new(),
+                delegation_scope_id: payload.delegation_scope_id.unwrap_or_default(),
+                channel_adapter_id: payload.channel_adapter_id.unwrap_or_default(),
+                external_thread_id: payload.external_thread_id.unwrap_or_default(),
+                source_channel_message_id: payload.source_channel_message_id.unwrap_or_default(),
+                trigger_evidence: payload.trigger_evidence,
+            })
+        }
+        _ => None,
+    })
+}
+
+fn build_draft_resume_prompt(
+    goal: &StewardshipGoal,
+    follow_up: &FollowUpTask,
+    trigger: &FollowUpTriggerEvidence,
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
+) -> String {
+    let mut prompt = format!(
+        concat!(
+            "DRAFT FOLLOW-UP RESUME\n",
+            "goal_id: {}\n",
+            "goal_title: {}\n",
+            "follow_up_task_id: {}\n",
+            "action_summary: {}\n",
+            "ready_reason: {}\n",
+            "trigger_kind: {}\n",
+            "trigger_evidence: {}\n",
+            "Create an operator-visible draft reply. Do not execute tools. Do not send externally."
+        ),
+        goal.goal_id.0,
+        goal.title,
+        follow_up.follow_up_task_id.0,
+        follow_up.action_summary,
+        follow_up.ready_reason,
+        trigger.trigger_kind,
+        trigger.trigger_evidence,
+    );
+    if let Some(channel_evidence) = channel_evidence {
+        prompt.push_str(&format!(
+            "\nchannel_adapter_id: {}\nexternal_thread_id: {}\nexternal_message_id: {}",
+            channel_evidence.adapter_id,
+            channel_evidence.external_thread_id,
+            channel_evidence.external_message_id
+        ));
+    }
+    prompt
 }
 
 fn latest_tool_outcome_projection(

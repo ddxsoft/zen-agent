@@ -12,6 +12,9 @@ pub enum RuntimeEventKind {
     SessionStarted,
     UserPromptSubmitted,
     ChannelPromptEvidenceRecorded,
+    DraftFollowUpResumeCreated,
+    DraftFollowUpResumeBlocked,
+    DraftFollowUpResumeApprovalEscalated,
     ModelCallStarted,
     ModelCallCompleted,
     AssistantDelta,
@@ -44,6 +47,11 @@ impl RuntimeEventKind {
             Self::SessionStarted => "SessionStarted",
             Self::UserPromptSubmitted => "UserPromptSubmitted",
             Self::ChannelPromptEvidenceRecorded => "ChannelPromptEvidenceRecorded",
+            Self::DraftFollowUpResumeCreated => "DraftFollowUpResumeCreated",
+            Self::DraftFollowUpResumeBlocked => "DraftFollowUpResumeBlocked",
+            Self::DraftFollowUpResumeApprovalEscalated => {
+                "DraftFollowUpResumeApprovalEscalated"
+            }
             Self::ModelCallStarted => "ModelCallStarted",
             Self::ModelCallCompleted => "ModelCallCompleted",
             Self::AssistantDelta => "AssistantDelta",
@@ -97,6 +105,45 @@ pub struct ChannelPromptEvidenceRecordedPayload {
     pub ingress_diagnostic_id: Option<String>,
     #[serde(default)]
     pub source_ingress_event_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFollowUpResumeCreatedPayload {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub source_session_id: String,
+    pub draft_task_id: String,
+    pub trigger_kind: String,
+    pub trigger_evidence: String,
+    pub autonomy_decision_kind: String,
+    #[serde(default)]
+    pub delegation_scope_id: Option<String>,
+    #[serde(default)]
+    pub channel_adapter_id: Option<String>,
+    #[serde(default)]
+    pub external_thread_id: Option<String>,
+    #[serde(default)]
+    pub source_channel_message_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFollowUpResumeBlockedPayload {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub source_session_id: String,
+    pub autonomy_decision_kind: String,
+    pub blocked_reason: String,
+    pub trigger_evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftFollowUpResumeApprovalEscalatedPayload {
+    pub follow_up_task_id: String,
+    pub goal_id: String,
+    pub source_session_id: String,
+    pub autonomy_decision_kind: String,
+    pub approval_reason: String,
+    pub trigger_evidence: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -132,3 +132,41 @@ fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts()
 
     assert_eq!(zen_agent_app::render_channel_prompt_evidence(None), "");
 }
+
+#[tokio::test]
+async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_mentions_tool(
+) -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "No tool execution".to_owned(),
+            success_criteria: "draft only".to_owned(),
+            stewardship_scope: "no tools".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id: session.session_id,
+            action_summary: "tool:native.echo {\"text\":\"must not run\"}".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+
+    let draft = service
+        .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "draft only".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(draft.status, "DRAFT_CREATED");
+    assert!(service.list_task_tool_calls(draft.draft_task_id).await?.is_empty());
+    Ok(())
+}
