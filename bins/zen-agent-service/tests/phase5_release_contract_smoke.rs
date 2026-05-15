@@ -224,3 +224,48 @@ fn v0_5_1_release_closure_links_hardening_evidence_limitations_and_rollback() {
     assert!(rollback.contains("adapter_payload_hash"));
     assert!(rollback.contains("explicit-workspace audit events"));
 }
+
+#[test]
+fn v0_5_2_release_closure_links_pilot_draft_goal_diagnostics_and_v0_6_entry() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.2/2026-05-15-zen-agent-v0.5.2-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.2/2026-05-14-zen-agent-v0.5.2-development-milestones.md",
+    );
+    let design = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.2/2026-05-14-zen-agent-v0.5.2-design.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-15-zen-agent-v0.5.2-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.2-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.2-rollback-boundary.md",
+    );
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("V0.5.2-M1"));
+    assert!(closure.contains("V0.5.2-M5"));
+    assert!(closure.contains("Email is the only fixture-backed pilot transport"));
+    assert!(closure.contains("Draft follow-up resume does not enqueue delivery"));
+    assert!(closure.contains("Aggregated diagnostics is a read-only service-owned snapshot"));
+    assert!(closure.contains("## v0.6 Entry Criteria"));
+    assert!(milestones.contains(
+        "2026-05-15-zen-agent-v0.5.2-m5-release-closure-operator-docs-v0.6-entry-implementation-plan.md"
+    ));
+    assert!(milestones.contains("2026-05-15-zen-agent-v0.5.2-release-closure.md"));
+    assert!(milestones.contains("2026-05-15-zen-agent-v0.5.2-operator-guide.md"));
+    assert!(milestones.contains("2026-05-15-zen-agent-v0.5.2-known-limitations.md"));
+    assert!(design.contains("一个真实 pilot channel"));
+    assert!(operator.contains("## Email Transport Pilot"));
+    assert!(operator.contains("## Channel Prompt Evidence"));
+    assert!(operator.contains("## Draft Follow-Up Resume"));
+    assert!(operator.contains("## Goal Memory And Aggregated Diagnostics"));
+    assert!(limitations.contains("Feishu remains contract-ready/non-pilot"));
+    assert!(limitations.contains("Draft follow-up resume does not send channel messages"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("goal memory links"));
+    assert!(rollback.contains("dedupe keys"));
+}
