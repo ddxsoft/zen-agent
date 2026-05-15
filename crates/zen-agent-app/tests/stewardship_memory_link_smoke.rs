@@ -1,7 +1,8 @@
 use anyhow::Result;
 use zen_agent_app::{
-    build_memory_aware_test_service, build_sqlite_backed_app_service, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest,
+    build_memory_aware_test_service, build_sqlite_backed_app_service, ChannelBindingReviewRequest,
+    ChannelIngressRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    DraftFollowUpResumeRequest,
 };
 
 #[tokio::test]
@@ -153,6 +154,100 @@ async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
         link.kind == "SKILL_VERSION"
             && link.source_id == imported.versions[0].skill_version_id
             && link.source_description.contains("Skill version")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Follow-up evidence".to_owned(),
+            success_criteria: "Follow-up and draft are linked.".to_owned(),
+            stewardship_scope: "follow-up".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id,
+            action_summary: "Draft a reply".to_owned(),
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+    let draft = service
+        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id.clone(),
+            operator_reason: "draft evidence".to_owned(),
+        })
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| link.kind == "FOLLOW_UP_TASK"));
+    assert!(links
+        .iter()
+        .any(|link| link.kind == "TASK" && link.source_id == draft.draft_task_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Channel evidence".to_owned(),
+            success_criteria: "Channel prompt evidence is linked.".to_owned(),
+            stewardship_scope: "channel evidence".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Use channel evidence".to_owned(),
+        })
+        .await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id),
+            reason: "approve pilot sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "m4-channel-evidence-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "external message with channel evidence".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| {
+        link.kind == "CHANNEL_EVIDENCE"
+            && link.source_description.contains("email.default")
+            && link.source_description.contains("external message")
     }));
     Ok(())
 }

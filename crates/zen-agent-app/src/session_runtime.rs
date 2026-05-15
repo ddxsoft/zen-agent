@@ -886,7 +886,20 @@ where
             now,
         );
         follow_up.validate()?;
-        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+        let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
+        self.record_goal_memory_link_idempotent(
+            follow_up.goal_id.clone(),
+            GoalMemoryLinkKind::FollowUpTask,
+            follow_up.follow_up_task_id.0,
+            format!(
+                "Follow-up task {} created for session {}",
+                follow_up.follow_up_task_id.0, follow_up.session_id.0
+            ),
+            format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
+            80,
+        )
+        .await?;
+        build_follow_up_snapshot(follow_up)
     }
 
     pub async fn set_workspace_autonomy_level(
@@ -1341,7 +1354,19 @@ where
             trigger.fire("TIME trigger fired", now);
             follow_up.mark_ready("TIME trigger fired", now);
             self.stewardship_store.upsert_watch_trigger(trigger).await?;
-            self.stewardship_store.upsert_follow_up(follow_up).await?;
+            let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
+            self.record_goal_memory_link_idempotent(
+                follow_up.goal_id.clone(),
+                GoalMemoryLinkKind::FollowUpTask,
+                follow_up.follow_up_task_id.0,
+                format!(
+                    "Follow-up task {} ready from TIME trigger",
+                    follow_up.follow_up_task_id.0
+                ),
+                format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
+                85,
+            )
+            .await?;
             fired_trigger_count += 1;
             ready_follow_up_count += 1;
         }
@@ -1447,7 +1472,19 @@ where
             trigger.fire(fire_reason.clone(), now);
             follow_up.mark_ready(fire_reason.clone(), now);
             self.stewardship_store.upsert_watch_trigger(trigger).await?;
-            self.stewardship_store.upsert_follow_up(follow_up).await?;
+            let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
+            self.record_goal_memory_link_idempotent(
+                follow_up.goal_id.clone(),
+                GoalMemoryLinkKind::FollowUpTask,
+                follow_up.follow_up_task_id.0,
+                format!(
+                    "Follow-up task {} ready from {}",
+                    follow_up.follow_up_task_id.0, fire_reason
+                ),
+                format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
+                85,
+            )
+            .await?;
             fired_trigger_count += 1;
             ready_follow_up_count += 1;
         }
@@ -1486,7 +1523,20 @@ where
             self.stewardship_store.upsert_watch_trigger(trigger).await?;
         }
         follow_up.mark_ready(ready_reason, now);
-        build_follow_up_snapshot(self.stewardship_store.upsert_follow_up(follow_up).await?)
+        let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
+        self.record_goal_memory_link_idempotent(
+            follow_up.goal_id.clone(),
+            GoalMemoryLinkKind::FollowUpTask,
+            follow_up.follow_up_task_id.0,
+            format!(
+                "Follow-up task {} ready for session {}",
+                follow_up.follow_up_task_id.0, follow_up.session_id.0
+            ),
+            format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
+            85,
+        )
+        .await?;
+        build_follow_up_snapshot(follow_up)
     }
 
     pub async fn draft_resume_follow_up(
@@ -1598,6 +1648,31 @@ where
                             .as_ref()
                             .map(|value| value.external_message_id.clone()),
                     })?,
+                )
+                .await?;
+                self.record_goal_memory_link_idempotent(
+                    follow_up.goal_id.clone(),
+                    GoalMemoryLinkKind::FollowUpTask,
+                    follow_up.follow_up_task_id.0,
+                    format!(
+                        "Follow-up task {} produced draft task {}",
+                        follow_up.follow_up_task_id.0, result.task_id
+                    ),
+                    format!("FOLLOW_UP_TASK:{}", follow_up.follow_up_task_id.0),
+                    90,
+                )
+                .await?;
+                let draft_task_id = Uuid::parse_str(&result.task_id)?;
+                self.record_goal_memory_link_idempotent(
+                    follow_up.goal_id.clone(),
+                    GoalMemoryLinkKind::Task,
+                    draft_task_id,
+                    format!(
+                        "Draft task {} created from follow-up {}",
+                        result.task_id, follow_up.follow_up_task_id.0
+                    ),
+                    format!("TASK:{draft_task_id}"),
+                    90,
                 )
                 .await?;
 
@@ -3495,6 +3570,31 @@ where
                     recorded_at: now,
                 })
                 .await?;
+            if let Some(goal) = self.active_goal_for_session(&session.session_id).await? {
+                let source_id = channel_evidence
+                    .source_ingress_event_id
+                    .as_deref()
+                    .map(Uuid::parse_str)
+                    .transpose()?
+                    .unwrap_or(planned_task.task_id.0);
+                self.record_goal_memory_link_idempotent(
+                    goal.goal_id,
+                    GoalMemoryLinkKind::ChannelEvidence,
+                    source_id,
+                    format!(
+                        "Channel evidence from {} external message {} on thread {}",
+                        channel_evidence.adapter_id,
+                        channel_evidence.external_message_id,
+                        channel_evidence.external_thread_id
+                    ),
+                    format!(
+                        "CHANNEL_EVIDENCE:{}:{}",
+                        channel_evidence.adapter_id, channel_evidence.external_message_id
+                    ),
+                    80,
+                )
+                .await?;
+            }
             next_sequence_no += 1;
         }
 
