@@ -78,8 +78,9 @@ pub use session_runtime::{
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub use stewardship::{
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
-    GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
+    AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot, CreateFollowUpRequest,
+    CreateStewardshipGoalRequest, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
+    StewardshipGoalSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone)]

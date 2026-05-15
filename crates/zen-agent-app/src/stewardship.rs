@@ -69,6 +69,37 @@ pub struct GoalMemoryLinkSnapshot {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AggregatedDiagnosticsRequest {
+    pub session_id: Option<String>,
+    pub goal_id: Option<String>,
+    pub channel_adapter_id: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AggregatedDiagnosticsSnapshot {
+    pub scope_kind: String,
+    pub session_id: Option<String>,
+    pub goal_id: Option<String>,
+    pub channel_adapter_id: Option<String>,
+    pub active_goal_id: Option<String>,
+    pub latest_task_id: Option<String>,
+    pub latest_channel_adapter_id: Option<String>,
+    pub latest_channel_thread_id: Option<String>,
+    pub latest_channel_message_id: Option<String>,
+    pub latest_channel_delivery_state: Option<String>,
+    pub latest_autonomy_decision_kind: Option<String>,
+    pub latest_draft_status: Option<String>,
+    pub latest_draft_task_id: Option<String>,
+    pub follow_up_count: u32,
+    pub ready_follow_up_count: u32,
+    pub watch_trigger_count: u32,
+    pub goal_memory_link_count: u32,
+    pub degraded_sections: Vec<String>,
+    pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
+}
+
 pub(crate) fn build_stewardship_goal_snapshot(
     goal: StewardshipGoal,
 ) -> Result<StewardshipGoalSnapshot> {

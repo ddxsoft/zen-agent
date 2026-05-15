@@ -82,9 +82,9 @@ use crate::{
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     stewardship::{
         build_follow_up_snapshot, build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, StewardshipGoalSnapshot,
-        WatchTriggerSnapshot,
+        build_watch_trigger_snapshot, AggregatedDiagnosticsRequest,
+        AggregatedDiagnosticsSnapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     transcript_projection::project_transcript,
 };
@@ -4903,6 +4903,220 @@ where
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot> {
         self.inspect_session(session_id.to_owned(), 0, 50).await
+    }
+
+    pub async fn inspect_aggregated_diagnostics(
+        &self,
+        request: AggregatedDiagnosticsRequest,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let scope_count = request.session_id.iter().filter(|value| !value.is_empty()).count()
+            + request.goal_id.iter().filter(|value| !value.is_empty()).count()
+            + request
+                .channel_adapter_id
+                .iter()
+                .filter(|value| !value.is_empty())
+                .count();
+        if scope_count != 1 {
+            return Err(anyhow!(
+                "exactly one of session_id, goal_id, or channel_adapter_id is required"
+            ));
+        }
+        let limit = request.limit.clamp(1, 100);
+        if let Some(session_id) = request.session_id.filter(|value| !value.is_empty()) {
+            return self
+                .inspect_aggregated_diagnostics_for_session(session_id, limit)
+                .await;
+        }
+        if let Some(goal_id) = request.goal_id.filter(|value| !value.is_empty()) {
+            return self
+                .inspect_aggregated_diagnostics_for_goal(goal_id, limit)
+                .await;
+        }
+        let channel_adapter_id = request
+            .channel_adapter_id
+            .filter(|value| !value.is_empty())
+            .expect("validated channel scope");
+        self.inspect_aggregated_diagnostics_for_channel(channel_adapter_id, limit)
+            .await
+    }
+
+    async fn inspect_aggregated_diagnostics_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let diagnostics = self.inspect_session(session_id.clone(), 0, limit).await?;
+        let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
+        let active_goal = self.active_goal_for_session(&session_id_value).await?;
+        let goal_memory_links = match active_goal.as_ref() {
+            Some(goal) => self
+                .stewardship_store
+                .list_goal_memory_links(&goal.goal_id, limit)
+                .await?
+                .into_iter()
+                .map(build_goal_memory_link_snapshot)
+                .collect::<Result<Vec<_>>>()?,
+            None => Vec::new(),
+        };
+        let (follow_up_count, ready_follow_up_count, watch_trigger_count) =
+            match active_goal.as_ref() {
+                Some(goal) => {
+                    let follow_ups = self
+                        .stewardship_store
+                        .list_follow_ups_for_goal(&goal.goal_id, limit)
+                        .await?;
+                    let triggers = self
+                        .stewardship_store
+                        .list_watch_triggers_for_goal(&goal.goal_id, limit)
+                        .await?;
+                    (
+                        follow_ups.len() as u32,
+                        follow_ups
+                            .iter()
+                            .filter(|follow_up| follow_up.state == FollowUpTaskState::Ready)
+                            .count() as u32,
+                        triggers.len() as u32,
+                    )
+                }
+                None => (0, 0, 0),
+            };
+        let all_runtime_events = self
+            .runtime_event_store
+            .list_session_events(&session_id_value)
+            .await?;
+        let latest_draft = latest_draft_follow_up_resume(&all_runtime_events, None);
+        let latest_autonomy_decision_kind = self
+            .autonomy_store
+            .list_autonomy_audit_events(&diagnostics.session.workspace_id, 1)
+            .await
+            .ok()
+            .and_then(|mut events| events.pop())
+            .and_then(|event| {
+                event.decision
+                    .map(|decision| decision.kind.as_str().to_owned())
+                    .or_else(|| Some(event.event_kind.as_str().to_owned()))
+            });
+
+        Ok(AggregatedDiagnosticsSnapshot {
+            scope_kind: "SESSION".to_owned(),
+            session_id: Some(session_id),
+            goal_id: active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
+            channel_adapter_id: diagnostics.latest_channel_adapter_id.clone(),
+            active_goal_id: active_goal.map(|goal| goal.goal_id.0.to_string()),
+            latest_task_id: diagnostics.latest_task.map(|task| task.task_id),
+            latest_channel_adapter_id: diagnostics.latest_channel_adapter_id,
+            latest_channel_thread_id: diagnostics.latest_channel_thread_id,
+            latest_channel_message_id: diagnostics.latest_channel_message_id,
+            latest_channel_delivery_state: diagnostics.latest_channel_delivery_state,
+            latest_autonomy_decision_kind,
+            latest_draft_status: latest_draft.as_ref().map(|draft| draft.status.clone()),
+            latest_draft_task_id: latest_draft.map(|draft| draft.draft_task_id),
+            follow_up_count,
+            ready_follow_up_count,
+            watch_trigger_count,
+            goal_memory_link_count: goal_memory_links.len() as u32,
+            degraded_sections: Vec::new(),
+            goal_memory_links,
+        })
+    }
+
+    async fn inspect_aggregated_diagnostics_for_goal(
+        &self,
+        goal_id: String,
+        limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let goal_id_value = StewardshipGoalId(Uuid::parse_str(&goal_id)?);
+        let Some(_goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        let follow_ups = self
+            .stewardship_store
+            .list_follow_ups_for_goal(&goal_id_value, limit)
+            .await?;
+        let triggers = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&goal_id_value, limit)
+            .await?;
+        let goal_memory_links = self
+            .stewardship_store
+            .list_goal_memory_links(&goal_id_value, limit)
+            .await?
+            .into_iter()
+            .map(build_goal_memory_link_snapshot)
+            .collect::<Result<Vec<_>>>()?;
+        let session_id = follow_ups
+            .first()
+            .map(|follow_up| follow_up.session_id.0.to_string());
+
+        Ok(AggregatedDiagnosticsSnapshot {
+            scope_kind: "GOAL".to_owned(),
+            session_id,
+            goal_id: Some(goal_id.clone()),
+            channel_adapter_id: None,
+            active_goal_id: Some(goal_id),
+            latest_task_id: goal_memory_links
+                .iter()
+                .find(|link| link.kind == "TASK")
+                .map(|link| link.source_id.clone()),
+            latest_channel_adapter_id: None,
+            latest_channel_thread_id: None,
+            latest_channel_message_id: None,
+            latest_channel_delivery_state: None,
+            latest_autonomy_decision_kind: None,
+            latest_draft_status: None,
+            latest_draft_task_id: None,
+            follow_up_count: follow_ups.len() as u32,
+            ready_follow_up_count: follow_ups
+                .iter()
+                .filter(|follow_up| follow_up.state == FollowUpTaskState::Ready)
+                .count() as u32,
+            watch_trigger_count: triggers.len() as u32,
+            goal_memory_link_count: goal_memory_links.len() as u32,
+            degraded_sections: Vec::new(),
+            goal_memory_links,
+        })
+    }
+
+    async fn inspect_aggregated_diagnostics_for_channel(
+        &self,
+        channel_adapter_id: String,
+        _limit: usize,
+    ) -> Result<AggregatedDiagnosticsSnapshot> {
+        let Some(_channel) = self
+            .gateway_binding_store
+            .get_channel_by_adapter_id(&channel_adapter_id)
+            .await?
+        else {
+            return Err(anyhow!("channel not found: {channel_adapter_id}"));
+        };
+        let delivery_state = self
+            .gateway_binding_store
+            .list_delivery_attempts(1)
+            .await
+            .ok()
+            .and_then(|mut attempts| attempts.pop())
+            .map(|attempt| attempt.state.as_str().to_owned());
+        Ok(AggregatedDiagnosticsSnapshot {
+            scope_kind: "CHANNEL".to_owned(),
+            session_id: None,
+            goal_id: None,
+            channel_adapter_id: Some(channel_adapter_id.clone()),
+            active_goal_id: None,
+            latest_task_id: None,
+            latest_channel_adapter_id: Some(channel_adapter_id),
+            latest_channel_thread_id: None,
+            latest_channel_message_id: None,
+            latest_channel_delivery_state: delivery_state,
+            latest_autonomy_decision_kind: None,
+            latest_draft_status: None,
+            latest_draft_task_id: None,
+            follow_up_count: 0,
+            ready_follow_up_count: 0,
+            watch_trigger_count: 0,
+            goal_memory_link_count: 0,
+            degraded_sections: Vec::new(),
+            goal_memory_links: Vec::new(),
+        })
     }
 
     pub async fn get_experience_record_for_task(

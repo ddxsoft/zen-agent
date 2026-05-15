@@ -39,7 +39,8 @@ async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_le
     assert!(link.source_description.contains("completed task"));
 
     let links = service.list_goal_memory_links(&goal.goal_id, 10).await?;
-    assert_eq!(links.len(), 1);
+    assert!(links.iter().any(|item| item.kind == "TASK"));
+    assert!(links.iter().any(|item| item.kind == "FOLLOW_UP_TASK"));
 
     let diagnostics = service
         .inspect_session_diagnostics(&session.session_id)

@@ -10,6 +10,126 @@ use zen_agent_domain::{
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
 #[tokio::test]
+async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_delivery(
+) -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Aggregated diagnostics".to_owned(),
+            success_criteria: "Aggregate session, goal, channel, autonomy and draft evidence."
+                .to_owned(),
+            stewardship_scope: "diagnostics".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Draft diagnostics reply".to_owned(),
+        })
+        .await?;
+    service
+        .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id.clone()),
+            reason: "approve diagnostics sender".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    service
+        .submit_channel_ingress(zen_agent_app::ChannelIngressRequest {
+            adapter_id: "email.default".to_owned(),
+            external_message_id: "agg-session-msg".to_owned(),
+            external_thread_id: "subject:v0.5.2-pilot".to_owned(),
+            external_user_id: "pilot@example.com".to_owned(),
+            text: "external message for aggregated diagnostics".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    service
+        .manual_resume_follow_up(&follow_up.follow_up_task_id, "ready".to_owned())
+        .await?;
+    service
+        .draft_resume_follow_up(zen_agent_app::DraftFollowUpResumeRequest {
+            follow_up_task_id: follow_up.follow_up_task_id,
+            operator_reason: "diagnostics draft".to_owned(),
+        })
+        .await?;
+
+    let snapshot = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: Some(session.session_id.clone()),
+            goal_id: None,
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+
+    assert_eq!(snapshot.scope_kind, "SESSION");
+    assert_eq!(snapshot.session_id.as_deref(), Some(session.session_id.as_str()));
+    assert_eq!(snapshot.active_goal_id.as_deref(), Some(goal.goal_id.as_str()));
+    assert!(snapshot.goal_memory_link_count >= 3);
+    assert_eq!(snapshot.latest_draft_status.as_deref(), Some("DRAFT_CREATED"));
+    assert!(snapshot.latest_autonomy_decision_kind.is_some());
+    assert!(snapshot.latest_channel_adapter_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn aggregated_diagnostics_by_goal_reports_evidence_graph() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Goal diagnostics".to_owned(),
+            success_criteria: "Goal evidence graph is visible.".to_owned(),
+            stewardship_scope: "goal diagnostics".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Collect goal evidence".to_owned(),
+        })
+        .await?;
+    service
+        .submit_prompt(session.session_id, "hello goal diagnostics".to_owned())
+        .await?;
+
+    let snapshot = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: None,
+            goal_id: Some(goal.goal_id.clone()),
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+
+    assert_eq!(snapshot.scope_kind, "GOAL");
+    assert_eq!(snapshot.goal_id.as_deref(), Some(goal.goal_id.as_str()));
+    assert!(snapshot
+        .goal_memory_links
+        .iter()
+        .any(|link| link.kind == "TASK"));
+    assert!(snapshot.follow_up_count >= 1);
+    assert_eq!(snapshot.watch_trigger_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;
