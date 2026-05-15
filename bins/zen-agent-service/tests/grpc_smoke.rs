@@ -18,9 +18,10 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelTaskRequest,
     DisableProfileFactRequest, ExplainProfileFactRequest, GetProfileFactRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
+    GetAggregatedDiagnosticsRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetTaskDiagnosticsRequest,
+    GetTaskRequest, GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    InterruptSessionRequest,
     ListExtensionsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
     ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
@@ -2545,6 +2546,55 @@ async fn grpc_draft_resume_followup_returns_draft_snapshot() -> Result<()> {
 
     assert_eq!(drafted.status, "DRAFT_CREATED");
     assert!(!drafted.draft_task_id.is_empty());
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &config.database_url,
+        config.workspace_root.clone(),
+        StubChatModel::default(),
+    )
+    .await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "grpc aggregate".to_owned(),
+            success_criteria: "aggregate evidence exists".to_owned(),
+            stewardship_scope: "grpc diagnostics".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id,
+            session_id: session.session_id.clone(),
+            action_summary: "aggregate over grpc".to_owned(),
+        })
+        .await?;
+    service
+        .submit_prompt(session.session_id.clone(), "hello grpc aggregate".to_owned())
+        .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_aggregated_diagnostics(GetAggregatedDiagnosticsRequest {
+            session_id: session.session_id.clone(),
+            goal_id: String::new(),
+            channel_adapter_id: String::new(),
+            limit: 20,
+        })
+        .await?
+        .into_inner();
+
+    let snapshot = reply.snapshot.expect("aggregated diagnostics");
+    assert_eq!(snapshot.scope_kind, "SESSION");
+    assert_eq!(snapshot.session_id, session.session_id);
+    assert!(snapshot.goal_memory_link_count >= 1);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

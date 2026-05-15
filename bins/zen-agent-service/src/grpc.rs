@@ -42,6 +42,7 @@ use zen_agent_proto::control::{
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ActivateSkillVersionRequest, ApprovalRequestSnapshot, ApproveChannelBindingReply,
+    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApproveChannelBindingRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
@@ -60,11 +61,12 @@ use zen_agent_proto::control::{
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAutonomyLevelReply,
     GetAutonomyLevelRequest, GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply,
     GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellReply, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetStewardshipGoalReply, GetStewardshipGoalRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
+    GetTaskRequest, GetVersionReply, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, InterruptSessionReply, InterruptSessionRequest,
@@ -2164,6 +2166,27 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .map(map_draft_follow_up_resume_snapshot),
         }))
     }
+
+    async fn get_aggregated_diagnostics(
+        &self,
+        request: tonic::Request<GetAggregatedDiagnosticsRequest>,
+    ) -> Result<tonic::Response<GetAggregatedDiagnosticsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let snapshot = self
+            .session_runtime
+            .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+                session_id: optional_non_empty(request.session_id),
+                goal_id: optional_non_empty(request.goal_id),
+                channel_adapter_id: optional_non_empty(request.channel_adapter_id),
+                limit: limit_or_default(request.limit, 20),
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(GetAggregatedDiagnosticsReply {
+            snapshot: Some(map_aggregated_diagnostics_snapshot(snapshot)),
+        }))
+    }
 }
 
 pub async fn serve_with_listener_shutdown_and_config<F>(
@@ -2405,6 +2428,10 @@ fn limit_or_default(limit: u32, default: usize) -> usize {
     }
 }
 
+fn optional_non_empty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
 fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {
     Ok(OffsetDateTime::parse(
         value,
@@ -2604,6 +2631,40 @@ fn map_goal_memory_link_snapshot(
         source_id: link.source_id,
         source_description: link.source_description,
         created_at: link.created_at,
+    }
+}
+
+fn map_aggregated_diagnostics_snapshot(
+    snapshot: zen_agent_app::AggregatedDiagnosticsSnapshot,
+) -> ProtoAggregatedDiagnosticsSnapshot {
+    ProtoAggregatedDiagnosticsSnapshot {
+        scope_kind: snapshot.scope_kind,
+        session_id: snapshot.session_id.unwrap_or_default(),
+        goal_id: snapshot.goal_id.unwrap_or_default(),
+        channel_adapter_id: snapshot.channel_adapter_id.unwrap_or_default(),
+        active_goal_id: snapshot.active_goal_id.unwrap_or_default(),
+        latest_task_id: snapshot.latest_task_id.unwrap_or_default(),
+        latest_channel_adapter_id: snapshot.latest_channel_adapter_id.unwrap_or_default(),
+        latest_channel_thread_id: snapshot.latest_channel_thread_id.unwrap_or_default(),
+        latest_channel_message_id: snapshot.latest_channel_message_id.unwrap_or_default(),
+        latest_channel_delivery_state: snapshot
+            .latest_channel_delivery_state
+            .unwrap_or_default(),
+        latest_autonomy_decision_kind: snapshot
+            .latest_autonomy_decision_kind
+            .unwrap_or_default(),
+        latest_draft_status: snapshot.latest_draft_status.unwrap_or_default(),
+        latest_draft_task_id: snapshot.latest_draft_task_id.unwrap_or_default(),
+        follow_up_count: snapshot.follow_up_count,
+        ready_follow_up_count: snapshot.ready_follow_up_count,
+        watch_trigger_count: snapshot.watch_trigger_count,
+        goal_memory_link_count: snapshot.goal_memory_link_count,
+        degraded_sections: snapshot.degraded_sections,
+        goal_memory_links: snapshot
+            .goal_memory_links
+            .into_iter()
+            .map(map_goal_memory_link_snapshot)
+            .collect(),
     }
 }
 

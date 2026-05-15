@@ -977,6 +977,39 @@ message GoalMemoryLinkSnapshot {
   string created_at = 6;
 }
 
+message GetAggregatedDiagnosticsRequest {
+  string session_id = 1;
+  string goal_id = 2;
+  string channel_adapter_id = 3;
+  uint32 limit = 4;
+}
+
+message AggregatedDiagnosticsSnapshot {
+  string scope_kind = 1;
+  string session_id = 2;
+  string goal_id = 3;
+  string channel_adapter_id = 4;
+  string active_goal_id = 5;
+  string latest_task_id = 6;
+  string latest_channel_adapter_id = 7;
+  string latest_channel_thread_id = 8;
+  string latest_channel_message_id = 9;
+  string latest_channel_delivery_state = 10;
+  string latest_autonomy_decision_kind = 11;
+  string latest_draft_status = 12;
+  string latest_draft_task_id = 13;
+  uint32 follow_up_count = 14;
+  uint32 ready_follow_up_count = 15;
+  uint32 watch_trigger_count = 16;
+  uint32 goal_memory_link_count = 17;
+  repeated string degraded_sections = 18;
+  repeated GoalMemoryLinkSnapshot goal_memory_links = 19;
+}
+
+message GetAggregatedDiagnosticsReply {
+  optional AggregatedDiagnosticsSnapshot snapshot = 1;
+}
+
 message CreateStewardshipGoalRequest {
   string title = 1;
   string success_criteria = 2;
@@ -1348,4 +1381,5 @@ service TaskControl {
 service DiagnosticsControl {
   rpc GetSessionDiagnostics(GetSessionDiagnosticsRequest) returns (GetSessionDiagnosticsReply);
   rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
+  rpc GetAggregatedDiagnostics(GetAggregatedDiagnosticsRequest) returns (GetAggregatedDiagnosticsReply);
 }
