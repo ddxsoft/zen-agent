@@ -11,8 +11,10 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
-    ActivateSkillVersionRequest, ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
-    ApproveChannelBindingRequest, AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
+    ActivateSkillVersionRequest,
+    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
+    ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
+    AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
@@ -26,10 +28,10 @@ use zen_agent_proto::control::{
     CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest, DraftResumeFollowUpRequest,
-    DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot,
+    DisableSkillRegistryEntryRequest,
+    DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
@@ -44,6 +46,7 @@ use zen_agent_proto::control::{
     ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
     ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
     ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
+    PollChannelTransportReply, PollChannelTransportRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RebindChannelThreadRequest,
     RejectChannelBindingRequest,
@@ -58,10 +61,9 @@ use zen_agent_proto::control::{
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
     SubmitGatewayPromptRequest, SubmitPromptRequest, SwitchModelRequest,
-    TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest,
+    TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest, TestChannelTransportReply,
     TestChannelTransportRequest, TickChannelDeliveryReply, TickChannelDeliveryRequest,
     TickChannelTransportDeliveryReply, TickChannelTransportDeliveryRequest,
-    PollChannelTransportRequest, PollChannelTransportReply, TestChannelTransportReply,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
@@ -630,6 +632,29 @@ pub struct GoalMemoryLinkSnapshot {
     pub kind: String,
     pub source_id: String,
     pub source_description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AggregatedDiagnosticsSnapshot {
+    pub scope_kind: String,
+    pub session_id: Option<String>,
+    pub goal_id: Option<String>,
+    pub channel_adapter_id: Option<String>,
+    pub active_goal_id: Option<String>,
+    pub latest_task_id: Option<String>,
+    pub latest_channel_adapter_id: Option<String>,
+    pub latest_channel_thread_id: Option<String>,
+    pub latest_channel_message_id: Option<String>,
+    pub latest_channel_delivery_state: Option<String>,
+    pub latest_autonomy_decision_kind: Option<String>,
+    pub latest_draft_status: Option<String>,
+    pub latest_draft_task_id: Option<String>,
+    pub follow_up_count: u32,
+    pub ready_follow_up_count: u32,
+    pub watch_trigger_count: u32,
+    pub goal_memory_link_count: u32,
+    pub degraded_sections: Vec<String>,
+    pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1554,6 +1579,29 @@ pub async fn list_goal_memory_links(
         .collect())
 }
 
+pub async fn fetch_aggregated_diagnostics(
+    endpoint: String,
+    session_id: Option<String>,
+    goal_id: Option<String>,
+    channel_adapter_id: Option<String>,
+    limit: usize,
+) -> Result<AggregatedDiagnosticsSnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_aggregated_diagnostics(GetAggregatedDiagnosticsRequest {
+            session_id: session_id.unwrap_or_default(),
+            goal_id: goal_id.unwrap_or_default(),
+            channel_adapter_id: channel_adapter_id.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    reply
+        .snapshot
+        .map(map_aggregated_diagnostics_snapshot)
+        .ok_or_else(|| anyhow::anyhow!("aggregated diagnostics not returned"))
+}
+
 pub async fn set_autonomy_level(
     endpoint: String,
     workspace_id: String,
@@ -1860,9 +1908,7 @@ pub async fn get_session_diagnostics(
         latest_channel_attachment_skipped_reason: non_empty(
             reply.latest_channel_attachment_skipped_reason,
         ),
-        latest_channel_ingress_diagnostic_id: non_empty(
-            reply.latest_channel_ingress_diagnostic_id,
-        ),
+        latest_channel_ingress_diagnostic_id: non_empty(reply.latest_channel_ingress_diagnostic_id),
         latest_channel_source_event_id: non_empty(reply.latest_channel_source_event_id),
         profile_context_state: non_empty(reply.profile_context_state),
         profile_context_count: non_zero(reply.profile_context_count),
@@ -2557,7 +2603,9 @@ fn map_channel_delivery_attempt_snapshot(
     }
 }
 
-fn map_channel_delivery_tick_snapshot(reply: TickChannelDeliveryReply) -> ChannelDeliveryTickSnapshot {
+fn map_channel_delivery_tick_snapshot(
+    reply: TickChannelDeliveryReply,
+) -> ChannelDeliveryTickSnapshot {
     ChannelDeliveryTickSnapshot {
         processed_attempts: reply.processed_attempts,
         sent: reply.sent,
@@ -2650,6 +2698,36 @@ fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemor
         kind: link.kind,
         source_id: link.source_id,
         source_description: link.source_description,
+    }
+}
+
+fn map_aggregated_diagnostics_snapshot(
+    snapshot: ProtoAggregatedDiagnosticsSnapshot,
+) -> AggregatedDiagnosticsSnapshot {
+    AggregatedDiagnosticsSnapshot {
+        scope_kind: snapshot.scope_kind,
+        session_id: non_empty(snapshot.session_id),
+        goal_id: non_empty(snapshot.goal_id),
+        channel_adapter_id: non_empty(snapshot.channel_adapter_id),
+        active_goal_id: non_empty(snapshot.active_goal_id),
+        latest_task_id: non_empty(snapshot.latest_task_id),
+        latest_channel_adapter_id: non_empty(snapshot.latest_channel_adapter_id),
+        latest_channel_thread_id: non_empty(snapshot.latest_channel_thread_id),
+        latest_channel_message_id: non_empty(snapshot.latest_channel_message_id),
+        latest_channel_delivery_state: non_empty(snapshot.latest_channel_delivery_state),
+        latest_autonomy_decision_kind: non_empty(snapshot.latest_autonomy_decision_kind),
+        latest_draft_status: non_empty(snapshot.latest_draft_status),
+        latest_draft_task_id: non_empty(snapshot.latest_draft_task_id),
+        follow_up_count: snapshot.follow_up_count,
+        ready_follow_up_count: snapshot.ready_follow_up_count,
+        watch_trigger_count: snapshot.watch_trigger_count,
+        goal_memory_link_count: snapshot.goal_memory_link_count,
+        degraded_sections: snapshot.degraded_sections,
+        goal_memory_links: snapshot
+            .goal_memory_links
+            .into_iter()
+            .map(map_goal_memory_link_snapshot)
+            .collect(),
     }
 }
 

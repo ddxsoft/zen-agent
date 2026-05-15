@@ -1463,6 +1463,38 @@ fn tui_renders_draft_followup_status_panel() {
     assert!(rendered.contains("email.default"));
 }
 
+#[test]
+fn tui_renders_aggregated_diagnostics_panel() {
+    let snapshot = zen_agent_tui::client::AggregatedDiagnosticsSnapshot {
+        scope_kind: "GOAL".to_owned(),
+        session_id: None,
+        goal_id: Some("goal-1".to_owned()),
+        channel_adapter_id: None,
+        active_goal_id: Some("goal-1".to_owned()),
+        latest_task_id: Some("task-1".to_owned()),
+        latest_channel_adapter_id: Some("email.default".to_owned()),
+        latest_channel_thread_id: Some("subject:v0.5.2-pilot".to_owned()),
+        latest_channel_message_id: Some("mail-1".to_owned()),
+        latest_channel_delivery_state: Some("PENDING".to_owned()),
+        latest_autonomy_decision_kind: Some("DRAFT_ONLY".to_owned()),
+        latest_draft_status: Some("DRAFT_CREATED".to_owned()),
+        latest_draft_task_id: Some("task-draft".to_owned()),
+        follow_up_count: 1,
+        ready_follow_up_count: 1,
+        watch_trigger_count: 1,
+        goal_memory_link_count: 3,
+        degraded_sections: vec![],
+        goal_memory_links: vec![],
+    };
+
+    let rendered = zen_agent_tui::ui::render_aggregated_diagnostics_for_test(&snapshot, 120, 24);
+
+    assert!(rendered.contains("GOAL"));
+    assert!(rendered.contains("goal-1"));
+    assert!(rendered.contains("DRAFT_CREATED"));
+    assert!(rendered.contains("email.default"));
+}
+
 #[tokio::test]
 async fn tui_interactive_chat_smoke() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

@@ -13,13 +13,13 @@ use ratatui::{
 use std::io::{stdout, Stdout};
 
 use crate::client::{
-    ApprovalRequestSnapshot, AutonomyAuditEventSnapshot, ChannelBindingDecisionSnapshot,
-    ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelTransportPilotSnapshot,
-    ChatWorkflowSnapshot, ControlPlaneStatusSnapshot, DelegationScopeSnapshot,
-    DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot, ProfileFactSnapshot,
-    ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    AggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot, AutonomyAuditEventSnapshot,
+    ChannelBindingDecisionSnapshot, ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot,
+    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
+    ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
+    DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
+    ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot,
+    SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
     StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
@@ -1024,8 +1024,11 @@ pub fn render_channel_prompt_evidence_for_test(
     terminal
         .draw(|frame| {
             frame.render_widget(
-                Paragraph::new(format_channel_prompt_evidence_summary(snapshot))
-                    .block(Block::default().title("Channel Source").borders(Borders::ALL)),
+                Paragraph::new(format_channel_prompt_evidence_summary(snapshot)).block(
+                    Block::default()
+                        .title("Channel Source")
+                        .borders(Borders::ALL),
+                ),
                 frame.area(),
             );
         })
@@ -1051,12 +1054,137 @@ pub fn render_draft_follow_up_resume_for_test(
     terminal
         .draw(|frame| {
             frame.render_widget(
-                Paragraph::new(format_draft_follow_up_resume_summary(snapshot))
-                    .block(Block::default().title("Draft Follow-Up").borders(Borders::ALL)),
+                Paragraph::new(format_draft_follow_up_resume_summary(snapshot)).block(
+                    Block::default()
+                        .title("Draft Follow-Up")
+                        .borders(Borders::ALL),
+                ),
                 frame.area(),
             );
         })
         .expect("draw draft follow-up resume");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_aggregated_diagnostics_dashboard(
+    frame: &mut Frame,
+    snapshot: &AggregatedDiagnosticsSnapshot,
+) {
+    let areas = Layout::vertical([
+        Constraint::Length(5),
+        Constraint::Length(8),
+        Constraint::Min(6),
+    ])
+    .split(frame.area());
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            "scope: {}\nsession: {}\ngoal: {}\nchannel: {}",
+            snapshot.scope_kind,
+            snapshot.session_id.as_deref().unwrap_or(""),
+            snapshot.goal_id.as_deref().unwrap_or(""),
+            snapshot.channel_adapter_id.as_deref().unwrap_or("")
+        ))
+        .block(
+            Block::default()
+                .title("Aggregated Diagnostics")
+                .borders(Borders::ALL),
+        ),
+        areas[0],
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(
+            concat!(
+                "active_goal: {}\n",
+                "latest_task: {}\n",
+                "channel_source: {} {} {}\n",
+                "delivery: {}\n",
+                "autonomy: {}\n",
+                "draft: {} {}\n",
+                "follow_ups: {} ready={} triggers={} memory_links={}"
+            ),
+            snapshot.active_goal_id.as_deref().unwrap_or(""),
+            snapshot.latest_task_id.as_deref().unwrap_or(""),
+            snapshot.latest_channel_adapter_id.as_deref().unwrap_or(""),
+            snapshot.latest_channel_thread_id.as_deref().unwrap_or(""),
+            snapshot.latest_channel_message_id.as_deref().unwrap_or(""),
+            snapshot
+                .latest_channel_delivery_state
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_autonomy_decision_kind
+                .as_deref()
+                .unwrap_or(""),
+            snapshot.latest_draft_status.as_deref().unwrap_or(""),
+            snapshot.latest_draft_task_id.as_deref().unwrap_or(""),
+            snapshot.follow_up_count,
+            snapshot.ready_follow_up_count,
+            snapshot.watch_trigger_count,
+            snapshot.goal_memory_link_count,
+        ))
+        .block(Block::default().title("Summary").borders(Borders::ALL)),
+        areas[1],
+    );
+
+    let links = snapshot
+        .goal_memory_links
+        .iter()
+        .map(|link| {
+            format!(
+                "{} | {} | {}",
+                link.kind, link.source_id, link.source_description
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let degraded = if snapshot.degraded_sections.is_empty() {
+        String::new()
+    } else {
+        format!("degraded: {}\n", snapshot.degraded_sections.join(","))
+    };
+    frame.render_widget(
+        Paragraph::new(format!("{degraded}{links}"))
+            .block(Block::default().title("Goal Memory").borders(Borders::ALL)),
+        areas[2],
+    );
+}
+
+pub fn render_aggregated_diagnostics_to_terminal(
+    snapshot: &AggregatedDiagnosticsSnapshot,
+) -> Result<()> {
+    let mut stdout: Stdout = stdout();
+    enable_raw_mode()?;
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    terminal.draw(|frame| draw_aggregated_diagnostics_dashboard(frame, snapshot))?;
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    Ok(())
+}
+
+pub fn render_aggregated_diagnostics_for_test(
+    snapshot: &AggregatedDiagnosticsSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_aggregated_diagnostics_dashboard(frame, snapshot))
+        .expect("draw aggregated diagnostics");
 
     let buffer = terminal.backend().buffer().clone();
     buffer
@@ -1777,8 +1905,11 @@ pub fn render_stewardship_status_for_test(
                 areas[1],
             );
             frame.render_widget(
-                Paragraph::new(trigger_lines)
-                    .block(Block::default().title("Watch Triggers").borders(Borders::ALL)),
+                Paragraph::new(trigger_lines).block(
+                    Block::default()
+                        .title("Watch Triggers")
+                        .borders(Borders::ALL),
+                ),
                 areas[2],
             );
         })

@@ -919,6 +919,68 @@ pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> Str
         .join("\n")
 }
 
+pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSnapshot) -> String {
+    let link_lines = snapshot
+        .goal_memory_links
+        .iter()
+        .map(|link| {
+            format!(
+                "- {} {} {}",
+                link.kind, link.source_id, link.source_description
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        concat!(
+            "scope_kind: {scope_kind}\n",
+            "session_id: {session_id}\n",
+            "goal_id: {goal_id}\n",
+            "channel_adapter_id: {channel_adapter_id}\n",
+            "active_goal_id: {active_goal_id}\n",
+            "latest_task_id: {latest_task_id}\n",
+            "latest_channel_adapter_id: {latest_channel_adapter_id}\n",
+            "latest_channel_thread_id: {latest_channel_thread_id}\n",
+            "latest_channel_message_id: {latest_channel_message_id}\n",
+            "latest_channel_delivery_state: {latest_channel_delivery_state}\n",
+            "latest_autonomy_decision_kind: {latest_autonomy_decision_kind}\n",
+            "latest_draft_status: {latest_draft_status}\n",
+            "latest_draft_task_id: {latest_draft_task_id}\n",
+            "follow_up_count: {follow_up_count}\n",
+            "ready_follow_up_count: {ready_follow_up_count}\n",
+            "watch_trigger_count: {watch_trigger_count}\n",
+            "goal_memory_link_count: {goal_memory_link_count}\n",
+            "degraded_sections: {degraded_sections}\n",
+            "goal_memory_links:\n{link_lines}\n"
+        ),
+        scope_kind = snapshot.scope_kind,
+        session_id = snapshot.session_id.as_deref().unwrap_or(""),
+        goal_id = snapshot.goal_id.as_deref().unwrap_or(""),
+        channel_adapter_id = snapshot.channel_adapter_id.as_deref().unwrap_or(""),
+        active_goal_id = snapshot.active_goal_id.as_deref().unwrap_or(""),
+        latest_task_id = snapshot.latest_task_id.as_deref().unwrap_or(""),
+        latest_channel_adapter_id = snapshot.latest_channel_adapter_id.as_deref().unwrap_or(""),
+        latest_channel_thread_id = snapshot.latest_channel_thread_id.as_deref().unwrap_or(""),
+        latest_channel_message_id = snapshot.latest_channel_message_id.as_deref().unwrap_or(""),
+        latest_channel_delivery_state = snapshot
+            .latest_channel_delivery_state
+            .as_deref()
+            .unwrap_or(""),
+        latest_autonomy_decision_kind = snapshot
+            .latest_autonomy_decision_kind
+            .as_deref()
+            .unwrap_or(""),
+        latest_draft_status = snapshot.latest_draft_status.as_deref().unwrap_or(""),
+        latest_draft_task_id = snapshot.latest_draft_task_id.as_deref().unwrap_or(""),
+        follow_up_count = snapshot.follow_up_count,
+        ready_follow_up_count = snapshot.ready_follow_up_count,
+        watch_trigger_count = snapshot.watch_trigger_count,
+        goal_memory_link_count = snapshot.goal_memory_link_count,
+        degraded_sections = snapshot.degraded_sections.join(","),
+        link_lines = link_lines,
+    )
+}
+
 pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }
@@ -1404,6 +1466,24 @@ pub async fn run_goal_memory_list_command(
 ) -> Result<String> {
     let links = client::list_goal_memory_links(endpoint, goal_id, limit).await?;
     Ok(format_goal_memory_links(&links))
+}
+
+pub async fn run_aggregated_diagnostics_command(
+    endpoint: String,
+    session_id: Option<String>,
+    goal_id: Option<String>,
+    channel_adapter_id: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let snapshot = client::fetch_aggregated_diagnostics(
+        endpoint,
+        session_id,
+        goal_id,
+        channel_adapter_id,
+        limit,
+    )
+    .await?;
+    Ok(format_aggregated_diagnostics(&snapshot))
 }
 
 pub async fn run_autonomy_level_set_command(

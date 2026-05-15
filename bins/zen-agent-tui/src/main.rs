@@ -9,6 +9,7 @@ enum View {
     Task,
     Chat,
     ChannelReview,
+    AggregatedDiagnostics,
 }
 
 #[derive(Debug, Parser)]
@@ -25,6 +26,12 @@ struct Cli {
     task_id: Option<String>,
     #[arg(long)]
     adapter_id: Option<String>,
+    #[arg(long)]
+    goal_id: Option<String>,
+    #[arg(long)]
+    channel_adapter_id: Option<String>,
+    #[arg(long, default_value_t = 20)]
+    limit: usize,
     #[arg(long)]
     once: bool,
 }
@@ -77,6 +84,17 @@ async fn main() -> Result<()> {
             let rendered =
                 zen_agent_tui::run_channel_review_once_for_test(endpoint, cli.adapter_id).await?;
             print!("{rendered}");
+        }
+        View::AggregatedDiagnostics => {
+            let snapshot = zen_agent_tui::client::fetch_aggregated_diagnostics(
+                endpoint,
+                cli.session_id,
+                cli.goal_id,
+                cli.channel_adapter_id,
+                cli.limit,
+            )
+            .await?;
+            zen_agent_tui::ui::render_aggregated_diagnostics_to_terminal(&snapshot)?;
         }
     }
     Ok(())

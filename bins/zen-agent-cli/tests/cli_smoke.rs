@@ -388,7 +388,8 @@ async fn cli_task_diagnostics_renders_channel_source_evidence() -> Result<()> {
     .await?;
     let task_id = extract_field(&accepted, "task_id");
 
-    let rendered = zen_agent_cli::run_inspect_task_command(endpoint.clone(), task_id, 0, 50).await?;
+    let rendered =
+        zen_agent_cli::run_inspect_task_command(endpoint.clone(), task_id, 0, 50).await?;
     assert!(rendered.contains("channel_source.adapter_id: email.default"));
     assert!(rendered.contains("channel_source.external_message_id: cli-m2-msg"));
     assert!(rendered.contains("channel_source.external_thread_id: subject:v0.5.2-pilot"));
@@ -440,6 +441,51 @@ async fn cli_draft_followup_renders_draft_status() -> Result<()> {
     .await?;
     assert!(rendered.contains("draft_status: DRAFT_CREATED"));
     assert!(rendered.contains("draft_task_id: "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_aggregated_diagnostics_renders_session_goal_channel_summary() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "cli aggregate".to_owned(),
+        "aggregate goal evidence exists".to_owned(),
+        "diagnostics".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+    zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id,
+        session_id.clone(),
+        "aggregate follow-up".to_owned(),
+    )
+    .await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello aggregated diagnostics",
+    )
+    .await?;
+
+    let rendered = zen_agent_cli::run_aggregated_diagnostics_command(
+        endpoint.clone(),
+        Some(session_id),
+        None,
+        None,
+        20,
+    )
+    .await?;
+
+    assert!(rendered.contains("scope_kind: SESSION"));
+    assert!(rendered.contains("active_goal_id: "));
+    assert!(rendered.contains("goal_memory_link_count: "));
+    assert!(rendered.contains("latest_draft_status: "));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

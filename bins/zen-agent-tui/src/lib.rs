@@ -129,6 +129,28 @@ pub async fn run_task_diagnostics_once_for_test(
     ))
 }
 
+pub async fn run_aggregated_diagnostics_once_for_test(
+    endpoint: String,
+    session_id: Option<String>,
+    goal_id: Option<String>,
+    channel_adapter_id: Option<String>,
+    limit: usize,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let snapshot = client::fetch_aggregated_diagnostics(
+        endpoint,
+        session_id,
+        goal_id,
+        channel_adapter_id,
+        limit,
+    )
+    .await?;
+    Ok(ui::render_aggregated_diagnostics_for_test(
+        &snapshot, width, height,
+    ))
+}
+
 pub async fn run_chat_once_for_test(
     endpoint: String,
     session_id: String,

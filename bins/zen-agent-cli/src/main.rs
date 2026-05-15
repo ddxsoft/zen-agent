@@ -63,6 +63,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: AutonomyCommand,
     },
+    Diagnostics {
+        #[command(subcommand)]
+        command: DiagnosticsCommand,
+    },
     Tasks,
     InspectSession {
         session_id: String,
@@ -369,6 +373,20 @@ pub(crate) enum AutonomyCommand {
     Audit {
         #[command(subcommand)]
         command: AutonomyAuditCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum DiagnosticsCommand {
+    Aggregate {
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        goal_id: Option<String>,
+        #[arg(long)]
+        channel_adapter_id: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -1539,6 +1557,26 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     );
                 }
             },
+        },
+        Command::Diagnostics { command } => match command {
+            DiagnosticsCommand::Aggregate {
+                session_id,
+                goal_id,
+                channel_adapter_id,
+                limit,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_aggregated_diagnostics_command(
+                        endpoint,
+                        session_id,
+                        goal_id,
+                        channel_adapter_id,
+                        limit,
+                    )
+                    .await?
+                );
+            }
         },
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
