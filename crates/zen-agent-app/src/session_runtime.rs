@@ -3528,6 +3528,26 @@ where
                     recorded_at: OffsetDateTime::now_utc(),
                 })
                 .await?;
+            if attachment.source == "lifecycle" {
+                if let (Some(goal), Some(skill_version_id)) = (
+                    self.active_goal_for_session(&session.session_id).await?,
+                    attachment.skill_version_id.as_ref(),
+                ) {
+                    let skill_version_uuid = Uuid::parse_str(skill_version_id)?;
+                    self.record_goal_memory_link_idempotent(
+                        goal.goal_id,
+                        GoalMemoryLinkKind::SkillVersion,
+                        skill_version_uuid,
+                        format!(
+                            "Skill version {skill_version_id} attached to session {}",
+                            session.session_id.0
+                        ),
+                        format!("SKILL_VERSION:{skill_version_id}"),
+                        80,
+                    )
+                    .await?;
+                }
+            }
             next_sequence_no += 1;
         }
 
@@ -6982,7 +7002,21 @@ where
         ) else {
             return Ok(());
         };
-        self.profile_fact_store.upsert_profile_fact(update).await?;
+        let profile_fact = self.profile_fact_store.upsert_profile_fact(update).await?;
+        if let Some(goal) = self.active_goal_for_session(&task.session_id).await? {
+            self.record_goal_memory_link_idempotent(
+                goal.goal_id,
+                GoalMemoryLinkKind::ProfileFact,
+                profile_fact.profile_fact_id.0,
+                format!(
+                    "Profile fact {} used or updated from experience {}",
+                    profile_fact.profile_key, experience.experience_id.0
+                ),
+                format!("PROFILE_FACT:{}", profile_fact.profile_fact_id.0),
+                profile_fact.confidence,
+            )
+            .await?;
+        }
         Ok(())
     }
 

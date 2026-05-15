@@ -1,5 +1,7 @@
+use anyhow::Result;
 use zen_agent_app::{
-    build_sqlite_backed_app_service, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    build_memory_aware_test_service, build_sqlite_backed_app_service, CreateFollowUpRequest,
+    CreateStewardshipGoalRequest,
 };
 
 #[tokio::test]
@@ -87,4 +89,111 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
     let after = service.list_goal_memory_links(&goal.goal_id, 20).await?.len();
     assert_eq!(before, after);
     Ok(())
+}
+
+#[tokio::test]
+async fn profile_fact_update_auto_links_to_active_goal() -> Result<()> {
+    let service = build_memory_aware_test_service().await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Profile evidence".to_owned(),
+            success_criteria: "Profile fact is linked.".to_owned(),
+            stewardship_scope: "profile evidence".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Use profile evidence".to_owned(),
+        })
+        .await?;
+
+    service
+        .submit_prompt(
+            session.session_id,
+            "Please make concise plans for this workspace.".to_owned(),
+        )
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| {
+        link.kind == "PROFILE_FACT" && link.source_description.contains("Profile fact")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn active_skill_context_auto_links_to_active_goal() -> Result<()> {
+    let service = build_memory_aware_test_service().await?;
+    let session = service.start_session().await?;
+    let imported = seed_and_activate_lifecycle_skill(&service, &session.session_id).await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Skill evidence".to_owned(),
+            success_criteria: "Skill usage is linked.".to_owned(),
+            stewardship_scope: "skill evidence".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Use skill evidence".to_owned(),
+        })
+        .await?;
+
+    service
+        .submit_prompt(session.session_id, "hello lifecycle".to_owned())
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| {
+        link.kind == "SKILL_VERSION"
+            && link.source_id == imported.versions[0].skill_version_id
+            && link.source_description.contains("Skill version")
+    }));
+    Ok(())
+}
+
+async fn seed_and_activate_lifecycle_skill(
+    app: &zen_agent_app::MemoryAwareTestAppService,
+    session_id: &str,
+) -> Result<zen_agent_app::SkillRegistryEntrySnapshot> {
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for cargo test validation".to_owned(),
+    )
+    .await?;
+    app.submit_prompt(
+        session_id.to_owned(),
+        "Create a concise implementation plan for workspace validation".to_owned(),
+    )
+    .await?;
+
+    let mut candidates = app
+        .list_skill_candidates(Some("NEEDS_REVIEW".to_owned()), 20)
+        .await?;
+    let accepted = app
+        .accept_skill_candidate(
+            candidates.remove(0).skill_candidate_id,
+            "accepted for lifecycle import".to_owned(),
+        )
+        .await?
+        .expect("accepted");
+    let imported = app
+        .import_skill_candidate(
+            accepted.skill_candidate_id,
+            "import accepted candidate".to_owned(),
+        )
+        .await?
+        .expect("imported");
+    app.activate_skill_version(
+        imported.skill_registry_entry_id.clone(),
+        imported.versions[0].skill_version_id.clone(),
+    )
+    .await?
+    .expect("activated");
+    Ok(imported)
 }
