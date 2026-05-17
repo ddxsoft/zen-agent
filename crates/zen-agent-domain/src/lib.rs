@@ -58,7 +58,9 @@ pub use extensions::{
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
 pub use learning::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
-    LearningSignal, LearningSignalKind,
+    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
+    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
+    LearningIntentSourceKind, LearningIntentSourceLink, LearningSignal, LearningSignalKind,
 };
 pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
