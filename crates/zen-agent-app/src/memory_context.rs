@@ -120,6 +120,19 @@ impl ChatModelPort for RecordingChatModel {
             });
         }
 
+        if prompt
+            .to_ascii_lowercase()
+            .contains("propose high risk learning intent")
+        {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "Review needed.\nLEARNING_INTENT: kind=SKILL_CANDIDATE; confidence=90; risk=HIGH; dedupe=skill:high-risk:review-gate; content=Create a high-risk review-gated skill candidate.",
+                    ),
+                },
+            });
+        }
+
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
                 assistant_message: ModelMessage::assistant("captured"),

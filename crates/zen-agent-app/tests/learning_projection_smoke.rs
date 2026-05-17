@@ -161,3 +161,98 @@ async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() 
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn operator_can_approve_pending_learning_intent() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .next()
+        .expect("pending intent");
+
+    let reviewed = service
+        .review_learning_intent(
+            intent.learning_intent_id,
+            "APPROVED".to_owned(),
+            "operator".to_owned(),
+            "stable preference".to_owned(),
+        )
+        .await?
+        .expect("reviewed intent");
+
+    assert_eq!(reviewed.review_state, "APPROVED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .next()
+        .expect("pending intent");
+
+    let rejected = service
+        .review_learning_intent(
+            intent.learning_intent_id,
+            "REJECTED".to_owned(),
+            "operator".to_owned(),
+            "not durable".to_owned(),
+        )
+        .await?
+        .expect("rejected intent");
+
+    assert_eq!(rejected.review_state, "REJECTED");
+    assert!(rejected.route_result.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id,
+            "propose high risk learning intent".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .find(|intent| intent.risk_label == "HIGH")
+        .expect("high risk pending intent");
+
+    let err = service
+        .route_learning_intent(
+            intent.learning_intent_id,
+            "operator".to_owned(),
+            "should not route".to_owned(),
+        )
+        .await
+        .expect_err("pending high-risk intent must not route");
+    assert!(
+        err.to_string()
+            .contains("only approved learning intents can route")
+    );
+    Ok(())
+}

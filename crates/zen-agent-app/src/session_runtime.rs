@@ -27,24 +27,24 @@ use zen_agent_domain::{
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
-    LearningIntent, LearningIntentReviewState, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
-    SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, ToolPolicyRequest, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
-    WatchTriggerState,
+    LearningIntent, LearningIntentId, LearningIntentReviewState, LearningIntentRouteResult,
+    LearningIntentRouteTarget, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProfileFact, ProfileFactId, ProfileFactState, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -5433,6 +5433,87 @@ where
             .into_iter()
             .map(build_learning_intent_snapshot)
             .collect())
+    }
+
+    pub async fn get_learning_intent(
+        &self,
+        learning_intent_id: String,
+    ) -> Result<Option<LearningIntentSnapshot>> {
+        let learning_intent_id = LearningIntentId(Uuid::parse_str(&learning_intent_id)?);
+        Ok(self
+            .experience_record_store
+            .get_learning_intent(&learning_intent_id)
+            .await?
+            .map(build_learning_intent_snapshot))
+    }
+
+    pub async fn review_learning_intent(
+        &self,
+        learning_intent_id: String,
+        decision: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<Option<LearningIntentSnapshot>> {
+        let learning_intent_id = LearningIntentId(Uuid::parse_str(&learning_intent_id)?);
+        let Some(intent) = self
+            .experience_record_store
+            .get_learning_intent(&learning_intent_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if intent.review_state == LearningIntentReviewState::Routed {
+            return Err(anyhow!("routed learning intents cannot be reviewed"));
+        }
+        let state = match decision.as_str() {
+            "APPROVED" => LearningIntentReviewState::Approved,
+            "REJECTED" => LearningIntentReviewState::Rejected,
+            _ => {
+                return Err(anyhow!(
+                    "unsupported learning intent review decision: {decision}"
+                ));
+            }
+        };
+        Ok(self
+            .experience_record_store
+            .update_learning_intent_review_state(
+                &learning_intent_id,
+                state,
+                &reviewed_by,
+                &review_note,
+            )
+            .await?
+            .map(build_learning_intent_snapshot))
+    }
+
+    pub async fn route_learning_intent(
+        &self,
+        learning_intent_id: String,
+        _operator_id: String,
+        _route_note: String,
+    ) -> Result<Option<LearningIntentSnapshot>> {
+        let learning_intent_id = LearningIntentId(Uuid::parse_str(&learning_intent_id)?);
+        let Some(intent) = self
+            .experience_record_store
+            .get_learning_intent(&learning_intent_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if intent.review_state != LearningIntentReviewState::Approved {
+            return Err(anyhow!("only approved learning intents can route"));
+        }
+        let route_result = LearningIntentRouteResult {
+            target: LearningIntentRouteTarget::DeferredReview,
+            target_id: None,
+            status: "DEFERRED".to_owned(),
+            degraded_reason: Some("route target is deferred until routing workflow".to_owned()),
+        };
+        Ok(self
+            .experience_record_store
+            .update_learning_intent_route_result(&learning_intent_id, route_result)
+            .await?
+            .map(build_learning_intent_snapshot))
     }
 
     pub async fn list_profile_facts(
