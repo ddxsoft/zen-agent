@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -285,6 +285,69 @@ pub fn format_skill_candidate_list(candidates: &[client::SkillCandidateSnapshot]
                 dedupe_key = candidate.dedupe_key,
                 source_count = candidate.source_links.len(),
                 review_decision = candidate.review_decision.clone().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_learning_intents(intents: &[client::LearningIntentSnapshot]) -> String {
+    intents
+        .iter()
+        .map(|intent| {
+            let sources = intent
+                .source_links
+                .iter()
+                .map(|source| format!("{}:{}", source.source_kind, source.source_id))
+                .collect::<Vec<_>>()
+                .join(",");
+            let (route_target, route_target_id, route_status, route_degraded_reason) = intent
+                .route_result
+                .as_ref()
+                .map(|route| {
+                    (
+                        route.target.as_str(),
+                        route.target_id.as_str(),
+                        route.status.as_str(),
+                        route.degraded_reason.as_deref().unwrap_or(""),
+                    )
+                })
+                .unwrap_or(("", "", "", ""));
+            format!(
+                concat!(
+                    "learning_intent_id: {learning_intent_id}\n",
+                    "workspace_id: {workspace_id}\n",
+                    "kind: {kind}\n",
+                    "review_state: {review_state}\n",
+                    "risk_label: {risk_label}\n",
+                    "confidence: {confidence}\n",
+                    "dedupe_key: {dedupe_key}\n",
+                    "source_session_id: {source_session_id}\n",
+                    "source_task_id: {source_task_id}\n",
+                    "source_goal_id: {source_goal_id}\n",
+                    "source_links: {sources}\n",
+                    "route_target: {route_target}\n",
+                    "route_target_id: {route_target_id}\n",
+                    "route_status: {route_status}\n",
+                    "route_degraded_reason: {route_degraded_reason}\n",
+                    "proposed_content: {proposed_content}\n"
+                ),
+                learning_intent_id = intent.learning_intent_id,
+                workspace_id = intent.workspace_id,
+                kind = intent.kind,
+                review_state = intent.review_state,
+                risk_label = intent.risk_label,
+                confidence = intent.confidence,
+                dedupe_key = intent.dedupe_key,
+                source_session_id = intent.source_session_id,
+                source_task_id = intent.source_task_id,
+                source_goal_id = intent.source_goal_id,
+                sources = sources,
+                route_target = route_target,
+                route_target_id = route_target_id,
+                route_status = route_status,
+                route_degraded_reason = route_degraded_reason,
+                proposed_content = intent.proposed_content,
             )
         })
         .collect::<Vec<_>>()
@@ -2129,6 +2192,47 @@ pub async fn run_skill_candidate_review_command(
         .await?
         .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
     Ok(format_skill_candidate_list(&[candidate]))
+}
+
+pub async fn run_learning_intent_list_command(
+    endpoint: String,
+    state_filter: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let intents = client::list_learning_intents(endpoint, state_filter, limit).await?;
+    Ok(format_learning_intents(&intents))
+}
+
+pub async fn run_learning_intent_review_command(
+    endpoint: String,
+    learning_intent_id: String,
+    decision: String,
+    reviewed_by: String,
+    review_note: String,
+) -> Result<String> {
+    let intent = client::review_learning_intent(
+        endpoint,
+        learning_intent_id,
+        decision,
+        reviewed_by,
+        review_note,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("learning intent not found"))?;
+    Ok(format_learning_intents(&[intent]))
+}
+
+pub async fn run_learning_intent_route_command(
+    endpoint: String,
+    learning_intent_id: String,
+    operator_id: String,
+    route_note: String,
+) -> Result<String> {
+    let intent =
+        client::route_learning_intent(endpoint, learning_intent_id, operator_id, route_note)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("learning intent not found"))?;
+    Ok(format_learning_intents(&[intent]))
 }
 
 pub async fn run_skill_lifecycle_import_command(

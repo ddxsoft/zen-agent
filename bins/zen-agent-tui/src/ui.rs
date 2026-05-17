@@ -1,16 +1,16 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
-    Terminal,
 };
-use std::io::{stdout, Stdout};
+use std::io::{Stdout, stdout};
 use unicode_width::UnicodeWidthStr;
 
 use crate::client::{
@@ -19,9 +19,10 @@ use crate::client::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
-    ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, SessionDiagnosticsSnapshot,
-    SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    LearningIntentSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,7 +440,9 @@ impl InteractiveChatState {
     }
 
     pub fn current_transcript_scroll(&self, max_scroll: u16) -> u16 {
-        self.transcript_scroll_override.unwrap_or(max_scroll).min(max_scroll)
+        self.transcript_scroll_override
+            .unwrap_or(max_scroll)
+            .min(max_scroll)
     }
 }
 
@@ -663,6 +666,70 @@ pub fn render_skill_candidate_queue_to_string(
     terminal
         .draw(|frame| draw_skill_candidate_queue(frame, candidates))
         .expect("draw skill candidate queue");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn draw_learning_intents(frame: &mut Frame, intents: &[LearningIntentSnapshot]) {
+    let pending_count = intents
+        .iter()
+        .filter(|intent| intent.review_state == "PENDING_REVIEW")
+        .count();
+    let body = if intents.is_empty() {
+        "pending=0\nLearning intents: none".to_owned()
+    } else {
+        let rows = intents
+            .iter()
+            .map(|intent| {
+                let route = intent
+                    .route_result
+                    .as_ref()
+                    .map(|route| format!(" route={} {}", route.target, route.status))
+                    .unwrap_or_default();
+                format!(
+                    "{} | {} | {} | confidence={} | task={} | goal={} | {}{}",
+                    intent.review_state,
+                    intent.risk_label,
+                    intent.kind,
+                    intent.confidence,
+                    intent.source_task_id,
+                    intent.source_goal_id,
+                    intent.proposed_content,
+                    route
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("pending={pending_count}\n{rows}")
+    };
+
+    frame.render_widget(
+        Paragraph::new(body).block(
+            Block::default()
+                .title("Learning intents")
+                .borders(Borders::ALL),
+        ),
+        frame.area(),
+    );
+}
+
+pub fn render_learning_intents_to_string(
+    intents: &[LearningIntentSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_learning_intents(frame, intents))
+        .expect("draw learning intents");
 
     let buffer = terminal.backend().buffer().clone();
     buffer
@@ -1441,9 +1508,8 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
     let transcript_viewport_width = areas[1].width.saturating_sub(3) as usize;
     let transcript_viewport_height = areas[1].height.saturating_sub(2) as usize;
     let transcript_line_count = wrapped_line_count(&transcript, transcript_viewport_width);
-    let transcript_max_scroll = transcript_line_count
-        .saturating_sub(transcript_viewport_height)
-        as u16;
+    let transcript_max_scroll =
+        transcript_line_count.saturating_sub(transcript_viewport_height) as u16;
     let transcript_scroll = state.current_transcript_scroll(transcript_max_scroll);
     let runtime_event_lines = state
         .runtime_events
@@ -2110,11 +2176,7 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn format_provider_error(

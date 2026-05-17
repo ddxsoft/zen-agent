@@ -1,16 +1,6 @@
 use anyhow::Result;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
@@ -38,25 +28,28 @@ use zen_agent_proto::control::{
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
+    LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot as ProtoLearningIntentSnapshot,
+    LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
-    ListGoalMemoryLinksRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
-    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
-    ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
+    ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListModelsRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListWatchTriggersRequest, ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
     PollChannelTransportReply, PollChannelTransportRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RebindChannelThreadRequest,
     RejectChannelBindingRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    SetAutonomyLevelRequest, SetChannelEnabledRequest,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
+    ReviewSkillCandidateRequest, RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, SetAutonomyLevelRequest,
+    SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
@@ -66,6 +59,17 @@ use zen_agent_proto::control::{
     TickChannelTransportDeliveryReply, TickChannelTransportDeliveryRequest,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -783,6 +787,37 @@ pub struct SkillCandidateSnapshot {
     pub state: String,
     pub confidence: u32,
     pub review_decision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentSourceSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentRouteResultSnapshot {
+    pub target: String,
+    pub target_id: String,
+    pub status: String,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentSnapshot {
+    pub learning_intent_id: String,
+    pub workspace_id: String,
+    pub kind: String,
+    pub proposed_content: String,
+    pub confidence: u32,
+    pub risk_label: String,
+    pub dedupe_key: String,
+    pub review_state: String,
+    pub source_session_id: String,
+    pub source_task_id: String,
+    pub source_goal_id: String,
+    pub source_links: Vec<LearningIntentSourceSnapshot>,
+    pub route_result: Option<LearningIntentRouteResultSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2070,6 +2105,65 @@ pub async fn review_skill_candidate(
     Ok(reply.candidate.map(map_skill_candidate_snapshot))
 }
 
+pub async fn list_learning_intents(
+    endpoint: String,
+    state_filter: Option<String>,
+    limit: usize,
+) -> Result<Vec<LearningIntentSnapshot>> {
+    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
+    let reply = learning
+        .list_learning_intents(ListLearningIntentsRequest {
+            workspace_id: String::new(),
+            state_filter: state_filter.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .intents
+        .into_iter()
+        .map(map_learning_intent_snapshot)
+        .collect())
+}
+
+pub async fn review_learning_intent(
+    endpoint: String,
+    learning_intent_id: String,
+    decision: String,
+    reviewed_by: String,
+    review_note: String,
+) -> Result<Option<LearningIntentSnapshot>> {
+    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
+    let reply = learning
+        .review_learning_intent(ReviewLearningIntentRequest {
+            learning_intent_id,
+            decision,
+            reviewed_by,
+            review_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_learning_intent_snapshot))
+}
+
+pub async fn route_learning_intent(
+    endpoint: String,
+    learning_intent_id: String,
+    operator_id: String,
+    route_note: String,
+) -> Result<Option<LearningIntentSnapshot>> {
+    let mut learning = LearningIntentControlClient::connect(endpoint).await?;
+    let reply = learning
+        .route_learning_intent(RouteLearningIntentRequest {
+            learning_intent_id,
+            operator_id,
+            route_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_learning_intent_snapshot))
+}
+
 pub async fn import_skill_candidate(
     endpoint: String,
     skill_candidate_id: String,
@@ -2837,6 +2931,50 @@ fn map_skill_candidate_snapshot(candidate: ProtoSkillCandidateSnapshot) -> Skill
     }
 }
 
+fn map_learning_intent_snapshot(intent: ProtoLearningIntentSnapshot) -> LearningIntentSnapshot {
+    LearningIntentSnapshot {
+        learning_intent_id: intent.learning_intent_id,
+        workspace_id: intent.workspace_id,
+        kind: intent.kind,
+        proposed_content: intent.proposed_content,
+        confidence: intent.confidence,
+        risk_label: intent.risk_label,
+        dedupe_key: intent.dedupe_key,
+        review_state: intent.review_state,
+        source_session_id: intent.source_session_id,
+        source_task_id: intent.source_task_id,
+        source_goal_id: intent.source_goal_id,
+        source_links: intent
+            .source_links
+            .into_iter()
+            .map(map_learning_intent_source_snapshot)
+            .collect(),
+        route_result: intent
+            .route_result
+            .map(map_learning_intent_route_result_snapshot),
+    }
+}
+
+fn map_learning_intent_source_snapshot(
+    source: ProtoLearningIntentSourceSnapshot,
+) -> LearningIntentSourceSnapshot {
+    LearningIntentSourceSnapshot {
+        source_kind: source.source_kind,
+        source_id: source.source_id,
+    }
+}
+
+fn map_learning_intent_route_result_snapshot(
+    route: ProtoLearningIntentRouteResultSnapshot,
+) -> LearningIntentRouteResultSnapshot {
+    LearningIntentRouteResultSnapshot {
+        target: route.target,
+        target_id: route.target_id,
+        status: route.status,
+        degraded_reason: non_empty(route.degraded_reason),
+    }
+}
+
 fn map_skill_registry_entry_snapshot(
     entry: ProtoSkillRegistryEntrySnapshot,
 ) -> SkillRegistryEntrySnapshot {
@@ -2873,17 +3011,9 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if value == 0 { None } else { Some(value) }
 }

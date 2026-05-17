@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
 #[test]
@@ -230,7 +230,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -981,6 +981,84 @@ fn cli_renders_skill_candidate_review_queue() {
 }
 
 #[test]
+fn cli_renders_learning_intent_review_queue() {
+    let rendered =
+        zen_agent_cli::format_learning_intents(&[zen_agent_cli::client::LearningIntentSnapshot {
+            learning_intent_id: "intent-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            kind: "PROFILE_FACT_UPDATE".to_owned(),
+            proposed_content: "Prefer concise implementation plans.".to_owned(),
+            confidence: 88,
+            risk_label: "LOW".to_owned(),
+            dedupe_key: "profile:preference.output.concise_plans".to_owned(),
+            review_state: "PENDING_REVIEW".to_owned(),
+            source_session_id: "session-1".to_owned(),
+            source_task_id: "task-1".to_owned(),
+            source_goal_id: String::new(),
+            source_links: vec![zen_agent_cli::client::LearningIntentSourceSnapshot {
+                source_kind: "TASK".to_owned(),
+                source_id: "task-1".to_owned(),
+            }],
+            route_result: None,
+        }]);
+
+    assert!(rendered.contains("learning_intent_id: intent-1"));
+    assert!(rendered.contains("kind: PROFILE_FACT_UPDATE"));
+    assert!(rendered.contains("review_state: PENDING_REVIEW"));
+    assert!(rendered.contains("risk_label: LOW"));
+    assert!(rendered.contains("confidence: 88"));
+    assert!(rendered.contains("dedupe_key: profile:preference.output.concise_plans"));
+    assert!(rendered.contains("source_task_id: task-1"));
+}
+
+#[tokio::test]
+async fn cli_learning_intent_commands_list_review_and_route() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id,
+        "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.",
+    )
+    .await?;
+
+    let listed = zen_agent_cli::run_learning_intent_list_command(
+        endpoint.clone(),
+        Some("PENDING_REVIEW".to_owned()),
+        20,
+    )
+    .await?;
+    let intent_id = extract_field(&listed, "learning_intent_id");
+    assert!(listed.contains("kind: PROFILE_FACT_UPDATE"));
+    assert!(listed.contains("review_state: PENDING_REVIEW"));
+
+    let reviewed = zen_agent_cli::run_learning_intent_review_command(
+        endpoint.clone(),
+        intent_id.clone(),
+        "APPROVED".to_owned(),
+        "operator:test".to_owned(),
+        "approve profile fact".to_owned(),
+    )
+    .await?;
+    assert!(reviewed.contains("review_state: APPROVED"));
+
+    let routed = zen_agent_cli::run_learning_intent_route_command(
+        endpoint.clone(),
+        intent_id,
+        "operator:test".to_owned(),
+        "route approved".to_owned(),
+    )
+    .await?;
+    assert!(routed.contains("review_state: ROUTED"));
+    assert!(routed.contains("route_target: PROFILE_FACT"));
+    assert!(routed.contains("route_status: ROUTED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
 fn cli_renders_skill_lifecycle_registry_entries() {
     let rendered = zen_agent_cli::format_skill_registry_entries(&[
         zen_agent_cli::client::SkillRegistryEntrySnapshot {
@@ -1504,7 +1582,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, StartSessionRequest,
+        StartSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1517,7 +1595,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1537,7 +1615,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

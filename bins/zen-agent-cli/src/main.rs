@@ -111,6 +111,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: SkillCandidateCommand,
     },
+    LearningIntents {
+        #[command(subcommand)]
+        command: LearningIntentCommand,
+    },
     SkillLifecycle {
         #[command(subcommand)]
         command: SkillLifecycleCommand,
@@ -177,6 +181,37 @@ pub(crate) enum SkillCandidateCommand {
     Archive {
         skill_candidate_id: String,
         #[arg(long, default_value = "archived from cli")]
+        note: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum LearningIntentCommand {
+    List {
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    Approve {
+        learning_intent_id: String,
+        #[arg(long, default_value = "operator")]
+        reviewed_by: String,
+        #[arg(long, default_value = "approved from cli")]
+        note: String,
+    },
+    Reject {
+        learning_intent_id: String,
+        #[arg(long, default_value = "operator")]
+        reviewed_by: String,
+        #[arg(long, default_value = "rejected from cli")]
+        note: String,
+    },
+    Route {
+        learning_intent_id: String,
+        #[arg(long, default_value = "operator")]
+        operator_id: String,
+        #[arg(long, default_value = "routed from cli")]
         note: String,
     },
 }
@@ -525,8 +560,8 @@ pub(crate) enum MemoryCommand {
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
-        DelegationCommand, ProfileCommand, SkillCandidateCommand, SkillLifecycleCommand,
-        StewardshipCommand, StewardshipGoalCommand,
+        DelegationCommand, LearningIntentCommand, ProfileCommand, SkillCandidateCommand,
+        SkillLifecycleCommand, StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -732,6 +767,32 @@ mod tests {
                     assert_eq!(note, "reviewed");
                 }
                 other => panic!("unexpected skill candidate command: {other:?}"),
+            },
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "learning-intents",
+            "approve",
+            "intent-1",
+            "--reviewed-by",
+            "operator:test",
+            "--note",
+            "approved",
+        ]);
+        match cli.command {
+            Command::LearningIntents { command } => match command {
+                LearningIntentCommand::Approve {
+                    learning_intent_id,
+                    reviewed_by,
+                    note,
+                } => {
+                    assert_eq!(learning_intent_id, "intent-1");
+                    assert_eq!(reviewed_by, "operator:test");
+                    assert_eq!(note, "approved");
+                }
+                other => panic!("unexpected learning intent command: {other:?}"),
             },
             other => panic!("unexpected command: {other:?}"),
         }
@@ -1757,6 +1818,69 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         endpoint,
                         skill_candidate_id,
                         "ARCHIVED".to_owned(),
+                        note,
+                    )
+                    .await?
+                );
+            }
+        },
+        Command::LearningIntents { command } => match command {
+            LearningIntentCommand::List { state, limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_learning_intent_list_command(
+                        endpoint,
+                        state,
+                        limit as usize
+                    )
+                    .await?
+                );
+            }
+            LearningIntentCommand::Approve {
+                learning_intent_id,
+                reviewed_by,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_learning_intent_review_command(
+                        endpoint,
+                        learning_intent_id,
+                        "APPROVED".to_owned(),
+                        reviewed_by,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            LearningIntentCommand::Reject {
+                learning_intent_id,
+                reviewed_by,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_learning_intent_review_command(
+                        endpoint,
+                        learning_intent_id,
+                        "REJECTED".to_owned(),
+                        reviewed_by,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            LearningIntentCommand::Route {
+                learning_intent_id,
+                operator_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_learning_intent_route_command(
+                        endpoint,
+                        learning_intent_id,
+                        operator_id,
                         note,
                     )
                     .await?
