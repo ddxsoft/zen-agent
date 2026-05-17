@@ -411,7 +411,168 @@ fn tui_chat_state_keeps_pending_approval_and_stream_text_across_interrupt_resume
     assert_eq!(state.latest_task_id.as_deref(), Some("task-1"));
     assert_eq!(state.latest_task_state.as_deref(), Some("WAITING_APPROVAL"));
     assert_eq!(state.latest_sequence_no, 5);
+    assert!(state
+        .transcript_lines
+        .iter()
+        .any(|line| line.contains("assistant(pending approval): waiting for approval to write m2.txt")));
     assert!(state.status_line.contains("session resumed"));
+}
+
+#[test]
+fn tui_chat_state_clears_pending_approval_feedback_after_resolution() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 2,
+        event_type: "ApprovalRequired".to_owned(),
+        payload_json: r#"{"approval_request_id":"approval-1","task_id":"task-1","requested_action":"native.fs.write","reason":"requires approval","command":null,"path":"guess_number.py","workspace_root":"E:/work","sandbox_profile_name":"WORKSPACE_WRITE","estimated_tool_units":1,"risk_reason":"writes file","pattern_key":"native.fs.write:guess_number.py","operator_explanation":"file write requires approval"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 4,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 3,
+        event_type: "ApprovalResolved".to_owned(),
+        payload_json: r#"{"approval_request_id":"approval-1","task_id":"task-1","decision":"APPROVED","note":"approved from tui"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 4,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+
+    assert!(!state
+        .transcript_lines
+        .iter()
+        .any(|line| line.starts_with("assistant(pending approval): ")));
+    assert_eq!(state.latest_approval_state.as_deref(), Some("APPROVED"));
+}
+
+#[test]
+fn tui_chat_snapshot_does_not_restore_pending_approval_feedback_after_resolution() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.transcript_lines = vec![
+        "user: write a game".to_owned(),
+        "assistant(pending approval): waiting for approval to write guess_number_game.py"
+            .to_owned(),
+    ];
+    state.latest_approval_state = Some("APPROVED".to_owned());
+
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "IDLE", "AssistantTurnCompleted"),
+        transcript: transcript_snapshot(
+            "session-1",
+            vec![
+                ("user", "write a game"),
+                ("assistant", "file has been written"),
+            ],
+        ),
+        latest_task: Some(task_snapshot("task-1", "COMPLETED")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
+    };
+
+    state.apply_chat_snapshot(&snapshot);
+
+    assert!(state.transcript_lines.iter().any(|line| line == "assistant: file has been written"));
+    assert!(!state
+        .transcript_lines
+        .iter()
+        .any(|line| line.starts_with("assistant(pending approval): ")));
+}
+
+#[test]
+fn tui_chat_snapshot_does_not_drop_locally_observed_assistant_output() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.transcript_lines = vec![
+        "user: 查看工作区的内容".to_owned(),
+        "assistant: 当前工作区包含 bins、crates 和 docs".to_owned(),
+    ];
+    state.assistant_stream_text = "正在补充细节".to_owned();
+
+    let snapshot = zen_agent_tui::client::ChatWorkflowSnapshot {
+        session: session_snapshot("session-1", "RUNNING", "UserPromptSubmitted"),
+        transcript: transcript_snapshot("session-1", vec![("user", "查看工作区的内容")]),
+        latest_task: Some(task_snapshot("task-1", "RUNNING")),
+        latest_approval: None,
+        budget_usage: budget_snapshot("session-1"),
+        runtime_events: vec![],
+        latest_context_pressure_state: None,
+        latest_context_used_units: None,
+        latest_context_max_units: None,
+        memory_recall_state: None,
+        memory_recall_count: None,
+        memory_write_state: None,
+        recovery_projection_state: None,
+        latest_compression_summary: None,
+        latest_provider_error_category: None,
+        latest_provider_error_message: None,
+        latest_provider_error_provider: None,
+        latest_provider_error_model: None,
+        latest_provider_error_note: None,
+        active_provider: None,
+        active_model: None,
+        active_streaming_state: None,
+        active_streaming_unsupported_reason: None,
+        active_tool_calls_state: None,
+        active_tool_calls_unsupported_reason: None,
+        active_max_context_units: None,
+        latest_tool_name: String::new(),
+        latest_tool_outcome: String::new(),
+        latest_tool_contract_kind: String::new(),
+        latest_tool_not_executed: false,
+        latest_tool_message: String::new(),
+        latest_failure_chain: None,
+        latest_stuck_reason: None,
+        latest_recovery_path: None,
+        latest_replay_rebuild_source: None,
+        profile_context_state: None,
+        profile_context_count: None,
+    };
+
+    state.apply_chat_snapshot(&snapshot);
+
+    assert!(state
+        .transcript_lines
+        .iter()
+        .any(|line| line.contains("assistant: 当前工作区包含 bins、crates 和 docs")));
+    assert_eq!(state.assistant_stream_text, "正在补充细节");
 }
 
 #[test]
@@ -890,6 +1051,82 @@ fn tui_interactive_chat_surface_renders_composer_stream_and_controls() {
     assert!(rendered.contains("memory"));
     assert!(rendered.contains("recovery"));
     assert!(rendered.contains("1/12"));
+}
+
+#[test]
+fn tui_interactive_chat_surface_shows_pending_approval_feedback_in_transcript() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.apply_runtime_event(&zen_agent_tui::client::RuntimeEventSnapshot {
+        session_id: "session-1".to_owned(),
+        sequence_no: 2,
+        event_type: "ApprovalRequired".to_owned(),
+        payload_json: r#"{"approval_request_id":"approval-1","task_id":"task-1","requested_action":"native.fs.write","reason":"requires approval","command":null,"path":"guess_number.py","workspace_root":"E:/work","sandbox_profile_name":"WORKSPACE_WRITE","estimated_tool_units":1,"risk_reason":"writes file","pattern_key":"native.fs.write:guess_number.py","operator_explanation":"file write requires approval"}"#.to_owned(),
+        recorded_at: "now".to_owned(),
+        requested_after_sequence_no: 1,
+        latest_sequence_no: 2,
+        replay_kind: "LIVE".to_owned(),
+        stream_terminal: false,
+    });
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 24);
+
+    assert!(rendered.contains("waiting for approval to write guess_number.py"));
+}
+
+#[test]
+fn tui_interactive_chat_surface_keeps_latest_transcript_lines_visible() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.transcript_lines = (1..=20)
+        .map(|index| format!("user: line-{index:02}"))
+        .collect();
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 120, 32);
+
+    assert!(rendered.contains("line-20"));
+    assert!(!rendered.contains("line-01"));
+}
+
+#[test]
+fn tui_interactive_chat_surface_keeps_wrapped_assistant_reply_visible() {
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+    state.transcript_lines = vec![
+        "user: what tools are available".to_owned(),
+        "assistant: native.fs.read native.fs.write native.shell.run native.echo these tools are available in the current workspace and can be used for file reads, file writes, shell execution, and echo responses".to_owned(),
+        "user: introduce yourself".to_owned(),
+    ];
+
+    let rendered = zen_agent_tui::ui::render_interactive_chat_to_string(&state, 100, 20);
+
+    assert!(rendered.contains("native.fs.read"));
+    assert!(rendered.contains("introduce yourself"));
+}
+
+#[test]
+fn tui_interactive_chat_ignores_non_press_char_events() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+    let mut state = zen_agent_tui::ui::InteractiveChatState::for_session("session-1".to_owned());
+
+    zen_agent_tui::handle_interactive_key_event_for_test(
+        &mut state,
+        KeyEvent {
+            code: KeyCode::Char('你'),
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        },
+    );
+    zen_agent_tui::handle_interactive_key_event_for_test(
+        &mut state,
+        KeyEvent {
+            code: KeyCode::Char('你'),
+            modifiers: KeyModifiers::NONE,
+            kind: KeyEventKind::Release,
+            state: KeyEventState::NONE,
+        },
+    );
+
+    assert_eq!(state.composer_text, "你");
 }
 
 #[test]

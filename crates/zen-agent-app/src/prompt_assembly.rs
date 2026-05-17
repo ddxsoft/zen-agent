@@ -74,6 +74,7 @@ pub fn render_channel_prompt_evidence(
     format!("\n\n{}", lines.join("\n"))
 }
 
+#[allow(dead_code)]
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
@@ -147,6 +148,7 @@ pub fn assemble_turn_messages_with_trace(
     Ok((messages, trace))
 }
 
+#[allow(dead_code)]
 pub fn assemble_replay_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],

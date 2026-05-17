@@ -264,6 +264,7 @@ pub fn resolve_service_config(
     let profile_dir = explicit_profile_dir
         .or_else(|| env::var_os("ZEN_AGENT_PROFILE_DIR").map(PathBuf::from))
         .unwrap_or_else(default_profile_dir);
+    let profile_dir = resolve_profile_dir(profile_dir)?;
     let layout = LocalProfileLayout::from_profile_dir(&profile_dir);
     let profile = load_service_profile_config(&layout.service_config_path)?;
 
@@ -323,6 +324,14 @@ pub fn resolve_service_config(
         background_scheduler_tick_interval_ms,
         chat_model,
     })
+}
+
+fn resolve_profile_dir(profile_dir: PathBuf) -> Result<PathBuf> {
+    if profile_dir.is_absolute() {
+        Ok(profile_dir)
+    } else {
+        Ok(std::env::current_dir()?.join(profile_dir))
+    }
 }
 
 fn resolve_background_scheduler_enabled(

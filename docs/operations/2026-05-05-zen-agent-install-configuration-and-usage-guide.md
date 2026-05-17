@@ -133,6 +133,8 @@ CLI/TUI 侧优先级：
 ## 5. Start Service
 
 ```bash
+$env:SILICONFLOW_API_KEY = "你的真实 SiliconFlow API Key"
+
 zen-agent-service serve
 ```
 

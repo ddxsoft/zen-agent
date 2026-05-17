@@ -3,6 +3,7 @@ pub mod config;
 pub mod ui;
 
 use anyhow::Result;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::path::PathBuf;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Duration};
@@ -320,7 +321,7 @@ pub async fn run_interactive_chat_script_for_test(
 }
 
 pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String) -> Result<()> {
-    use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+    use crossterm::event::{self, Event};
     use crossterm::{
         execute,
         terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -390,41 +391,73 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
 
             if event::poll(Duration::from_millis(50))? {
                 if let Event::Key(key) = event::read()? {
-                    match (key.code, key.modifiers) {
-                        (KeyCode::Esc, _) => break,
-                        (KeyCode::Char('a'), KeyModifiers::CONTROL) => {
+                    let action = handle_interactive_key_event(&mut state, key);
+                    let should_refresh_snapshot = match action {
+                        InteractiveKeyAction::Noop
+                        | InteractiveKeyAction::Exit
+                        | InteractiveKeyAction::TranscriptTop
+                        | InteractiveKeyAction::TranscriptBottom => false,
+                        _ => true,
+                    };
+
+                    match action {
+                        InteractiveKeyAction::Noop => {}
+                        InteractiveKeyAction::Exit => break,
+                        InteractiveKeyAction::TranscriptTop => {
+                            state.scroll_transcript_top();
+                        }
+                        InteractiveKeyAction::TranscriptBottom => {
+                            state.scroll_transcript_bottom();
+                        }
+                        InteractiveKeyAction::Approve => {
                             if let Some(approval_request_id) =
                                 state.latest_approval_request_id.clone()
                             {
-                                client::respond_approval(
+                                if let Err(error) = client::respond_approval(
                                     endpoint.clone(),
                                     approval_request_id,
                                     "approve".to_owned(),
                                     "approved from tui".to_owned(),
                                 )
-                                .await?;
+                                .await
+                                {
+                                    if is_already_resolved_approval_error(&error) {
+                                        state.status_line =
+                                            "approval already resolved".to_owned();
+                                    } else {
+                                        return Err(error);
+                                    }
+                                }
                             }
                         }
-                        (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
+                        InteractiveKeyAction::Deny => {
                             if let Some(approval_request_id) =
                                 state.latest_approval_request_id.clone()
                             {
-                                client::respond_approval(
+                                if let Err(error) = client::respond_approval(
                                     endpoint.clone(),
                                     approval_request_id,
                                     "deny".to_owned(),
                                     "denied from tui".to_owned(),
                                 )
-                                .await?;
+                                .await
+                                {
+                                    if is_already_resolved_approval_error(&error) {
+                                        state.status_line =
+                                            "approval already resolved".to_owned();
+                                    } else {
+                                        return Err(error);
+                                    }
+                                }
                             }
                         }
-                        (KeyCode::Char('i'), KeyModifiers::CONTROL) => {
+                        InteractiveKeyAction::Interrupt => {
                             client::interrupt_session(endpoint.clone(), session_id.clone()).await?;
                         }
-                        (KeyCode::Char('r'), KeyModifiers::CONTROL) => {
+                        InteractiveKeyAction::Resume => {
                             client::resume_session(endpoint.clone(), session_id.clone()).await?;
                         }
-                        (KeyCode::Char('x'), KeyModifiers::CONTROL) => {
+                        InteractiveKeyAction::CancelLatestTask => {
                             if let Some(task_id) = state.latest_task_id.clone() {
                                 client::cancel_task(
                                     endpoint.clone(),
@@ -434,7 +467,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                 .await?;
                             }
                         }
-                        (KeyCode::Enter, _) => {
+                        InteractiveKeyAction::SubmitComposer => {
                             if !state.composer_text.is_empty() {
                                 client::submit_prompt(
                                     endpoint.clone(),
@@ -446,24 +479,19 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                 state.composer_text.clear();
                             }
                         }
-                        (KeyCode::Backspace, _) => {
-                            state.composer_text.pop();
-                        }
-                        (KeyCode::Char(ch), modifiers)
-                            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
-                        {
-                            state.composer_text.push(ch);
-                        }
-                        _ => {}
                     }
 
-                    let snapshot =
-                        client::fetch_chat_workflow_snapshot(endpoint.clone(), session_id.clone())
-                            .await?;
-                    state.apply_chat_snapshot(&snapshot);
-                    after_sequence_no = state
-                        .latest_sequence_no
-                        .max(snapshot.session.runtime_event_count);
+                    if should_refresh_snapshot {
+                        let snapshot = client::fetch_chat_workflow_snapshot(
+                            endpoint.clone(),
+                            session_id.clone(),
+                        )
+                        .await?;
+                        state.apply_chat_snapshot(&snapshot);
+                        after_sequence_no = state
+                            .latest_sequence_no
+                            .max(snapshot.session.runtime_event_count);
+                    }
                 }
             }
         }
@@ -474,6 +502,224 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     result
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InteractiveKeyAction {
+    Noop,
+    Exit,
+    SubmitComposer,
+    TranscriptTop,
+    TranscriptBottom,
+    Approve,
+    Deny,
+    Interrupt,
+    Resume,
+    CancelLatestTask,
+}
+
+fn handle_interactive_key_event(
+    state: &mut ui::InteractiveChatState,
+    key: KeyEvent,
+) -> InteractiveKeyAction {
+    const TRANSCRIPT_SCROLL_STEP: u16 = 1;
+    const TRANSCRIPT_PAGE_STEP: u16 = 10;
+
+    if key.kind != KeyEventKind::Press {
+        return InteractiveKeyAction::Noop;
+    }
+
+    match (key.code, key.modifiers) {
+        (KeyCode::Esc, _) => InteractiveKeyAction::Exit,
+        (KeyCode::Up, _) => {
+            state.scroll_transcript_up(TRANSCRIPT_SCROLL_STEP, u16::MAX);
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::Down, _) => {
+            state.scroll_transcript_down(TRANSCRIPT_SCROLL_STEP, u16::MAX);
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::PageUp, _) => {
+            state.scroll_transcript_up(TRANSCRIPT_PAGE_STEP, u16::MAX);
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::PageDown, _) => {
+            state.scroll_transcript_down(TRANSCRIPT_PAGE_STEP, u16::MAX);
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::Home, _) => InteractiveKeyAction::TranscriptTop,
+        (KeyCode::End, _) => InteractiveKeyAction::TranscriptBottom,
+        (KeyCode::Char('a'), KeyModifiers::CONTROL) => InteractiveKeyAction::Approve,
+        (KeyCode::Char('d'), KeyModifiers::CONTROL) => InteractiveKeyAction::Deny,
+        (KeyCode::Char('i'), KeyModifiers::CONTROL) => InteractiveKeyAction::Interrupt,
+        (KeyCode::Char('r'), KeyModifiers::CONTROL) => InteractiveKeyAction::Resume,
+        (KeyCode::Char('x'), KeyModifiers::CONTROL) => InteractiveKeyAction::CancelLatestTask,
+        (KeyCode::Enter, _) => {
+            state.scroll_transcript_bottom();
+            InteractiveKeyAction::SubmitComposer
+        }
+        (KeyCode::Char('s'), KeyModifiers::CONTROL) => {
+            state.scroll_transcript_bottom();
+            InteractiveKeyAction::SubmitComposer
+        }
+        (KeyCode::Backspace, _) => {
+            state.composer_text.pop();
+            InteractiveKeyAction::Noop
+        }
+        (KeyCode::Char(ch), modifiers)
+            if modifiers.is_empty() || modifiers == KeyModifiers::SHIFT =>
+        {
+            state.composer_text.push(ch);
+            InteractiveKeyAction::Noop
+        }
+        _ => InteractiveKeyAction::Noop,
+    }
+}
+
+pub fn handle_interactive_key_event_for_test(
+    state: &mut ui::InteractiveChatState,
+    key: KeyEvent,
+) {
+    let _ = handle_interactive_key_event(state, key);
+}
+
+fn is_already_resolved_approval_error(error: &anyhow::Error) -> bool {
+    error
+        .to_string()
+        .contains("approval request already resolved")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+    #[test]
+    fn ctrl_s_submits_composer() {
+        let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::Char('s'),
+                modifiers: KeyModifiers::CONTROL,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+
+        assert_eq!(action, InteractiveKeyAction::SubmitComposer);
+    }
+
+    #[test]
+    fn transcript_navigation_keys_adjust_scroll_offset() {
+        let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        state.transcript_scroll_override = Some(5);
+
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::Up,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(action, InteractiveKeyAction::Noop);
+        assert_eq!(state.transcript_scroll_override, Some(4));
+
+        let _ = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::Down,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(state.transcript_scroll_override, Some(5));
+    }
+
+    #[test]
+    fn transcript_navigation_page_and_boundary_keys_adjust_scroll_offset() {
+        let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        state.transcript_scroll_override = Some(12);
+
+        let _ = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::PageUp,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(state.transcript_scroll_override, Some(2));
+
+        let _ = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::PageDown,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(state.transcript_scroll_override, Some(12));
+
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::Home,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(action, InteractiveKeyAction::TranscriptTop);
+        state.scroll_transcript_top();
+        assert_eq!(state.transcript_scroll_override, Some(0));
+
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::End,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+        assert_eq!(action, InteractiveKeyAction::TranscriptBottom);
+        state.scroll_transcript_bottom();
+        assert_eq!(state.transcript_scroll_override, None);
+    }
+
+    #[test]
+    fn submit_action_restores_transcript_auto_follow() {
+        let mut state = ui::InteractiveChatState::for_session("session-1".to_owned());
+        state.transcript_scroll_override = Some(7);
+
+        let action = handle_interactive_key_event(
+            &mut state,
+            KeyEvent {
+                code: KeyCode::Char('s'),
+                modifiers: KeyModifiers::CONTROL,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            },
+        );
+
+        assert_eq!(action, InteractiveKeyAction::SubmitComposer);
+        assert_eq!(state.transcript_scroll_override, None);
+    }
+
+    #[test]
+    fn already_resolved_approval_errors_are_treated_as_non_fatal() {
+        let error = anyhow::anyhow!(
+            "status: FailedPrecondition, message: \"approval request already resolved\""
+        );
+
+        assert!(is_already_resolved_approval_error(&error));
+    }
 }
 
 pub async fn run_chat_once_with_profile_for_test(

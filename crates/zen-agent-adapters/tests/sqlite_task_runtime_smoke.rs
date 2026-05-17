@@ -1,6 +1,8 @@
 use anyhow::Result;
+use sqlx::{Connection, SqliteConnection};
 use std::path::PathBuf;
 use time::OffsetDateTime;
+use tokio::time::{timeout, Duration};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
@@ -63,6 +65,36 @@ async fn sqlite_store_returns_latest_approval_for_task() -> Result<()> {
 
     assert_eq!(latest.task_id, task.task_id);
     assert_eq!(latest.approval_state, ApprovalRequestState::Pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_latest_task_read_survives_concurrent_exclusive_writer() -> Result<()> {
+    let db_url = temp_sqlite_database_url("task-read-concurrency");
+
+    let writer = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let reader = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let task = make_queued_task(session.session_id.clone());
+    writer.create_session(session.clone()).await?;
+    writer.create_task(task.clone()).await?;
+
+    let mut locker = SqliteConnection::connect(&db_url).await?;
+    sqlx::query("BEGIN EXCLUSIVE").execute(&mut locker).await?;
+    sqlx::query("UPDATE tasks SET updated_at = updated_at WHERE task_id = ?1")
+        .bind(task.task_id.0.to_string())
+        .execute(&mut locker)
+        .await?;
+
+    let latest = timeout(
+        Duration::from_secs(1),
+        reader.get_latest_task_for_session(&session.session_id),
+    )
+    .await??
+    .expect("latest task should remain readable while another connection is writing");
+
+    assert_eq!(latest.task_id, task.task_id);
+    sqlx::query("ROLLBACK").execute(&mut locker).await?;
     Ok(())
 }
 

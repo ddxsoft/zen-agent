@@ -7,10 +7,11 @@ use ratatui::{
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
     Terminal,
 };
 use std::io::{stdout, Stdout};
+use unicode_width::UnicodeWidthStr;
 
 use crate::client::{
     AggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot, AutonomyAuditEventSnapshot,
@@ -28,6 +29,7 @@ pub struct InteractiveChatState {
     pub session_id: String,
     pub composer_text: String,
     pub transcript_lines: Vec<String>,
+    pub transcript_scroll_override: Option<u16>,
     pub assistant_stream_text: String,
     pub latest_task_id: Option<String>,
     pub latest_task_state: Option<String>,
@@ -56,6 +58,7 @@ impl InteractiveChatState {
             session_id,
             composer_text: String::new(),
             transcript_lines: Vec::new(),
+            transcript_scroll_override: None,
             assistant_stream_text: String::new(),
             latest_task_id: None,
             latest_task_state: None,
@@ -111,6 +114,7 @@ impl InteractiveChatState {
                 }
             }
             "AssistantTurnCompleted" => {
+                clear_pending_approval_lines(&mut self.transcript_lines);
                 if let Some(assistant_text) =
                     value.get("assistant_text").and_then(|text| text.as_str())
                 {
@@ -182,6 +186,17 @@ impl InteractiveChatState {
                     .and_then(|item| item.as_u64())
                     .unwrap_or(0)
                     as u32;
+                let pending_line = format!(
+                    "assistant(pending approval): {}",
+                    describe_pending_approval(&value)
+                );
+                if !self
+                    .transcript_lines
+                    .iter()
+                    .any(|existing| existing == &pending_line)
+                {
+                    self.transcript_lines.push(pending_line);
+                }
             }
             "SessionInterrupted" => {
                 let reason = value
@@ -198,6 +213,7 @@ impl InteractiveChatState {
                 self.status_line = format!("session resumed from {resumed_from}");
             }
             "ApprovalResolved" => {
+                clear_pending_approval_lines(&mut self.transcript_lines);
                 self.latest_approval_request_id = value
                     .get("approval_request_id")
                     .and_then(|text| text.as_str())
@@ -272,6 +288,8 @@ impl InteractiveChatState {
     }
 
     pub fn apply_chat_snapshot(&mut self, snapshot: &ChatWorkflowSnapshot) {
+        let existing_transcript_lines = self.transcript_lines.clone();
+        let existing_assistant_stream_text = self.assistant_stream_text.clone();
         self.session_id = snapshot.session.session_id.clone();
         self.transcript_lines = snapshot
             .transcript
@@ -365,6 +383,63 @@ impl InteractiveChatState {
         for event in &snapshot.runtime_events {
             self.apply_runtime_event(event);
         }
+
+        for line in existing_transcript_lines {
+            if line.starts_with("assistant(pending approval): ")
+                && !self
+                    .latest_approval_state
+                    .as_deref()
+                    .is_some_and(|state| state == "PENDING")
+            {
+                continue;
+            }
+            if !self
+                .transcript_lines
+                .iter()
+                .any(|existing| existing == &line)
+            {
+                self.transcript_lines.push(line);
+            }
+        }
+
+        let snapshot_completed_assistant_turn = snapshot
+            .runtime_events
+            .iter()
+            .any(|event| event.event_type == "AssistantTurnCompleted")
+            || snapshot.session.last_event_type == "AssistantTurnCompleted";
+        if self.assistant_stream_text.is_empty()
+            && !existing_assistant_stream_text.is_empty()
+            && !snapshot_completed_assistant_turn
+        {
+            self.assistant_stream_text = existing_assistant_stream_text;
+        }
+    }
+
+    pub fn scroll_transcript_up(&mut self, lines: u16, max_scroll: u16) {
+        let current = self.current_transcript_scroll(max_scroll);
+        self.transcript_scroll_override = Some(current.saturating_sub(lines));
+    }
+
+    pub fn scroll_transcript_down(&mut self, lines: u16, max_scroll: u16) {
+        let current = self.current_transcript_scroll(max_scroll);
+        let next = current.saturating_add(lines).min(max_scroll);
+        if next >= max_scroll {
+            self.transcript_scroll_override = None;
+        } else {
+            self.transcript_scroll_override = Some(next);
+        }
+    }
+
+    pub fn scroll_transcript_top(&mut self) {
+        self.transcript_scroll_override = Some(0);
+    }
+
+    pub fn scroll_transcript_bottom(&mut self) {
+        self.transcript_scroll_override = None;
+    }
+
+    pub fn current_transcript_scroll(&self, max_scroll: u16) -> u16 {
+        self.transcript_scroll_override.unwrap_or(max_scroll).min(max_scroll)
     }
 }
 
@@ -1358,6 +1433,13 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
             state.assistant_stream_text
         )
     };
+    let transcript_viewport_width = areas[1].width.saturating_sub(3) as usize;
+    let transcript_viewport_height = areas[1].height.saturating_sub(2) as usize;
+    let transcript_line_count = wrapped_line_count(&transcript, transcript_viewport_width);
+    let transcript_max_scroll = transcript_line_count
+        .saturating_sub(transcript_viewport_height)
+        as u16;
+    let transcript_scroll = state.current_transcript_scroll(transcript_max_scroll);
     let runtime_event_lines = state
         .runtime_events
         .iter()
@@ -1390,9 +1472,23 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
 
     frame.render_widget(
         Paragraph::new(transcript)
+            .wrap(Wrap { trim: false })
+            .scroll((transcript_scroll, 0))
             .block(Block::default().title("Transcript").borders(Borders::ALL)),
         areas[1],
     );
+    if transcript_line_count > transcript_viewport_height {
+        let mut transcript_scrollbar =
+            ScrollbarState::new(transcript_line_count).position(transcript_scroll as usize);
+        frame.render_stateful_widget(
+            Scrollbar::default()
+                .orientation(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None),
+            areas[1],
+            &mut transcript_scrollbar,
+        );
+    }
 
     frame.render_widget(
         Paragraph::new(format!(
@@ -1412,6 +1508,17 @@ pub fn draw_interactive_chat(frame: &mut Frame, state: &InteractiveChatState) {
         .block(Block::default().title("Composer").borders(Borders::ALL)),
         areas[3],
     );
+}
+
+fn wrapped_line_count(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    text.lines()
+        .map(|line| {
+            let visual_width = UnicodeWidthStr::width(line);
+            visual_width.max(1).div_ceil(width)
+        })
+        .sum::<usize>()
+        .max(1)
 }
 
 pub fn render_chat_workflow_to_terminal(snapshot: &ChatWorkflowSnapshot) -> Result<()> {
@@ -2180,4 +2287,22 @@ fn parse_recovery_signal(note: &str) -> Option<String> {
         Some(projection) => Some(projection),
         None => None,
     }
+}
+
+fn describe_pending_approval(value: &serde_json::Value) -> String {
+    let action = value
+        .get("requested_action")
+        .and_then(|text| text.as_str())
+        .unwrap_or("approval required");
+    if let Some(path) = value.get("path").and_then(|text| text.as_str()) {
+        return format!("waiting for approval to write {path}");
+    }
+    if let Some(command) = value.get("command").and_then(|text| text.as_str()) {
+        return format!("waiting for approval to run `{command}`");
+    }
+    format!("waiting for approval to proceed with {action}")
+}
+
+fn clear_pending_approval_lines(transcript_lines: &mut Vec<String>) {
+    transcript_lines.retain(|line| !line.starts_with("assistant(pending approval): "));
 }

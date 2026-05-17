@@ -214,6 +214,29 @@ fn resolved_service_config_falls_back_to_profile_parent_for_workspace_root() -> 
 }
 
 #[test]
+fn resolved_service_config_expands_relative_default_profile_dir_before_workspace_fallback(
+) -> anyhow::Result<()> {
+    let _guard = env_lock();
+    clear_service_env();
+    let temp = tempfile::tempdir()?;
+    let previous_dir = std::env::current_dir()?;
+    std::env::set_current_dir(temp.path())?;
+
+    let result = (|| -> anyhow::Result<()> {
+        let layout = zen_agent_core::initialize_workspace_local_profile(".")?;
+        let config = zen_agent_service::config::resolve_service_config(None, None, None)?;
+        let expected_profile_dir = temp.path().join(&layout.profile_dir);
+
+        assert_eq!(config.profile_dir, expected_profile_dir);
+        assert_eq!(config.workspace_root, temp.path().to_path_buf());
+        Ok(())
+    })();
+
+    std::env::set_current_dir(previous_dir)?;
+    result
+}
+
+#[test]
 fn resolved_service_config_rejects_incomplete_openai_compatible_profile() -> anyhow::Result<()> {
     let _guard = env_lock();
     clear_service_env();

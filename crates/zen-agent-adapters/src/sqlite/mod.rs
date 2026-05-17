@@ -19,7 +19,10 @@ mod task_store;
 mod tool_call_store;
 
 use anyhow::Result;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
+use std::time::Duration;
 use std::str::FromStr;
 
 #[derive(Debug, Clone)]
@@ -29,7 +32,12 @@ pub struct SqliteRuntimeStateStore {
 
 impl SqliteRuntimeStateStore {
     pub async fn connect(database_url: &str) -> Result<Self> {
-        let options = SqliteConnectOptions::from_str(database_url)?.create_if_missing(true);
+        let options = SqliteConnectOptions::from_str(database_url)?
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .busy_timeout(Duration::from_secs(5));
         let pool = SqlitePoolOptions::new().connect_with(options).await?;
         schema::apply_schema(&pool).await?;
         Ok(Self { pool })

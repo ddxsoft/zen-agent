@@ -3532,6 +3532,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tonic",
+ "unicode-width 0.2.0",
  "uuid",
  "zen-agent-core",
  "zen-agent-proto",

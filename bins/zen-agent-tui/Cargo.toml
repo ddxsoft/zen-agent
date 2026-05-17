@@ -12,6 +12,7 @@ ratatui.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tonic.workspace = true
+unicode-width.workspace = true
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
