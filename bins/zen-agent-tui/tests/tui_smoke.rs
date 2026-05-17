@@ -1810,6 +1810,12 @@ fn tui_renders_aggregated_diagnostics_panel() {
         ready_follow_up_count: 1,
         watch_trigger_count: 1,
         goal_memory_link_count: 3,
+        memory_evidence_chunk_count: 1,
+        memory_evidence_pending_review_count: 0,
+        latest_memory_evidence_chunk_id: Some("mev:chunk".to_owned()),
+        latest_memory_evidence_source_kind: Some("TOOL_OUTPUT_PROJECTION".to_owned()),
+        latest_memory_evidence_lifecycle_state: Some("ADMITTED".to_owned()),
+        memory_evidence_degraded_reason: None,
         learning_intent_count: 1,
         pending_learning_intent_count: 1,
         latest_learning_intent_kind: Some("PROFILE_FACT_UPDATE".to_owned()),
@@ -1856,6 +1862,7 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("goal-1"));
     assert!(rendered.contains("DRAFT_CREATED"));
     assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("memory_evidence"));
     assert!(rendered.contains("learning_intents"));
     assert!(rendered.contains("prompt_guard"));
     assert!(rendered.contains("tool_compaction"));

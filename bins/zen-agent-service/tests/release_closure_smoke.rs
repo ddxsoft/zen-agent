@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_ports::StewardshipStorePort;
 use zen_agent_proto::control::{
     session_control_client::SessionControlClient, StartSessionRequest, SubmitPromptRequest,
 };
@@ -938,6 +940,146 @@ async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggreg
     Ok(())
 }
 
+#[tokio::test]
+async fn v0_5_3_release_validation_covers_proactive_learning_schedule_automation_and_diagnostics(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    let endpoint = format!("http://{addr}");
+    let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+    zen_agent_cli::run_status_command_with_profile(None, Some(layout.profile_dir.clone())).await?;
+
+    let database_url = layout.database_url();
+    let direct_service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            temp.path().join("v0.5.3-runtime-workspace"),
+            zen_agent_adapters::StubChatModel::default(),
+        )
+        .await?;
+
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+    let goal = zen_agent_cli::run_stewardship_goal_create_command(
+        endpoint.clone(),
+        "v0.5.3 release proactive runtime".to_owned(),
+        "proactive learning schedule automation diagnostics are visible".to_owned(),
+        "release closure".to_owned(),
+    )
+    .await?;
+    let goal_id = extract_field(&goal, "goal_id");
+    zen_agent_cli::run_follow_up_create_command(
+        endpoint.clone(),
+        goal_id.clone(),
+        session_id.clone(),
+        "Collect proactive release evidence".to_owned(),
+    )
+    .await?;
+
+    zen_agent_cli::run_autonomy_level_set_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        "OBSERVE_ONLY".to_owned(),
+    )
+    .await?;
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:v053.release; content=Prefer proactive release diagnostics."
+            .to_owned(),
+    )
+    .await?;
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "tool:native.echo {\"text\":\"v0.5.3 release compaction evidence\"}".to_owned(),
+    )
+    .await?;
+
+    let schedule = zen_agent_cli::run_schedule_intent_create_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        Some(goal_id.clone()),
+        "daily at 09:00 UTC observe scheduled automation".to_owned(),
+        None,
+        vec![],
+        "OBSERVE_ONLY".to_owned(),
+    )
+    .await?;
+    let schedule_intent_id = schedule
+        .lines()
+        .find_map(|line| line.split('|').nth(2).map(str::trim))
+        .expect("schedule_intent_id")
+        .to_owned();
+    direct_service
+        .approve_schedule_intent(
+            &schedule_intent_id,
+            "release validation approval".to_owned(),
+        )
+        .await?
+        .expect("approved schedule intent");
+    let activated = direct_service
+        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+            schedule_intent_id,
+            operator_note: "release validation activate".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&database_url, &activated.watch_trigger_id).await?;
+
+    let tick = zen_agent_cli::run_trigger_tick_command(endpoint.clone(), 20).await?;
+    assert!(tick.contains("fired_trigger_count:"));
+    let automation = zen_agent_cli::run_scheduled_automation_tick_command(
+        endpoint.clone(),
+        "default".to_owned(),
+        20,
+    )
+    .await?;
+    assert!(automation.contains("observed_count:"));
+
+    let aggregate = zen_agent_cli::run_aggregated_diagnostics_command(
+        endpoint.clone(),
+        Some(session_id.clone()),
+        None,
+        None,
+        20,
+    )
+    .await?;
+    assert!(aggregate.contains("learning_intents:"));
+    assert!(aggregate.contains("memory_evidence:"));
+    assert!(aggregate.contains("schedule_intents:"));
+    assert!(aggregate.contains("recurring_trigger_count:"));
+    assert!(aggregate.contains("scheduled_automation:"));
+    assert!(aggregate.contains("prompt_guard:"));
+    assert!(aggregate.contains("tool_compaction:"));
+    assert!(aggregate.contains("latest_scheduled_automation_state: OBSERVED"));
+
+    let tui = zen_agent_tui::run_aggregated_diagnostics_once_for_test(
+        endpoint.clone(),
+        Some(session_id),
+        None,
+        None,
+        20,
+        140,
+        32,
+    )
+    .await?;
+    assert!(tui.contains("learning_intents"));
+    assert!(tui.contains("memory_evidence"));
+    assert!(tui.contains("schedule_intents"));
+    assert!(tui.contains("recurring_triggers"));
+    assert!(tui.contains("scheduled_automation"));
+    assert!(tui.contains("prompt_guard"));
+    assert!(tui.contains("tool_compaction"));
+
+    assert!(due < OffsetDateTime::now_utc());
+    let _ = shutdown_tx.send(());
+    server.await??;
+    Ok(())
+}
+
 #[test]
 fn v0_5_3_release_closure_links_proactive_runtime_evidence_limitations_and_rollback() {
     let closure = read_workspace_file(
@@ -1032,6 +1174,21 @@ async fn spawn_profile_service(
 async fn reserve_local_addr() -> Result<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     Ok(listener.local_addr()?)
+}
+
+async fn force_recurring_trigger_due(db_url: &str, trigger_id: &str) -> Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
 }
 
 fn write_profile_endpoints(

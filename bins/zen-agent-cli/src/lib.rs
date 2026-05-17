@@ -1177,6 +1177,7 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "ready_follow_up_count: {ready_follow_up_count}\n",
             "watch_trigger_count: {watch_trigger_count}\n",
             "goal_memory_link_count: {goal_memory_link_count}\n",
+            "memory_evidence: total={memory_evidence_chunk_count} pending={memory_evidence_pending_review_count} latest={latest_memory_evidence_chunk_id} source={latest_memory_evidence_source_kind} lifecycle={latest_memory_evidence_lifecycle_state} degraded={memory_evidence_degraded_reason}\n",
             "learning_intents: total={learning_intent_count} pending={pending_learning_intent_count} latest={latest_learning_intent_kind}/{latest_learning_intent_state} route_target={latest_learning_route_target} degraded={learning_degraded_reason}\n",
             "prompt_guard: verdict={latest_prompt_guard_verdict} reason={latest_prompt_guard_reason_code}\n",
             "tool_compaction: rule={latest_tool_compaction_rule_id} bytes={latest_tool_compaction_original_bytes}/{latest_tool_compaction_compacted_bytes} reason={latest_tool_compaction_reason} degraded={tool_compaction_degraded_reason}\n",
@@ -1232,6 +1233,24 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
         ready_follow_up_count = snapshot.ready_follow_up_count,
         watch_trigger_count = snapshot.watch_trigger_count,
         goal_memory_link_count = snapshot.goal_memory_link_count,
+        memory_evidence_chunk_count = snapshot.memory_evidence_chunk_count,
+        memory_evidence_pending_review_count = snapshot.memory_evidence_pending_review_count,
+        latest_memory_evidence_chunk_id = snapshot
+            .latest_memory_evidence_chunk_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_memory_evidence_source_kind = snapshot
+            .latest_memory_evidence_source_kind
+            .as_deref()
+            .unwrap_or(""),
+        latest_memory_evidence_lifecycle_state = snapshot
+            .latest_memory_evidence_lifecycle_state
+            .as_deref()
+            .unwrap_or(""),
+        memory_evidence_degraded_reason = snapshot
+            .memory_evidence_degraded_reason
+            .as_deref()
+            .unwrap_or(""),
         learning_intent_count = snapshot.learning_intent_count,
         pending_learning_intent_count = snapshot.pending_learning_intent_count,
         latest_learning_intent_kind = snapshot

@@ -1307,6 +1307,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "autonomy: {}\n",
                 "draft: {} {}\n",
                 "follow_ups: {} ready={} triggers={} memory_links={}\n",
+                "memory_evidence: {} pending={} latest={} source={} lifecycle={}\n",
                 "learning_intents: {} pending={} latest={}/{}\n",
                 "prompt_guard: verdict={} reason={}\n",
                 "tool_compaction: rule={} bytes={}/{} degraded={}\n",
@@ -1333,6 +1334,20 @@ pub fn draw_aggregated_diagnostics_dashboard(
             snapshot.ready_follow_up_count,
             snapshot.watch_trigger_count,
             snapshot.goal_memory_link_count,
+            snapshot.memory_evidence_chunk_count,
+            snapshot.memory_evidence_pending_review_count,
+            snapshot
+                .latest_memory_evidence_chunk_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_memory_evidence_source_kind
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_memory_evidence_lifecycle_state
+                .as_deref()
+                .unwrap_or(""),
             snapshot.learning_intent_count,
             snapshot.pending_learning_intent_count,
             snapshot

@@ -444,7 +444,8 @@ fn v0_5_3_m8_docs_freeze_release_closure_operator_limits_rollback_and_v0_6_entry
     let rollback =
         read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-rollback-boundary.md");
 
-    assert!(milestones.contains("### V0.5.3-M8：Proactive diagnostics、operator docs 与 release closure"));
+    assert!(milestones
+        .contains("### V0.5.3-M8：Proactive diagnostics、operator docs 与 release closure"));
     assert!(milestones.contains("**状态：** 已实现。2026-05-18"));
     assert!(milestones.contains(
         "2026-05-15-zen-agent-v0.5.3-m8-release-closure-proactive-runtime-implementation-plan.md"
