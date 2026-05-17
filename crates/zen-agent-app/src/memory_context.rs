@@ -133,6 +133,19 @@ impl ChatModelPort for RecordingChatModel {
             });
         }
 
+        if prompt
+            .to_ascii_lowercase()
+            .contains("propose skill candidate learning intent")
+        {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "Candidate noted.\nLEARNING_INTENT: kind=SKILL_CANDIDATE; confidence=84; risk=LOW; dedupe=skill-candidate:learning-intent:concise-review-workflow:LOW; content=Create a concise review workflow skill candidate.",
+                    ),
+                },
+            });
+        }
+
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
                 assistant_message: ModelMessage::assistant("captured"),

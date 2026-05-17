@@ -55,8 +55,8 @@ async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<
 }
 
 #[tokio::test]
-async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval(
-) -> Result<()> {
+async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval()
+-> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     let submitted = service
@@ -72,9 +72,11 @@ async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember
         .await?;
 
     let facts = service.list_profile_facts(None, 16).await?;
-    assert!(facts
-        .iter()
-        .any(|fact| fact.kind == "RISK" && fact.state == "CANDIDATE"));
+    assert!(
+        facts
+            .iter()
+            .any(|fact| fact.kind == "RISK" && fact.state == "CANDIDATE")
+    );
     assert!(service.list_remembered_approvals().await?.is_empty());
     Ok(())
 }
@@ -140,5 +142,54 @@ async fn profile_store_recall_failure_degrades_context_but_completes_turn() -> R
         Some("DEGRADED")
     );
     assert_eq!(diagnostics.profile_context_count, Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approved_profile_learning_intent_routes_to_profile_fact() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .find(|intent| intent.kind == "PROFILE_FACT_UPDATE")
+        .expect("profile intent");
+    let approved = service
+        .review_learning_intent(
+            intent.learning_intent_id,
+            "APPROVED".to_owned(),
+            "operator".to_owned(),
+            "stable preference".to_owned(),
+        )
+        .await?
+        .expect("approved");
+
+    let routed = service
+        .route_learning_intent(
+            approved.learning_intent_id,
+            "operator".to_owned(),
+            "route profile fact".to_owned(),
+        )
+        .await?
+        .expect("routed");
+
+    assert_eq!(routed.review_state, "ROUTED");
+    assert_eq!(
+        routed.route_result.as_ref().expect("route result").target,
+        "PROFILE_FACT"
+    );
+    let facts = service.list_profile_facts(None, 20).await?;
+    assert!(
+        facts
+            .iter()
+            .any(|fact| fact.profile_key == "preference.output.concise_plans")
+    );
     Ok(())
 }

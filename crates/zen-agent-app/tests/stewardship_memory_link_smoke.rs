@@ -1,13 +1,13 @@
 use anyhow::Result;
 use zen_agent_app::{
-    build_memory_aware_test_service, build_sqlite_backed_app_service, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-    DraftFollowUpResumeRequest,
+    ChannelBindingReviewRequest, ChannelIngressRequest, CreateFollowUpRequest,
+    CreateStewardshipGoalRequest, DraftFollowUpResumeRequest, build_memory_aware_test_service,
+    build_sqlite_backed_app_service,
 };
 
 #[tokio::test]
-async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
-) -> anyhow::Result<()> {
+async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth()
+-> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let session = service.start_session().await?;
     let prompt = service
@@ -87,8 +87,13 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
     assert!(links.iter().any(|link| link.kind == "EXPERIENCE_RECORD"));
 
     let before = links.len();
-    service.inspect_session(session.session_id.clone(), 0, 16).await?;
-    let after = service.list_goal_memory_links(&goal.goal_id, 20).await?.len();
+    service
+        .inspect_session(session.session_id.clone(), 0, 16)
+        .await?;
+    let after = service
+        .list_goal_memory_links(&goal.goal_id, 20)
+        .await?
+        .len();
     assert_eq!(before, after);
     Ok(())
 }
@@ -192,9 +197,11 @@ async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
 
     let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| link.kind == "FOLLOW_UP_TASK"));
-    assert!(links
-        .iter()
-        .any(|link| link.kind == "TASK" && link.source_id == draft.draft_task_id));
+    assert!(
+        links
+            .iter()
+            .any(|link| link.kind == "TASK" && link.source_id == draft.draft_task_id)
+    );
     Ok(())
 }
 
@@ -202,7 +209,9 @@ async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
 async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     let session = service.start_session().await?;
     let goal = service
         .create_stewardship_goal(CreateStewardshipGoalRequest {
@@ -249,6 +258,60 @@ async fn channel_prompt_evidence_auto_links_to_goal_memory() -> Result<()> {
         link.kind == "CHANNEL_EVIDENCE"
             && link.source_description.contains("email.default")
             && link.source_description.contains("external message")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> {
+    let service = build_memory_aware_test_service().await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Learning intent evidence".to_owned(),
+            success_criteria: "Learning intent routes are linked.".to_owned(),
+            stewardship_scope: "learning intent evidence".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Keep this goal active".to_owned(),
+        })
+        .await?;
+    service
+        .submit_prompt(
+            session.session_id,
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?
+        .into_iter()
+        .find(|intent| intent.source_goal_id.as_deref() == Some(goal.goal_id.as_str()))
+        .expect("goal-sourced intent");
+    let approved = service
+        .review_learning_intent(
+            intent.learning_intent_id,
+            "APPROVED".to_owned(),
+            "operator".to_owned(),
+            "goal learning".to_owned(),
+        )
+        .await?
+        .expect("approved");
+    service
+        .route_learning_intent(
+            approved.learning_intent_id.clone(),
+            "operator".to_owned(),
+            "route with goal link".to_owned(),
+        )
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| {
+        link.kind == "LEARNING_INTENT" && link.source_id == approved.learning_intent_id
     }));
     Ok(())
 }

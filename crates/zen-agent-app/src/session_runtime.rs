@@ -27,15 +27,17 @@ use zen_agent_domain::{
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
-    LearningIntent, LearningIntentId, LearningIntentReviewState, LearningIntentRouteResult,
-    LearningIntentRouteTarget, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
+    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
+    LearningIntentSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
     ProfileFact, ProfileFactId, ProfileFactState, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
     RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateId, SkillCandidateState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
+    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
     SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
     StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
@@ -5489,8 +5491,8 @@ where
     pub async fn route_learning_intent(
         &self,
         learning_intent_id: String,
-        _operator_id: String,
-        _route_note: String,
+        operator_id: String,
+        route_note: String,
     ) -> Result<Option<LearningIntentSnapshot>> {
         let learning_intent_id = LearningIntentId(Uuid::parse_str(&learning_intent_id)?);
         let Some(intent) = self
@@ -5503,17 +5505,202 @@ where
         if intent.review_state != LearningIntentReviewState::Approved {
             return Err(anyhow!("only approved learning intents can route"));
         }
-        let route_result = LearningIntentRouteResult {
-            target: LearningIntentRouteTarget::DeferredReview,
-            target_id: None,
-            status: "DEFERRED".to_owned(),
-            degraded_reason: Some("route target is deferred until routing workflow".to_owned()),
+        let route_result = match intent.kind {
+            LearningIntentKind::ProfileFactUpdate => {
+                self.route_profile_learning_intent(&intent).await?
+            }
+            LearningIntentKind::SkillCandidate => {
+                self.route_skill_candidate_learning_intent(&intent, &operator_id, &route_note)
+                    .await?
+            }
+            LearningIntentKind::MemoryNote
+            | LearningIntentKind::GoalLearningSummary
+            | LearningIntentKind::ScheduleLearningFeedback
+            | LearningIntentKind::MemoryEvidenceChunk => LearningIntentRouteResult {
+                target: LearningIntentRouteTarget::DeferredReview,
+                target_id: None,
+                status: "DEFERRED".to_owned(),
+                degraded_reason: Some("learning intent target is deferred in M2".to_owned()),
+            },
         };
-        Ok(self
+        let routed = self
             .experience_record_store
             .update_learning_intent_route_result(&learning_intent_id, route_result)
+            .await?;
+        if let Some(routed) = routed.as_ref() {
+            self.record_learning_intent_goal_link(routed).await?;
+        }
+        Ok(routed.map(build_learning_intent_snapshot))
+    }
+
+    async fn route_profile_learning_intent(
+        &self,
+        intent: &LearningIntent,
+    ) -> Result<LearningIntentRouteResult> {
+        let Some(source_task_id) = intent.source_task_id.as_ref() else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent missing source task",
+            ));
+        };
+        let Some(task) = self.task_store.get_task(source_task_id).await? else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent source task not found",
+            ));
+        };
+        let Some(experience_id) = first_experience_source_id(intent) else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent missing experience source",
+            ));
+        };
+        let Some(experience) = self
+            .experience_record_store
+            .get_experience_record(&experience_id)
             .await?
-            .map(build_learning_intent_snapshot))
+        else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent experience source not found",
+            ));
+        };
+        let Some(profile_key) = derive_profile_key(&experience, &task.input_text) else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent profile key could not be derived",
+            ));
+        };
+        let existing = self
+            .profile_fact_store
+            .get_profile_fact_by_key(&profile_key)
+            .await?;
+        let Some(fact) = derive_profile_fact_update(
+            &task.workspace_id,
+            existing,
+            &experience,
+            &task.input_text,
+            OffsetDateTime::now_utc(),
+        ) else {
+            return Ok(degraded_learning_route(
+                LearningIntentRouteTarget::ProfileFact,
+                "profile intent did not satisfy stable update rules",
+            ));
+        };
+        let fact = self.profile_fact_store.upsert_profile_fact(fact).await?;
+        Ok(LearningIntentRouteResult {
+            target: LearningIntentRouteTarget::ProfileFact,
+            target_id: Some(fact.profile_fact_id.0.to_string()),
+            status: "ROUTED".to_owned(),
+            degraded_reason: None,
+        })
+    }
+
+    async fn route_skill_candidate_learning_intent(
+        &self,
+        intent: &LearningIntent,
+        operator_id: &str,
+        route_note: &str,
+    ) -> Result<LearningIntentRouteResult> {
+        let dedupe_key = intent.dedupe_key.clone();
+        let existing = self
+            .skill_candidate_store
+            .get_skill_candidate_by_dedupe_key(&dedupe_key)
+            .await?;
+        let source_links = intent
+            .source_links
+            .iter()
+            .filter(|source| source.source_kind == LearningIntentSourceKind::ExperienceRecord)
+            .filter_map(|source| Uuid::parse_str(&source.source_id).ok())
+            .map(|source_id| SkillCandidateSourceLink::experience(ExperienceRecordId(source_id)))
+            .collect::<Vec<_>>();
+        let risk_label = match intent.risk_label {
+            LearningIntentRiskLabel::Low => SkillCandidateRiskLabel::Low,
+            LearningIntentRiskLabel::Medium => SkillCandidateRiskLabel::Medium,
+            LearningIntentRiskLabel::High => SkillCandidateRiskLabel::High,
+        };
+        let now = OffsetDateTime::now_utc();
+        let candidate = match existing {
+            Some(candidate)
+                if matches!(
+                    candidate.state,
+                    SkillCandidateState::Accepted
+                        | SkillCandidateState::Rejected
+                        | SkillCandidateState::Archived
+                ) =>
+            {
+                return Ok(degraded_learning_route(
+                    LearningIntentRouteTarget::SkillCandidate,
+                    "skill candidate already terminal",
+                ));
+            }
+            Some(mut candidate) => {
+                for source in source_links {
+                    if !candidate.source_links.iter().any(|item| item == &source) {
+                        candidate.source_links.push(source);
+                    }
+                }
+                candidate.state = SkillCandidateState::NeedsReview;
+                candidate.risk_label = risk_label;
+                candidate.confidence = candidate.confidence.max(intent.confidence).min(95);
+                candidate.rationale =
+                    format!("Learning intent routed by {operator_id}: {route_note}");
+                candidate.updated_at = now;
+                candidate
+            }
+            None => SkillCandidate {
+                skill_candidate_id: SkillCandidateId(Uuid::new_v4()),
+                dedupe_key,
+                title: "Learning intent skill candidate".to_owned(),
+                rationale: format!("Learning intent routed by {operator_id}: {route_note}"),
+                proposed_blocks: vec![SkillCandidateContentBlock {
+                    title: "Learning intent proposal".to_owned(),
+                    content: intent.proposed_content.clone(),
+                }],
+                source_links,
+                risk_label,
+                state: SkillCandidateState::NeedsReview,
+                confidence: intent.confidence,
+                review_decision: None,
+                created_at: now,
+                updated_at: now,
+            },
+        };
+        let candidate = self
+            .skill_candidate_store
+            .upsert_skill_candidate(candidate)
+            .await?;
+        Ok(LearningIntentRouteResult {
+            target: LearningIntentRouteTarget::SkillCandidate,
+            target_id: Some(candidate.skill_candidate_id.0.to_string()),
+            status: "ROUTED".to_owned(),
+            degraded_reason: None,
+        })
+    }
+
+    async fn record_learning_intent_goal_link(&self, intent: &LearningIntent) -> Result<()> {
+        let Some(source_goal_id) = intent.source_goal_id.as_deref() else {
+            return Ok(());
+        };
+        let goal_id = StewardshipGoalId(Uuid::parse_str(source_goal_id)?);
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::LearningIntent,
+            intent.learning_intent_id.0,
+            format!(
+                "Learning intent {} routed as {}",
+                intent.learning_intent_id.0,
+                intent
+                    .route_result
+                    .as_ref()
+                    .map(|route| route.target.as_str())
+                    .unwrap_or("UNKNOWN")
+            ),
+            format!("LEARNING_INTENT:{}", intent.learning_intent_id.0),
+            intent.confidence,
+        )
+        .await?;
+        Ok(())
     }
 
     pub async fn list_profile_facts(
@@ -8133,6 +8320,27 @@ fn latest_assistant_text(runtime_events: &[RuntimeEventRecord]) -> Option<String
             .ok()
             .map(|payload| payload.assistant_text)
     })
+}
+
+fn first_experience_source_id(intent: &LearningIntent) -> Option<ExperienceRecordId> {
+    intent
+        .source_links
+        .iter()
+        .find(|source| source.source_kind == LearningIntentSourceKind::ExperienceRecord)
+        .and_then(|source| Uuid::parse_str(&source.source_id).ok())
+        .map(ExperienceRecordId)
+}
+
+fn degraded_learning_route(
+    target: LearningIntentRouteTarget,
+    reason: impl Into<String>,
+) -> LearningIntentRouteResult {
+    LearningIntentRouteResult {
+        target,
+        target_id: None,
+        status: "DEGRADED".to_owned(),
+        degraded_reason: Some(reason.into()),
+    }
 }
 
 fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {

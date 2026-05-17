@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -11,8 +11,8 @@ use zen_agent_domain::{
 use zen_agent_ports::StewardshipStorePort;
 
 use super::{
-    session_store::{format_timestamp, parse_timestamp},
     SqliteRuntimeStateStore,
+    session_store::{format_timestamp, parse_timestamp},
 };
 
 #[async_trait]
@@ -534,6 +534,7 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "TASK" => Ok(GoalMemoryLinkKind::Task),
         "FOLLOW_UP_TASK" => Ok(GoalMemoryLinkKind::FollowUpTask),
         "CHANNEL_EVIDENCE" => Ok(GoalMemoryLinkKind::ChannelEvidence),
+        "LEARNING_INTENT" => Ok(GoalMemoryLinkKind::LearningIntent),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
     }
 }

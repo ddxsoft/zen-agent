@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -101,6 +101,7 @@ pub enum GoalMemoryLinkKind {
     Task,
     FollowUpTask,
     ChannelEvidence,
+    LearningIntent,
 }
 
 impl GoalMemoryLinkKind {
@@ -112,6 +113,7 @@ impl GoalMemoryLinkKind {
             Self::Task => "TASK",
             Self::FollowUpTask => "FOLLOW_UP_TASK",
             Self::ChannelEvidence => "CHANNEL_EVIDENCE",
+            Self::LearningIntent => "LEARNING_INTENT",
         }
     }
 }

@@ -738,7 +738,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE TABLE IF NOT EXISTS goal_memory_links (
             goal_memory_link_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE')),
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT')),
             source_id TEXT NOT NULL,
             source_description TEXT NOT NULL,
             dedupe_key TEXT NOT NULL DEFAULT '',
