@@ -755,6 +755,25 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS tool_output_context_projections (
+            projection_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            tool_call_id TEXT NOT NULL UNIQUE,
+            tool_name TEXT NOT NULL,
+            original_output_json TEXT NOT NULL,
+            compacted_output_json TEXT NOT NULL,
+            evidence_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     ensure_column(
         pool,
         "session_context_projections",
@@ -1013,6 +1032,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_session_context_projections_session_updated
         ON session_context_projections(session_id, updated_at DESC, projection_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_tool_output_context_projections_session_created
+        ON tool_output_context_projections(session_id, created_at DESC, projection_id DESC);
         "#,
     )
     .execute(pool)

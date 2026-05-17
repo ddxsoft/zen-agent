@@ -49,7 +49,8 @@ pub use channel::{
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
     CompressionTriggerReason, ProjectionLifecycleSource, SessionContextProjectionId,
-    SessionContextProjectionRecord,
+    SessionContextProjectionRecord, ToolOutputContextProjectionId,
+    ToolOutputContextProjectionRecord,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,

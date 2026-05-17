@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{SessionContextProjectionRecord, SessionId};
+use zen_agent_domain::{
+    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
+};
 
 #[async_trait]
 pub trait ContextProjectionStorePort: Send + Sync {
@@ -13,4 +15,14 @@ pub trait ContextProjectionStorePort: Send + Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<SessionContextProjectionRecord>>;
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord>;
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>>;
 }

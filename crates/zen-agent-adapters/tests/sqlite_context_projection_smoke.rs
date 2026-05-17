@@ -5,7 +5,8 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     SessionContextProjectionId, SessionContextProjectionRecord, SessionId, SessionLifecycleState,
-    SessionRecord,
+    SessionRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::{ContextProjectionStorePort, SessionStorePort};
 
@@ -155,6 +156,45 @@ async fn sqlite_projection_boundaries_survive_reopen_for_tail_replay() -> Result
     assert_eq!(projection.source_last_sequence_no, 34);
     assert_eq!(projection.source_event_count, 23);
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_compaction_evidence_persists_separately_from_original_tool_output() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v053-m1-compaction");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+
+    store.create_session(session.clone()).await?;
+    let record = ToolOutputContextProjectionRecord::new(
+        session.session_id.clone(),
+        "task-1",
+        "tool-call-1",
+        "native.shell.run",
+        "{\"stdout\":\"full output\"}",
+        "{\"stdout\":\"summary\"}",
+        ToolOutputCompactionEvidence::new(
+            "tool-call-1",
+            "native.shell.run",
+            ToolOutputCompactionRule::ShellOutputHeadTail,
+            1024,
+            128,
+            None,
+        )?,
+    )?;
+
+    store.insert_tool_output_projection(record).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_tool_output_projection("tool-call-1")
+        .await?
+        .expect("projection should survive reopen");
+
+    assert_eq!(loaded.original_output_json, "{\"stdout\":\"full output\"}");
+    assert_eq!(loaded.compacted_output_json, "{\"stdout\":\"summary\"}");
+    assert_eq!(loaded.evidence.rule.as_str(), "shell_output_head_tail");
     Ok(())
 }
 

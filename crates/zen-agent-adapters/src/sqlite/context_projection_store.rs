@@ -2,7 +2,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::{SessionContextProjectionId, SessionContextProjectionRecord, SessionId};
+use zen_agent_domain::{
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
+};
 use zen_agent_ports::ContextProjectionStorePort;
 
 use super::session_store::{format_timestamp, parse_timestamp};
@@ -89,6 +92,68 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
 
         row.map(map_projection_row).transpose()
     }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        sqlx::query(
+            r#"
+            INSERT INTO tool_output_context_projections (
+                projection_id,
+                session_id,
+                task_id,
+                tool_call_id,
+                tool_name,
+                original_output_json,
+                compacted_output_json,
+                evidence_json,
+                created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+        )
+        .bind(projection.projection_id.0.to_string())
+        .bind(projection.session_id.0.to_string())
+        .bind(projection.task_id.clone())
+        .bind(projection.tool_call_id.clone())
+        .bind(projection.tool_name.clone())
+        .bind(projection.original_output_json.clone())
+        .bind(projection.compacted_output_json.clone())
+        .bind(serde_json::to_string(&projection.evidence)?)
+        .bind(format_timestamp(projection.created_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(projection)
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                projection_id,
+                session_id,
+                task_id,
+                tool_call_id,
+                tool_name,
+                original_output_json,
+                compacted_output_json,
+                evidence_json,
+                created_at
+            FROM tool_output_context_projections
+            WHERE tool_call_id = ?1
+            "#,
+        )
+        .bind(tool_call_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_tool_output_projection_row).transpose()
+    }
 }
 
 fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
@@ -108,5 +173,23 @@ fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProj
         compressed_transcript: row.get("compressed_transcript"),
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
         updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn map_tool_output_projection_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<ToolOutputContextProjectionRecord> {
+    Ok(ToolOutputContextProjectionRecord {
+        projection_id: ToolOutputContextProjectionId(Uuid::parse_str(
+            row.get::<&str, _>("projection_id"),
+        )?),
+        session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        task_id: row.get("task_id"),
+        tool_call_id: row.get("tool_call_id"),
+        tool_name: row.get("tool_name"),
+        original_output_json: row.get("original_output_json"),
+        compacted_output_json: row.get("compacted_output_json"),
+        evidence: serde_json::from_str(row.get::<&str, _>("evidence_json"))?,
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
 }

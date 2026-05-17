@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::SessionId;
+use crate::{SessionId, ToolOutputCompactionEvidence};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompressionTriggerReason {
@@ -53,6 +53,22 @@ pub struct SessionContextProjectionRecord {
     pub compressed_transcript: String,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ToolOutputContextProjectionId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolOutputContextProjectionRecord {
+    pub projection_id: ToolOutputContextProjectionId,
+    pub session_id: SessionId,
+    pub task_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub original_output_json: String,
+    pub compacted_output_json: String,
+    pub evidence: ToolOutputCompactionEvidence,
+    pub created_at: OffsetDateTime,
 }
 
 impl SessionContextProjectionRecord {
@@ -119,5 +135,73 @@ impl SessionContextProjectionRecord {
         }
 
         Ok(())
+    }
+}
+
+impl ToolOutputContextProjectionRecord {
+    pub fn new(
+        session_id: SessionId,
+        task_id: impl Into<String>,
+        tool_call_id: impl Into<String>,
+        tool_name: impl Into<String>,
+        original_output_json: impl Into<String>,
+        compacted_output_json: impl Into<String>,
+        evidence: ToolOutputCompactionEvidence,
+    ) -> Result<Self> {
+        let task_id = task_id.into();
+        if task_id.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output context projection task_id must not be empty"
+            ));
+        }
+
+        let tool_call_id = tool_call_id.into();
+        if tool_call_id.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output context projection tool_call_id must not be empty"
+            ));
+        }
+
+        let tool_name = tool_name.into();
+        if tool_name.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output context projection tool_name must not be empty"
+            ));
+        }
+
+        let original_output_json = original_output_json.into();
+        let compacted_output_json = compacted_output_json.into();
+        if original_output_json.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output context projection original_output_json must not be empty"
+            ));
+        }
+        if compacted_output_json.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output context projection compacted_output_json must not be empty"
+            ));
+        }
+        if evidence.tool_call_id != tool_call_id {
+            return Err(anyhow!(
+                "tool output context projection evidence tool_call_id must match record tool_call_id"
+            ));
+        }
+        if evidence.tool_name != tool_name {
+            return Err(anyhow!(
+                "tool output context projection evidence tool_name must match record tool_name"
+            ));
+        }
+
+        Ok(Self {
+            projection_id: ToolOutputContextProjectionId(Uuid::new_v4()),
+            session_id,
+            task_id,
+            tool_call_id,
+            tool_name,
+            original_output_json,
+            compacted_output_json,
+            evidence,
+            created_at: OffsetDateTime::now_utc(),
+        })
     }
 }
