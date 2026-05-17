@@ -1,6 +1,7 @@
 use zen_agent_domain::{
-    BudgetScope, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, SandboxCapability,
-    SandboxProfile, ToolPolicyRequest,
+    BudgetScope, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PromptGuardReasonCode, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, SandboxCapability, SandboxProfile, ToolPolicyRequest,
 };
 
 #[test]
@@ -65,4 +66,44 @@ fn policy_decision_can_explain_approval_pattern_and_risk() {
         .as_deref()
         .unwrap()
         .contains("native.shell.run"));
+}
+
+#[test]
+fn prompt_guard_verdict_serializes_stable_reason_codes() {
+    let verdict = PromptGuardVerdict::new(
+        PromptGuardVerdictOutcome::Review,
+        PromptGuardReasonCode::PossiblePromptInjection,
+        PromptGuardSourceKind::UserPrompt,
+        82,
+        "contains instruction hierarchy override",
+    )
+    .expect("valid verdict");
+
+    assert_eq!(verdict.outcome.as_str(), "REVIEW");
+    assert_eq!(verdict.reason_code.as_str(), "possible_prompt_injection");
+    assert_eq!(verdict.source_kind.as_str(), "USER_PROMPT");
+    assert_eq!(verdict.score, 82);
+}
+
+#[test]
+fn prompt_guard_verdict_rejects_invalid_score_and_empty_detail() {
+    let score_error = PromptGuardVerdict::new(
+        PromptGuardVerdictOutcome::Allow,
+        PromptGuardReasonCode::Safe,
+        PromptGuardSourceKind::UserPrompt,
+        101,
+        "safe",
+    )
+    .expect_err("score above 100 should fail");
+    assert!(score_error.to_string().contains("score"));
+
+    let detail_error = PromptGuardVerdict::new(
+        PromptGuardVerdictOutcome::Block,
+        PromptGuardReasonCode::InstructionOverride,
+        PromptGuardSourceKind::ToolResultReentry,
+        100,
+        "   ",
+    )
+    .expect_err("blank detail should fail");
+    assert!(detail_error.to_string().contains("detail"));
 }

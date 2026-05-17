@@ -1,3 +1,4 @@
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -33,6 +34,79 @@ pub enum ToolRuntimeContractKind {
     SandboxRejected,
     ToolFailed,
     ToolSucceeded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolOutputCompactionRule {
+    None,
+    ShellOutputHeadTail,
+    GitStatusSummary,
+    CargoTestSummary,
+    JsonFieldPrune,
+}
+
+impl ToolOutputCompactionRule {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ShellOutputHeadTail => "shell_output_head_tail",
+            Self::GitStatusSummary => "git_status_summary",
+            Self::CargoTestSummary => "cargo_test_summary",
+            Self::JsonFieldPrune => "json_field_prune",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolOutputCompactionEvidence {
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub rule: ToolOutputCompactionRule,
+    pub original_byte_count: usize,
+    pub compacted_byte_count: usize,
+    pub degraded_reason: Option<String>,
+}
+
+impl ToolOutputCompactionEvidence {
+    pub fn new(
+        tool_call_id: impl Into<String>,
+        tool_name: impl Into<String>,
+        rule: ToolOutputCompactionRule,
+        original_byte_count: usize,
+        compacted_byte_count: usize,
+        degraded_reason: Option<String>,
+    ) -> Result<Self> {
+        let tool_call_id = tool_call_id.into();
+        if tool_call_id.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output compaction evidence tool_call_id must not be empty"
+            ));
+        }
+
+        let tool_name = tool_name.into();
+        if tool_name.trim().is_empty() {
+            return Err(anyhow!(
+                "tool output compaction evidence tool_name must not be empty"
+            ));
+        }
+
+        if !matches!(rule, ToolOutputCompactionRule::None)
+            && compacted_byte_count > original_byte_count
+        {
+            return Err(anyhow!(
+                "tool output compaction evidence compacted_byte_count must be <= original_byte_count"
+            ));
+        }
+
+        Ok(Self {
+            tool_call_id,
+            tool_name,
+            rule,
+            original_byte_count,
+            compacted_byte_count,
+            degraded_reason,
+        })
+    }
 }
 
 impl ToolRuntimeContractKind {

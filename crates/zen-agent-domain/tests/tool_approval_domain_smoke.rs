@@ -1,6 +1,6 @@
 use zen_agent_domain::{
     ApprovalRequestState, ToolCallLifecycleState, ToolRuntimeContractKind, ToolRuntimeMatrixRow,
-    ToolRuntimeOutcome,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolRuntimeOutcome,
 };
 
 #[test]
@@ -86,4 +86,56 @@ fn tool_runtime_matrix_rows_expose_operator_contract() {
     );
     assert!(!partial.not_executed);
     assert_eq!(partial.assistant_continuation, "normal_with_partial_flag");
+}
+
+#[test]
+fn tool_output_compaction_evidence_preserves_original_and_compacted_sizes() {
+    let evidence = ToolOutputCompactionEvidence::new(
+        "call-1",
+        "native.shell.run",
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        4096,
+        512,
+        Some("stdout exceeded replay budget".to_owned()),
+    )
+    .expect("valid evidence");
+
+    assert_eq!(evidence.rule.as_str(), "shell_output_head_tail");
+    assert_eq!(evidence.original_byte_count, 4096);
+    assert_eq!(evidence.compacted_byte_count, 512);
+}
+
+#[test]
+fn tool_output_compaction_evidence_validates_ids_and_byte_relationships() {
+    let empty_id = ToolOutputCompactionEvidence::new(
+        "",
+        "native.shell.run",
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        10,
+        5,
+        None,
+    )
+    .expect_err("empty id should fail");
+    assert!(empty_id.to_string().contains("tool_call_id"));
+
+    let byte_error = ToolOutputCompactionEvidence::new(
+        "call-1",
+        "native.shell.run",
+        ToolOutputCompactionRule::ShellOutputHeadTail,
+        10,
+        11,
+        None,
+    )
+    .expect_err("compacted bytes above original should fail");
+    assert!(byte_error.to_string().contains("compacted_byte_count"));
+
+    ToolOutputCompactionEvidence::new(
+        "call-1",
+        "native.echo",
+        ToolOutputCompactionRule::None,
+        10,
+        10,
+        None,
+    )
+    .expect("rule none may preserve original size");
 }

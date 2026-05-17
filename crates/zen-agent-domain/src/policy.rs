@@ -1,3 +1,4 @@
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5,6 +6,112 @@ pub enum PolicyDecisionOutcome {
     Allow,
     RequireApproval,
     Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptGuardVerdictOutcome {
+    Allow,
+    Review,
+    Block,
+}
+
+impl PromptGuardVerdictOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "ALLOW",
+            Self::Review => "REVIEW",
+            Self::Block => "BLOCK",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptGuardReasonCode {
+    Safe,
+    PossiblePromptInjection,
+    InstructionOverride,
+    ToolResultReentryRisk,
+    ChannelSourceRisk,
+    SchedulePromptRisk,
+}
+
+impl PromptGuardReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Safe => "safe",
+            Self::PossiblePromptInjection => "possible_prompt_injection",
+            Self::InstructionOverride => "instruction_override",
+            Self::ToolResultReentryRisk => "tool_result_reentry_risk",
+            Self::ChannelSourceRisk => "channel_source_risk",
+            Self::SchedulePromptRisk => "schedule_prompt_risk",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptGuardSourceKind {
+    UserPrompt,
+    ChannelIngress,
+    ScheduleIntent,
+    ScheduledAutomationPrompt,
+    ToolResultReentry,
+}
+
+impl PromptGuardSourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UserPrompt => "USER_PROMPT",
+            Self::ChannelIngress => "CHANNEL_INGRESS",
+            Self::ScheduleIntent => "SCHEDULE_INTENT",
+            Self::ScheduledAutomationPrompt => "SCHEDULED_AUTOMATION_PROMPT",
+            Self::ToolResultReentry => "TOOL_RESULT_REENTRY",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptGuardVerdict {
+    pub outcome: PromptGuardVerdictOutcome,
+    pub reason_code: PromptGuardReasonCode,
+    pub source_kind: PromptGuardSourceKind,
+    pub score: u8,
+    pub detail: String,
+}
+
+impl PromptGuardVerdict {
+    pub fn new(
+        outcome: PromptGuardVerdictOutcome,
+        reason_code: PromptGuardReasonCode,
+        source_kind: PromptGuardSourceKind,
+        score: u8,
+        detail: impl Into<String>,
+    ) -> Result<Self> {
+        let detail = detail.into();
+        if score > 100 {
+            return Err(anyhow!("prompt guard score must be <= 100"));
+        }
+        if detail.trim().is_empty() {
+            return Err(anyhow!("prompt guard detail must not be empty"));
+        }
+
+        Ok(Self {
+            outcome,
+            reason_code,
+            source_kind,
+            score,
+            detail,
+        })
+    }
+
+    pub fn allow(source_kind: PromptGuardSourceKind, detail: impl Into<String>) -> Result<Self> {
+        Self::new(
+            PromptGuardVerdictOutcome::Allow,
+            PromptGuardReasonCode::Safe,
+            source_kind,
+            0,
+            detail,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

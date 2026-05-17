@@ -64,7 +64,10 @@ pub use llm::{
     ModelMessageRole, ModelToolCall,
 };
 pub use memory::{MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope};
-pub use policy::{PolicyDecision, PolicyDecisionOutcome, ToolPolicyRequest};
+pub use policy::{
+    PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
+};
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
@@ -104,8 +107,8 @@ pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
 };
 pub use tool_call::{
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolRuntimeContractKind,
-    ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
