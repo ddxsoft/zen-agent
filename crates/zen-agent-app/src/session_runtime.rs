@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -27,43 +27,43 @@ use zen_agent_domain::{
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
-    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
-    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
-    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
-    ProfileFactState, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
-    SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
+    LearningIntent, LearningIntentReviewState, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
     SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
     SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
+    ToolCallStartedPayload, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, ToolPolicyRequest, ToolRuntimeContractKind,
+    ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort,
-    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
-    ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    GatewayBindingStorePort, LearningIntentStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
     autonomy_policy::{
+        AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
+        AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
         build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionRequest,
-        AutonomyDecisionSnapshot, AutonomyLevelSnapshot, DelegationScopeSnapshot,
-        GrantDelegationScopeRequest,
+        build_level_snapshot,
     },
     build_bootstrap_workspace,
     channel_delivery::{
@@ -80,18 +80,21 @@ use crate::{
         CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
         FollowUpSchedulerTickResult, NonTimeTriggerFireResult,
     },
-    learning_projection::build_experience_record_from_terminal_task,
+    learning_projection::{
+        build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
+    },
     memory_context::CapturedMessagesPort,
     profile_projection::derive_profile_fact_update,
     prompt_assembly::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+        PromptAssemblyTrace, assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
     },
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     stewardship::{
-        build_follow_up_snapshot, build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot, AggregatedDiagnosticsRequest,
-        AggregatedDiagnosticsSnapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
+        AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot, CreateFollowUpRequest,
+        CreateStewardshipGoalRequest, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
+        StewardshipGoalSnapshot, WatchTriggerSnapshot, build_follow_up_snapshot,
+        build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot,
     },
     transcript_projection::project_transcript,
 };
@@ -202,6 +205,37 @@ pub struct ExperienceRecordSnapshot {
     pub summary: String,
     pub signals: Vec<String>,
     pub confidence: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentSourceSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentRouteResultSnapshot {
+    pub target: String,
+    pub target_id: Option<String>,
+    pub status: String,
+    pub degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LearningIntentSnapshot {
+    pub learning_intent_id: String,
+    pub workspace_id: String,
+    pub kind: String,
+    pub proposed_content: String,
+    pub confidence: u8,
+    pub risk_label: String,
+    pub dedupe_key: String,
+    pub review_state: String,
+    pub source_session_id: Option<String>,
+    pub source_task_id: Option<String>,
+    pub source_goal_id: Option<String>,
+    pub source_links: Vec<LearningIntentSourceSnapshot>,
+    pub route_result: Option<LearningIntentRouteResultSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -688,7 +722,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -1398,17 +1432,14 @@ where
     ) -> Result<NonTimeTriggerFireResult> {
         let triggers = self
             .stewardship_store
-            .list_active_channel_message_watch_triggers(
-                channel_adapter_id,
-                external_thread_id,
-                100,
-            )
+            .list_active_channel_message_watch_triggers(channel_adapter_id, external_thread_id, 100)
             .await?;
         let fire_reason = format!(
             "CHANNEL_MESSAGE fired: adapter={channel_adapter_id} thread={external_thread_id} message={external_message_id}"
         );
-        let conflict_reason =
-            format!("CHANNEL_MESSAGE conflict: duplicate active trigger for thread {external_thread_id}");
+        let conflict_reason = format!(
+            "CHANNEL_MESSAGE conflict: duplicate active trigger for thread {external_thread_id}"
+        );
         self.fire_non_time_watch_triggers(triggers, fire_reason, conflict_reason, now)
             .await
     }
@@ -1573,7 +1604,11 @@ where
         if goal.state.as_str() != "ACTIVE" {
             return Err(anyhow!("stewardship goal is not active"));
         }
-        let Some(session) = self.session_store.get_session(&follow_up.session_id).await? else {
+        let Some(session) = self
+            .session_store
+            .get_session(&follow_up.session_id)
+            .await?
+        else {
             return Err(anyhow!("source session not found"));
         };
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
@@ -1594,7 +1629,9 @@ where
             .find_matching_draft_delegation(
                 &session.workspace_id,
                 &follow_up.goal_id,
-                channel_evidence.as_ref().map(|value| value.adapter_id.as_str()),
+                channel_evidence
+                    .as_ref()
+                    .map(|value| value.adapter_id.as_str()),
             )
             .await?;
         let decision = self
@@ -1603,7 +1640,9 @@ where
                 goal_id: Some(goal.goal_id.0.to_string()),
                 session_id: Some(session.session_id.0.to_string()),
                 action_kind: "DRAFT_RESPONSE".to_owned(),
-                channel_adapter_id: channel_evidence.as_ref().map(|value| value.adapter_id.clone()),
+                channel_adapter_id: channel_evidence
+                    .as_ref()
+                    .map(|value| value.adapter_id.clone()),
                 tool_name: None,
                 reason: request.operator_reason.clone(),
             })
@@ -1629,10 +1668,9 @@ where
                     .await?;
                 if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
                     let blocked_reason = match guard_verdict.outcome {
-                        PromptGuardVerdictOutcome::Review => format!(
-                            "prompt guard review required: {}",
-                            guard_verdict.detail
-                        ),
+                        PromptGuardVerdictOutcome::Review => {
+                            format!("prompt guard review required: {}", guard_verdict.detail)
+                        }
                         PromptGuardVerdictOutcome::Block => {
                             format!("prompt guard blocked: {}", guard_verdict.detail)
                         }
@@ -1899,7 +1937,10 @@ where
         &self,
         session_id: &SessionId,
     ) -> Result<Option<ChannelPromptEvidenceSnapshot>> {
-        let events = self.runtime_event_store.list_session_events(session_id).await?;
+        let events = self
+            .runtime_event_store
+            .list_session_events(session_id)
+            .await?;
         Ok(latest_channel_prompt_evidence(&events, None))
     }
 
@@ -2090,7 +2131,10 @@ where
         &self,
         session_id: &SessionId,
     ) -> Result<Option<StewardshipGoal>> {
-        let goals = self.stewardship_store.list_goals(Some("ACTIVE"), 100).await?;
+        let goals = self
+            .stewardship_store
+            .list_goals(Some("ACTIVE"), 100)
+            .await?;
         for goal in goals {
             let follow_ups = self
                 .stewardship_store
@@ -2160,7 +2204,7 @@ where
             None,
             PromptExecutionMode::Normal,
         )
-            .await
+        .await
     }
 
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
@@ -2730,7 +2774,9 @@ where
                     binding_state: "ACTIVE".to_owned(),
                     attachment_skipped_reason: attachment_skipped_reason.clone(),
                     ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
-                    source_ingress_event_id: Some(recorded_ingress_event.ingress_event_id.0.to_string()),
+                    source_ingress_event_id: Some(
+                        recorded_ingress_event.ingress_event_id.0.to_string(),
+                    ),
                 }),
                 PromptExecutionMode::Normal,
             )
@@ -3598,23 +3644,24 @@ where
             next_sequence_no += 1;
         }
 
-        let channel_evidence_snapshot = channel_evidence.as_ref().map(|input| {
-            ChannelPromptEvidenceSnapshot {
-                task_id: planned_task.task_id.0.to_string(),
-                adapter_id: input.adapter_id.clone(),
-                channel_kind: input.channel_kind.clone(),
-                risk_class: input.risk_class.clone(),
-                external_message_id: input.external_message_id.clone(),
-                external_thread_id: input.external_thread_id.clone(),
-                external_user_id: input.external_user_id.clone(),
-                identity_binding_id: input.identity_binding_id.clone(),
-                thread_binding_id: input.thread_binding_id.clone(),
-                binding_state: input.binding_state.clone(),
-                attachment_skipped_reason: input.attachment_skipped_reason.clone(),
-                ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
-                source_ingress_event_id: input.source_ingress_event_id.clone(),
-            }
-        });
+        let channel_evidence_snapshot =
+            channel_evidence
+                .as_ref()
+                .map(|input| ChannelPromptEvidenceSnapshot {
+                    task_id: planned_task.task_id.0.to_string(),
+                    adapter_id: input.adapter_id.clone(),
+                    channel_kind: input.channel_kind.clone(),
+                    risk_class: input.risk_class.clone(),
+                    external_message_id: input.external_message_id.clone(),
+                    external_thread_id: input.external_thread_id.clone(),
+                    external_user_id: input.external_user_id.clone(),
+                    identity_binding_id: input.identity_binding_id.clone(),
+                    thread_binding_id: input.thread_binding_id.clone(),
+                    binding_state: input.binding_state.clone(),
+                    attachment_skipped_reason: input.attachment_skipped_reason.clone(),
+                    ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
+                    source_ingress_event_id: input.source_ingress_event_id.clone(),
+                });
         if let Some(channel_evidence) = channel_evidence_snapshot.as_ref() {
             self.runtime_event_store
                 .append_event(RuntimeEventRecord {
@@ -3622,27 +3669,23 @@ where
                     session_id: session.session_id.clone(),
                     sequence_no: next_sequence_no,
                     event_kind: RuntimeEventKind::ChannelPromptEvidenceRecorded,
-                    payload_json: serde_json::to_string(
-                        &ChannelPromptEvidenceRecordedPayload {
-                            task_id: channel_evidence.task_id.clone(),
-                            adapter_id: channel_evidence.adapter_id.clone(),
-                            channel_kind: channel_evidence.channel_kind.clone(),
-                            risk_class: channel_evidence.risk_class.clone(),
-                            external_message_id: channel_evidence.external_message_id.clone(),
-                            external_thread_id: channel_evidence.external_thread_id.clone(),
-                            external_user_id: channel_evidence.external_user_id.clone(),
-                            identity_binding_id: channel_evidence.identity_binding_id.clone(),
-                            thread_binding_id: channel_evidence.thread_binding_id.clone(),
-                            binding_state: channel_evidence.binding_state.clone(),
-                            attachment_skipped_reason: channel_evidence
-                                .attachment_skipped_reason
-                                .clone(),
-                            ingress_diagnostic_id: channel_evidence.ingress_diagnostic_id.clone(),
-                            source_ingress_event_id: channel_evidence
-                                .source_ingress_event_id
-                                .clone(),
-                        },
-                    )?,
+                    payload_json: serde_json::to_string(&ChannelPromptEvidenceRecordedPayload {
+                        task_id: channel_evidence.task_id.clone(),
+                        adapter_id: channel_evidence.adapter_id.clone(),
+                        channel_kind: channel_evidence.channel_kind.clone(),
+                        risk_class: channel_evidence.risk_class.clone(),
+                        external_message_id: channel_evidence.external_message_id.clone(),
+                        external_thread_id: channel_evidence.external_thread_id.clone(),
+                        external_user_id: channel_evidence.external_user_id.clone(),
+                        identity_binding_id: channel_evidence.identity_binding_id.clone(),
+                        thread_binding_id: channel_evidence.thread_binding_id.clone(),
+                        binding_state: channel_evidence.binding_state.clone(),
+                        attachment_skipped_reason: channel_evidence
+                            .attachment_skipped_reason
+                            .clone(),
+                        ingress_diagnostic_id: channel_evidence.ingress_diagnostic_id.clone(),
+                        source_ingress_event_id: channel_evidence.source_ingress_event_id.clone(),
+                    })?,
                     recorded_at: now,
                 })
                 .await?;
@@ -3959,7 +4002,11 @@ where
             original_output_json: original_output_json.to_owned(),
         };
 
-        match self.tool_output_compactor.compact_tool_output(request).await {
+        match self
+            .tool_output_compactor
+            .compact_tool_output(request)
+            .await
+        {
             Ok(compacted) => {
                 let projection = ToolOutputContextProjectionRecord::new(
                     session.session_id.clone(),
@@ -4969,7 +5016,8 @@ where
             .ok()
             .and_then(|mut attempts| attempts.pop())
             .map(|attempt| attempt.state.as_str().to_owned());
-        let latest_channel_prompt_evidence = latest_channel_prompt_evidence(&all_runtime_events, None);
+        let latest_channel_prompt_evidence =
+            latest_channel_prompt_evidence(&all_runtime_events, None);
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -5122,8 +5170,16 @@ where
         &self,
         request: AggregatedDiagnosticsRequest,
     ) -> Result<AggregatedDiagnosticsSnapshot> {
-        let scope_count = request.session_id.iter().filter(|value| !value.is_empty()).count()
-            + request.goal_id.iter().filter(|value| !value.is_empty()).count()
+        let scope_count = request
+            .session_id
+            .iter()
+            .filter(|value| !value.is_empty())
+            .count()
+            + request
+                .goal_id
+                .iter()
+                .filter(|value| !value.is_empty())
+                .count()
             + request
                 .channel_adapter_id
                 .iter()
@@ -5205,7 +5261,8 @@ where
             .ok()
             .and_then(|mut events| events.pop())
             .and_then(|event| {
-                event.decision
+                event
+                    .decision
                     .map(|decision| decision.kind.as_str().to_owned())
                     .or_else(|| Some(event.event_kind.as_str().to_owned()))
             });
@@ -5355,6 +5412,27 @@ where
             .list_experience_records_for_session(&session_id, limit)
             .await?;
         Ok(records.into_iter().map(build_experience_snapshot).collect())
+    }
+
+    pub async fn list_learning_intents(
+        &self,
+        workspace_id: String,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<LearningIntentSnapshot>> {
+        let parsed_state = state
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(parse_learning_intent_review_state_value)
+            .transpose()?;
+        let records = self
+            .experience_record_store
+            .list_learning_intents(&workspace_id, parsed_state, limit)
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(build_learning_intent_snapshot)
+            .collect())
     }
 
     pub async fn list_profile_facts(
@@ -7475,7 +7553,22 @@ where
             .experience_record_store
             .create_experience_record(experience)
             .await?;
-        if let Some(goal) = self.active_goal_for_session(&task.session_id).await? {
+        let active_goal = self.active_goal_for_session(&task.session_id).await?;
+        let assistant_text = latest_assistant_text(&runtime_events).unwrap_or_default();
+        for intent in extract_learning_intents_from_terminal_task(
+            &task.workspace_id,
+            &experience,
+            task,
+            &assistant_text,
+            &runtime_events,
+            active_goal.as_ref().map(|goal| goal.goal_id.0.to_string()),
+            OffsetDateTime::now_utc(),
+        ) {
+            self.experience_record_store
+                .upsert_learning_intent(intent)
+                .await?;
+        }
+        if let Some(goal) = active_goal {
             self.record_goal_memory_link_idempotent(
                 goal.goal_id.clone(),
                 GoalMemoryLinkKind::Task,
@@ -7658,7 +7751,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -7809,6 +7902,38 @@ fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapsh
     }
 }
 
+fn build_learning_intent_snapshot(intent: LearningIntent) -> LearningIntentSnapshot {
+    LearningIntentSnapshot {
+        learning_intent_id: intent.learning_intent_id.0.to_string(),
+        workspace_id: intent.workspace_id,
+        kind: intent.kind.as_str().to_owned(),
+        proposed_content: intent.proposed_content,
+        confidence: intent.confidence,
+        risk_label: intent.risk_label.as_str().to_owned(),
+        dedupe_key: intent.dedupe_key,
+        review_state: intent.review_state.as_str().to_owned(),
+        source_session_id: intent.source_session_id.map(|id| id.0.to_string()),
+        source_task_id: intent.source_task_id.map(|id| id.0.to_string()),
+        source_goal_id: intent.source_goal_id,
+        source_links: intent
+            .source_links
+            .into_iter()
+            .map(|source| LearningIntentSourceSnapshot {
+                source_kind: source.source_kind.as_str().to_owned(),
+                source_id: source.source_id,
+            })
+            .collect(),
+        route_result: intent
+            .route_result
+            .map(|route| LearningIntentRouteResultSnapshot {
+                target: route.target.as_str().to_owned(),
+                target_id: route.target_id,
+                status: route.status,
+                degraded_reason: route.degraded_reason,
+            }),
+    }
+}
+
 fn build_profile_fact_snapshot(fact: ProfileFact) -> ProfileFactSnapshot {
     ProfileFactSnapshot {
         profile_fact_id: fact.profile_fact_id.0.to_string(),
@@ -7918,6 +8043,17 @@ fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> O
     }
 }
 
+fn latest_assistant_text(runtime_events: &[RuntimeEventRecord]) -> Option<String> {
+    runtime_events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::AssistantTurnCompleted {
+            return None;
+        }
+        serde_json::from_str::<AssistantTurnCompletedPayload>(&event.payload_json)
+            .ok()
+            .map(|payload| payload.assistant_text)
+    })
+}
+
 fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
     match value {
         "CANDIDATE" => Ok(ProfileFactState::Candidate),
@@ -7925,6 +8061,18 @@ fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
         "DISABLED" => Ok(ProfileFactState::Disabled),
         "RESET" => Ok(ProfileFactState::Reset),
         _ => Err(anyhow!("unknown profile fact state: {value}")),
+    }
+}
+
+fn parse_learning_intent_review_state_value(value: &str) -> Result<LearningIntentReviewState> {
+    match value {
+        "PENDING_REVIEW" => Ok(LearningIntentReviewState::PendingReview),
+        "APPROVED" => Ok(LearningIntentReviewState::Approved),
+        "REJECTED" => Ok(LearningIntentReviewState::Rejected),
+        "ROUTED" => Ok(LearningIntentReviewState::Routed),
+        "DUPLICATE" => Ok(LearningIntentReviewState::Duplicate),
+        "DEGRADED" => Ok(LearningIntentReviewState::Degraded),
+        _ => Err(anyhow!("unknown learning intent review state: {value}")),
     }
 }
 
@@ -8500,30 +8648,35 @@ fn latest_draft_follow_up_resume(
     events: &[RuntimeEventRecord],
     draft_task_id: Option<&str>,
 ) -> Option<DraftFollowUpResumeSnapshot> {
-    events.iter().rev().find_map(|event| match event.event_kind {
-        RuntimeEventKind::DraftFollowUpResumeCreated => {
-            let payload: DraftFollowUpResumeCreatedPayload =
-                serde_json::from_str(&event.payload_json).ok()?;
-            if draft_task_id.is_some_and(|expected| payload.draft_task_id != expected) {
-                return None;
+    events
+        .iter()
+        .rev()
+        .find_map(|event| match event.event_kind {
+            RuntimeEventKind::DraftFollowUpResumeCreated => {
+                let payload: DraftFollowUpResumeCreatedPayload =
+                    serde_json::from_str(&event.payload_json).ok()?;
+                if draft_task_id.is_some_and(|expected| payload.draft_task_id != expected) {
+                    return None;
+                }
+                Some(DraftFollowUpResumeSnapshot {
+                    follow_up_task_id: payload.follow_up_task_id,
+                    goal_id: payload.goal_id,
+                    source_session_id: payload.source_session_id,
+                    draft_task_id: payload.draft_task_id,
+                    status: "DRAFT_CREATED".to_owned(),
+                    autonomy_decision_kind: payload.autonomy_decision_kind,
+                    blocked_reason: String::new(),
+                    delegation_scope_id: payload.delegation_scope_id.unwrap_or_default(),
+                    channel_adapter_id: payload.channel_adapter_id.unwrap_or_default(),
+                    external_thread_id: payload.external_thread_id.unwrap_or_default(),
+                    source_channel_message_id: payload
+                        .source_channel_message_id
+                        .unwrap_or_default(),
+                    trigger_evidence: payload.trigger_evidence,
+                })
             }
-            Some(DraftFollowUpResumeSnapshot {
-                follow_up_task_id: payload.follow_up_task_id,
-                goal_id: payload.goal_id,
-                source_session_id: payload.source_session_id,
-                draft_task_id: payload.draft_task_id,
-                status: "DRAFT_CREATED".to_owned(),
-                autonomy_decision_kind: payload.autonomy_decision_kind,
-                blocked_reason: String::new(),
-                delegation_scope_id: payload.delegation_scope_id.unwrap_or_default(),
-                channel_adapter_id: payload.channel_adapter_id.unwrap_or_default(),
-                external_thread_id: payload.external_thread_id.unwrap_or_default(),
-                source_channel_message_id: payload.source_channel_message_id.unwrap_or_default(),
-                trigger_evidence: payload.trigger_evidence,
-            })
-        }
-        _ => None,
-    })
+            _ => None,
+        })
 }
 
 fn build_draft_resume_prompt(
@@ -8714,11 +8867,7 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn format_optional_timestamp(value: Option<OffsetDateTime>) -> String {
@@ -8752,7 +8901,10 @@ async fn apply_delivery_failure<G: ChannelStorePort>(
     } else {
         let _ = gateway_binding_store
             .update_delivery_attempt(in_progress.degraded(
-                format!("retry exhausted after {} attempts: {}", max_attempts, message),
+                format!(
+                    "retry exhausted after {} attempts: {}",
+                    max_attempts, message
+                ),
                 now,
             ))
             .await?;

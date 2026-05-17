@@ -20,16 +20,18 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
     assert!(experience.source_first_sequence_no >= 1);
     assert!(experience.source_last_sequence_no >= experience.source_first_sequence_no);
     assert!(experience.summary.contains("SUCCEEDED"));
-    assert!(experience
-        .signals
-        .iter()
-        .any(|signal| signal == "task_succeeded"));
+    assert!(
+        experience
+            .signals
+            .iter()
+            .any(|signal| signal == "task_succeeded")
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure(
-) -> Result<()> {
+async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure()
+-> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     let err = service
@@ -54,14 +56,18 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
     assert_eq!(experience.task_id, task_id);
     assert_eq!(experience.outcome, "FAILED");
     assert_eq!(experience.extraction_status, "EXTRACTED");
-    assert!(experience
-        .signals
-        .iter()
-        .any(|signal| signal == "task_failed"));
-    assert!(experience
-        .signals
-        .iter()
-        .any(|signal| signal == "tool_failed"));
+    assert!(
+        experience
+            .signals
+            .iter()
+            .any(|signal| signal == "task_failed")
+    );
+    assert!(
+        experience
+            .signals
+            .iter()
+            .any(|signal| signal == "tool_failed")
+    );
 
     let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
@@ -121,9 +127,37 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
         .await?
         .expect("experience record");
     assert_eq!(experience.outcome, "ABANDONED");
-    assert!(experience
-        .signals
-        .iter()
-        .any(|signal| signal == "approval_denied"));
+    assert!(
+        experience
+            .signals
+            .iter()
+            .any(|signal| signal == "approval_denied")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+
+    let intents = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
+        .await?;
+
+    assert!(intents.iter().any(|intent| {
+        intent.kind == "PROFILE_FACT_UPDATE"
+            && intent
+                .proposed_content
+                .contains("concise implementation plans")
+            && intent.review_state == "PENDING_REVIEW"
+    }));
     Ok(())
 }

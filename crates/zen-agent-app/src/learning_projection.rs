@@ -4,7 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
-    LearningSignal, LearningSignalKind, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
+    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentRiskLabel,
+    LearningIntentSourceLink, LearningSignal, LearningSignalKind,
+    PromptGuardVerdictRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId, TaskId,
     TaskLifecycleState, TaskRecord,
 };
 
@@ -135,6 +137,119 @@ pub(crate) fn build_experience_record_from_terminal_task(
     };
     record.validate()?;
     Ok(record)
+}
+
+pub(crate) fn extract_learning_intents_from_terminal_task(
+    workspace_id: &str,
+    experience: &ExperienceRecord,
+    task: &TaskRecord,
+    assistant_text: &str,
+    runtime_events: &[RuntimeEventRecord],
+    source_goal_id: Option<String>,
+    now: OffsetDateTime,
+) -> Vec<LearningIntent> {
+    let force_high_risk = prompt_guard_forced_review_or_block(runtime_events, &task.task_id);
+    assistant_text
+        .lines()
+        .filter_map(|line| parse_learning_intent_marker(line.trim()))
+        .filter_map(|proposal| {
+            let risk_label = if force_high_risk {
+                LearningIntentRiskLabel::High
+            } else {
+                proposal.risk_label
+            };
+            LearningIntent::new(
+                LearningIntentId(Uuid::new_v4()),
+                workspace_id,
+                proposal.kind,
+                proposal.content,
+                proposal.confidence,
+                risk_label,
+                proposal.dedupe_key,
+                vec![LearningIntentSourceLink::experience(
+                    experience.experience_id.clone(),
+                )],
+                Some(task.session_id.clone()),
+                Some(task.task_id.clone()),
+                source_goal_id.clone(),
+                now,
+            )
+            .ok()
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+struct LearningIntentProposal {
+    kind: LearningIntentKind,
+    confidence: u8,
+    risk_label: LearningIntentRiskLabel,
+    dedupe_key: String,
+    content: String,
+}
+
+fn parse_learning_intent_marker(line: &str) -> Option<LearningIntentProposal> {
+    let fields = line.strip_prefix("LEARNING_INTENT:")?.trim();
+    let mut kind = None;
+    let mut confidence = None;
+    let mut risk_label = None;
+    let mut dedupe_key = None;
+    let mut content = None;
+
+    for part in fields.split(';') {
+        let (key, value) = part.trim().split_once('=')?;
+        let value = value.trim();
+        match key.trim() {
+            "kind" => kind = parse_learning_intent_kind(value),
+            "confidence" => confidence = value.parse::<u8>().ok(),
+            "risk" => risk_label = parse_learning_intent_risk(value),
+            "dedupe" => dedupe_key = Some(value.to_owned()),
+            "content" => content = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+
+    Some(LearningIntentProposal {
+        kind: kind?,
+        confidence: confidence?,
+        risk_label: risk_label?,
+        dedupe_key: dedupe_key?,
+        content: content?,
+    })
+}
+
+fn parse_learning_intent_kind(value: &str) -> Option<LearningIntentKind> {
+    match value {
+        "MEMORY_NOTE" => Some(LearningIntentKind::MemoryNote),
+        "PROFILE_FACT_UPDATE" => Some(LearningIntentKind::ProfileFactUpdate),
+        "SKILL_CANDIDATE" => Some(LearningIntentKind::SkillCandidate),
+        "GOAL_LEARNING_SUMMARY" => Some(LearningIntentKind::GoalLearningSummary),
+        "SCHEDULE_LEARNING_FEEDBACK" => Some(LearningIntentKind::ScheduleLearningFeedback),
+        "MEMORY_EVIDENCE_CHUNK" => Some(LearningIntentKind::MemoryEvidenceChunk),
+        _ => None,
+    }
+}
+
+fn parse_learning_intent_risk(value: &str) -> Option<LearningIntentRiskLabel> {
+    match value {
+        "LOW" => Some(LearningIntentRiskLabel::Low),
+        "MEDIUM" => Some(LearningIntentRiskLabel::Medium),
+        "HIGH" => Some(LearningIntentRiskLabel::High),
+        _ => None,
+    }
+}
+
+fn prompt_guard_forced_review_or_block(
+    runtime_events: &[RuntimeEventRecord],
+    task_id: &TaskId,
+) -> bool {
+    runtime_events.iter().any(|event| {
+        event.event_kind == RuntimeEventKind::PromptGuardVerdictRecorded
+            && event_task_id_matches(event, task_id)
+            && serde_json::from_str::<PromptGuardVerdictRecordedPayload>(&event.payload_json)
+                .map(|payload| matches!(payload.outcome.as_str(), "REVIEW" | "BLOCK"))
+                .unwrap_or(false)
+    })
 }
 
 fn has_failed_tool_event(runtime_events: &[RuntimeEventRecord], task_id: &TaskId) -> bool {

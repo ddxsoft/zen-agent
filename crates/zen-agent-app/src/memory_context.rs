@@ -107,6 +107,19 @@ impl ChatModelPort for RecordingChatModel {
             }
         }
 
+        if prompt
+            .to_ascii_lowercase()
+            .contains("remember that i prefer concise implementation plans")
+        {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                    assistant_message: ModelMessage::assistant(
+                        "Noted.\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.",
+                    ),
+                },
+            });
+        }
+
         Ok(ChatCompletionResult {
             outcome: ChatCompletionOutcome::FinalAssistantMessage {
                 assistant_message: ModelMessage::assistant("captured"),
