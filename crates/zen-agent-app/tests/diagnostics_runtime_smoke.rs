@@ -186,6 +186,124 @@ async fn aggregated_diagnostics_reports_latest_scheduled_automation_run() -> Res
 }
 
 #[tokio::test]
+async fn aggregated_diagnostics_reports_guard_compaction_learning_and_proactive_runtime_evidence(
+) -> Result<()> {
+    let db_url = temp_db_url("m8-proactive-diagnostics");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let session = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "M8 proactive diagnostics".to_owned(),
+            success_criteria: "Guard, compaction, learning, schedule, and automation are visible."
+                .to_owned(),
+            stewardship_scope: "release closure".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(zen_agent_app::CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: session.session_id.clone(),
+            action_summary: "Collect proactive diagnostics evidence".to_owned(),
+        })
+        .await?;
+
+    service
+        .submit_prompt(
+            session.session_id.clone(),
+            "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:m8.proactive; content=Prefer proactive diagnostics release evidence."
+                .to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:native.echo {\"text\":\"m8 compaction evidence\"}".to_owned(),
+        )
+        .await?;
+
+    service
+        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+        .await?;
+    let intent = service
+        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC observe scheduled automation".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved schedule intent");
+    let activated = service
+        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate m8 diagnostics".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    service
+        .execute_scheduled_automation_runs(zen_agent_app::ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    let diagnostics = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: Some(session.session_id),
+            goal_id: None,
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+
+    assert!(diagnostics.learning_intent_count >= 1);
+    assert!(diagnostics.pending_learning_intent_count >= 1);
+    assert_eq!(
+        diagnostics.latest_learning_intent_kind.as_deref(),
+        Some("PROFILE_FACT_UPDATE")
+    );
+    assert_eq!(
+        diagnostics.latest_prompt_guard_verdict.as_deref(),
+        Some("ALLOW")
+    );
+    assert!(diagnostics.latest_tool_compaction_rule_id.is_some());
+    assert!(
+        diagnostics
+            .latest_tool_compaction_original_bytes
+            .unwrap_or_default()
+            > 0
+    );
+    assert!(
+        diagnostics
+            .latest_tool_compaction_compacted_bytes
+            .unwrap_or_default()
+            > 0
+    );
+    assert!(diagnostics.memory_evidence_chunk_count >= 1);
+    assert!(diagnostics.schedule_intent_count >= 1);
+    assert!(diagnostics.recurring_trigger_count >= 1);
+    assert_eq!(
+        diagnostics.latest_scheduler_gate_policy.as_deref(),
+        Some("NORMAL")
+    );
+    assert!(diagnostics.scheduled_automation_run_count >= 1);
+    assert_eq!(
+        diagnostics.latest_scheduled_automation_state.as_deref(),
+        Some("OBSERVED")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_marks_scheduled_automation_blocked_or_degraded() -> Result<()> {
     let db_url = temp_db_url("scheduled-automation-blocked");
     let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;

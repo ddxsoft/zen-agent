@@ -553,6 +553,7 @@ struct PolicyToolApprovalAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LatestToolOutcomeProjection {
+    tool_call_id: String,
     tool_name: String,
     outcome: String,
     contract_kind: Option<String>,
@@ -671,6 +672,32 @@ struct ScheduledAutomationDiagnostics {
     latest_delivery_attempt_id: Option<String>,
     latest_tool_call_id: Option<String>,
     latest_approval_request_id: Option<String>,
+    degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LearningIntentDiagnostics {
+    count: u32,
+    pending_count: u32,
+    latest_kind: Option<String>,
+    latest_state: Option<String>,
+    latest_route_target: Option<String>,
+    degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct PromptGuardDiagnostics {
+    latest_verdict: Option<String>,
+    latest_reason_code: Option<String>,
+    degraded_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ToolCompactionDiagnostics {
+    latest_rule_id: Option<String>,
+    latest_original_bytes: Option<u32>,
+    latest_compacted_bytes: Option<u32>,
+    latest_reason: Option<String>,
     degraded_reason: Option<String>,
 }
 
@@ -7227,7 +7254,26 @@ where
             }
             None => build_scheduled_automation_diagnostics(Vec::new()),
         };
+        let learning_intent_diagnostics =
+            build_learning_intent_diagnostics_from_session(&diagnostics);
+        let prompt_guard_diagnostics = build_prompt_guard_diagnostics(&all_runtime_events);
+        let tool_compaction_diagnostics = self
+            .collect_tool_compaction_diagnostics_from_events(&all_runtime_events)
+            .await
+            .unwrap_or_else(|error| ToolCompactionDiagnostics {
+                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
+                ..ToolCompactionDiagnostics::default()
+            });
         let mut degraded_sections = Vec::new();
+        if learning_intent_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("learning".to_owned());
+        }
+        if prompt_guard_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("prompt_guard".to_owned());
+        }
+        if tool_compaction_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("tool_compaction".to_owned());
+        }
         if recurring_trigger_diagnostics.degraded_reason.is_some() {
             degraded_sections.push("recurring_triggers".to_owned());
         }
@@ -7260,6 +7306,21 @@ where
             latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
                 .latest_lifecycle_state,
             memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
+            learning_intent_count: learning_intent_diagnostics.count,
+            pending_learning_intent_count: learning_intent_diagnostics.pending_count,
+            latest_learning_intent_kind: learning_intent_diagnostics.latest_kind,
+            latest_learning_intent_state: learning_intent_diagnostics.latest_state,
+            latest_learning_route_target: learning_intent_diagnostics.latest_route_target,
+            learning_degraded_reason: learning_intent_diagnostics.degraded_reason,
+            latest_prompt_guard_verdict: prompt_guard_diagnostics.latest_verdict,
+            latest_prompt_guard_reason_code: prompt_guard_diagnostics.latest_reason_code,
+            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
+            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
+                .latest_original_bytes,
+            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
+                .latest_compacted_bytes,
+            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
+            tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
             schedule_intent_count: schedule_intent_diagnostics.count,
             pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
             latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
@@ -7319,6 +7380,16 @@ where
         let session_id = follow_ups
             .first()
             .map(|follow_up| follow_up.session_id.0.to_string());
+        let goal_runtime_events = match session_id.as_ref() {
+            Some(session_id) => {
+                let session_id_value = SessionId(Uuid::parse_str(session_id)?);
+                self.runtime_event_store
+                    .list_session_events(&session_id_value)
+                    .await
+                    .unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
         let memory_evidence_diagnostics = self
             .collect_memory_evidence_diagnostics(
                 goal.workspace_id.clone(),
@@ -7335,7 +7406,31 @@ where
         let scheduled_automation_diagnostics = self
             .collect_scheduled_automation_diagnostics_for_goal(&goal_id_value, limit)
             .await?;
+        let learning_intent_diagnostics = self
+            .collect_learning_intent_diagnostics_for_workspace(&goal.workspace_id, limit)
+            .await
+            .unwrap_or_else(|error| LearningIntentDiagnostics {
+                degraded_reason: Some(format!("learning_diagnostics_failed: {error}")),
+                ..LearningIntentDiagnostics::default()
+            });
+        let prompt_guard_diagnostics = build_prompt_guard_diagnostics(&goal_runtime_events);
+        let tool_compaction_diagnostics = self
+            .collect_tool_compaction_diagnostics_from_events(&goal_runtime_events)
+            .await
+            .unwrap_or_else(|error| ToolCompactionDiagnostics {
+                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
+                ..ToolCompactionDiagnostics::default()
+            });
         let mut degraded_sections = Vec::new();
+        if learning_intent_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("learning".to_owned());
+        }
+        if prompt_guard_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("prompt_guard".to_owned());
+        }
+        if tool_compaction_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("tool_compaction".to_owned());
+        }
         if recurring_trigger_diagnostics.degraded_reason.is_some() {
             degraded_sections.push("recurring_triggers".to_owned());
         }
@@ -7374,6 +7469,21 @@ where
             latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
                 .latest_lifecycle_state,
             memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
+            learning_intent_count: learning_intent_diagnostics.count,
+            pending_learning_intent_count: learning_intent_diagnostics.pending_count,
+            latest_learning_intent_kind: learning_intent_diagnostics.latest_kind,
+            latest_learning_intent_state: learning_intent_diagnostics.latest_state,
+            latest_learning_route_target: learning_intent_diagnostics.latest_route_target,
+            learning_degraded_reason: learning_intent_diagnostics.degraded_reason,
+            latest_prompt_guard_verdict: prompt_guard_diagnostics.latest_verdict,
+            latest_prompt_guard_reason_code: prompt_guard_diagnostics.latest_reason_code,
+            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
+            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
+                .latest_original_bytes,
+            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
+                .latest_compacted_bytes,
+            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
+            tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
             schedule_intent_count: schedule_intent_diagnostics.count,
             pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
             latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
@@ -7449,6 +7559,19 @@ where
             latest_memory_evidence_source_kind: None,
             latest_memory_evidence_lifecycle_state: None,
             memory_evidence_degraded_reason: None,
+            learning_intent_count: 0,
+            pending_learning_intent_count: 0,
+            latest_learning_intent_kind: None,
+            latest_learning_intent_state: None,
+            latest_learning_route_target: None,
+            learning_degraded_reason: None,
+            latest_prompt_guard_verdict: None,
+            latest_prompt_guard_reason_code: None,
+            latest_tool_compaction_rule_id: None,
+            latest_tool_compaction_original_bytes: None,
+            latest_tool_compaction_compacted_bytes: None,
+            latest_tool_compaction_reason: None,
+            tool_compaction_degraded_reason: None,
             schedule_intent_count: 0,
             pending_schedule_intent_count: 0,
             latest_schedule_intent_id: None,
@@ -7511,6 +7634,41 @@ where
             .list_scheduled_automation_runs_for_goal(goal_id, limit)
             .await?;
         Ok(build_scheduled_automation_diagnostics(runs))
+    }
+
+    async fn collect_learning_intent_diagnostics_for_workspace(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<LearningIntentDiagnostics> {
+        let intents = self
+            .experience_record_store
+            .list_learning_intents(workspace_id, None, limit)
+            .await?;
+        Ok(build_learning_intent_diagnostics(intents))
+    }
+
+    async fn collect_tool_compaction_diagnostics_from_events(
+        &self,
+        events: &[RuntimeEventRecord],
+    ) -> Result<ToolCompactionDiagnostics> {
+        let Some(latest_tool) = latest_tool_outcome_projection(events) else {
+            return Ok(ToolCompactionDiagnostics::default());
+        };
+        let Some(projection) = self
+            .context_projection_store
+            .get_tool_output_projection(&latest_tool.tool_call_id)
+            .await?
+        else {
+            return Ok(ToolCompactionDiagnostics::default());
+        };
+        Ok(ToolCompactionDiagnostics {
+            latest_rule_id: Some(projection.evidence.rule.as_str().to_owned()),
+            latest_original_bytes: Some(projection.evidence.original_byte_count as u32),
+            latest_compacted_bytes: Some(projection.evidence.compacted_byte_count as u32),
+            latest_reason: projection.evidence.degraded_reason.clone(),
+            degraded_reason: projection.evidence.degraded_reason,
+        })
     }
 
     pub async fn get_experience_record_for_task(
@@ -10480,6 +10638,60 @@ fn build_scheduled_automation_diagnostics(
     }
 }
 
+fn build_learning_intent_diagnostics_from_session(
+    snapshot: &SessionDiagnosticsSnapshot,
+) -> LearningIntentDiagnostics {
+    LearningIntentDiagnostics {
+        count: snapshot.learning_intent_count.unwrap_or_default(),
+        pending_count: snapshot.pending_learning_intent_count.unwrap_or_default(),
+        latest_kind: snapshot.latest_learning_intent_kind.clone(),
+        latest_state: snapshot.latest_learning_intent_state.clone(),
+        latest_route_target: snapshot.latest_learning_route_target.clone(),
+        degraded_reason: snapshot.learning_degraded_reason.clone(),
+    }
+}
+
+fn build_learning_intent_diagnostics(intents: Vec<LearningIntent>) -> LearningIntentDiagnostics {
+    let latest = intents.last();
+    LearningIntentDiagnostics {
+        count: intents.len() as u32,
+        pending_count: intents
+            .iter()
+            .filter(|intent| intent.review_state == LearningIntentReviewState::PendingReview)
+            .count() as u32,
+        latest_kind: latest.map(|intent| intent.kind.as_str().to_owned()),
+        latest_state: latest.map(|intent| intent.review_state.as_str().to_owned()),
+        latest_route_target: latest.and_then(|intent| {
+            intent
+                .route_result
+                .as_ref()
+                .map(|route| route.target.as_str().to_owned())
+        }),
+        degraded_reason: latest.and_then(|intent| {
+            intent
+                .route_result
+                .as_ref()
+                .and_then(|route| route.degraded_reason.clone())
+        }),
+    }
+}
+
+fn build_prompt_guard_diagnostics(events: &[RuntimeEventRecord]) -> PromptGuardDiagnostics {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::PromptGuardVerdictRecorded)
+        .and_then(|event| {
+            serde_json::from_str::<PromptGuardVerdictRecordedPayload>(&event.payload_json).ok()
+        })
+        .map(|payload| PromptGuardDiagnostics {
+            latest_verdict: Some(payload.outcome),
+            latest_reason_code: Some(payload.reason_code),
+            degraded_reason: None,
+        })
+        .unwrap_or_default()
+}
+
 fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapshot {
     ExperienceRecordSnapshot {
         experience_id: record.experience_id.0.to_string(),
@@ -11421,6 +11633,7 @@ fn latest_tool_outcome_projection(
         .map(|payload| {
             let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok();
             LatestToolOutcomeProjection {
+                tool_call_id: payload.tool_call_id,
                 tool_name: payload.tool_name,
                 outcome: payload.outcome,
                 contract_kind: output
