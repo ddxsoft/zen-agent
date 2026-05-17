@@ -42,7 +42,9 @@ fn phase5_milestones_and_roadmap_link_v0_1_release_artifacts() {
     assert!(phase5.contains("2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md"));
     assert!(phase5.contains("2026-05-05-zen-agent-v0.1-release-notes.md"));
     assert!(phase5.contains("2026-05-05-zen-agent-v0.1-known-limitations.md"));
-    assert!(phase5.contains("2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md"));
+    assert!(
+        phase5.contains("2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md")
+    );
 }
 
 #[test]
@@ -189,17 +191,14 @@ fn v0_5_1_release_closure_links_hardening_evidence_limitations_and_rollback() {
     let milestones = read_workspace_file(
         "docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-development-milestones.md",
     );
-    let design = read_workspace_file(
-        "docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-design.md",
-    );
+    let design =
+        read_workspace_file("docs/architecture/v0.5/v0.5.1/2026-05-14-zen-agent-v0.5.1-design.md");
     let operator =
         read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5.1-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-14-zen-agent-v0.5.1-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-14-zen-agent-v0.5.1-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-14-zen-agent-v0.5.1-rollback-boundary.md");
 
     assert!(closure.contains("## Closed Release Contract"));
     assert!(closure.contains("V0.5.1-M1"));
@@ -233,17 +232,14 @@ fn v0_5_2_release_closure_links_pilot_draft_goal_diagnostics_and_v0_6_entry() {
     let milestones = read_workspace_file(
         "docs/architecture/v0.5/v0.5.2/2026-05-14-zen-agent-v0.5.2-development-milestones.md",
     );
-    let design = read_workspace_file(
-        "docs/architecture/v0.5/v0.5.2/2026-05-14-zen-agent-v0.5.2-design.md",
-    );
+    let design =
+        read_workspace_file("docs/architecture/v0.5/v0.5.2/2026-05-14-zen-agent-v0.5.2-design.md");
     let operator =
         read_workspace_file("docs/operations/2026-05-15-zen-agent-v0.5.2-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-15-zen-agent-v0.5.2-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-15-zen-agent-v0.5.2-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-15-zen-agent-v0.5.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-15-zen-agent-v0.5.2-rollback-boundary.md");
 
     assert!(closure.contains("## Closed Release Contract"));
     assert!(closure.contains("V0.5.2-M1"));
@@ -290,4 +286,27 @@ fn v0_5_3_coverage_matrix_tracks_all_milestone_leaves() {
     ] {
         assert!(matrix.contains(leaf), "missing coverage leaf: {leaf}");
     }
+}
+
+#[test]
+fn v0_5_3_m2_docs_freeze_learning_intent_evidence() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.3-m2-learning-intent-notes.md",
+    );
+
+    assert!(matrix.contains("| `v0.5.3` | self-improvement prompt contract | `V0.5.3-M2`"));
+    assert!(matrix.contains("| `v0.5.3` | learning intent routing | `V0.5.3-M2`"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/learning_projection_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-service/tests/grpc_smoke.rs"));
+    assert!(matrix.contains("covered | M2 frozen on 2026-05-17"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-17"));
+    assert!(milestones.contains("controlled learning intent loop"));
+    assert!(notes.contains("LearningIntentControl"));
+    assert!(notes.contains("PROFILE_FACT_UPDATE"));
+    assert!(notes.contains("SKILL_CANDIDATE"));
+    assert!(notes.contains("does not activate skill"));
 }

@@ -139,6 +139,29 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         None => String::new(),
     };
     let skill_context = snapshot.skill_context_state.clone().unwrap_or_default();
+    let learning_intents = match (
+        snapshot.learning_intent_count,
+        snapshot.pending_learning_intent_count,
+        snapshot.latest_learning_intent_kind.as_deref(),
+        snapshot.latest_learning_intent_state.as_deref(),
+        snapshot.latest_learning_route_target.as_deref(),
+        snapshot.learning_degraded_reason.as_deref(),
+    ) {
+        (Some(total), pending, Some(kind), Some(state), Some(target), degraded) => format!(
+            "total={total} pending={} latest={kind}/{state} route_target={target} degraded={}",
+            pending.unwrap_or(0),
+            degraded.unwrap_or("")
+        ),
+        (Some(total), pending, Some(kind), Some(state), None, degraded) => format!(
+            "total={total} pending={} latest={kind}/{state} degraded={}",
+            pending.unwrap_or(0),
+            degraded.unwrap_or("")
+        ),
+        (Some(total), pending, _, _, _, _) => {
+            format!("total={total} pending={}", pending.unwrap_or(0))
+        }
+        _ => String::new(),
+    };
     let compression = snapshot
         .latest_compression_summary
         .clone()
@@ -177,6 +200,7 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("profile context: {profile_context}"));
     lines.push(format!("active skill versions: {active_skill_versions}"));
     lines.push(format!("skill context: {skill_context}"));
+    lines.push(format!("learning intents: {learning_intents}"));
     lines.push(format!("memory recall: {memory_recall}"));
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));

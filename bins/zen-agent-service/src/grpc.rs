@@ -2193,6 +2193,14 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_channel_source_event_id: snapshot
                 .latest_channel_source_event_id
                 .unwrap_or_default(),
+            learning_intent_count: snapshot.learning_intent_count.unwrap_or_default(),
+            pending_learning_intent_count: snapshot
+                .pending_learning_intent_count
+                .unwrap_or_default(),
+            latest_learning_intent_kind: snapshot.latest_learning_intent_kind.unwrap_or_default(),
+            latest_learning_intent_state: snapshot.latest_learning_intent_state.unwrap_or_default(),
+            latest_learning_route_target: snapshot.latest_learning_route_target.unwrap_or_default(),
+            learning_degraded_reason: snapshot.learning_degraded_reason.unwrap_or_default(),
         }))
     }
 

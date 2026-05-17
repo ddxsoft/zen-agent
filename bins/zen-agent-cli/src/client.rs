@@ -269,6 +269,12 @@ pub struct SessionDiagnosticsSnapshot {
     pub active_skill_version_count: Option<u32>,
     pub latest_active_skill_version_ids: Vec<String>,
     pub skill_context_state: Option<String>,
+    pub learning_intent_count: Option<u32>,
+    pub pending_learning_intent_count: Option<u32>,
+    pub latest_learning_intent_kind: Option<String>,
+    pub latest_learning_intent_state: Option<String>,
+    pub latest_learning_route_target: Option<String>,
+    pub learning_degraded_reason: Option<String>,
 }
 
 impl SessionDiagnosticsSnapshot {
@@ -335,6 +341,12 @@ impl SessionDiagnosticsSnapshot {
             active_skill_version_count: None,
             latest_active_skill_version_ids: Vec::new(),
             skill_context_state: None,
+            learning_intent_count: None,
+            pending_learning_intent_count: None,
+            latest_learning_intent_kind: None,
+            latest_learning_intent_state: None,
+            latest_learning_route_target: None,
+            learning_degraded_reason: None,
         }
     }
 }
@@ -1950,6 +1962,12 @@ pub async fn get_session_diagnostics(
         active_skill_version_count: non_zero(reply.active_skill_version_count),
         latest_active_skill_version_ids: reply.latest_active_skill_version_ids,
         skill_context_state: non_empty(reply.skill_context_state),
+        learning_intent_count: non_zero(reply.learning_intent_count),
+        pending_learning_intent_count: non_zero(reply.pending_learning_intent_count),
+        latest_learning_intent_kind: non_empty(reply.latest_learning_intent_kind),
+        latest_learning_intent_state: non_empty(reply.latest_learning_intent_state),
+        latest_learning_route_target: non_empty(reply.latest_learning_route_target),
+        learning_degraded_reason: non_empty(reply.learning_degraded_reason),
     })
 }
 

@@ -950,6 +950,12 @@ message GetSessionDiagnosticsReply {
   string latest_channel_attachment_skipped_reason = 51;
   string latest_channel_ingress_diagnostic_id = 52;
   string latest_channel_source_event_id = 53;
+  uint32 learning_intent_count = 54;
+  uint32 pending_learning_intent_count = 55;
+  string latest_learning_intent_kind = 56;
+  string latest_learning_intent_state = 57;
+  string latest_learning_route_target = 58;
+  string learning_degraded_reason = 59;
 }
 
 message GetTaskDiagnosticsRequest {

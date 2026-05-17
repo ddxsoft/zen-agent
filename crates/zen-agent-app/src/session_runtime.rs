@@ -414,6 +414,12 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_skill_candidate_state: Option<String>,
     pub latest_skill_candidate_risk_label: Option<String>,
     pub latest_skill_candidate_summary: Option<String>,
+    pub learning_intent_count: Option<u32>,
+    pub pending_learning_intent_count: Option<u32>,
+    pub latest_learning_intent_kind: Option<String>,
+    pub latest_learning_intent_state: Option<String>,
+    pub latest_learning_route_target: Option<String>,
+    pub learning_degraded_reason: Option<String>,
     pub latest_channel_message_id: Option<String>,
     pub latest_channel_user_id: Option<String>,
     pub latest_channel_identity_binding_id: Option<String>,
@@ -4995,6 +5001,16 @@ where
             Ok(mut candidates) => candidates.pop(),
             Err(_) => None,
         };
+        let learning_intents = self
+            .experience_record_store
+            .list_learning_intents(&session.workspace_id, None, 100)
+            .await
+            .unwrap_or_default();
+        let latest_learning_intent = learning_intents.last();
+        let pending_learning_intent_count = learning_intents
+            .iter()
+            .filter(|intent| intent.review_state == LearningIntentReviewState::PendingReview)
+            .count() as u32;
         let latest_channel_thread = self
             .gateway_binding_store
             .list_thread_bindings(None)
@@ -5133,6 +5149,18 @@ where
             latest_skill_candidate_summary: latest_skill_candidate
                 .as_ref()
                 .map(|candidate| candidate.title.clone()),
+            learning_intent_count: Some(learning_intents.len() as u32),
+            pending_learning_intent_count: Some(pending_learning_intent_count),
+            latest_learning_intent_kind: latest_learning_intent
+                .map(|intent| intent.kind.as_str().to_owned()),
+            latest_learning_intent_state: latest_learning_intent
+                .map(|intent| intent.review_state.as_str().to_owned()),
+            latest_learning_route_target: latest_learning_intent
+                .and_then(|intent| intent.route_result.as_ref())
+                .map(|route| route.target.as_str().to_owned()),
+            learning_degraded_reason: latest_learning_intent
+                .and_then(|intent| intent.route_result.as_ref())
+                .and_then(|route| route.degraded_reason.clone()),
             latest_channel_message_id: latest_channel_prompt_evidence
                 .as_ref()
                 .map(|evidence| evidence.external_message_id.clone()),

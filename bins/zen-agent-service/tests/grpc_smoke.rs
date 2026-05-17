@@ -2984,7 +2984,7 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
         .into_inner();
     sessions
         .submit_prompt(SubmitPromptRequest {
-            session_id: started.session_id,
+            session_id: started.session_id.clone(),
             prompt_text: "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.".to_owned(),
             skill_names: vec![],
         })
@@ -3034,6 +3034,25 @@ async fn grpc_learning_intent_control_lists_reviews_and_routes() -> Result<()> {
         routed.route_result.as_ref().expect("route").target,
         "PROFILE_FACT"
     );
+
+    let diagnostics = DiagnosticsControlClient::connect(endpoint.clone())
+        .await?
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(diagnostics.learning_intent_count, 1);
+    assert_eq!(diagnostics.pending_learning_intent_count, 0);
+    assert_eq!(
+        diagnostics.latest_learning_intent_kind,
+        "PROFILE_FACT_UPDATE"
+    );
+    assert_eq!(diagnostics.latest_learning_intent_state, "ROUTED");
+    assert_eq!(diagnostics.latest_learning_route_target, "PROFILE_FACT");
+    assert_eq!(diagnostics.learning_degraded_reason, "");
 
     let _ = shutdown_tx.send(());
     server_task.await??;

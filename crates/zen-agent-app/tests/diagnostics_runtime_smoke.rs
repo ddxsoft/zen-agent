@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
@@ -10,11 +10,13 @@ use zen_agent_domain::{
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
 #[tokio::test]
-async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_delivery(
-) -> Result<()> {
+async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_delivery() -> Result<()>
+{
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -78,10 +80,19 @@ async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_del
         .await?;
 
     assert_eq!(snapshot.scope_kind, "SESSION");
-    assert_eq!(snapshot.session_id.as_deref(), Some(session.session_id.as_str()));
-    assert_eq!(snapshot.active_goal_id.as_deref(), Some(goal.goal_id.as_str()));
+    assert_eq!(
+        snapshot.session_id.as_deref(),
+        Some(session.session_id.as_str())
+    );
+    assert_eq!(
+        snapshot.active_goal_id.as_deref(),
+        Some(goal.goal_id.as_str())
+    );
     assert!(snapshot.goal_memory_link_count >= 3);
-    assert_eq!(snapshot.latest_draft_status.as_deref(), Some("DRAFT_CREATED"));
+    assert_eq!(
+        snapshot.latest_draft_status.as_deref(),
+        Some("DRAFT_CREATED")
+    );
     assert!(snapshot.latest_autonomy_decision_kind.is_some());
     assert!(snapshot.latest_channel_adapter_id.is_some());
     Ok(())
@@ -120,10 +131,12 @@ async fn aggregated_diagnostics_by_goal_reports_evidence_graph() -> Result<()> {
 
     assert_eq!(snapshot.scope_kind, "GOAL");
     assert_eq!(snapshot.goal_id.as_deref(), Some(goal.goal_id.as_str()));
-    assert!(snapshot
-        .goal_memory_links
-        .iter()
-        .any(|link| link.kind == "TASK"));
+    assert!(
+        snapshot
+            .goal_memory_links
+            .iter()
+            .any(|link| link.kind == "TASK")
+    );
     assert!(snapshot.follow_up_count >= 1);
     assert_eq!(snapshot.watch_trigger_count, 0);
     Ok(())
@@ -151,10 +164,12 @@ async fn inspect_session_surfaces_budget_and_recent_runtime_events() -> Result<(
         submitted.task_id
     );
     assert!(snapshot.budget_usage.consumed_tool_units >= 1);
-    assert!(snapshot
-        .runtime_events
-        .iter()
-        .any(|event| event.event_kind == "ToolCallCompleted"));
+    assert!(
+        snapshot
+            .runtime_events
+            .iter()
+            .any(|event| event.event_kind == "ToolCallCompleted")
+    );
     Ok(())
 }
 
@@ -180,10 +195,12 @@ async fn inspect_task_surfaces_latest_approval_and_task_events() -> Result<()> {
         Some("PENDING")
     );
     assert!(snapshot.tool_calls.is_empty());
-    assert!(snapshot
-        .task_events
-        .iter()
-        .any(|event| event.event_kind == "TaskTransitioned"));
+    assert!(
+        snapshot
+            .task_events
+            .iter()
+            .any(|event| event.event_kind == "TaskTransitioned")
+    );
     Ok(())
 }
 
@@ -203,10 +220,12 @@ async fn inspect_task_surfaces_completed_tool_calls() -> Result<()> {
         .await?;
 
     assert_eq!(snapshot.task.task_id, completed.task_id);
-    assert!(snapshot
-        .tool_calls
-        .iter()
-        .any(|call| call.tool_name == "native.echo"));
+    assert!(
+        snapshot
+            .tool_calls
+            .iter()
+            .any(|call| call.tool_name == "native.echo")
+    );
     assert!(snapshot.background_jobs.is_empty());
     Ok(())
 }
@@ -264,10 +283,12 @@ async fn diagnostics_surface_failed_model_tool_loop_reason() -> Result<()> {
     let snapshot = service.inspect_task(task_id, 0, 12).await?;
 
     assert_eq!(snapshot.task.lifecycle_state, "FAILED");
-    assert!(snapshot
-        .tool_calls
-        .iter()
-        .any(|call| call.lifecycle_state == "FAILED"));
+    assert!(
+        snapshot
+            .tool_calls
+            .iter()
+            .any(|call| call.lifecycle_state == "FAILED")
+    );
     assert!(snapshot.task_events.iter().any(|event| {
         event.event_kind == "TaskTransitioned"
             && event.payload_json.contains("tool execution failed")
@@ -311,10 +332,12 @@ async fn inspect_session_reports_latest_streaming_cursor_and_event_type() -> Res
         snapshot.latest_streaming_event_type.as_deref(),
         Some("TaskStateChanged")
     );
-    assert!(snapshot
-        .runtime_events
-        .iter()
-        .any(|event| event.event_kind == "AssistantDelta"));
+    assert!(
+        snapshot
+            .runtime_events
+            .iter()
+            .any(|event| event.event_kind == "AssistantDelta")
+    );
     Ok(())
 }
 
@@ -408,11 +431,13 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
         snapshot.recovery_projection_state.as_deref(),
         Some("PERSISTED")
     );
-    assert!(snapshot
-        .latest_compression_summary
-        .as_deref()
-        .unwrap_or("")
-        .contains("threshold_exceeded"));
+    assert!(
+        snapshot
+            .latest_compression_summary
+            .as_deref()
+            .unwrap_or("")
+            .contains("threshold_exceeded")
+    );
     assert_eq!(
         snapshot.latest_recovery_path.as_deref(),
         Some("latest_recovery_path: projection=PERSISTED memory_recall=OK")
@@ -455,14 +480,18 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
         Some("tool_failed")
     );
     assert_eq!(diagnostics.latest_tool_not_executed, Some(false));
-    assert!(diagnostics
-        .latest_tool_message
-        .as_deref()
-        .unwrap_or_default()
-        .contains("tool execution failed"));
+    assert!(
+        diagnostics
+            .latest_tool_message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("tool execution failed")
+    );
     assert_eq!(
         diagnostics.latest_failure_chain.as_deref(),
-        Some("latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed")
+        Some(
+            "latest_failure_chain: latest tool: native.fs.write outcome=FAILED contract=tool_failed"
+        )
     );
 
     Ok(())
@@ -498,11 +527,13 @@ async fn reopened_session_preserves_failed_tool_diagnostics_and_transcript() -> 
         Some("tool_failed")
     );
     assert_eq!(diagnostics.latest_tool_not_executed, Some(false));
-    assert!(diagnostics
-        .latest_failure_chain
-        .as_deref()
-        .unwrap_or_default()
-        .contains("contract=tool_failed"));
+    assert!(
+        diagnostics
+            .latest_failure_chain
+            .as_deref()
+            .unwrap_or_default()
+            .contains("contract=tool_failed")
+    );
     assert!(transcript.items.iter().any(|item| {
         item.role.as_str() == "tool"
             && item.text.contains("tool_failed")
@@ -681,9 +712,11 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
         .await
         .expect_err("tool-less model should fail before provider call");
 
-    assert!(error
-        .to_string()
-        .contains("tool calls unsupported for active model test-provider/tool-less-model"));
+    assert!(
+        error
+            .to_string()
+            .contains("tool calls unsupported for active model test-provider/tool-less-model")
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
@@ -742,18 +775,22 @@ async fn diagnostics_project_normalized_provider_error_note_and_owner() -> Resul
         snapshot.latest_provider_error_model.as_deref(),
         Some("test-model")
     );
-    assert!(snapshot
-        .latest_provider_error_note
-        .as_deref()
-        .unwrap_or("")
-        .contains("timeout_secs"));
+    assert!(
+        snapshot
+            .latest_provider_error_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("timeout_secs")
+    );
     assert!(snapshot.runtime_events.iter().any(|event| {
         event.event_kind == "ProviderErrorClassified"
             && event.payload_json.contains("\"operator_note\"")
     }));
     assert_eq!(
         snapshot.latest_failure_chain.as_deref(),
-        Some("latest_failure_chain: provider_error: timeout provider=test-provider model=test-model note=Retry or increase timeout_secs if the provider is healthy.")
+        Some(
+            "latest_failure_chain: provider_error: timeout provider=test-provider model=test-model note=Retry or increase timeout_secs if the provider is healthy."
+        )
     );
     Ok(())
 }
@@ -782,16 +819,20 @@ async fn diagnostics_fallback_unknown_provider_error_is_still_operator_visible()
         snapshot.latest_provider_error_category.as_deref(),
         Some("unknown_provider_error")
     );
-    assert!(snapshot
-        .latest_provider_error_message
-        .as_deref()
-        .unwrap_or("")
-        .contains("socket exploded"));
-    assert!(snapshot
-        .latest_provider_error_note
-        .as_deref()
-        .unwrap_or("")
-        .contains("Inspect provider logs"));
+    assert!(
+        snapshot
+            .latest_provider_error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("socket exploded")
+    );
+    assert!(
+        snapshot
+            .latest_provider_error_note
+            .as_deref()
+            .unwrap_or("")
+            .contains("Inspect provider logs")
+    );
     Ok(())
 }
 
@@ -872,11 +913,75 @@ async fn inspect_session_surfaces_latest_skill_candidate_evidence() -> Result<()
         diagnostics.latest_skill_candidate_risk_label.as_deref(),
         Some("LOW")
     );
-    assert!(diagnostics
-        .latest_skill_candidate_summary
-        .as_deref()
-        .unwrap_or_default()
-        .contains("Concise"));
+    assert!(
+        diagnostics
+            .latest_skill_candidate_summary
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Concise")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_session_surfaces_learning_intent_review_and_route_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:preference.output.concise_plans; content=Prefer concise implementation plans.".to_owned(),
+        )
+        .await?;
+
+    let pending = service
+        .inspect_session(started.session_id.clone(), 0, 32)
+        .await?;
+    assert_eq!(pending.learning_intent_count, Some(1));
+    assert_eq!(pending.pending_learning_intent_count, Some(1));
+    assert_eq!(
+        pending.latest_learning_intent_kind.as_deref(),
+        Some("PROFILE_FACT_UPDATE")
+    );
+    assert_eq!(
+        pending.latest_learning_intent_state.as_deref(),
+        Some("PENDING_REVIEW")
+    );
+
+    let intent = service
+        .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 10)
+        .await?
+        .into_iter()
+        .next()
+        .expect("learning intent");
+    service
+        .review_learning_intent(
+            intent.learning_intent_id.clone(),
+            "APPROVED".to_owned(),
+            "operator:test".to_owned(),
+            "approve profile fact".to_owned(),
+        )
+        .await?;
+    service
+        .route_learning_intent(
+            intent.learning_intent_id,
+            "operator:test".to_owned(),
+            "route profile fact".to_owned(),
+        )
+        .await?;
+
+    let routed = service.inspect_session(started.session_id, 0, 32).await?;
+    assert_eq!(routed.learning_intent_count, Some(1));
+    assert_eq!(routed.pending_learning_intent_count, Some(0));
+    assert_eq!(
+        routed.latest_learning_intent_state.as_deref(),
+        Some("ROUTED")
+    );
+    assert_eq!(
+        routed.latest_learning_route_target.as_deref(),
+        Some("PROFILE_FACT")
+    );
+    assert_eq!(routed.learning_degraded_reason, None);
     Ok(())
 }
 
@@ -893,9 +998,11 @@ async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> 
     .await?;
     let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
     assert_eq!(diagnostics.active_skill_version_count, Some(1));
-    assert!(diagnostics
-        .latest_active_skill_version_ids
-        .contains(&imported.versions[0].skill_version_id));
+    assert!(
+        diagnostics
+            .latest_active_skill_version_ids
+            .contains(&imported.versions[0].skill_version_id)
+    );
     assert_eq!(diagnostics.skill_context_state.as_deref(), Some("OK"));
     Ok(())
 }

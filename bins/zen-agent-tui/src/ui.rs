@@ -917,7 +917,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -942,6 +942,7 @@ pub fn draw_session_diagnostics_dashboard(
                 snapshot.profile_context_state.as_deref(),
                 snapshot.profile_context_count,
             ),
+            format_learning_diagnostics(snapshot),
             match (
                 snapshot.memory_recall_state.as_deref(),
                 snapshot.memory_recall_count,
@@ -2114,6 +2115,32 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_learning_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    match (
+        snapshot.learning_intent_count,
+        snapshot.pending_learning_intent_count,
+        snapshot.latest_learning_intent_kind.as_deref(),
+        snapshot.latest_learning_intent_state.as_deref(),
+        snapshot.latest_learning_route_target.as_deref(),
+        snapshot.learning_degraded_reason.as_deref(),
+    ) {
+        (Some(total), pending, Some(kind), Some(state), Some(target), degraded) => format!(
+            "total={total} pending={} latest={kind}/{state} route_target={target} degraded={}",
+            pending.unwrap_or(0),
+            degraded.unwrap_or("")
+        ),
+        (Some(total), pending, Some(kind), Some(state), None, degraded) => format!(
+            "total={total} pending={} latest={kind}/{state} degraded={}",
+            pending.unwrap_or(0),
+            degraded.unwrap_or("")
+        ),
+        (Some(total), pending, _, _, _, _) => {
+            format!("total={total} pending={}", pending.unwrap_or(0))
+        }
+        _ => String::new(),
+    }
 }
 
 fn format_channel_prompt_evidence_summary(snapshot: &ChannelPromptEvidenceSnapshot) -> String {
