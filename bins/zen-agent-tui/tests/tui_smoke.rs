@@ -1810,6 +1810,19 @@ fn tui_renders_aggregated_diagnostics_panel() {
         ready_follow_up_count: 1,
         watch_trigger_count: 1,
         goal_memory_link_count: 3,
+        learning_intent_count: 1,
+        pending_learning_intent_count: 1,
+        latest_learning_intent_kind: Some("PROFILE_FACT_UPDATE".to_owned()),
+        latest_learning_intent_state: Some("PENDING_REVIEW".to_owned()),
+        latest_learning_route_target: None,
+        learning_degraded_reason: None,
+        latest_prompt_guard_verdict: Some("ALLOW".to_owned()),
+        latest_prompt_guard_reason_code: Some("clean".to_owned()),
+        latest_tool_compaction_rule_id: Some("json_field_prune".to_owned()),
+        latest_tool_compaction_original_bytes: Some(128),
+        latest_tool_compaction_compacted_bytes: Some(64),
+        latest_tool_compaction_reason: None,
+        tool_compaction_degraded_reason: None,
         schedule_intent_count: 1,
         pending_schedule_intent_count: 1,
         latest_schedule_intent_id: Some("schedule-1".to_owned()),
@@ -1837,17 +1850,21 @@ fn tui_renders_aggregated_diagnostics_panel() {
         goal_memory_links: vec![],
     };
 
-    let rendered = zen_agent_tui::ui::render_aggregated_diagnostics_for_test(&snapshot, 120, 24);
+    let rendered = zen_agent_tui::ui::render_aggregated_diagnostics_for_test(&snapshot, 120, 30);
 
     assert!(rendered.contains("GOAL"));
     assert!(rendered.contains("goal-1"));
     assert!(rendered.contains("DRAFT_CREATED"));
     assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("learning_intents"));
+    assert!(rendered.contains("prompt_guard"));
+    assert!(rendered.contains("tool_compaction"));
     assert!(rendered.contains("schedule_intents: 1"));
     assert!(rendered.contains("schedule-1"));
     assert!(rendered.contains("recurring_triggers: 1"));
     assert!(rendered.contains("trigger-1"));
     assert!(rendered.contains("scheduled_automation: 1"));
+    assert!(rendered.contains("gate"));
     assert!(rendered.contains("run-1"));
     assert!(rendered.contains("OBSERVED"));
 }

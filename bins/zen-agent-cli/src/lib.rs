@@ -1177,7 +1177,11 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "ready_follow_up_count: {ready_follow_up_count}\n",
             "watch_trigger_count: {watch_trigger_count}\n",
             "goal_memory_link_count: {goal_memory_link_count}\n",
+            "learning_intents: total={learning_intent_count} pending={pending_learning_intent_count} latest={latest_learning_intent_kind}/{latest_learning_intent_state} route_target={latest_learning_route_target} degraded={learning_degraded_reason}\n",
+            "prompt_guard: verdict={latest_prompt_guard_verdict} reason={latest_prompt_guard_reason_code}\n",
+            "tool_compaction: rule={latest_tool_compaction_rule_id} bytes={latest_tool_compaction_original_bytes}/{latest_tool_compaction_compacted_bytes} reason={latest_tool_compaction_reason} degraded={tool_compaction_degraded_reason}\n",
             "schedule_intent_count: {schedule_intent_count}\n",
+            "schedule_intents: total={schedule_intent_count} pending={pending_schedule_intent_count} latest={latest_schedule_intent_id} state={latest_schedule_intent_state} next_due={latest_schedule_next_due_at} degraded={schedule_intent_degraded_reason}\n",
             "pending_schedule_intent_count: {pending_schedule_intent_count}\n",
             "latest_schedule_intent_id: {latest_schedule_intent_id}\n",
             "latest_schedule_intent_state: {latest_schedule_intent_state}\n",
@@ -1190,8 +1194,10 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "latest_recurring_last_fired_at: {latest_recurring_last_fired_at}\n",
             "latest_scheduler_gate_policy: {latest_scheduler_gate_policy}\n",
             "latest_scheduler_gate_reason: {latest_scheduler_gate_reason}\n",
+            "scheduler_gate: policy={latest_scheduler_gate_policy} reason={latest_scheduler_gate_reason}\n",
             "recurring_trigger_degraded_reason: {recurring_trigger_degraded_reason}\n",
             "scheduled_automation_run_count: {scheduled_automation_run_count}\n",
+            "scheduled_automation: total={scheduled_automation_run_count} latest={latest_scheduled_automation_run_id} state={latest_scheduled_automation_state} kind={latest_scheduled_automation_kind} decision={latest_scheduled_automation_autonomy_decision_kind} delivery={latest_scheduled_automation_delivery_attempt_id} tool={latest_scheduled_automation_tool_call_id} approval={latest_scheduled_automation_approval_request_id} degraded={scheduled_automation_degraded_reason}\n",
             "latest_scheduled_automation_run_id: {latest_scheduled_automation_run_id}\n",
             "latest_scheduled_automation_state: {latest_scheduled_automation_state}\n",
             "latest_scheduled_automation_kind: {latest_scheduled_automation_kind}\n",
@@ -1226,6 +1232,47 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
         ready_follow_up_count = snapshot.ready_follow_up_count,
         watch_trigger_count = snapshot.watch_trigger_count,
         goal_memory_link_count = snapshot.goal_memory_link_count,
+        learning_intent_count = snapshot.learning_intent_count,
+        pending_learning_intent_count = snapshot.pending_learning_intent_count,
+        latest_learning_intent_kind = snapshot
+            .latest_learning_intent_kind
+            .as_deref()
+            .unwrap_or(""),
+        latest_learning_intent_state = snapshot
+            .latest_learning_intent_state
+            .as_deref()
+            .unwrap_or(""),
+        latest_learning_route_target = snapshot
+            .latest_learning_route_target
+            .as_deref()
+            .unwrap_or(""),
+        learning_degraded_reason = snapshot.learning_degraded_reason.as_deref().unwrap_or(""),
+        latest_prompt_guard_verdict = snapshot
+            .latest_prompt_guard_verdict
+            .as_deref()
+            .unwrap_or(""),
+        latest_prompt_guard_reason_code = snapshot
+            .latest_prompt_guard_reason_code
+            .as_deref()
+            .unwrap_or(""),
+        latest_tool_compaction_rule_id = snapshot
+            .latest_tool_compaction_rule_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_tool_compaction_original_bytes = snapshot
+            .latest_tool_compaction_original_bytes
+            .unwrap_or_default(),
+        latest_tool_compaction_compacted_bytes = snapshot
+            .latest_tool_compaction_compacted_bytes
+            .unwrap_or_default(),
+        latest_tool_compaction_reason = snapshot
+            .latest_tool_compaction_reason
+            .as_deref()
+            .unwrap_or(""),
+        tool_compaction_degraded_reason = snapshot
+            .tool_compaction_degraded_reason
+            .as_deref()
+            .unwrap_or(""),
         schedule_intent_count = snapshot.schedule_intent_count,
         pending_schedule_intent_count = snapshot.pending_schedule_intent_count,
         latest_schedule_intent_id = snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),

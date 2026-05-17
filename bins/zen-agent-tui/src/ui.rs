@@ -1276,7 +1276,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(13),
+        Constraint::Length(16),
         Constraint::Min(6),
     ])
     .split(frame.area());
@@ -1307,9 +1307,12 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "autonomy: {}\n",
                 "draft: {} {}\n",
                 "follow_ups: {} ready={} triggers={} memory_links={}\n",
+                "learning_intents: {} pending={} latest={}/{}\n",
+                "prompt_guard: verdict={} reason={}\n",
+                "tool_compaction: rule={} bytes={}/{} degraded={}\n",
                 "schedule_intents: {} pending={} latest={} state={} next_due={}\n",
                 "recurring_triggers: {} due={} latest={} gate={} reason={} next_due={}\n",
-                "scheduled_automation: {} latest={} state={} kind={} decision={} delivery={} tool={} approval={} degraded={}"
+                "scheduled_automation: {} latest={} state={} kind={} decision={} degraded={}"
             ),
             snapshot.active_goal_id.as_deref().unwrap_or(""),
             snapshot.latest_task_id.as_deref().unwrap_or(""),
@@ -1330,6 +1333,38 @@ pub fn draw_aggregated_diagnostics_dashboard(
             snapshot.ready_follow_up_count,
             snapshot.watch_trigger_count,
             snapshot.goal_memory_link_count,
+            snapshot.learning_intent_count,
+            snapshot.pending_learning_intent_count,
+            snapshot
+                .latest_learning_intent_kind
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_learning_intent_state
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_prompt_guard_verdict
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_prompt_guard_reason_code
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_tool_compaction_rule_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_tool_compaction_original_bytes
+                .unwrap_or_default(),
+            snapshot
+                .latest_tool_compaction_compacted_bytes
+                .unwrap_or_default(),
+            snapshot
+                .tool_compaction_degraded_reason
+                .as_deref()
+                .unwrap_or(""),
             snapshot.schedule_intent_count,
             snapshot.pending_schedule_intent_count,
             snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),
@@ -1374,18 +1409,6 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 .unwrap_or(""),
             snapshot
                 .latest_scheduled_automation_autonomy_decision_kind
-                .as_deref()
-                .unwrap_or(""),
-            snapshot
-                .latest_scheduled_automation_delivery_attempt_id
-                .as_deref()
-                .unwrap_or(""),
-            snapshot
-                .latest_scheduled_automation_tool_call_id
-                .as_deref()
-                .unwrap_or(""),
-            snapshot
-                .latest_scheduled_automation_approval_request_id
                 .as_deref()
                 .unwrap_or(""),
             snapshot

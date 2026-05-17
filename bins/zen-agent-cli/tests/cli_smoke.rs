@@ -486,6 +486,11 @@ async fn cli_aggregated_diagnostics_renders_session_goal_channel_summary() -> Re
     assert!(rendered.contains("active_goal_id: "));
     assert!(rendered.contains("goal_memory_link_count: "));
     assert!(rendered.contains("latest_draft_status: "));
+    assert!(rendered.contains("learning_intents:"));
+    assert!(rendered.contains("prompt_guard:"));
+    assert!(rendered.contains("tool_compaction:"));
+    assert!(rendered.contains("scheduled_automation:"));
+    assert!(rendered.contains("scheduler_gate:"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
