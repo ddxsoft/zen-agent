@@ -42,7 +42,7 @@ pub use context_projection_store::ContextProjectionStorePort;
 pub use extension_catalog::ExtensionCatalogPort;
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
-pub use memory_store::MemoryStorePort;
+pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use runtime_event_store::RuntimeEventStorePort;

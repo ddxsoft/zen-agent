@@ -1,4 +1,14 @@
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
     ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
@@ -7,24 +17,17 @@ use zen_agent_proto::control::{
     GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
     LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
-    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest, ListModelsReply,
-    ListModelsRequest, ListProfileFactsReply, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListTasksReply, ModelDescriptor, ProfileFactSnapshot, ProviderStatusSnapshot,
-    RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RouteLearningIntentReply, RouteLearningIntentRequest, SkillCandidateContentBlock,
-    SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
+    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
+    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
+    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[test]
@@ -139,6 +142,46 @@ fn proto_exposes_phase3_task_control_contract() {
     assert_eq!(
         zen_agent_proto::PROTO_BOUNDARY_PHASE,
         "p5-m1-extension-ingress"
+    );
+}
+
+#[test]
+fn proto_exposes_memory_evidence_control_contract() {
+    let _ = std::any::type_name::<MemoryEvidenceControlClient<tonic::transport::Channel>>();
+    let request = ListMemoryEvidenceRequest {
+        workspace_id: "workspace-1".to_owned(),
+        goal_id: String::new(),
+        session_id: "session-1".to_owned(),
+        scope: "SESSION".to_owned(),
+        limit: 10,
+    };
+    let reply = ListMemoryEvidenceReply {
+        chunks: vec![MemoryEvidenceChunkSnapshot {
+            chunk_id: "mev:test".to_owned(),
+            workspace_id: "workspace-1".to_owned(),
+            normalized_content: "bounded content".to_owned(),
+            chunk_index: 0,
+            score: 80,
+            lifecycle_state: "ADMITTED".to_owned(),
+            review_state: "ACCEPTED".to_owned(),
+            provenance: Some(MemoryEvidenceProvenanceSnapshot {
+                source_kind: "TOOL_OUTPUT_PROJECTION".to_owned(),
+                source_identity: "tool-output:call-1".to_owned(),
+                source_session_id: "session-1".to_owned(),
+                source_task_id: "task-1".to_owned(),
+                source_goal_id: String::new(),
+            }),
+        }],
+    };
+
+    assert_eq!(request.scope, "SESSION");
+    assert_eq!(
+        reply.chunks[0]
+            .provenance
+            .as_ref()
+            .expect("provenance")
+            .source_kind,
+        "TOOL_OUTPUT_PROJECTION"
     );
 }
 
@@ -395,17 +438,13 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
-    assert!(
-        reply
-            .latest_failure_chain
-            .contains("provider_error: timeout")
-    );
+    assert!(reply
+        .latest_failure_chain
+        .contains("provider_error: timeout"));
     assert!(reply.latest_recovery_path.contains("projection=REBUILT"));
-    assert!(
-        reply
-            .latest_replay_rebuild_source
-            .contains("projection=REBUILT")
-    );
+    assert!(reply
+        .latest_replay_rebuild_source
+        .contains("projection=REBUILT"));
 }
 
 #[test]

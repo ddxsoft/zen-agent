@@ -123,7 +123,9 @@ async fn blocked_prompt_guard_does_not_call_model() -> Result<()> {
     let events = service
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    assert!(!events.iter().any(|event| event.event_kind == "ModelCallStarted"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ModelCallStarted"));
     assert!(events.iter().any(|event| {
         event.payload_json.contains("\"BLOCK\"")
             && event.payload_json.contains("instruction_override")
@@ -192,6 +194,9 @@ async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_menti
         .await?;
 
     assert_eq!(draft.status, "DRAFT_CREATED");
-    assert!(service.list_task_tool_calls(draft.draft_task_id).await?.is_empty());
+    assert!(service
+        .list_task_tool_calls(draft.draft_task_id)
+        .await?
+        .is_empty());
     Ok(())
 }

@@ -1,6 +1,10 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{MemoryId, MemoryRecord, SessionId};
+use zen_agent_domain::{
+    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceQuery,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId, MemoryRecord, SessionId,
+};
 
 #[async_trait]
 pub trait MemoryStorePort: Send + Sync {
@@ -12,4 +16,35 @@ pub trait MemoryStorePort: Send + Sync {
         workspace_id: &str,
         session_id: Option<&SessionId>,
     ) -> Result<Vec<MemoryRecord>>;
+}
+
+#[async_trait]
+pub trait MemoryEvidenceStorePort: Send + Sync {
+    async fn ingest_memory_evidence(
+        &self,
+        batch: MemoryEvidenceIngestBatch,
+    ) -> Result<MemoryEvidenceIngestReceipt>;
+
+    async fn get_memory_evidence_chunk(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Option<MemoryEvidenceChunk>>;
+
+    async fn list_memory_evidence(
+        &self,
+        query: MemoryEvidenceQuery,
+    ) -> Result<Vec<MemoryEvidenceChunk>>;
+
+    async fn list_memory_evidence_source_links(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Vec<MemoryEvidenceSourceLink>>;
+
+    async fn update_memory_evidence_lifecycle(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+        lifecycle: MemoryEvidenceLifecycleState,
+        review_state: MemoryEvidenceReviewState,
+        reason: Option<String>,
+    ) -> Result<Option<MemoryEvidenceChunk>>;
 }

@@ -1,7 +1,7 @@
 use zen_agent_domain::{
-    BudgetScope, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PromptGuardReasonCode, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, SandboxCapability, SandboxProfile, ToolPolicyRequest,
+    BudgetScope, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome, SandboxCapability,
+    SandboxProfile, ToolPolicyRequest,
 };
 
 #[test]

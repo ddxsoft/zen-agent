@@ -134,10 +134,7 @@ struct NoopPromptGuard;
 
 #[async_trait]
 impl PromptGuardPort for NoopPromptGuard {
-    async fn evaluate_prompt(
-        &self,
-        request: PromptGuardRequest,
-    ) -> Result<PromptGuardVerdict> {
+    async fn evaluate_prompt(&self, request: PromptGuardRequest) -> Result<PromptGuardVerdict> {
         assert_eq!(request.source_kind, PromptGuardSourceKind::UserPrompt);
         Ok(PromptGuardVerdict::allow(
             PromptGuardSourceKind::UserPrompt,

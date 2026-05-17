@@ -1,16 +1,16 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
-    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    Terminal,
 };
-use std::io::{Stdout, stdout};
+use std::io::{stdout, Stdout};
 use unicode_width::UnicodeWidthStr;
 
 use crate::client::{
@@ -19,10 +19,10 @@ use crate::client::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
-    LearningIntentSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
-    WatchTriggerSnapshot,
+    LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot,
+    RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
+    SkillCandidateSnapshot, SkillRegistryEntrySnapshot, StewardshipGoalSnapshot,
+    TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2103,6 +2103,52 @@ pub fn render_stewardship_status_for_test(
         .join("")
 }
 
+pub fn render_memory_evidence_for_test(
+    chunks: &[MemoryEvidenceSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let lines = chunks
+        .iter()
+        .map(|chunk| {
+            format!(
+                "{} | {} | {} | {} | {}",
+                chunk.chunk_id,
+                chunk.lifecycle_state,
+                chunk.review_state,
+                chunk.provenance.source_kind,
+                chunk.normalized_content
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(lines)
+                    .block(
+                        Block::default()
+                            .title("Memory Evidence")
+                            .borders(Borders::ALL),
+                    )
+                    .wrap(Wrap { trim: true }),
+                frame.area(),
+            );
+        })
+        .expect("draw memory evidence");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
     if snapshot.latest_tool_name.is_empty() && snapshot.latest_tool_outcome.is_empty() {
         return String::new();
@@ -2203,7 +2249,11 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn format_provider_error(

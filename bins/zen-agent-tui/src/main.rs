@@ -10,6 +10,7 @@ enum View {
     Chat,
     ChannelReview,
     AggregatedDiagnostics,
+    MemoryEvidence,
 }
 
 #[derive(Debug, Parser)]
@@ -29,7 +30,11 @@ struct Cli {
     #[arg(long)]
     goal_id: Option<String>,
     #[arg(long)]
+    workspace_id: Option<String>,
+    #[arg(long)]
     channel_adapter_id: Option<String>,
+    #[arg(long, default_value = "SESSION")]
+    scope: String,
     #[arg(long, default_value_t = 20)]
     limit: usize,
     #[arg(long)]
@@ -95,6 +100,22 @@ async fn main() -> Result<()> {
             )
             .await?;
             zen_agent_tui::ui::render_aggregated_diagnostics_to_terminal(&snapshot)?;
+        }
+        View::MemoryEvidence => {
+            let workspace_id = cli.workspace_id.ok_or_else(|| {
+                anyhow::anyhow!("--workspace-id is required for --view memory-evidence")
+            })?;
+            let rendered = zen_agent_tui::run_memory_evidence_once_for_test(
+                endpoint,
+                workspace_id,
+                cli.goal_id,
+                cli.session_id,
+                cli.scope,
+                160,
+                24,
+            )
+            .await?;
+            print!("{rendered}");
         }
     }
     Ok(())

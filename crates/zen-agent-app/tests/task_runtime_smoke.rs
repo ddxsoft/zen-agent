@@ -167,7 +167,10 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
 
     let deliveries = service.list_channel_delivery_attempts(10).await?;
     assert!(deliveries.is_empty());
-    assert!(service.list_autonomy_audit_events("default", 10).await?.is_empty());
+    assert!(service
+        .list_autonomy_audit_events("default", 10)
+        .await?
+        .is_empty());
 
     let ready = service.list_ready_follow_ups(10).await?;
     assert_eq!(ready.len(), 1);
@@ -179,7 +182,9 @@ async fn task_outcome_trigger_does_not_create_new_task_or_delivery_or_autonomy_a
 async fn channel_task_diagnostics_include_source_channel_evidence() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),

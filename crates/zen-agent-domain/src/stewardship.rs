@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -102,6 +102,7 @@ pub enum GoalMemoryLinkKind {
     FollowUpTask,
     ChannelEvidence,
     LearningIntent,
+    MemoryEvidenceChunk,
 }
 
 impl GoalMemoryLinkKind {
@@ -114,6 +115,7 @@ impl GoalMemoryLinkKind {
             Self::FollowUpTask => "FOLLOW_UP_TASK",
             Self::ChannelEvidence => "CHANNEL_EVIDENCE",
             Self::LearningIntent => "LEARNING_INTENT",
+            Self::MemoryEvidenceChunk => "MEMORY_EVIDENCE_CHUNK",
         }
     }
 }
@@ -332,7 +334,7 @@ pub struct GoalMemoryLink {
     pub goal_memory_link_id: GoalMemoryLinkId,
     pub goal_id: StewardshipGoalId,
     pub kind: GoalMemoryLinkKind,
-    pub source_id: Uuid,
+    pub source_id: String,
     pub source_description: String,
     pub dedupe_key: String,
     pub confidence: u8,
@@ -354,7 +356,7 @@ impl GoalMemoryLink {
             goal_memory_link_id: GoalMemoryLinkId(goal_memory_link_id),
             goal_id,
             kind,
-            source_id: source_id.source_uuid(),
+            source_id: source_id.source_string(),
             source_description: source_description.into(),
             dedupe_key: dedupe_key.into(),
             confidence,
@@ -363,6 +365,10 @@ impl GoalMemoryLink {
     }
 
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.source_id.trim().is_empty(),
+            "goal memory link source id is required"
+        );
         ensure!(
             !self.source_description.trim().is_empty(),
             "goal memory link source description is required"
@@ -380,17 +386,29 @@ impl GoalMemoryLink {
 }
 
 pub trait GoalMemorySourceId {
-    fn source_uuid(self) -> Uuid;
+    fn source_string(self) -> String;
 }
 
 impl GoalMemorySourceId for Uuid {
-    fn source_uuid(self) -> Uuid {
-        self
+    fn source_string(self) -> String {
+        self.to_string()
     }
 }
 
 impl GoalMemorySourceId for TaskId {
-    fn source_uuid(self) -> Uuid {
-        self.0
+    fn source_string(self) -> String {
+        self.0.to_string()
+    }
+}
+
+impl GoalMemorySourceId for String {
+    fn source_string(self) -> String {
+        self
+    }
+}
+
+impl GoalMemorySourceId for &str {
+    fn source_string(self) -> String {
+        self.to_owned()
     }
 }

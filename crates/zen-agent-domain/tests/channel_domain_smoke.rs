@@ -133,7 +133,10 @@ fn delivery_attempt_states_cover_retry_and_degraded_lifecycle() {
     assert_eq!(DeliveryAttemptState::Queued.as_str(), "QUEUED");
     assert_eq!(DeliveryAttemptState::InProgress.as_str(), "IN_PROGRESS");
     assert_eq!(DeliveryAttemptState::Sent.as_str(), "SENT");
-    assert_eq!(DeliveryAttemptState::RetryScheduled.as_str(), "RETRY_SCHEDULED");
+    assert_eq!(
+        DeliveryAttemptState::RetryScheduled.as_str(),
+        "RETRY_SCHEDULED"
+    );
     assert_eq!(DeliveryAttemptState::Degraded.as_str(), "DEGRADED");
     assert_eq!(DeliveryAttemptState::Failed.as_str(), "FAILED");
     assert_eq!(DeliveryAttemptState::Canceled.as_str(), "CANCELED");
@@ -142,8 +145,7 @@ fn delivery_attempt_states_cover_retry_and_degraded_lifecycle() {
 #[test]
 fn delivery_attempt_records_retry_schedule_and_terminal_reason() {
     let now = OffsetDateTime::now_utc();
-    let mut attempt =
-        DeliveryAttempt::queued(Uuid::new_v4(), EgressEventId(Uuid::new_v4()), now);
+    let mut attempt = DeliveryAttempt::queued(Uuid::new_v4(), EgressEventId(Uuid::new_v4()), now);
 
     assert_eq!(attempt.retry_count, 0);
     assert_eq!(attempt.max_attempts, 3);
@@ -156,7 +158,11 @@ fn delivery_attempt_records_retry_schedule_and_terminal_reason() {
     );
     assert_eq!(attempt.state, DeliveryAttemptState::RetryScheduled);
     assert_eq!(attempt.retry_count, 1);
-    assert!(attempt.last_error.as_deref().unwrap().contains("render failed"));
+    assert!(attempt
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("render failed"));
     assert!(attempt.validate().is_ok());
 
     attempt = attempt.degraded("retry exhausted after 3 attempts", now);

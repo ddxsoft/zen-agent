@@ -55,8 +55,8 @@ async fn second_matching_experience_promotes_profile_fact_to_active() -> Result<
 }
 
 #[tokio::test]
-async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval()
--> Result<()> {
+async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember_approval(
+) -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     let submitted = service
@@ -72,11 +72,9 @@ async fn approval_denied_experience_creates_risk_candidate_but_does_not_remember
         .await?;
 
     let facts = service.list_profile_facts(None, 16).await?;
-    assert!(
-        facts
-            .iter()
-            .any(|fact| fact.kind == "RISK" && fact.state == "CANDIDATE")
-    );
+    assert!(facts
+        .iter()
+        .any(|fact| fact.kind == "RISK" && fact.state == "CANDIDATE"));
     assert!(service.list_remembered_approvals().await?.is_empty());
     Ok(())
 }
@@ -186,10 +184,8 @@ async fn approved_profile_learning_intent_routes_to_profile_fact() -> Result<()>
         "PROFILE_FACT"
     );
     let facts = service.list_profile_facts(None, 20).await?;
-    assert!(
-        facts
-            .iter()
-            .any(|fact| fact.profile_key == "preference.output.concise_plans")
-    );
+    assert!(facts
+        .iter()
+        .any(|fact| fact.profile_key == "preference.output.concise_plans"));
     Ok(())
 }

@@ -8,24 +8,41 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use tokio_stream::{
-    Stream,
     wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
     FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 use zen_agent_ports::ChatModelPort;
 use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest,
@@ -67,24 +84,26 @@ use zen_agent_proto::control::{
     ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
     ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
     ListGoalMemoryLinksRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
-    ListRememberedApprovalsReply, ListRememberedApprovalsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
-    ListStewardshipGoalsReply, ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest,
-    ListWatchTriggersReply, ListWatchTriggersRequest, ManualResumeFollowUpReply,
-    ManualResumeFollowUpRequest, ModelDescriptor, PollChannelTransportReply,
-    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot, RebindChannelThreadReply, RebindChannelThreadRequest,
-    RejectChannelBindingReply, RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot,
-    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
-    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RuntimeEventSnapshot, SetAutonomyLevelReply,
-    SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProfileFactsRequest, ListRememberedApprovalsReply,
+    ListRememberedApprovalsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
+    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
+    PollChannelTransportReply, PollChannelTransportRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
+    RebindChannelThreadReply, RebindChannelThreadRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot, ResetChannelBindingReply,
+    ResetChannelBindingRequest, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeDelegationScopeReply,
+    RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RuntimeEventSnapshot, SetAutonomyLevelReply, SetAutonomyLevelRequest, SetChannelEnabledReply,
+    SetChannelEnabledRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
@@ -97,22 +116,6 @@ use zen_agent_proto::control::{
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
-    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
-    channel_control_server::{ChannelControl, ChannelControlServer},
-    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
-    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
-    extension_control_server::{ExtensionControl, ExtensionControlServer},
-    health_control_server::{HealthControl, HealthControlServer},
-    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
-    profile_control_server::{ProfileControl, ProfileControlServer},
-    provider_control_server::{ProviderControl, ProviderControlServer},
-    runtime_control_server::{RuntimeControl, RuntimeControlServer},
-    session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
-    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
-    task_control_server::{TaskControl, TaskControlServer},
 };
 
 #[derive(Debug, Clone)]
@@ -1987,6 +1990,92 @@ impl SessionControl for ControlPlaneGrpc {
 }
 
 #[tonic::async_trait]
+impl MemoryEvidenceControl for ControlPlaneGrpc {
+    async fn list_memory_evidence(
+        &self,
+        request: tonic::Request<ListMemoryEvidenceRequest>,
+    ) -> Result<tonic::Response<ListMemoryEvidenceReply>, tonic::Status> {
+        let request = request.into_inner();
+        if request.workspace_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("workspace_id is required"));
+        }
+
+        let limit = limit_or_default(request.limit, 20);
+        let chunks = match request.scope.as_str() {
+            "GOAL" => {
+                if request.goal_id.trim().is_empty() {
+                    return Err(tonic::Status::invalid_argument(
+                        "goal_id is required for GOAL scope",
+                    ));
+                }
+                let Some(goal) = self
+                    .session_runtime
+                    .get_stewardship_goal(&request.goal_id)
+                    .await
+                    .map_err(map_stewardship_error)?
+                else {
+                    return Ok(tonic::Response::new(ListMemoryEvidenceReply {
+                        chunks: Vec::new(),
+                    }));
+                };
+                if goal.workspace_id != request.workspace_id {
+                    return Err(tonic::Status::invalid_argument(
+                        "goal does not belong to workspace_id",
+                    ));
+                }
+                self.session_runtime
+                    .list_memory_evidence_for_goal(request.goal_id, limit)
+                    .await
+                    .map_err(map_session_runtime_error)?
+            }
+            "SESSION" => {
+                if request.session_id.trim().is_empty() {
+                    return Err(tonic::Status::invalid_argument(
+                        "session_id is required for SESSION scope",
+                    ));
+                }
+                let Some(session) = self
+                    .session_runtime
+                    .get_session(request.session_id.clone())
+                    .await
+                    .map_err(map_session_runtime_error)?
+                else {
+                    return Ok(tonic::Response::new(ListMemoryEvidenceReply {
+                        chunks: Vec::new(),
+                    }));
+                };
+                if session.workspace_id != request.workspace_id {
+                    return Err(tonic::Status::invalid_argument(
+                        "session does not belong to workspace_id",
+                    ));
+                }
+                self.session_runtime
+                    .list_memory_evidence_for_session(request.session_id, limit)
+                    .await
+                    .map_err(map_session_runtime_error)?
+            }
+            "WORKSPACE" => self
+                .session_runtime
+                .list_memory_evidence_for_workspace(request.workspace_id, limit)
+                .await
+                .map_err(map_session_runtime_error)?,
+            other => {
+                return Err(tonic::Status::invalid_argument(format!(
+                    "unsupported memory evidence scope: {other}"
+                )));
+            }
+        };
+
+        Ok(tonic::Response::new(ListMemoryEvidenceReply {
+            chunks: chunks
+                .into_iter()
+                .map(map_memory_evidence_snapshot)
+                .collect(),
+        }))
+    }
+}
+
+#[tonic::async_trait]
 impl TaskControl for ControlPlaneGrpc {
     type WatchTaskEventsStream =
         Pin<Box<dyn Stream<Item = Result<WatchTaskEventsReply, tonic::Status>> + Send>>;
@@ -2201,6 +2290,28 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_learning_intent_state: snapshot.latest_learning_intent_state.unwrap_or_default(),
             latest_learning_route_target: snapshot.latest_learning_route_target.unwrap_or_default(),
             learning_degraded_reason: snapshot.learning_degraded_reason.unwrap_or_default(),
+            memory_evidence_chunk_count: snapshot.memory_evidence_chunk_count.unwrap_or_default(),
+            memory_evidence_pending_review_count: snapshot
+                .memory_evidence_pending_review_count
+                .unwrap_or_default(),
+            latest_memory_evidence_chunk_id: snapshot
+                .latest_memory_evidence_chunk_id
+                .unwrap_or_default(),
+            latest_memory_evidence_source_kind: snapshot
+                .latest_memory_evidence_source_kind
+                .unwrap_or_default(),
+            latest_memory_evidence_lifecycle_state: snapshot
+                .latest_memory_evidence_lifecycle_state
+                .unwrap_or_default(),
+            memory_evidence_prompt_summary_count: snapshot
+                .memory_evidence_prompt_summary_count
+                .unwrap_or_default(),
+            memory_evidence_source_ordering: snapshot
+                .memory_evidence_source_ordering
+                .unwrap_or_default(),
+            memory_evidence_degraded_reason: snapshot
+                .memory_evidence_degraded_reason
+                .unwrap_or_default(),
         }))
     }
 
@@ -2324,6 +2435,7 @@ where
         .add_service(SkillCandidateControlServer::new(grpc.clone()))
         .add_service(LearningIntentControlServer::new(grpc.clone()))
         .add_service(SkillLifecycleControlServer::new(grpc.clone()))
+        .add_service(MemoryEvidenceControlServer::new(grpc.clone()))
         .add_service(TaskControlServer::new(grpc.clone()))
         .add_service(DiagnosticsControlServer::new(grpc.clone()))
         .add_service(SessionControlServer::new(grpc))
@@ -2505,7 +2617,11 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 { default } else { limit as usize }
+    if limit == 0 {
+        default
+    } else {
+        limit as usize
+    }
 }
 
 fn optional_non_empty(value: String) -> Option<String> {
@@ -2735,6 +2851,20 @@ fn map_aggregated_diagnostics_snapshot(
         ready_follow_up_count: snapshot.ready_follow_up_count,
         watch_trigger_count: snapshot.watch_trigger_count,
         goal_memory_link_count: snapshot.goal_memory_link_count,
+        memory_evidence_chunk_count: snapshot.memory_evidence_chunk_count,
+        memory_evidence_pending_review_count: snapshot.memory_evidence_pending_review_count,
+        latest_memory_evidence_chunk_id: snapshot
+            .latest_memory_evidence_chunk_id
+            .unwrap_or_default(),
+        latest_memory_evidence_source_kind: snapshot
+            .latest_memory_evidence_source_kind
+            .unwrap_or_default(),
+        latest_memory_evidence_lifecycle_state: snapshot
+            .latest_memory_evidence_lifecycle_state
+            .unwrap_or_default(),
+        memory_evidence_degraded_reason: snapshot
+            .memory_evidence_degraded_reason
+            .unwrap_or_default(),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links
@@ -2973,6 +3103,27 @@ fn map_background_job_snapshot(job: zen_agent_app::BackgroundJobSnapshot) -> Bac
         job_type: job.job_type,
         due_at: job.due_at,
         output_json: job.output_json.unwrap_or_default(),
+    }
+}
+
+fn map_memory_evidence_snapshot(
+    chunk: zen_agent_app::MemoryEvidenceSnapshot,
+) -> MemoryEvidenceChunkSnapshot {
+    MemoryEvidenceChunkSnapshot {
+        chunk_id: chunk.chunk_id,
+        workspace_id: chunk.workspace_id,
+        normalized_content: chunk.normalized_content,
+        chunk_index: chunk.chunk_index,
+        score: u32::from(chunk.score),
+        lifecycle_state: chunk.lifecycle_state,
+        review_state: chunk.review_state,
+        provenance: Some(MemoryEvidenceProvenanceSnapshot {
+            source_kind: chunk.source_kind,
+            source_identity: chunk.source_identity,
+            source_session_id: chunk.source_session_id.unwrap_or_default(),
+            source_task_id: chunk.source_task_id.unwrap_or_default(),
+            source_goal_id: chunk.source_goal_id.unwrap_or_default(),
+        }),
     }
 }
 

@@ -168,7 +168,10 @@ async fn v0_3_release_validation_covers_streaming_context_provider_and_approval_
     let waiting = zen_agent_cli::run_prompt_command(
         endpoint.clone(),
         session_id.clone(),
-        format!("tool:native.shell.run {{\"command\":{}}}", serde_json::to_string(shell_command)?),
+        format!(
+            "tool:native.shell.run {{\"command\":{}}}",
+            serde_json::to_string(shell_command)?
+        ),
     )
     .await?;
     let approval_id = extract_field(&waiting, "approval_request_id");
@@ -659,7 +662,8 @@ async fn v0_5_1_release_validation_covers_hardened_channel_delivery_audit_and_tr
     assert!(diagnostics.contains("duplicate_reason:"));
     assert!(diagnostics.contains("binding_decision_id:"));
 
-    let delivery_tick = zen_agent_cli::run_channel_delivery_tick_command(endpoint.clone(), 20).await?;
+    let delivery_tick =
+        zen_agent_cli::run_channel_delivery_tick_command(endpoint.clone(), 20).await?;
     assert!(delivery_tick.contains("processed_attempts:"));
     assert!(delivery_tick.contains("retry_scheduled:"));
 

@@ -194,7 +194,9 @@ async fn unsupported_attachment_records_skipped_reason_and_keeps_text() -> anyho
 async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
 
     let poll = service
         .poll_channel_transport("email.default", None, 10)
@@ -219,7 +221,9 @@ async fn email_transport_poll_uses_service_owned_binding_flow() -> anyhow::Resul
 async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
@@ -246,7 +250,9 @@ async fn email_transport_poll_accepts_after_operator_approval() -> anyhow::Resul
 async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
@@ -292,7 +298,9 @@ async fn accepted_channel_ingress_records_prompt_evidence_runtime_event() -> any
 async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     let session = service.start_session().await?;
     service
         .approve_channel_binding(ChannelBindingReviewRequest {
@@ -322,8 +330,12 @@ async fn blocked_channel_ingress_records_guard_verdict_without_model_call() -> a
         .expect_err("guarded ingress should fail");
 
     assert!(err.to_string().contains("prompt guard blocked"));
-    let events = service.list_runtime_events_after(session.session_id, 0).await?;
-    assert!(!events.iter().any(|event| event.event_kind == "ModelCallStarted"));
+    let events = service
+        .list_runtime_events_after(session.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "ModelCallStarted"));
     assert!(events
         .iter()
         .any(|event| event.event_kind == "PromptGuardVerdictRecorded"));

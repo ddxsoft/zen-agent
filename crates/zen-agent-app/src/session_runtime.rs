@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -29,43 +29,45 @@ use zen_agent_domain::{
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, ProfileFactState, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
-    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
-    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    LearningIntentSourceKind, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
+    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
+    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
+    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
+    ToolCallStartedPayload, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, ToolPolicyRequest, ToolRuntimeContractKind,
+    ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    GatewayBindingStorePort, LearningIntentStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
+    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
     autonomy_policy::{
-        AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
-        AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
         build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot,
+        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionRequest,
+        AutonomyDecisionSnapshot, AutonomyLevelSnapshot, DelegationScopeSnapshot,
+        GrantDelegationScopeRequest,
     },
     build_bootstrap_workspace,
     channel_delivery::{
@@ -85,18 +87,17 @@ use crate::{
     learning_projection::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
     },
-    memory_context::CapturedMessagesPort,
+    memory_context::{build_memory_evidence_ingest_batch, CapturedMessagesPort},
     profile_projection::derive_profile_fact_update,
     prompt_assembly::{
-        PromptAssemblyTrace, assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
     skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
     stewardship::{
-        AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot, CreateFollowUpRequest,
-        CreateStewardshipGoalRequest, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
-        StewardshipGoalSnapshot, WatchTriggerSnapshot, build_follow_up_snapshot,
-        build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
+        build_follow_up_snapshot, build_goal_memory_link_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot, AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot,
+        CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
+        GoalMemoryLinkSnapshot, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
     transcript_projection::project_transcript,
 };
@@ -161,6 +162,7 @@ pub struct BackgroundJobSnapshot {
     pub task_id: String,
     pub lifecycle_state: String,
     pub job_type: String,
+    pub payload_json: String,
     pub due_at: String,
     pub output_json: Option<String>,
 }
@@ -193,6 +195,22 @@ pub struct MemorySnapshot {
     pub source_task_id: Option<String>,
     pub title: String,
     pub content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryEvidenceSnapshot {
+    pub chunk_id: String,
+    pub workspace_id: String,
+    pub normalized_content: String,
+    pub chunk_index: u32,
+    pub score: u8,
+    pub lifecycle_state: String,
+    pub review_state: String,
+    pub source_kind: String,
+    pub source_identity: String,
+    pub source_session_id: Option<String>,
+    pub source_task_id: Option<String>,
+    pub source_goal_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,6 +438,14 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_learning_intent_state: Option<String>,
     pub latest_learning_route_target: Option<String>,
     pub learning_degraded_reason: Option<String>,
+    pub memory_evidence_chunk_count: Option<u32>,
+    pub memory_evidence_pending_review_count: Option<u32>,
+    pub latest_memory_evidence_chunk_id: Option<String>,
+    pub latest_memory_evidence_source_kind: Option<String>,
+    pub latest_memory_evidence_lifecycle_state: Option<String>,
+    pub memory_evidence_prompt_summary_count: Option<u32>,
+    pub memory_evidence_source_ordering: Option<String>,
+    pub memory_evidence_degraded_reason: Option<String>,
     pub latest_channel_message_id: Option<String>,
     pub latest_channel_user_id: Option<String>,
     pub latest_channel_identity_binding_id: Option<String>,
@@ -525,7 +551,18 @@ struct LatestToolOutcomeProjection {
     message: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct MemoryEvidenceDiagnosticsProjection {
+    chunk_count: u32,
+    pending_review_count: u32,
+    latest_chunk_id: Option<String>,
+    latest_source_kind: Option<String>,
+    latest_lifecycle_state: Option<String>,
+    degraded_reason: Option<String>,
+}
+
 const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
+const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 #[derive(Debug, Clone)]
 struct ToolExecutionAppOutcome {
@@ -721,7 +758,7 @@ where
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
     BJ: BackgroundJobStorePort,
-    N: MemoryStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
     P: ContextProjectionStorePort,
     R: ToolRegistryPort,
     X: ToolExecutorPort,
@@ -2057,6 +2094,50 @@ where
         .await
     }
 
+    pub async fn link_memory_evidence_chunk_to_goal_memory(
+        &self,
+        goal_id: &str,
+        chunk_id: &str,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        let goal_id_value = StewardshipGoalId(Uuid::parse_str(goal_id)?);
+        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        let chunk_id_value = MemoryEvidenceChunkId(chunk_id.to_owned());
+        let Some(chunk) = self
+            .memory_store
+            .get_memory_evidence_chunk(&chunk_id_value)
+            .await?
+        else {
+            return Err(anyhow!("memory evidence chunk not found"));
+        };
+        if chunk.workspace_id != goal.workspace_id {
+            return Err(anyhow!("memory evidence chunk workspace mismatch"));
+        }
+        if !chunk.is_prompt_eligible() {
+            return Err(anyhow!(
+                "memory evidence chunk is not admitted and accepted"
+            ));
+        }
+        if chunk
+            .provenance
+            .source_goal_id
+            .as_deref()
+            .is_some_and(|source_goal_id| source_goal_id != goal_id)
+        {
+            return Err(anyhow!("memory evidence chunk goal mismatch"));
+        }
+        self.record_goal_memory_link_idempotent_source_string(
+            goal_id_value,
+            GoalMemoryLinkKind::MemoryEvidenceChunk,
+            chunk.chunk_id.0.clone(),
+            format!("Memory evidence chunk {}", chunk.chunk_id.0),
+            format!("MEMORY_EVIDENCE_CHUNK:{}", chunk.chunk_id.0),
+            chunk.score,
+        )
+        .await
+    }
+
     pub async fn link_profile_fact_to_goal_memory(
         &self,
         goal_id: &str,
@@ -2163,6 +2244,26 @@ where
         goal_id: StewardshipGoalId,
         kind: GoalMemoryLinkKind,
         source_id: Uuid,
+        source_description: String,
+        dedupe_key: String,
+        confidence: u8,
+    ) -> Result<GoalMemoryLinkSnapshot> {
+        self.record_goal_memory_link_idempotent_source_string(
+            goal_id,
+            kind,
+            source_id.to_string(),
+            source_description,
+            dedupe_key,
+            confidence,
+        )
+        .await
+    }
+
+    async fn record_goal_memory_link_idempotent_source_string(
+        &self,
+        goal_id: StewardshipGoalId,
+        kind: GoalMemoryLinkKind,
+        source_id: String,
         source_description: String,
         dedupe_key: String,
         confidence: u8,
@@ -3912,9 +4013,14 @@ where
         let replay_events = self
             .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await?;
+        let memory_evidence_chunks = self
+            .retrieve_memory_evidence_for_prompt(&session, 8)
+            .await
+            .unwrap_or_default();
         let (messages, prompt_trace) = assemble_turn_messages_with_trace(
             &session.workspace_id,
             &memories,
+            &memory_evidence_chunks,
             &profile_facts,
             &skill_blocks,
             channel_evidence_snapshot.as_ref(),
@@ -4028,6 +4134,25 @@ where
                 self.context_projection_store
                     .insert_tool_output_projection(projection)
                     .await?;
+                let source_goal_id = self
+                    .active_goal_for_session(&session.session_id)
+                    .await?
+                    .map(|goal| goal.goal_id.0.to_string());
+                let _ = self
+                    .ingest_memory_evidence_from_source(
+                        &session.workspace_id,
+                        &compacted.compacted_output_json,
+                        MemoryEvidenceSourceKind::ToolOutputProjection,
+                        format!("tool-output:{}", tool_call.tool_call_id.0),
+                        Some(session.session_id.clone()),
+                        Some(task_id.clone()),
+                        source_goal_id,
+                        Some(tool_call.tool_call_id.0.to_string()),
+                        None,
+                        None,
+                        80,
+                    )
+                    .await;
                 Ok(compacted.compacted_output_json)
             }
             Err(error) => {
@@ -4051,6 +4176,25 @@ where
                 self.context_projection_store
                     .insert_tool_output_projection(projection)
                     .await?;
+                let source_goal_id = self
+                    .active_goal_for_session(&session.session_id)
+                    .await?
+                    .map(|goal| goal.goal_id.0.to_string());
+                let _ = self
+                    .ingest_memory_evidence_from_source(
+                        &session.workspace_id,
+                        original_output_json,
+                        MemoryEvidenceSourceKind::ToolOutputProjection,
+                        format!("tool-output:{}", tool_call.tool_call_id.0),
+                        Some(session.session_id.clone()),
+                        Some(task_id.clone()),
+                        source_goal_id,
+                        Some(tool_call.tool_call_id.0.to_string()),
+                        None,
+                        None,
+                        60,
+                    )
+                    .await;
                 Ok(original_output_json.to_owned())
             }
         }
@@ -4626,6 +4770,370 @@ where
         Ok(build_memory_snapshot(stored))
     }
 
+    pub async fn list_memory_evidence_for_session(
+        &self,
+        session_id: String,
+        limit: usize,
+    ) -> Result<Vec<MemoryEvidenceSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let chunks = self
+            .memory_store
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id: session.workspace_id,
+                scope: MemoryEvidenceRetrievalScope::Session,
+                goal_id: None,
+                session_id: Some(session_id),
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: limit as u32,
+            })
+            .await?;
+        Ok(chunks
+            .into_iter()
+            .map(build_memory_evidence_snapshot)
+            .collect())
+    }
+
+    pub async fn list_memory_evidence_for_goal(
+        &self,
+        goal_id: String,
+        limit: usize,
+    ) -> Result<Vec<MemoryEvidenceSnapshot>> {
+        let goal_id_value = StewardshipGoalId(Uuid::parse_str(&goal_id)?);
+        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        let chunks = self
+            .memory_store
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id: goal.workspace_id,
+                scope: MemoryEvidenceRetrievalScope::Goal,
+                goal_id: Some(goal_id),
+                session_id: None,
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: limit as u32,
+            })
+            .await?;
+        Ok(chunks
+            .into_iter()
+            .map(build_memory_evidence_snapshot)
+            .collect())
+    }
+
+    pub async fn list_memory_evidence_for_workspace(
+        &self,
+        workspace_id: String,
+        limit: usize,
+    ) -> Result<Vec<MemoryEvidenceSnapshot>> {
+        let chunks = self
+            .memory_store
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id,
+                scope: MemoryEvidenceRetrievalScope::Workspace,
+                goal_id: None,
+                session_id: None,
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: limit as u32,
+            })
+            .await?;
+        Ok(chunks
+            .into_iter()
+            .map(build_memory_evidence_snapshot)
+            .collect())
+    }
+
+    pub async fn ingest_memory_evidence_for_test(
+        &self,
+        session_id: String,
+        goal_id: Option<String>,
+        source_text: String,
+    ) -> Result<MemoryEvidenceSnapshot> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let receipt = self
+            .ingest_memory_evidence_from_source(
+                &session.workspace_id,
+                &source_text,
+                MemoryEvidenceSourceKind::Manual,
+                format!("manual:test:{}", Uuid::new_v4()),
+                Some(session_id),
+                None,
+                goal_id,
+                None,
+                None,
+                None,
+                80,
+            )
+            .await?;
+        let Some(chunk_id) = receipt.chunk_ids.first() else {
+            return Err(anyhow!("memory evidence ingest produced no chunks"));
+        };
+        let Some(chunk) = self
+            .memory_store
+            .get_memory_evidence_chunk(chunk_id)
+            .await?
+        else {
+            return Err(anyhow!("memory evidence chunk not found after ingest"));
+        };
+        Ok(build_memory_evidence_snapshot(chunk))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ingest_memory_evidence_from_source(
+        &self,
+        workspace_id: &str,
+        source_text: &str,
+        source_kind: MemoryEvidenceSourceKind,
+        source_identity: String,
+        source_session_id: Option<SessionId>,
+        source_task_id: Option<TaskId>,
+        source_goal_id: Option<String>,
+        source_tool_call_id: Option<String>,
+        source_channel_id: Option<String>,
+        source_runtime_event_id: Option<String>,
+        score: u8,
+    ) -> Result<zen_agent_domain::MemoryEvidenceIngestReceipt> {
+        let link_goal_id = source_goal_id.clone();
+        let derivation_session_id = source_session_id.clone();
+        let derivation_task_id = source_task_id.clone();
+        let batch = build_memory_evidence_ingest_batch(
+            workspace_id,
+            source_text,
+            source_kind,
+            source_identity,
+            source_session_id,
+            source_task_id,
+            source_goal_id,
+            source_tool_call_id,
+            source_channel_id,
+            source_runtime_event_id,
+            score,
+            OffsetDateTime::now_utc(),
+        )?;
+        let receipt = self.memory_store.ingest_memory_evidence(batch).await?;
+        if let Some(goal_id) = link_goal_id {
+            for chunk_id in &receipt.chunk_ids {
+                if let Ok(Some(chunk)) = self.memory_store.get_memory_evidence_chunk(chunk_id).await
+                {
+                    if chunk.is_prompt_eligible() {
+                        let _ = self
+                            .link_memory_evidence_chunk_to_goal_memory(&goal_id, &chunk_id.0)
+                            .await;
+                    }
+                }
+            }
+        }
+        if let (Some(session_id), Some(task_id)) = (derivation_session_id, derivation_task_id) {
+            if receipt.admitted_count > 0 {
+                let _ = self
+                    .queue_memory_evidence_derivation_jobs(
+                        session_id,
+                        task_id,
+                        receipt
+                            .chunk_ids
+                            .iter()
+                            .map(|chunk_id| chunk_id.0.clone())
+                            .collect(),
+                        OffsetDateTime::now_utc(),
+                    )
+                    .await;
+            }
+        }
+        Ok(receipt)
+    }
+
+    async fn queue_memory_evidence_derivation_jobs(
+        &self,
+        session_id: SessionId,
+        task_id: TaskId,
+        chunk_ids: Vec<String>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        let payload_json = json!({
+            "chunk_ids": chunk_ids,
+            "schema_version": MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION,
+        })
+        .to_string();
+
+        for job_type in ["memory_evidence.rescore", "memory_evidence.summary"] {
+            self.background_job_store
+                .create_background_job(BackgroundJobRecord {
+                    background_job_id: BackgroundJobId(Uuid::new_v4()),
+                    task_id: task_id.clone(),
+                    session_id: session_id.clone(),
+                    job_type: job_type.to_owned(),
+                    payload_json: payload_json.clone(),
+                    due_at: now + Duration::minutes(5),
+                    lifecycle_state: BackgroundJobLifecycleState::Pending,
+                    output_json: None,
+                    last_error: None,
+                    created_at: now,
+                    updated_at: now,
+                    started_at: None,
+                    finished_at: None,
+                })
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    async fn retrieve_memory_evidence_for_prompt(
+        &self,
+        session: &SessionRecord,
+        limit: usize,
+    ) -> Result<Vec<MemoryEvidenceChunk>> {
+        let mut chunks = Vec::new();
+        let active_goal = self.active_goal_for_session(&session.session_id).await?;
+        if let Some(goal) = active_goal {
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                MemoryEvidenceQuery {
+                    workspace_id: session.workspace_id.clone(),
+                    scope: MemoryEvidenceRetrievalScope::Goal,
+                    goal_id: Some(goal.goal_id.0.to_string()),
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: limit as u32,
+                },
+                limit,
+            )
+            .await?;
+            if chunks.len() < limit {
+                let remaining = limit - chunks.len();
+                self.append_memory_evidence_query_results(
+                    &mut chunks,
+                    MemoryEvidenceQuery {
+                        workspace_id: session.workspace_id.clone(),
+                        scope: MemoryEvidenceRetrievalScope::Session,
+                        goal_id: None,
+                        session_id: Some(session.session_id.clone()),
+                        include_lifecycle_states: None,
+                        include_review_states: None,
+                        limit: remaining as u32,
+                    },
+                    limit,
+                )
+                .await?;
+            }
+            if chunks.len() < limit {
+                let remaining = limit - chunks.len();
+                self.append_memory_evidence_query_results(
+                    &mut chunks,
+                    MemoryEvidenceQuery {
+                        workspace_id: session.workspace_id.clone(),
+                        scope: MemoryEvidenceRetrievalScope::Workspace,
+                        goal_id: None,
+                        session_id: None,
+                        include_lifecycle_states: None,
+                        include_review_states: None,
+                        limit: remaining as u32,
+                    },
+                    limit,
+                )
+                .await?;
+            }
+        } else {
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                MemoryEvidenceQuery {
+                    workspace_id: session.workspace_id.clone(),
+                    scope: MemoryEvidenceRetrievalScope::Session,
+                    goal_id: None,
+                    session_id: Some(session.session_id.clone()),
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: limit as u32,
+                },
+                limit,
+            )
+            .await?;
+        }
+        Ok(chunks)
+    }
+
+    async fn append_memory_evidence_query_results(
+        &self,
+        chunks: &mut Vec<MemoryEvidenceChunk>,
+        query: MemoryEvidenceQuery,
+        limit: usize,
+    ) -> Result<()> {
+        for chunk in self.memory_store.list_memory_evidence(query).await? {
+            if chunks
+                .iter()
+                .any(|existing| existing.chunk_id == chunk.chunk_id)
+            {
+                continue;
+            }
+            chunks.push(chunk);
+            if chunks.len() >= limit {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn collect_memory_evidence_diagnostics(
+        &self,
+        workspace_id: String,
+        scope: MemoryEvidenceRetrievalScope,
+        goal_id: Option<String>,
+        session_id: Option<SessionId>,
+    ) -> Result<MemoryEvidenceDiagnosticsProjection> {
+        let chunks = self
+            .memory_store
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id,
+                scope,
+                goal_id,
+                session_id,
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: u32::MAX,
+            })
+            .await?;
+        let latest = chunks.first();
+        let pending_review_count = chunks
+            .iter()
+            .filter(|chunk| {
+                chunk.review_state == zen_agent_domain::MemoryEvidenceReviewState::PendingReview
+            })
+            .count() as u32;
+        let degraded_reason = latest.and_then(|chunk| {
+            if chunk.lifecycle_state != zen_agent_domain::MemoryEvidenceLifecycleState::Admitted {
+                return Some(format!(
+                    "latest_chunk_not_admitted lifecycle={}",
+                    chunk.lifecycle_state.as_str()
+                ));
+            }
+            if chunk.review_state != zen_agent_domain::MemoryEvidenceReviewState::Accepted {
+                return Some(format!(
+                    "latest_chunk_requires_review review_state={}",
+                    chunk.review_state.as_str()
+                ));
+            }
+            None
+        });
+
+        Ok(MemoryEvidenceDiagnosticsProjection {
+            chunk_count: chunks.len() as u32,
+            pending_review_count,
+            latest_chunk_id: latest.map(|chunk| chunk.chunk_id.0.clone()),
+            latest_source_kind: latest
+                .map(|chunk| chunk.provenance.source_kind.as_str().to_owned()),
+            latest_lifecycle_state: latest.map(|chunk| chunk.lifecycle_state.as_str().to_owned()),
+            degraded_reason,
+        })
+    }
+
     pub async fn attempt_session_memory_write_for_test(
         &self,
         session_id: String,
@@ -4875,6 +5383,11 @@ where
             .await?
             .ok_or_else(|| anyhow!("session not found"))?;
         let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
+        let session_record = self
+            .session_store
+            .get_session(&session_id_value)
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
         let latest_task = match session.latest_task_id.clone() {
             Some(task_id) => self.get_task(task_id).await?,
             None => None,
@@ -4906,6 +5419,31 @@ where
         let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
         let latest_provider_error = latest_provider_error_payload(&all_runtime_events);
         let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
+        let memory_evidence_diagnostics = self
+            .collect_memory_evidence_diagnostics(
+                session.workspace_id.clone(),
+                MemoryEvidenceRetrievalScope::Session,
+                None,
+                Some(session_id_value.clone()),
+            )
+            .await?;
+        let prompt_memory_evidence = self
+            .retrieve_memory_evidence_for_prompt(&session_record, 8)
+            .await?;
+        let memory_evidence_prompt_summary_count = prompt_memory_evidence
+            .iter()
+            .filter(|chunk| chunk.is_prompt_eligible())
+            .take(8)
+            .count() as u32;
+        let memory_evidence_source_ordering = if self
+            .active_goal_for_session(&session_id_value)
+            .await?
+            .is_some()
+        {
+            "GOAL -> SESSION -> WORKSPACE".to_owned()
+        } else {
+            "SESSION".to_owned()
+        };
         let latest_projection = self
             .context_projection_store
             .get_latest_session_projection(&session_id_value)
@@ -5161,6 +5699,17 @@ where
             learning_degraded_reason: latest_learning_intent
                 .and_then(|intent| intent.route_result.as_ref())
                 .and_then(|route| route.degraded_reason.clone()),
+            memory_evidence_chunk_count: Some(memory_evidence_diagnostics.chunk_count),
+            memory_evidence_pending_review_count: Some(
+                memory_evidence_diagnostics.pending_review_count,
+            ),
+            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
+            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
+            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
+                .latest_lifecycle_state,
+            memory_evidence_prompt_summary_count: Some(memory_evidence_prompt_summary_count),
+            memory_evidence_source_ordering: Some(memory_evidence_source_ordering),
+            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
             latest_channel_message_id: latest_channel_prompt_evidence
                 .as_ref()
                 .map(|evidence| evidence.external_message_id.clone()),
@@ -5296,6 +5845,14 @@ where
                     .map(|decision| decision.kind.as_str().to_owned())
                     .or_else(|| Some(event.event_kind.as_str().to_owned()))
             });
+        let memory_evidence_diagnostics = self
+            .collect_memory_evidence_diagnostics(
+                diagnostics.session.workspace_id.clone(),
+                MemoryEvidenceRetrievalScope::Session,
+                None,
+                Some(session_id_value.clone()),
+            )
+            .await?;
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "SESSION".to_owned(),
@@ -5315,6 +5872,13 @@ where
             ready_follow_up_count,
             watch_trigger_count,
             goal_memory_link_count: goal_memory_links.len() as u32,
+            memory_evidence_chunk_count: memory_evidence_diagnostics.chunk_count,
+            memory_evidence_pending_review_count: memory_evidence_diagnostics.pending_review_count,
+            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
+            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
+            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
+                .latest_lifecycle_state,
+            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
             degraded_sections: Vec::new(),
             goal_memory_links,
         })
@@ -5326,7 +5890,7 @@ where
         limit: usize,
     ) -> Result<AggregatedDiagnosticsSnapshot> {
         let goal_id_value = StewardshipGoalId(Uuid::parse_str(&goal_id)?);
-        let Some(_goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
+        let Some(goal) = self.stewardship_store.get_goal(&goal_id_value).await? else {
             return Err(anyhow!("stewardship goal not found"));
         };
         let follow_ups = self
@@ -5347,6 +5911,14 @@ where
         let session_id = follow_ups
             .first()
             .map(|follow_up| follow_up.session_id.0.to_string());
+        let memory_evidence_diagnostics = self
+            .collect_memory_evidence_diagnostics(
+                goal.workspace_id.clone(),
+                MemoryEvidenceRetrievalScope::Goal,
+                Some(goal_id.clone()),
+                None,
+            )
+            .await?;
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "GOAL".to_owned(),
@@ -5372,6 +5944,13 @@ where
                 .count() as u32,
             watch_trigger_count: triggers.len() as u32,
             goal_memory_link_count: goal_memory_links.len() as u32,
+            memory_evidence_chunk_count: memory_evidence_diagnostics.chunk_count,
+            memory_evidence_pending_review_count: memory_evidence_diagnostics.pending_review_count,
+            latest_memory_evidence_chunk_id: memory_evidence_diagnostics.latest_chunk_id,
+            latest_memory_evidence_source_kind: memory_evidence_diagnostics.latest_source_kind,
+            latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
+                .latest_lifecycle_state,
+            memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
             degraded_sections: Vec::new(),
             goal_memory_links,
         })
@@ -5414,6 +5993,12 @@ where
             ready_follow_up_count: 0,
             watch_trigger_count: 0,
             goal_memory_link_count: 0,
+            memory_evidence_chunk_count: 0,
+            memory_evidence_pending_review_count: 0,
+            latest_memory_evidence_chunk_id: None,
+            latest_memory_evidence_source_kind: None,
+            latest_memory_evidence_lifecycle_state: None,
+            memory_evidence_degraded_reason: None,
             degraded_sections: Vec::new(),
             goal_memory_links: Vec::new(),
         })
@@ -5556,6 +6141,37 @@ where
             .update_learning_intent_route_result(&learning_intent_id, route_result)
             .await?;
         if let Some(routed) = routed.as_ref() {
+            let source_text = serde_json::json!({
+                "learning_intent_id": routed.learning_intent_id.0.to_string(),
+                "kind": routed.kind.as_str(),
+                "target": routed
+                    .route_result
+                    .as_ref()
+                    .map(|route| route.target.as_str())
+                    .unwrap_or("UNKNOWN"),
+                "status": routed
+                    .route_result
+                    .as_ref()
+                    .map(|route| route.status.as_str())
+                    .unwrap_or("UNKNOWN"),
+                "target_id": routed.route_result.as_ref().and_then(|route| route.target_id.clone()),
+            })
+            .to_string();
+            let _ = self
+                .ingest_memory_evidence_from_source(
+                    &routed.workspace_id,
+                    &source_text,
+                    MemoryEvidenceSourceKind::LearningIntentRouteResult,
+                    format!("learning-intent-route:{}", routed.learning_intent_id.0),
+                    routed.source_session_id.clone(),
+                    routed.source_task_id.clone(),
+                    routed.source_goal_id.clone(),
+                    None,
+                    None,
+                    None,
+                    80,
+                )
+                .await;
             self.record_learning_intent_goal_link(routed).await?;
         }
         Ok(routed.map(build_learning_intent_snapshot))
@@ -6689,6 +7305,7 @@ where
                         let (messages, prompt_trace) = assemble_replay_messages_with_trace(
                             &session.workspace_id,
                             &memories,
+                            &[],
                             &profile_facts,
                             &[],
                             None,
@@ -8038,7 +8655,7 @@ where
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
     BJ: BackgroundJobStorePort,
-    N: MemoryStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
     P: ContextProjectionStorePort,
     R: ToolRegistryPort,
     X: ToolExecutorPort,
@@ -8176,6 +8793,26 @@ fn build_memory_snapshot(memory: MemoryRecord) -> MemorySnapshot {
         source_task_id: memory.source_task_id.map(|id| id.0.to_string()),
         title: memory.title,
         content: memory.content,
+    }
+}
+
+fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceSnapshot {
+    MemoryEvidenceSnapshot {
+        chunk_id: chunk.chunk_id.0,
+        workspace_id: chunk.workspace_id,
+        normalized_content: chunk.normalized_content,
+        chunk_index: chunk.chunk_index,
+        score: chunk.score,
+        lifecycle_state: chunk.lifecycle_state.as_str().to_owned(),
+        review_state: chunk.review_state.as_str().to_owned(),
+        source_kind: chunk.provenance.source_kind.as_str().to_owned(),
+        source_identity: chunk.provenance.source_identity,
+        source_session_id: chunk
+            .provenance
+            .source_session_id
+            .map(|id| id.0.to_string()),
+        source_task_id: chunk.provenance.source_task_id.map(|id| id.0.to_string()),
+        source_goal_id: chunk.provenance.source_goal_id,
     }
 }
 
@@ -8513,6 +9150,7 @@ fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<Background
         task_id: job.task_id.0.to_string(),
         lifecycle_state: job.lifecycle_state.as_str().to_owned(),
         job_type: job.job_type.clone(),
+        payload_json: job.payload_json.clone(),
         due_at: format_rfc3339(job.due_at)?,
         output_json: job.output_json.clone(),
     })
@@ -8606,6 +9244,14 @@ fn execute_deterministic_background_job(job: &BackgroundJobRecord) -> Result<(St
                 json!({ "text": text }).to_string(),
             ))
         }
+        "memory_evidence.rescore" | "memory_evidence.summary" => Ok((
+            String::new(),
+            json!({
+                "status": "queued_reference_processed",
+                "job_type": job.job_type,
+            })
+            .to_string(),
+        )),
         other => Err(anyhow!("unsupported background job type: {other}")),
     }
 }
@@ -9184,7 +9830,11 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn format_optional_timestamp(value: Option<OffsetDateTime>) -> String {

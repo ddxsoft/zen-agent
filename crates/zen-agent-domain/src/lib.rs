@@ -66,7 +66,13 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
 };
-pub use memory::{MemoryFailureCategory, MemoryId, MemoryRecord, MemoryRuntimeState, MemoryScope};
+pub use memory::{
+    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
+    MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
+    MemoryRecord, MemoryRuntimeState, MemoryScope,
+};
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
@@ -85,10 +91,9 @@ pub use runtime_event::{
     GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
     PolicyDecisionRecordedPayload, PromptGuardVerdictRecordedPayload,
     ProviderErrorClassifiedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload,
-    SessionInterruptedPayload, SessionResumedPayload, SkillContextAttachedPayload,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
-    ToolCallStartedPayload, UserPromptSubmittedPayload,
+    SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
+    SkillContextAttachedPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRequestedPayload, ToolCallStartedPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};

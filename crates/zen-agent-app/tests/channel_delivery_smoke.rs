@@ -159,7 +159,9 @@ async fn delivery_degraded_does_not_rewrite_task_terminal_state() -> anyhow::Res
 async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),
@@ -229,7 +231,9 @@ async fn channel_message_trigger_ready_does_not_enqueue_or_tick_delivery() -> an
 async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),

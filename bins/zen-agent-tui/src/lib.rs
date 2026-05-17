@@ -152,6 +152,21 @@ pub async fn run_aggregated_diagnostics_once_for_test(
     ))
 }
 
+pub async fn run_memory_evidence_once_for_test(
+    endpoint: String,
+    workspace_id: String,
+    goal_id: Option<String>,
+    session_id: Option<String>,
+    scope: String,
+    width: u16,
+    height: u16,
+) -> Result<String> {
+    let chunks =
+        client::fetch_memory_evidence(endpoint, workspace_id, goal_id, session_id, scope, 20)
+            .await?;
+    Ok(ui::render_memory_evidence_for_test(&chunks, width, height))
+}
+
 pub async fn run_chat_once_for_test(
     endpoint: String,
     session_id: String,
@@ -422,8 +437,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                 .await
                                 {
                                     if is_already_resolved_approval_error(&error) {
-                                        state.status_line =
-                                            "approval already resolved".to_owned();
+                                        state.status_line = "approval already resolved".to_owned();
                                     } else {
                                         return Err(error);
                                     }
@@ -443,8 +457,7 @@ pub async fn run_interactive_chat_terminal(endpoint: String, session_id: String)
                                 .await
                                 {
                                     if is_already_resolved_approval_error(&error) {
-                                        state.status_line =
-                                            "approval already resolved".to_owned();
+                                        state.status_line = "approval already resolved".to_owned();
                                     } else {
                                         return Err(error);
                                     }
@@ -576,10 +589,7 @@ fn handle_interactive_key_event(
     }
 }
 
-pub fn handle_interactive_key_event_for_test(
-    state: &mut ui::InteractiveChatState,
-    key: KeyEvent,
-) {
+pub fn handle_interactive_key_event_for_test(state: &mut ui::InteractiveChatState, key: KeyEvent) {
     let _ = handle_interactive_key_event(state, key);
 }
 

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use zen_agent_app::{CreateFollowUpRequest, CreateStewardshipGoalRequest};
 
 #[tokio::test]
 async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
@@ -85,5 +86,119 @@ async fn prompt_assembly_renders_self_improvement_policy() -> Result<()> {
         .contains("Do not write profile facts, skills, schedules, files, or databases directly"));
     assert!(system.contains("Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK"));
     assert!(system.contains("bypass operator review"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_assembly_injects_bounded_memory_evidence_summary() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            None,
+            format!(
+                "stable project constraint\n{}",
+                "full raw transcript blob ".repeat(40)
+            ),
+        )
+        .await?;
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "use evidence".to_owned())
+        .await?;
+
+    let system = &captured[0].content;
+    assert!(system.contains("MEMORY EVIDENCE SUMMARY"));
+    assert!(system.contains("source=SESSION"));
+    assert!(system.contains("stable project constraint"));
+    assert!(!system.contains(&"full raw transcript blob ".repeat(20)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allows() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .ingest_memory_evidence_for_test(started.session_id.clone(), None, "   \n".to_owned())
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .await?;
+    assert!(!captured[0].content.contains("MEMORY EVIDENCE SUMMARY"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallback() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Evidence order".to_owned(),
+            success_criteria: "Goal evidence is first.".to_owned(),
+            stewardship_scope: "memory evidence".to_owned(),
+        })
+        .await?;
+    service
+        .create_follow_up(CreateFollowUpRequest {
+            goal_id: goal.goal_id.clone(),
+            session_id: started.session_id.clone(),
+            action_summary: "Keep goal active".to_owned(),
+        })
+        .await?;
+    service
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            None,
+            "workspace fallback fact".to_owned(),
+        )
+        .await?;
+    service
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            Some(goal.goal_id),
+            "goal scoped fact".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "use goal memory".to_owned())
+        .await?;
+    let system = &captured[0].content;
+    let goal_pos = system.find("source=GOAL").expect("goal evidence");
+    let session_pos = system.find("source=SESSION").expect("session evidence");
+    assert!(goal_pos < session_pos);
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_goal_absent(
+) -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let first = service.start_session().await?;
+    let second = service.start_session().await?;
+    service
+        .ingest_memory_evidence_for_test(
+            first.session_id.clone(),
+            None,
+            "first session fact".to_owned(),
+        )
+        .await?;
+    service
+        .ingest_memory_evidence_for_test(
+            second.session_id.clone(),
+            None,
+            "unrelated session fact".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(first.session_id, "use session evidence".to_owned())
+        .await?;
+    assert!(captured[0].content.contains("first session fact"));
+    assert!(!captured[0].content.contains("unrelated session fact"));
     Ok(())
 }

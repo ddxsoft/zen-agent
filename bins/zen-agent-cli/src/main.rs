@@ -59,6 +59,17 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: StewardshipCommand,
     },
+    MemoryEvidence {
+        workspace_id: String,
+        #[arg(long)]
+        goal_id: Option<String>,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long, default_value = "SESSION")]
+        scope: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     Autonomy {
         #[command(subcommand)]
         command: AutonomyCommand,
@@ -928,6 +939,33 @@ mod tests {
 
         let cli = Cli::parse_from([
             "zen-agent-cli",
+            "memory-evidence",
+            "default",
+            "--session-id",
+            "session-1",
+            "--scope",
+            "SESSION",
+            "--limit",
+            "8",
+        ]);
+        match cli.command {
+            Command::MemoryEvidence {
+                workspace_id,
+                session_id,
+                scope,
+                limit,
+                ..
+            } => {
+                assert_eq!(workspace_id, "default");
+                assert_eq!(session_id.as_deref(), Some("session-1"));
+                assert_eq!(scope, "SESSION");
+                assert_eq!(limit, 8);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
             "autonomy",
             "delegation",
             "grant",
@@ -1491,6 +1529,26 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 }
             },
         },
+        Command::MemoryEvidence {
+            workspace_id,
+            goal_id,
+            session_id,
+            scope,
+            limit,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_memory_evidence_list_command(
+                    endpoint,
+                    workspace_id,
+                    goal_id,
+                    session_id,
+                    scope,
+                    limit,
+                )
+                .await?
+            );
+        }
         Command::Autonomy { command } => match command {
             AutonomyCommand::Level { command } => match command {
                 AutonomyLevelCommand::Set {

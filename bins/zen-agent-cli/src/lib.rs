@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -1006,6 +1006,43 @@ pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> Str
         .join("\n")
 }
 
+pub fn format_memory_evidence(chunks: &[client::MemoryEvidenceSnapshot]) -> String {
+    chunks
+        .iter()
+        .map(|chunk| {
+            format!(
+                concat!(
+                    "chunk_id: {chunk_id}\n",
+                    "workspace_id: {workspace_id}\n",
+                    "chunk_index: {chunk_index}\n",
+                    "score: {score}\n",
+                    "lifecycle_state: {lifecycle_state}\n",
+                    "review_state: {review_state}\n",
+                    "source_kind: {source_kind}\n",
+                    "source_identity: {source_identity}\n",
+                    "source_session_id: {source_session_id}\n",
+                    "source_task_id: {source_task_id}\n",
+                    "source_goal_id: {source_goal_id}\n",
+                    "normalized_content: {normalized_content}\n"
+                ),
+                chunk_id = chunk.chunk_id,
+                workspace_id = chunk.workspace_id,
+                chunk_index = chunk.chunk_index,
+                score = chunk.score,
+                lifecycle_state = chunk.lifecycle_state,
+                review_state = chunk.review_state,
+                source_kind = chunk.provenance.source_kind,
+                source_identity = chunk.provenance.source_identity,
+                source_session_id = chunk.provenance.source_session_id,
+                source_task_id = chunk.provenance.source_task_id,
+                source_goal_id = chunk.provenance.source_goal_id,
+                normalized_content = chunk.normalized_content,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSnapshot) -> String {
     let link_lines = snapshot
         .goal_memory_links
@@ -1553,6 +1590,20 @@ pub async fn run_goal_memory_list_command(
 ) -> Result<String> {
     let links = client::list_goal_memory_links(endpoint, goal_id, limit).await?;
     Ok(format_goal_memory_links(&links))
+}
+
+pub async fn run_memory_evidence_list_command(
+    endpoint: String,
+    workspace_id: String,
+    goal_id: Option<String>,
+    session_id: Option<String>,
+    scope: String,
+    limit: usize,
+) -> Result<String> {
+    let chunks =
+        client::list_memory_evidence(endpoint, workspace_id, goal_id, session_id, scope, limit)
+            .await?;
+    Ok(format_memory_evidence(&chunks))
 }
 
 pub async fn run_aggregated_diagnostics_command(

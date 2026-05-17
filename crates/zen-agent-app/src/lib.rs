@@ -15,13 +15,13 @@ mod skill_context;
 mod stewardship;
 mod transcript_projection;
 
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zen_agent_adapters::{
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
@@ -30,14 +30,16 @@ use zen_agent_adapters::{
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
     AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryId, MemoryRecord, PersonalBudgetLimit,
-    ProfileFact, ProfileFactId, ProfileFactState, StewardshipGoal, StewardshipGoalId, WatchTrigger,
-    WatchTriggerId, WorkspaceId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
+    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
+    MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
+    StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
-    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, MemoryStorePort, ProfileFactStorePort,
-    RuntimeEventStorePort, StewardshipStorePort,
+    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, MemoryEvidenceStorePort,
+    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 
 pub use autonomy_policy::{
@@ -56,7 +58,7 @@ pub use channel_ingress::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
-pub use context_recovery::{SessionPromptContext, load_or_rebuild_session_prompt_context};
+pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use follow_up_scheduler::{
     CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
     FollowUpSchedulerTickResult, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
@@ -69,9 +71,9 @@ pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
     ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySnapshot,
     GatewaySubmitPromptResult, InterruptSessionResult, LearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot, LearningIntentSourceSnapshot, MemorySnapshot, PluginSnapshot,
-    ProfileFactSnapshot, RememberedApprovalDecisionSnapshot, RespondApprovalOptions,
-    ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
+    LearningIntentSnapshot, LearningIntentSourceSnapshot, MemoryEvidenceSnapshot, MemorySnapshot,
+    PluginSnapshot, ProfileFactSnapshot, RememberedApprovalDecisionSnapshot,
+    RespondApprovalOptions, ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
     SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
     SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot, SkillCandidateSourceSnapshot,
     SkillRegistryEntrySnapshot, SkillSnapshot, SkillVersionSnapshot, TaskDiagnosticsSnapshot,
@@ -194,6 +196,49 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
         }
         self.inner
             .list_memories_for_context(workspace_id, session_id)
+            .await
+    }
+}
+
+#[async_trait]
+impl MemoryEvidenceStorePort for FaultInjectingMemoryStore {
+    async fn ingest_memory_evidence(
+        &self,
+        batch: MemoryEvidenceIngestBatch,
+    ) -> Result<MemoryEvidenceIngestReceipt> {
+        self.inner.ingest_memory_evidence(batch).await
+    }
+
+    async fn get_memory_evidence_chunk(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Option<MemoryEvidenceChunk>> {
+        self.inner.get_memory_evidence_chunk(chunk_id).await
+    }
+
+    async fn list_memory_evidence(
+        &self,
+        query: MemoryEvidenceQuery,
+    ) -> Result<Vec<MemoryEvidenceChunk>> {
+        self.inner.list_memory_evidence(query).await
+    }
+
+    async fn list_memory_evidence_source_links(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Vec<MemoryEvidenceSourceLink>> {
+        self.inner.list_memory_evidence_source_links(chunk_id).await
+    }
+
+    async fn update_memory_evidence_lifecycle(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+        lifecycle: MemoryEvidenceLifecycleState,
+        review_state: MemoryEvidenceReviewState,
+        reason: Option<String>,
+    ) -> Result<Option<MemoryEvidenceChunk>> {
+        self.inner
+            .update_memory_evidence_lifecycle(chunk_id, lifecycle, review_state, reason)
             .await
     }
 }
@@ -882,8 +927,8 @@ pub async fn build_projection_read_test_service_with_database_url(
     ))
 }
 
-pub async fn build_memory_recall_failing_test_service()
--> anyhow::Result<RecallFailingTestAppService> {
+pub async fn build_memory_recall_failing_test_service(
+) -> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-recall-failing-app-{}.sqlite3",
@@ -976,8 +1021,8 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
     ))
 }
 
-pub async fn build_profile_recall_failing_test_service()
--> anyhow::Result<ProfileRecallFailingTestAppService> {
+pub async fn build_profile_recall_failing_test_service(
+) -> anyhow::Result<ProfileRecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-profile-recall-failing-app-{}.sqlite3",
@@ -1020,8 +1065,8 @@ pub async fn build_profile_recall_failing_test_service()
     ))
 }
 
-pub async fn build_autonomy_audit_write_failing_test_service()
--> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
+pub async fn build_autonomy_audit_write_failing_test_service(
+) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-autonomy-audit-write-failing-app-{}.sqlite3",

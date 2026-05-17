@@ -87,7 +87,9 @@ async fn transcript_projection_ignores_policy_budget_and_sandbox_events() -> Res
 async fn transcript_projection_ignores_channel_prompt_evidence_events() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
     service
         .approve_channel_binding(zen_agent_app::ChannelBindingReviewRequest {
             adapter_id: "email.default".to_owned(),

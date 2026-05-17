@@ -10,8 +10,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
-    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch,
-    TransportSendOutcome, TransportTestResult,
+    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
+    TransportTestResult,
 };
 
 #[tokio::test]
@@ -68,10 +68,7 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
             })
         }
 
-        async fn poll_inbound(
-            &self,
-            cursor: Option<String>,
-        ) -> anyhow::Result<TransportPollBatch> {
+        async fn poll_inbound(&self, cursor: Option<String>) -> anyhow::Result<TransportPollBatch> {
             Ok(TransportPollBatch {
                 adapter_id: "email.default".to_owned(),
                 cursor,

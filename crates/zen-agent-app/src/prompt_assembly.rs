@@ -1,11 +1,13 @@
 use crate::{
-    channel_ingress::ChannelPromptEvidenceSnapshot, memory_context::render_memory_context,
+    channel_ingress::ChannelPromptEvidenceSnapshot,
+    memory_context::{render_memory_context, render_memory_evidence_summary},
     skill_context::render_skill_context,
 };
 use anyhow::Result;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, MemoryRecord, ModelMessage, ProfileFact, RuntimeEventKind,
-    RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
+    RuntimeEventKind, RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload,
+    UserPromptSubmittedPayload,
 };
 
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
@@ -76,6 +78,7 @@ pub fn render_channel_prompt_evidence(evidence: Option<&ChannelPromptEvidenceSna
 pub fn assemble_turn_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
@@ -86,6 +89,7 @@ pub fn assemble_turn_messages(
     let (mut messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        memory_evidence_chunks,
         profile_facts,
         skill_blocks,
         channel_evidence,
@@ -108,6 +112,7 @@ pub fn assemble_turn_messages(
 pub fn assemble_turn_messages_with_trace(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
@@ -124,6 +129,7 @@ pub fn assemble_turn_messages_with_trace(
     let (mut messages, mut trace) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        memory_evidence_chunks,
         profile_facts,
         skill_blocks,
         channel_evidence,
@@ -150,6 +156,7 @@ pub fn assemble_turn_messages_with_trace(
 pub fn assemble_replay_messages(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
@@ -159,6 +166,7 @@ pub fn assemble_replay_messages(
     let (messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
+        memory_evidence_chunks,
         profile_facts,
         skill_blocks,
         channel_evidence,
@@ -180,6 +188,7 @@ pub fn assemble_replay_messages(
 pub fn assemble_replay_messages_with_trace(
     workspace_id: &str,
     memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
@@ -200,6 +209,7 @@ pub fn assemble_replay_messages_with_trace(
     system.push_str(&render_profile_context(profile_facts));
     system.push_str(&render_skill_context(skill_blocks));
     system.push_str(&render_channel_prompt_evidence(channel_evidence));
+    system.push_str(&render_memory_evidence_summary(memory_evidence_chunks));
     if let Some(block) = compressed_context {
         system.push_str("\n\n");
         system.push_str(block);

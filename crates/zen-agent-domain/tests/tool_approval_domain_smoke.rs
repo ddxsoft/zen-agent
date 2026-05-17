@@ -1,6 +1,6 @@
 use zen_agent_domain::{
-    ApprovalRequestState, ToolCallLifecycleState, ToolRuntimeContractKind, ToolRuntimeMatrixRow,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolRuntimeOutcome,
+    ApprovalRequestState, ToolCallLifecycleState, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 
 #[test]

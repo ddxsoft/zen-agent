@@ -311,7 +311,9 @@ impl LearningIntent {
             return Err(anyhow!("learning intent workspace_id must not be empty"));
         }
         if self.proposed_content.trim().is_empty() {
-            return Err(anyhow!("learning intent proposed_content must not be empty"));
+            return Err(anyhow!(
+                "learning intent proposed_content must not be empty"
+            ));
         }
         if self.confidence > 100 {
             return Err(anyhow!("learning intent confidence must be <= 100"));

@@ -3,8 +3,14 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
-use zen_agent_domain::{MemoryRecord, SessionId, SessionLifecycleState, SessionRecord};
-use zen_agent_ports::{MemoryStorePort, SessionStorePort};
+use zen_agent_domain::{
+    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
+    MemoryEvidenceSourceLink, MemoryRecord, SessionId, SessionLifecycleState, SessionRecord,
+    TaskId,
+};
+use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort};
 
 #[tokio::test]
 async fn sqlite_store_persists_and_filters_memory_by_context() -> Result<()> {
@@ -73,6 +79,193 @@ async fn sqlite_store_rejects_invalid_scope_link_combinations() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_memory_evidence_ingest_is_deterministic_and_dedupes_chunks() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-evidence-dedupe");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let batch = make_memory_evidence_batch(
+        "runtime:event-1",
+        "stable fact",
+        0,
+        Some(session.session_id.clone()),
+        Some("goal-1"),
+    )?;
+
+    let first = store.ingest_memory_evidence(batch.clone()).await?;
+    let second = store.ingest_memory_evidence(batch).await?;
+
+    assert_eq!(first.admitted_count, 1);
+    assert_eq!(second.admitted_count, 0);
+    assert_eq!(second.duplicate_count, 1);
+    let loaded = store
+        .get_memory_evidence_chunk(&first.chunk_ids[0])
+        .await?
+        .expect("chunk");
+    assert_eq!(loaded.normalized_content, "stable fact");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_evidence_duplicate_chunk_merges_source_links() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-evidence-source-links");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let batch = make_memory_evidence_batch(
+        "runtime:event-1",
+        "stable fact",
+        0,
+        Some(session.session_id.clone()),
+        Some("goal-1"),
+    )?;
+    let receipt = store.ingest_memory_evidence(batch.clone()).await?;
+
+    let mut duplicate = batch.clone();
+    duplicate.source_links.push(MemoryEvidenceSourceLink {
+        chunk_id: duplicate.chunks[0].chunk_id.clone(),
+        source_kind: MemoryEvidenceSourceKind::Manual,
+        source_identity: "manual:operator-note".to_owned(),
+        source_detail_json: "{\"note\":\"merged\"}".to_owned(),
+        created_at: OffsetDateTime::UNIX_EPOCH,
+    });
+    store.ingest_memory_evidence(duplicate).await?;
+
+    let links = store
+        .list_memory_evidence_source_links(&receipt.chunk_ids[0])
+        .await?;
+    assert_eq!(links.len(), 2);
+    assert!(links
+        .iter()
+        .any(|link| link.source_identity == "runtime:event-1"));
+    assert!(links
+        .iter()
+        .any(|link| link.source_identity == "manual:operator-note"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_evidence_reopens_with_provenance() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-evidence-reopen");
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    first.create_session(session.clone()).await?;
+    let receipt = first
+        .ingest_memory_evidence(make_memory_evidence_batch(
+            "runtime:event-1",
+            "stable fact",
+            0,
+            Some(session.session_id.clone()),
+            Some("goal-1"),
+        )?)
+        .await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_memory_evidence_chunk(&receipt.chunk_ids[0])
+        .await?
+        .expect("chunk");
+
+    assert_eq!(loaded.provenance.source_identity, "runtime:event-1");
+    assert_eq!(loaded.provenance.source_kind.as_str(), "RUNTIME_EVENT");
+    assert_eq!(loaded.provenance.source_goal_id.as_deref(), Some("goal-1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_evidence_goal_session_workspace_views_are_scoped() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-evidence-scopes");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first_session = make_idle_session();
+    let second_session = make_idle_session();
+    store.create_session(first_session.clone()).await?;
+    store.create_session(second_session.clone()).await?;
+
+    store
+        .ingest_memory_evidence(make_memory_evidence_batch(
+            "runtime:goal",
+            "goal scoped fact",
+            0,
+            Some(first_session.session_id.clone()),
+            Some("goal-1"),
+        )?)
+        .await?;
+    store
+        .ingest_memory_evidence(make_memory_evidence_batch(
+            "runtime:session",
+            "session scoped fact",
+            0,
+            Some(first_session.session_id.clone()),
+            None,
+        )?)
+        .await?;
+    store
+        .ingest_memory_evidence(make_memory_evidence_batch(
+            "runtime:workspace",
+            "workspace scoped fact",
+            0,
+            None,
+            None,
+        )?)
+        .await?;
+    store
+        .ingest_memory_evidence(make_memory_evidence_batch(
+            "runtime:other-session",
+            "other session fact",
+            0,
+            Some(second_session.session_id.clone()),
+            None,
+        )?)
+        .await?;
+
+    let goal = store
+        .list_memory_evidence(MemoryEvidenceQuery {
+            workspace_id: "default".to_owned(),
+            scope: MemoryEvidenceRetrievalScope::Goal,
+            goal_id: Some("goal-1".to_owned()),
+            session_id: None,
+            include_lifecycle_states: None,
+            include_review_states: None,
+            limit: 10,
+        })
+        .await?;
+    let session = store
+        .list_memory_evidence(MemoryEvidenceQuery {
+            workspace_id: "default".to_owned(),
+            scope: MemoryEvidenceRetrievalScope::Session,
+            goal_id: None,
+            session_id: Some(first_session.session_id.clone()),
+            include_lifecycle_states: None,
+            include_review_states: None,
+            limit: 10,
+        })
+        .await?;
+    let workspace = store
+        .list_memory_evidence(MemoryEvidenceQuery {
+            workspace_id: "default".to_owned(),
+            scope: MemoryEvidenceRetrievalScope::Workspace,
+            goal_id: None,
+            session_id: None,
+            include_lifecycle_states: None,
+            include_review_states: None,
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(goal.len(), 1);
+    assert_eq!(goal[0].normalized_content, "goal scoped fact");
+    assert_eq!(session.len(), 2);
+    assert!(session
+        .iter()
+        .all(|chunk| chunk.normalized_content != "other session fact"));
+    assert_eq!(workspace.len(), 4);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -126,4 +319,54 @@ fn make_workspace_memory(workspace_id: &str, title: &str, content: &str) -> Memo
         content.to_owned(),
         OffsetDateTime::now_utc(),
     )
+}
+
+fn make_memory_evidence_batch(
+    source_identity: &str,
+    content: &str,
+    chunk_index: u32,
+    session_id: Option<SessionId>,
+    goal_id: Option<&str>,
+) -> Result<MemoryEvidenceIngestBatch> {
+    let provenance = MemoryEvidenceProvenance {
+        source_kind: MemoryEvidenceSourceKind::RuntimeEvent,
+        source_identity: source_identity.to_owned(),
+        source_session_id: session_id.clone(),
+        source_task_id: Some(TaskId(Uuid::from_u128(10))),
+        source_goal_id: goal_id.map(str::to_owned),
+        source_tool_call_id: None,
+        source_channel_id: None,
+        source_runtime_event_id: Some(source_identity.to_owned()),
+        captured_at: OffsetDateTime::UNIX_EPOCH,
+        normalization_version: "v0.5.3-m3-norm-v1".to_owned(),
+    };
+    let chunk_id = MemoryEvidenceChunkId::from_content_address(
+        content,
+        provenance.source_kind.as_str(),
+        &provenance.source_identity,
+        chunk_index,
+        &provenance.normalization_version,
+    );
+    Ok(MemoryEvidenceIngestBatch {
+        workspace_id: "default".to_owned(),
+        chunks: vec![MemoryEvidenceChunk::new(
+            chunk_id.clone(),
+            "default",
+            content,
+            chunk_index,
+            80,
+            MemoryEvidenceLifecycleState::Admitted,
+            MemoryEvidenceReviewState::Accepted,
+            provenance,
+            OffsetDateTime::UNIX_EPOCH,
+        )?],
+        source_links: vec![MemoryEvidenceSourceLink {
+            chunk_id,
+            source_kind: MemoryEvidenceSourceKind::RuntimeEvent,
+            source_identity: source_identity.to_owned(),
+            source_detail_json: format!("{{\"source\":\"{source_identity}\"}}"),
+            created_at: OffsetDateTime::UNIX_EPOCH,
+        }],
+        created_at: OffsetDateTime::UNIX_EPOCH,
+    })
 }

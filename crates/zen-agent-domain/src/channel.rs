@@ -662,11 +662,7 @@ impl DeliveryAttempt {
         self
     }
 
-    pub fn sent(
-        mut self,
-        adapter_payload_hash: impl Into<String>,
-        now: OffsetDateTime,
-    ) -> Self {
+    pub fn sent(mut self, adapter_payload_hash: impl Into<String>, now: OffsetDateTime) -> Self {
         self.state = DeliveryAttemptState::Sent;
         self.next_attempt_at = None;
         self.last_error = None;
@@ -715,7 +711,10 @@ impl DeliveryAttempt {
     }
 
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.max_attempts > 0, "delivery max attempts must be positive");
+        ensure!(
+            self.max_attempts > 0,
+            "delivery max attempts must be positive"
+        );
         ensure!(
             self.retry_count <= self.max_attempts,
             "delivery retry count cannot exceed max attempts"

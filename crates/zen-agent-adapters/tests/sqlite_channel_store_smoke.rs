@@ -282,7 +282,14 @@ async fn sqlite_channel_store_persists_delivery_retry_diagnostics() -> Result<()
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].state, DeliveryAttemptState::RetryScheduled);
     assert_eq!(due[0].retry_count, 1);
-    assert!(due[0].last_error.as_deref().unwrap().contains("render failed"));
-    assert!(store.get_egress_event(&egress.egress_event_id).await?.is_some());
+    assert!(due[0]
+        .last_error
+        .as_deref()
+        .unwrap()
+        .contains("render failed"));
+    assert!(store
+        .get_egress_event(&egress.egress_event_id)
+        .await?
+        .is_some());
     Ok(())
 }

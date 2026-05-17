@@ -180,7 +180,10 @@ fn high_risk_learning_intent_starts_pending_review() {
     )
     .expect("valid high-risk intent");
 
-    assert_eq!(intent.review_state, LearningIntentReviewState::PendingReview);
+    assert_eq!(
+        intent.review_state,
+        LearningIntentReviewState::PendingReview
+    );
 }
 
 #[test]

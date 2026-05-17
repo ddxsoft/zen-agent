@@ -160,3 +160,57 @@ async fn background_job_task_transitions_are_visible_on_session_runtime_cursor()
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn memory_evidence_ingest_queues_summary_job_with_chunk_ids() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "use a tool to echo hello".to_owned(),
+        )
+        .await?;
+
+    let jobs = service
+        .list_task_background_jobs(submitted.task_id.clone())
+        .await?;
+    let summary_job = jobs
+        .iter()
+        .find(|job| job.job_type == "memory_evidence.summary")
+        .expect("summary job should exist");
+
+    assert_eq!(summary_job.lifecycle_state, "PENDING");
+    assert!(summary_job.payload_json.contains("\"chunk_ids\""));
+    assert!(summary_job.payload_json.contains("mev:"));
+    assert!(summary_job.payload_json.contains("v0.5.3-m3-job-v1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn background_job_rescore_payload_references_chunk_ids_not_raw_transcript() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "use a tool to echo hello".to_owned(),
+        )
+        .await?;
+
+    let jobs = service
+        .list_task_background_jobs(submitted.task_id.clone())
+        .await?;
+    let rescore_job = jobs
+        .iter()
+        .find(|job| job.job_type == "memory_evidence.rescore")
+        .expect("rescore job should exist");
+
+    assert!(rescore_job.payload_json.contains("\"chunk_ids\""));
+    assert!(rescore_job.payload_json.contains("mev:"));
+    assert!(!rescore_job
+        .payload_json
+        .contains("use a tool to echo hello"));
+    assert!(!rescore_job.payload_json.contains("hello world"));
+    Ok(())
+}

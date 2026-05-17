@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -230,7 +230,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -486,6 +486,39 @@ async fn cli_aggregated_diagnostics_renders_session_goal_channel_summary() -> Re
     assert!(rendered.contains("active_goal_id: "));
     assert!(rendered.contains("goal_memory_link_count: "));
     assert!(rendered.contains("latest_draft_status: "));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cli_lists_memory_evidence_for_session_scope() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let started = zen_agent_cli::run_start_session_command(endpoint.clone()).await?;
+    let session_id = extract_field(&started, "session_id");
+    let workspace_id = extract_field(&started, "workspace_id");
+
+    zen_agent_cli::run_prompt_command(
+        endpoint.clone(),
+        session_id.clone(),
+        "use a tool to echo hello".to_owned(),
+    )
+    .await?;
+
+    let rendered = zen_agent_cli::run_memory_evidence_list_command(
+        endpoint.clone(),
+        workspace_id,
+        None,
+        Some(session_id),
+        "SESSION".to_owned(),
+        10,
+    )
+    .await?;
+
+    assert!(rendered.contains("chunk_id: mev:"));
+    assert!(rendered.contains("source_kind: TOOL_OUTPUT_PROJECTION"));
+    assert!(rendered.contains("lifecycle_state: ADMITTED"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -821,6 +854,30 @@ fn cli_formats_stewardship_goals_followups_and_triggers() {
         cancel_reason: String::new(),
     }];
     assert!(zen_agent_cli::format_follow_ups(&follow_ups).contains("READY"));
+}
+
+#[test]
+fn cli_formats_memory_evidence_snapshots() {
+    let chunks = vec![zen_agent_cli::client::MemoryEvidenceSnapshot {
+        chunk_id: "mev:test".to_owned(),
+        workspace_id: "default".to_owned(),
+        normalized_content: "bounded projection about hello".to_owned(),
+        chunk_index: 0,
+        score: 80,
+        lifecycle_state: "ADMITTED".to_owned(),
+        review_state: "ACCEPTED".to_owned(),
+        provenance: zen_agent_cli::client::MemoryEvidenceProvenanceSnapshot {
+            source_kind: "TOOL_OUTPUT_PROJECTION".to_owned(),
+            source_identity: "tool-output:call-1".to_owned(),
+            source_session_id: "session-1".to_owned(),
+            source_task_id: "task-1".to_owned(),
+            source_goal_id: String::new(),
+        },
+    }];
+    let rendered = zen_agent_cli::format_memory_evidence(&chunks);
+    assert!(rendered.contains("mev:test"));
+    assert!(rendered.contains("TOOL_OUTPUT_PROJECTION"));
+    assert!(rendered.contains("bounded projection"));
 }
 
 #[test]
@@ -1582,7 +1639,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        StartSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, StartSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1595,7 +1652,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1615,7 +1672,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

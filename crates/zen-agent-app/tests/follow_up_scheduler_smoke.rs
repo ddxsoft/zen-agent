@@ -59,7 +59,9 @@ async fn scheduler_tick_marks_due_time_followup_ready_without_running_autonomous
 async fn channel_message_trigger_marks_followup_ready_without_action() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
 
     let session = service.start_session().await?;
     let goal = service
@@ -199,7 +201,9 @@ async fn task_outcome_trigger_marks_followup_ready_without_action() -> anyhow::R
 async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service.ensure_builtin_channel_seeds().await?;
-    service.enable_channel_by_adapter_id("email.default").await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
 
     let session = service.start_session().await?;
     let goal = service
@@ -264,8 +268,16 @@ async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::R
         })
         .await?;
 
-    let triggers = service.list_watch_triggers_for_goal(&goal.goal_id, 10).await?;
-    assert_eq!(triggers.iter().filter(|trigger| trigger.state == "FIRED").count(), 1);
+    let triggers = service
+        .list_watch_triggers_for_goal(&goal.goal_id, 10)
+        .await?;
+    assert_eq!(
+        triggers
+            .iter()
+            .filter(|trigger| trigger.state == "FIRED")
+            .count(),
+        1
+    );
     assert_eq!(
         triggers
             .iter()
@@ -319,8 +331,13 @@ async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyh
     assert_eq!(draft.autonomy_decision_kind, "DRAFT_ONLY");
     assert!(!draft.draft_task_id.is_empty());
     assert_eq!(draft.follow_up_task_id, follow_up.follow_up_task_id);
-    let inspected = service.inspect_task(draft.draft_task_id.clone(), 0, 50).await?;
-    assert!(inspected.task.input_text.contains("Draft a follow-up response"));
+    let inspected = service
+        .inspect_task(draft.draft_task_id.clone(), 0, 50)
+        .await?;
+    assert!(inspected
+        .task
+        .input_text
+        .contains("Draft a follow-up response"));
     assert!(inspected.task.input_text.contains(&goal.goal_id));
     Ok(())
 }
@@ -400,7 +417,8 @@ async fn ask_before_action_followup_escalates_without_draft_task() -> anyhow::Re
 }
 
 #[tokio::test]
-async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() -> anyhow::Result<()> {
+async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() -> anyhow::Result<()>
+{
     let service = build_sqlite_backed_app_service().await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
@@ -432,7 +450,9 @@ async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() ->
         .await?;
 
     assert_eq!(blocked.status, "BLOCKED");
-    assert!(blocked.blocked_reason.contains("prompt guard review required"));
+    assert!(blocked
+        .blocked_reason
+        .contains("prompt guard review required"));
     assert!(blocked.draft_task_id.is_empty());
     Ok(())
 }

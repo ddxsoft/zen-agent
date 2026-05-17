@@ -20,18 +20,16 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
     assert!(experience.source_first_sequence_no >= 1);
     assert!(experience.source_last_sequence_no >= experience.source_first_sequence_no);
     assert!(experience.summary.contains("SUCCEEDED"));
-    assert!(
-        experience
-            .signals
-            .iter()
-            .any(|signal| signal == "task_succeeded")
-    );
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "task_succeeded"));
     Ok(())
 }
 
 #[tokio::test]
-async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure()
--> Result<()> {
+async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_runtime_failure(
+) -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
     let err = service
@@ -56,18 +54,14 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
     assert_eq!(experience.task_id, task_id);
     assert_eq!(experience.outcome, "FAILED");
     assert_eq!(experience.extraction_status, "EXTRACTED");
-    assert!(
-        experience
-            .signals
-            .iter()
-            .any(|signal| signal == "task_failed")
-    );
-    assert!(
-        experience
-            .signals
-            .iter()
-            .any(|signal| signal == "tool_failed")
-    );
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "task_failed"));
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "tool_failed"));
 
     let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
     assert_eq!(diagnostics.latest_tool_outcome.as_deref(), Some("FAILED"));
@@ -127,12 +121,10 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
         .await?
         .expect("experience record");
     assert_eq!(experience.outcome, "ABANDONED");
-    assert!(
-        experience
-            .signals
-            .iter()
-            .any(|signal| signal == "approval_denied")
-    );
+    assert!(experience
+        .signals
+        .iter()
+        .any(|signal| signal == "approval_denied"));
     Ok(())
 }
 
@@ -250,9 +242,8 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
         )
         .await
         .expect_err("pending high-risk intent must not route");
-    assert!(
-        err.to_string()
-            .contains("only approved learning intents can route")
-    );
+    assert!(err
+        .to_string()
+        .contains("only approved learning intents can route"));
     Ok(())
 }

@@ -96,6 +96,12 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub ready_follow_up_count: u32,
     pub watch_trigger_count: u32,
     pub goal_memory_link_count: u32,
+    pub memory_evidence_chunk_count: u32,
+    pub memory_evidence_pending_review_count: u32,
+    pub latest_memory_evidence_chunk_id: Option<String>,
+    pub latest_memory_evidence_source_kind: Option<String>,
+    pub latest_memory_evidence_lifecycle_state: Option<String>,
+    pub memory_evidence_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use uuid::Uuid;
+use zen_agent_app::CreateStewardshipGoalRequest;
 
 #[tokio::test]
 async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_context() -> Result<()>
@@ -181,6 +182,114 @@ async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
         .expect_err("missing session should be terminal");
 
     assert!(error.to_string().contains("session not found"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn tool_output_projection_ingests_admitted_bounded_memory_evidence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "use a tool to echo hello".to_owned(),
+        )
+        .await?;
+
+    let chunks = service
+        .list_memory_evidence_for_session(started.session_id.clone(), 10)
+        .await?;
+    assert!(chunks.iter().any(|chunk| {
+        chunk.source_kind == "TOOL_OUTPUT_PROJECTION"
+            && chunk.lifecycle_state == "ADMITTED"
+            && chunk.review_state == "ACCEPTED"
+            && chunk.normalized_content.contains("hello")
+            && chunk.normalized_content.len() <= 1200
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn learning_intent_route_result_ingests_memory_evidence_source() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "remember that I prefer concise implementation plans".to_owned(),
+        )
+        .await?;
+    let intent = service
+        .list_learning_intents(
+            started.workspace_id.clone(),
+            Some("PENDING_REVIEW".to_owned()),
+            10,
+        )
+        .await?
+        .into_iter()
+        .next()
+        .expect("learning intent");
+    let approved = service
+        .review_learning_intent(
+            intent.learning_intent_id,
+            "APPROVED".to_owned(),
+            "operator".to_owned(),
+            "approve for memory evidence".to_owned(),
+        )
+        .await?
+        .expect("approved");
+    service
+        .route_learning_intent(
+            approved.learning_intent_id,
+            "operator".to_owned(),
+            "route to profile".to_owned(),
+        )
+        .await?;
+
+    let chunks = service
+        .list_memory_evidence_for_session(started.session_id, 10)
+        .await?;
+    assert!(chunks.iter().any(|chunk| {
+        chunk.source_kind == "LEARNING_INTENT_ROUTE_RESULT"
+            && chunk.normalized_content.contains("PROFILE_FACT")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_or_empty_source_is_dropped_not_injected() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Dropped evidence".to_owned(),
+            success_criteria: "Dropped evidence stays out of prompt.".to_owned(),
+            stewardship_scope: "memory evidence".to_owned(),
+        })
+        .await?;
+
+    let dropped = service
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            Some(goal.goal_id.clone()),
+            "   \n\n\t  ".to_owned(),
+        )
+        .await?;
+    assert_eq!(dropped.lifecycle_state, "DROPPED");
+
+    let chunks = service
+        .list_memory_evidence_for_session(started.session_id.clone(), 10)
+        .await?;
+    assert!(chunks
+        .iter()
+        .all(|chunk| chunk.chunk_id != dropped.chunk_id));
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .await?;
+    assert!(!captured[0].content.contains("MEMORY EVIDENCE SUMMARY"));
     Ok(())
 }
 

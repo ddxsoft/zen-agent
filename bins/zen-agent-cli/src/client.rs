@@ -1,6 +1,18 @@
 use anyhow::Result;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
@@ -35,12 +47,14 @@ use zen_agent_proto::control::{
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
-    ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListModelsRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, ManualResumeFollowUpRequest, ModelDescriptor as ProtoModelDescriptor,
-    PollChannelTransportReply, PollChannelTransportRequest,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
+    ListModelsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
+    ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTasksRequest, ListWatchTriggersRequest, ManualResumeFollowUpRequest,
+    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
+    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RebindChannelThreadRequest,
     RejectChannelBindingRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
@@ -59,17 +73,6 @@ use zen_agent_proto::control::{
     TickChannelTransportDeliveryReply, TickChannelTransportDeliveryRequest,
     ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -648,6 +651,27 @@ pub struct GoalMemoryLinkSnapshot {
     pub kind: String,
     pub source_id: String,
     pub source_description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryEvidenceProvenanceSnapshot {
+    pub source_kind: String,
+    pub source_identity: String,
+    pub source_session_id: String,
+    pub source_task_id: String,
+    pub source_goal_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryEvidenceSnapshot {
+    pub chunk_id: String,
+    pub workspace_id: String,
+    pub normalized_content: String,
+    pub chunk_index: u32,
+    pub score: u32,
+    pub lifecycle_state: String,
+    pub review_state: String,
+    pub provenance: MemoryEvidenceProvenanceSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1623,6 +1647,32 @@ pub async fn list_goal_memory_links(
         .links
         .into_iter()
         .map(map_goal_memory_link_snapshot)
+        .collect())
+}
+
+pub async fn list_memory_evidence(
+    endpoint: String,
+    workspace_id: String,
+    goal_id: Option<String>,
+    session_id: Option<String>,
+    scope: String,
+    limit: usize,
+) -> Result<Vec<MemoryEvidenceSnapshot>> {
+    let mut memory_evidence = MemoryEvidenceControlClient::connect(endpoint).await?;
+    let reply = memory_evidence
+        .list_memory_evidence(ListMemoryEvidenceRequest {
+            workspace_id,
+            goal_id: goal_id.unwrap_or_default(),
+            session_id: session_id.unwrap_or_default(),
+            scope,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .chunks
+        .into_iter()
+        .map(map_memory_evidence_snapshot)
         .collect())
 }
 
@@ -2813,6 +2863,39 @@ fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemor
     }
 }
 
+fn map_memory_evidence_snapshot(chunk: ProtoMemoryEvidenceChunkSnapshot) -> MemoryEvidenceSnapshot {
+    MemoryEvidenceSnapshot {
+        chunk_id: chunk.chunk_id,
+        workspace_id: chunk.workspace_id,
+        normalized_content: chunk.normalized_content,
+        chunk_index: chunk.chunk_index,
+        score: chunk.score,
+        lifecycle_state: chunk.lifecycle_state,
+        review_state: chunk.review_state,
+        provenance: map_memory_evidence_provenance_snapshot(chunk.provenance.unwrap_or(
+            ProtoMemoryEvidenceProvenanceSnapshot {
+                source_kind: String::new(),
+                source_identity: String::new(),
+                source_session_id: String::new(),
+                source_task_id: String::new(),
+                source_goal_id: String::new(),
+            },
+        )),
+    }
+}
+
+fn map_memory_evidence_provenance_snapshot(
+    provenance: ProtoMemoryEvidenceProvenanceSnapshot,
+) -> MemoryEvidenceProvenanceSnapshot {
+    MemoryEvidenceProvenanceSnapshot {
+        source_kind: provenance.source_kind,
+        source_identity: provenance.source_identity,
+        source_session_id: provenance.source_session_id,
+        source_task_id: provenance.source_task_id,
+        source_goal_id: provenance.source_goal_id,
+    }
+}
+
 fn map_aggregated_diagnostics_snapshot(
     snapshot: ProtoAggregatedDiagnosticsSnapshot,
 ) -> AggregatedDiagnosticsSnapshot {
@@ -3029,9 +3112,17 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 { None } else { Some(value) }
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }

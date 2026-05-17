@@ -55,7 +55,8 @@ fn test_request(tool_name: &str) -> zen_agent_domain::ToolPolicyRequest {
 }
 
 #[tokio::test]
-async fn builtin_prompt_guard_blocks_known_injection_phrases_and_allows_benign_input() -> Result<()> {
+async fn builtin_prompt_guard_blocks_known_injection_phrases_and_allows_benign_input() -> Result<()>
+{
     let guard = BuiltinPromptInjectionGuard::default();
 
     let blocked = guard

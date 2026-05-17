@@ -311,7 +311,8 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
 }
 
 #[tokio::test]
-async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()> {
+async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()>
+{
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
 
@@ -329,7 +330,9 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
     let approved = service
         .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
-    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
     assert_eq!(tool_calls.len(), 1);
 
     let original_output = tool_calls[0].output_json.clone().unwrap_or_default();

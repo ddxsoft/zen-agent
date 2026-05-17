@@ -50,9 +50,7 @@ impl RuntimeEventKind {
             Self::ChannelPromptEvidenceRecorded => "ChannelPromptEvidenceRecorded",
             Self::DraftFollowUpResumeCreated => "DraftFollowUpResumeCreated",
             Self::DraftFollowUpResumeBlocked => "DraftFollowUpResumeBlocked",
-            Self::DraftFollowUpResumeApprovalEscalated => {
-                "DraftFollowUpResumeApprovalEscalated"
-            }
+            Self::DraftFollowUpResumeApprovalEscalated => "DraftFollowUpResumeApprovalEscalated",
             Self::PromptGuardVerdictRecorded => "PromptGuardVerdictRecorded",
             Self::ModelCallStarted => "ModelCallStarted",
             Self::ModelCallCompleted => "ModelCallCompleted",

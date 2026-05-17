@@ -2,8 +2,13 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
-use zen_agent_domain::{MemoryId, MemoryRecord, MemoryScope, SessionId, TaskId};
-use zen_agent_ports::MemoryStorePort;
+use zen_agent_domain::{
+    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
+    MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
+    MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecord, MemoryScope, SessionId, TaskId,
+};
+use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
 use super::session_store::{format_timestamp, parse_timestamp};
 use super::SqliteRuntimeStateStore;
@@ -122,6 +127,228 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
     }
 }
 
+#[async_trait]
+impl MemoryEvidenceStorePort for SqliteRuntimeStateStore {
+    async fn ingest_memory_evidence(
+        &self,
+        batch: MemoryEvidenceIngestBatch,
+    ) -> Result<MemoryEvidenceIngestReceipt> {
+        let mut tx = self.pool.begin().await?;
+        let mut admitted_count = 0u32;
+        let mut dropped_count = 0u32;
+        let mut duplicate_count = 0u32;
+        let mut chunk_ids = Vec::with_capacity(batch.chunks.len());
+
+        for chunk in &batch.chunks {
+            chunk.validate()?;
+            chunk_ids.push(chunk.chunk_id.clone());
+            let result = sqlx::query(
+                r#"
+                INSERT OR IGNORE INTO memory_evidence_chunks (
+                    chunk_id, workspace_id, normalized_content, content_byte_count, chunk_index, score,
+                    lifecycle_state, review_state, source_kind, source_identity, source_session_id,
+                    source_task_id, source_goal_id, source_tool_call_id, source_channel_id,
+                    source_runtime_event_id, captured_at, normalization_version, drop_reason,
+                    created_at, updated_at
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                "#,
+            )
+            .bind(chunk.chunk_id.0.clone())
+            .bind(chunk.workspace_id.clone())
+            .bind(chunk.normalized_content.clone())
+            .bind(chunk.content_byte_count as i64)
+            .bind(chunk.chunk_index as i64)
+            .bind(i64::from(chunk.score))
+            .bind(chunk.lifecycle_state.as_str())
+            .bind(chunk.review_state.as_str())
+            .bind(chunk.provenance.source_kind.as_str())
+            .bind(chunk.provenance.source_identity.clone())
+            .bind(chunk.provenance.source_session_id.as_ref().map(|id| id.0.to_string()))
+            .bind(chunk.provenance.source_task_id.as_ref().map(|id| id.0.to_string()))
+            .bind(chunk.provenance.source_goal_id.clone())
+            .bind(chunk.provenance.source_tool_call_id.clone())
+            .bind(chunk.provenance.source_channel_id.clone())
+            .bind(chunk.provenance.source_runtime_event_id.clone())
+            .bind(format_timestamp(chunk.provenance.captured_at)?)
+            .bind(chunk.provenance.normalization_version.clone())
+            .bind(chunk.drop_reason.clone())
+            .bind(format_timestamp(chunk.created_at)?)
+            .bind(format_timestamp(chunk.updated_at)?)
+            .execute(&mut *tx)
+            .await?;
+
+            if result.rows_affected() == 0 {
+                duplicate_count += 1;
+            } else if matches!(chunk.lifecycle_state, MemoryEvidenceLifecycleState::Dropped) {
+                dropped_count += 1;
+            } else {
+                admitted_count += 1;
+            }
+
+            for link in batch
+                .source_links
+                .iter()
+                .filter(|link| link.chunk_id == chunk.chunk_id)
+            {
+                sqlx::query(
+                    r#"
+                    INSERT OR IGNORE INTO memory_evidence_source_links (
+                        chunk_id, source_kind, source_identity, source_detail_json, created_at
+                    )
+                    VALUES (?1, ?2, ?3, ?4, ?5)
+                    "#,
+                )
+                .bind(link.chunk_id.0.clone())
+                .bind(link.source_kind.as_str())
+                .bind(link.source_identity.clone())
+                .bind(link.source_detail_json.clone())
+                .bind(format_timestamp(link.created_at)?)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        tx.commit().await?;
+
+        Ok(MemoryEvidenceIngestReceipt {
+            admitted_count,
+            dropped_count,
+            duplicate_count,
+            chunk_ids,
+            degraded_reason: None,
+        })
+    }
+
+    async fn get_memory_evidence_chunk(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Option<MemoryEvidenceChunk>> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                chunk_id, workspace_id, normalized_content, content_byte_count, chunk_index, score,
+                lifecycle_state, review_state, source_kind, source_identity, source_session_id,
+                source_task_id, source_goal_id, source_tool_call_id, source_channel_id,
+                source_runtime_event_id, captured_at, normalization_version, drop_reason,
+                created_at, updated_at
+            FROM memory_evidence_chunks
+            WHERE chunk_id = ?1
+            "#,
+        )
+        .bind(chunk_id.0.clone())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_memory_evidence_chunk_row).transpose()
+    }
+
+    async fn list_memory_evidence(
+        &self,
+        query: MemoryEvidenceQuery,
+    ) -> Result<Vec<MemoryEvidenceChunk>> {
+        let lifecycle_filter = normalize_lifecycle_filters(query.include_lifecycle_states.as_ref());
+        let review_filter = normalize_review_filters(query.include_review_states.as_ref());
+        let scope_kind = query.scope.as_str();
+
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                chunk_id, workspace_id, normalized_content, content_byte_count, chunk_index, score,
+                lifecycle_state, review_state, source_kind, source_identity, source_session_id,
+                source_task_id, source_goal_id, source_tool_call_id, source_channel_id,
+                source_runtime_event_id, captured_at, normalization_version, drop_reason,
+                created_at, updated_at
+            FROM memory_evidence_chunks
+            WHERE workspace_id = ?1
+              AND (
+                    (?2 = 'GOAL' AND ?3 IS NOT NULL AND source_goal_id = ?3)
+                 OR (?2 = 'SESSION' AND ?4 IS NOT NULL AND source_session_id = ?4)
+                 OR (?2 = 'WORKSPACE')
+              )
+              AND (
+                    (?5 = 1 AND lifecycle_state = 'ADMITTED')
+                 OR (?6 = 1 AND lifecycle_state = 'DROPPED')
+                 OR (?7 = 1 AND lifecycle_state = 'BUFFERED')
+                 OR (?8 = 1 AND lifecycle_state = 'SEALED')
+              )
+              AND (
+                    (?9 = 1 AND review_state = 'ACCEPTED')
+                 OR (?10 = 1 AND review_state = 'PENDING_REVIEW')
+                 OR (?11 = 1 AND review_state = 'REJECTED')
+              )
+            ORDER BY score DESC, updated_at DESC, chunk_id DESC
+            LIMIT ?12
+            "#,
+        )
+        .bind(query.workspace_id)
+        .bind(scope_kind)
+        .bind(query.goal_id)
+        .bind(query.session_id.map(|id| id.0.to_string()))
+        .bind(lifecycle_filter.admitted)
+        .bind(lifecycle_filter.dropped)
+        .bind(lifecycle_filter.buffered)
+        .bind(lifecycle_filter.sealed)
+        .bind(review_filter.accepted)
+        .bind(review_filter.pending_review)
+        .bind(review_filter.rejected)
+        .bind(i64::from(query.limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(map_memory_evidence_chunk_row)
+            .collect()
+    }
+
+    async fn list_memory_evidence_source_links(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+    ) -> Result<Vec<MemoryEvidenceSourceLink>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT chunk_id, source_kind, source_identity, source_detail_json, created_at
+            FROM memory_evidence_source_links
+            WHERE chunk_id = ?1
+            ORDER BY created_at ASC, source_identity ASC
+            "#,
+        )
+        .bind(chunk_id.0.clone())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(map_memory_evidence_source_link_row)
+            .collect()
+    }
+
+    async fn update_memory_evidence_lifecycle(
+        &self,
+        chunk_id: &MemoryEvidenceChunkId,
+        lifecycle: MemoryEvidenceLifecycleState,
+        review_state: MemoryEvidenceReviewState,
+        reason: Option<String>,
+    ) -> Result<Option<MemoryEvidenceChunk>> {
+        let now = format_timestamp(time::OffsetDateTime::now_utc())?;
+        sqlx::query(
+            r#"
+            UPDATE memory_evidence_chunks
+            SET lifecycle_state = ?2, review_state = ?3, drop_reason = ?4, updated_at = ?5
+            WHERE chunk_id = ?1
+            "#,
+        )
+        .bind(chunk_id.0.clone())
+        .bind(lifecycle.as_str())
+        .bind(review_state.as_str())
+        .bind(reason)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+
+        self.get_memory_evidence_chunk(chunk_id).await
+    }
+}
+
 fn map_memory_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryRecord> {
     Ok(MemoryRecord {
         memory_id: MemoryId(Uuid::parse_str(row.get::<&str, _>("memory_id"))?),
@@ -150,5 +377,133 @@ fn parse_memory_scope(value: &str) -> Result<MemoryScope> {
         "WORKSPACE" => Ok(MemoryScope::Workspace),
         "SESSION" => Ok(MemoryScope::Session),
         _ => Err(anyhow!("unknown memory scope: {value}")),
+    }
+}
+
+fn map_memory_evidence_chunk_row(row: sqlx::sqlite::SqliteRow) -> Result<MemoryEvidenceChunk> {
+    Ok(MemoryEvidenceChunk {
+        chunk_id: MemoryEvidenceChunkId(row.get("chunk_id")),
+        workspace_id: row.get("workspace_id"),
+        normalized_content: row.get("normalized_content"),
+        content_byte_count: row.get::<i64, _>("content_byte_count") as usize,
+        chunk_index: row.get::<i64, _>("chunk_index") as u32,
+        score: row.get::<i64, _>("score") as u8,
+        lifecycle_state: parse_memory_evidence_lifecycle_state(row.get("lifecycle_state"))?,
+        review_state: parse_memory_evidence_review_state(row.get("review_state"))?,
+        provenance: MemoryEvidenceProvenance {
+            source_kind: parse_memory_evidence_source_kind(row.get("source_kind"))?,
+            source_identity: row.get("source_identity"),
+            source_session_id: row
+                .get::<Option<String>, _>("source_session_id")
+                .map(|value| Uuid::parse_str(&value))
+                .transpose()?
+                .map(SessionId),
+            source_task_id: row
+                .get::<Option<String>, _>("source_task_id")
+                .map(|value| Uuid::parse_str(&value))
+                .transpose()?
+                .map(TaskId),
+            source_goal_id: row.get("source_goal_id"),
+            source_tool_call_id: row.get("source_tool_call_id"),
+            source_channel_id: row.get("source_channel_id"),
+            source_runtime_event_id: row.get("source_runtime_event_id"),
+            captured_at: parse_timestamp(row.get::<&str, _>("captured_at"))?,
+            normalization_version: row.get("normalization_version"),
+        },
+        drop_reason: row.get("drop_reason"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn map_memory_evidence_source_link_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<MemoryEvidenceSourceLink> {
+    Ok(MemoryEvidenceSourceLink {
+        chunk_id: MemoryEvidenceChunkId(row.get("chunk_id")),
+        source_kind: parse_memory_evidence_source_kind(row.get("source_kind"))?,
+        source_identity: row.get("source_identity"),
+        source_detail_json: row.get("source_detail_json"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    })
+}
+
+fn parse_memory_evidence_source_kind(value: &str) -> Result<MemoryEvidenceSourceKind> {
+    match value {
+        "RUNTIME_EVENT" => Ok(MemoryEvidenceSourceKind::RuntimeEvent),
+        "TRANSCRIPT_ITEM" => Ok(MemoryEvidenceSourceKind::TranscriptItem),
+        "TOOL_OUTPUT_PROJECTION" => Ok(MemoryEvidenceSourceKind::ToolOutputProjection),
+        "CHANNEL_MESSAGE" => Ok(MemoryEvidenceSourceKind::ChannelMessage),
+        "LEARNING_INTENT_ROUTE_RESULT" => Ok(MemoryEvidenceSourceKind::LearningIntentRouteResult),
+        "MANUAL" => Ok(MemoryEvidenceSourceKind::Manual),
+        _ => Err(anyhow!("unknown memory evidence source kind: {value}")),
+    }
+}
+
+fn parse_memory_evidence_lifecycle_state(value: &str) -> Result<MemoryEvidenceLifecycleState> {
+    match value {
+        "ADMITTED" => Ok(MemoryEvidenceLifecycleState::Admitted),
+        "DROPPED" => Ok(MemoryEvidenceLifecycleState::Dropped),
+        "BUFFERED" => Ok(MemoryEvidenceLifecycleState::Buffered),
+        "SEALED" => Ok(MemoryEvidenceLifecycleState::Sealed),
+        _ => Err(anyhow!("unknown memory evidence lifecycle_state: {value}")),
+    }
+}
+
+fn parse_memory_evidence_review_state(value: &str) -> Result<MemoryEvidenceReviewState> {
+    match value {
+        "ACCEPTED" => Ok(MemoryEvidenceReviewState::Accepted),
+        "PENDING_REVIEW" => Ok(MemoryEvidenceReviewState::PendingReview),
+        "REJECTED" => Ok(MemoryEvidenceReviewState::Rejected),
+        _ => Err(anyhow!("unknown memory evidence review_state: {value}")),
+    }
+}
+
+struct LifecycleFilterFlags {
+    admitted: bool,
+    dropped: bool,
+    buffered: bool,
+    sealed: bool,
+}
+
+struct ReviewFilterFlags {
+    accepted: bool,
+    pending_review: bool,
+    rejected: bool,
+}
+
+fn normalize_lifecycle_filters(
+    states: Option<&Vec<MemoryEvidenceLifecycleState>>,
+) -> LifecycleFilterFlags {
+    if let Some(states) = states {
+        LifecycleFilterFlags {
+            admitted: states.contains(&MemoryEvidenceLifecycleState::Admitted),
+            dropped: states.contains(&MemoryEvidenceLifecycleState::Dropped),
+            buffered: states.contains(&MemoryEvidenceLifecycleState::Buffered),
+            sealed: states.contains(&MemoryEvidenceLifecycleState::Sealed),
+        }
+    } else {
+        LifecycleFilterFlags {
+            admitted: true,
+            dropped: false,
+            buffered: false,
+            sealed: false,
+        }
+    }
+}
+
+fn normalize_review_filters(states: Option<&Vec<MemoryEvidenceReviewState>>) -> ReviewFilterFlags {
+    if let Some(states) = states {
+        ReviewFilterFlags {
+            accepted: states.contains(&MemoryEvidenceReviewState::Accepted),
+            pending_review: states.contains(&MemoryEvidenceReviewState::PendingReview),
+            rejected: states.contains(&MemoryEvidenceReviewState::Rejected),
+        }
+    } else {
+        ReviewFilterFlags {
+            accepted: true,
+            pending_review: false,
+            rejected: false,
+        }
     }
 }

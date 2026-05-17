@@ -85,10 +85,9 @@ async fn sqlite_stewardship_store_persists_goal_followup_trigger_and_memory_link
 
 #[tokio::test]
 async fn sqlite_goal_memory_link_record_is_idempotent_by_goal_and_dedupe_key() -> Result<()> {
-    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
-        "stewardship-link-dedupe",
-    ))
-    .await?;
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("stewardship-link-dedupe"))
+            .await?;
     let now = OffsetDateTime::now_utc();
     let goal = store
         .upsert_goal(StewardshipGoal::new(
@@ -129,7 +128,47 @@ async fn sqlite_goal_memory_link_record_is_idempotent_by_goal_and_dedupe_key() -
         .await?;
 
     assert_eq!(first.goal_memory_link_id, second.goal_memory_link_id);
-    assert_eq!(store.list_goal_memory_links(&goal.goal_id, 10).await?.len(), 1);
+    assert_eq!(
+        store.list_goal_memory_links(&goal.goal_id, 10).await?.len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "stewardship-memory-evidence-link",
+    ))
+    .await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Evidence chunk link",
+            "Link evidence chunks.",
+            "memory evidence",
+            now,
+        ))
+        .await?;
+
+    store
+        .record_goal_memory_link(GoalMemoryLink::new(
+            Uuid::new_v4(),
+            goal.goal_id.clone(),
+            GoalMemoryLinkKind::MemoryEvidenceChunk,
+            "mev:abc123".to_owned(),
+            "memory evidence chunk mev:abc123",
+            "MEMORY_EVIDENCE_CHUNK:mev:abc123",
+            80,
+            now,
+        ))
+        .await?;
+
+    let links = store.list_goal_memory_links(&goal.goal_id, 10).await?;
+    assert_eq!(links[0].kind.as_str(), "MEMORY_EVIDENCE_CHUNK");
+    assert_eq!(links[0].source_id, "mev:abc123");
     Ok(())
 }
 

@@ -1,13 +1,13 @@
 use anyhow::Result;
 use zen_agent_app::{
-    ChannelBindingReviewRequest, ChannelIngressRequest, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest, DraftFollowUpResumeRequest, build_memory_aware_test_service,
-    build_sqlite_backed_app_service,
+    build_memory_aware_test_service, build_sqlite_backed_app_service, ChannelBindingReviewRequest,
+    ChannelIngressRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    DraftFollowUpResumeRequest,
 };
 
 #[tokio::test]
-async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth()
--> anyhow::Result<()> {
+async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
+) -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let session = service.start_session().await?;
     let prompt = service
@@ -79,11 +79,9 @@ async fn terminal_task_auto_links_task_and_experience_to_active_goal() -> anyhow
         .await?;
 
     let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
-    assert!(
-        links
-            .iter()
-            .any(|link| link.kind == "TASK" && link.source_id == task.task_id)
-    );
+    assert!(links
+        .iter()
+        .any(|link| link.kind == "TASK" && link.source_id == task.task_id));
     assert!(links.iter().any(|link| link.kind == "EXPERIENCE_RECORD"));
 
     let before = links.len();
@@ -197,11 +195,9 @@ async fn follow_up_lifecycle_auto_links_to_goal_memory() -> Result<()> {
 
     let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
     assert!(links.iter().any(|link| link.kind == "FOLLOW_UP_TASK"));
-    assert!(
-        links
-            .iter()
-            .any(|link| link.kind == "TASK" && link.source_id == draft.draft_task_id)
-    );
+    assert!(links
+        .iter()
+        .any(|link| link.kind == "TASK" && link.source_id == draft.draft_task_id));
     Ok(())
 }
 
@@ -313,6 +309,38 @@ async fn learning_intent_route_auto_links_to_active_goal_memory() -> Result<()> 
     assert!(links.iter().any(|link| {
         link.kind == "LEARNING_INTENT" && link.source_id == approved.learning_intent_id
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
+    let app = build_memory_aware_test_service().await?;
+    let started = app.start_session().await?;
+    let goal = app
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Evidence goal".to_owned(),
+            success_criteria: "Evidence chunks can be linked.".to_owned(),
+            stewardship_scope: "memory evidence".to_owned(),
+        })
+        .await?;
+    let chunk = app
+        .ingest_memory_evidence_for_test(
+            started.session_id.clone(),
+            Some(goal.goal_id.clone()),
+            "stable project constraint".to_owned(),
+        )
+        .await?;
+
+    let link = app
+        .link_memory_evidence_chunk_to_goal_memory(&goal.goal_id, &chunk.chunk_id)
+        .await?;
+    assert_eq!(link.kind, "MEMORY_EVIDENCE_CHUNK");
+    assert_eq!(link.source_id, chunk.chunk_id);
+
+    let links = app.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links
+        .iter()
+        .any(|link| link.kind == "MEMORY_EVIDENCE_CHUNK"));
     Ok(())
 }
 

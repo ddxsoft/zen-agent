@@ -16,7 +16,8 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
         request: ToolOutputCompactionRequest,
     ) -> Result<ToolOutputCompactionResult> {
         let original_byte_count = request.original_output_json.len();
-        let (rule, compacted_output_json) = compact_output(&request.tool_name, &request.original_output_json)?;
+        let (rule, compacted_output_json) =
+            compact_output(&request.tool_name, &request.original_output_json)?;
         let compacted_byte_count = compacted_output_json.len();
         let evidence = ToolOutputCompactionEvidence::new(
             request.tool_call_id,
@@ -34,9 +35,15 @@ impl ToolOutputCompactorPort for BuiltinToolOutputCompactor {
     }
 }
 
-fn compact_output(tool_name: &str, original_output_json: &str) -> Result<(ToolOutputCompactionRule, String)> {
+fn compact_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
     if tool_name != "native.shell.run" {
-        return Ok((ToolOutputCompactionRule::None, original_output_json.to_owned()));
+        return Ok((
+            ToolOutputCompactionRule::None,
+            original_output_json.to_owned(),
+        ));
     }
 
     let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;

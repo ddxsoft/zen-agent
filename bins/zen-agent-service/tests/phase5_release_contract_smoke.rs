@@ -42,9 +42,7 @@ fn phase5_milestones_and_roadmap_link_v0_1_release_artifacts() {
     assert!(phase5.contains("2026-05-05-p5-m5-v0-1-release-closure-implementation-plan.md"));
     assert!(phase5.contains("2026-05-05-zen-agent-v0.1-release-notes.md"));
     assert!(phase5.contains("2026-05-05-zen-agent-v0.1-known-limitations.md"));
-    assert!(
-        phase5.contains("2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md")
-    );
+    assert!(phase5.contains("2026-05-05-zen-agent-v0.1-release-validation-and-rollback-runbook.md"));
 }
 
 #[test]
@@ -309,4 +307,29 @@ fn v0_5_3_m2_docs_freeze_learning_intent_evidence() {
     assert!(notes.contains("PROFILE_FACT_UPDATE"));
     assert!(notes.contains("SKILL_CANDIDATE"));
     assert!(notes.contains("does not activate skill"));
+}
+
+#[test]
+fn v0_5_3_m3_docs_freeze_memory_evidence_contract_and_operator_notes() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.3-m3-memory-evidence-notes.md",
+    );
+
+    assert!(matrix.contains("| `v0.5.3` | memory evidence tree lite | `V0.5.3-M3`"));
+    assert!(matrix.contains("crates/zen-agent-domain/tests/memory_domain_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-adapters/tests/sqlite_memory_runtime_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/background_job_runtime_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-cli/tests/cli_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-tui/tests/tui_smoke.rs"));
+    assert!(matrix.contains("| covered |"));
+    assert!(milestones.contains("### V0.5.3-M3：Memory Evidence Tree Lite"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-17"));
+    assert!(milestones.contains("Memory Evidence Tree Lite"));
+    assert!(notes.contains("content-addressed"));
+    assert!(notes.contains("ADMITTED + ACCEPTED"));
+    assert!(notes.contains("do not own truth"));
 }

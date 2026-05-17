@@ -621,6 +621,52 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS memory_evidence_chunks (
+            chunk_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            normalized_content TEXT NOT NULL,
+            content_byte_count INTEGER NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            score INTEGER NOT NULL,
+            lifecycle_state TEXT NOT NULL CHECK(lifecycle_state IN ('ADMITTED','DROPPED','BUFFERED','SEALED')),
+            review_state TEXT NOT NULL CHECK(review_state IN ('ACCEPTED','PENDING_REVIEW','REJECTED')),
+            source_kind TEXT NOT NULL,
+            source_identity TEXT NOT NULL,
+            source_session_id TEXT NULL,
+            source_task_id TEXT NULL,
+            source_goal_id TEXT NULL,
+            source_tool_call_id TEXT NULL,
+            source_channel_id TEXT NULL,
+            source_runtime_event_id TEXT NULL,
+            captured_at TEXT NOT NULL,
+            normalization_version TEXT NOT NULL,
+            drop_reason TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS memory_evidence_source_links (
+            chunk_id TEXT NOT NULL,
+            source_kind TEXT NOT NULL,
+            source_identity TEXT NOT NULL,
+            source_detail_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (chunk_id, source_kind, source_identity),
+            FOREIGN KEY(chunk_id) REFERENCES memory_evidence_chunks(chunk_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS stewardship_goals (
             goal_id TEXT PRIMARY KEY,
             workspace_id TEXT NOT NULL,
@@ -738,7 +784,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE TABLE IF NOT EXISTS goal_memory_links (
             goal_memory_link_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT')),
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT','MEMORY_EVIDENCE_CHUNK')),
             source_id TEXT NOT NULL,
             source_description TEXT NOT NULL,
             dedupe_key TEXT NOT NULL DEFAULT '',
@@ -1105,6 +1151,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_memories_source_task
         ON memories(source_task_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_evidence_goal_view
+        ON memory_evidence_chunks(workspace_id, source_goal_id, lifecycle_state, review_state, score DESC, updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_evidence_session_view
+        ON memory_evidence_chunks(workspace_id, source_session_id, lifecycle_state, review_state, score DESC, updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_evidence_workspace_view
+        ON memory_evidence_chunks(workspace_id, lifecycle_state, review_state, score DESC, updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_memory_evidence_source_identity
+        ON memory_evidence_chunks(source_kind, source_identity);
         "#,
     )
     .execute(pool)

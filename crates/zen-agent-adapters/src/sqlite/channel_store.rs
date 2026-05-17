@@ -501,7 +501,10 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         Ok(event)
     }
 
-    async fn get_egress_event(&self, egress_event_id: &EgressEventId) -> Result<Option<EgressEvent>> {
+    async fn get_egress_event(
+        &self,
+        egress_event_id: &EgressEventId,
+    ) -> Result<Option<EgressEvent>> {
         let row = sqlx::query(
             r#"
             SELECT egress_event_id, channel_id, thread_binding_id, kind, body_text, created_at

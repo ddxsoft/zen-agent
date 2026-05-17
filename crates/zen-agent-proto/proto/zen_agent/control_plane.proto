@@ -826,6 +826,37 @@ message BackgroundJobSnapshot {
   string output_json = 6;
 }
 
+message MemoryEvidenceProvenanceSnapshot {
+  string source_kind = 1;
+  string source_identity = 2;
+  string source_session_id = 3;
+  string source_task_id = 4;
+  string source_goal_id = 5;
+}
+
+message MemoryEvidenceChunkSnapshot {
+  string chunk_id = 1;
+  string workspace_id = 2;
+  string normalized_content = 3;
+  uint32 chunk_index = 4;
+  uint32 score = 5;
+  string lifecycle_state = 6;
+  string review_state = 7;
+  MemoryEvidenceProvenanceSnapshot provenance = 8;
+}
+
+message ListMemoryEvidenceRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string session_id = 3;
+  string scope = 4;
+  uint32 limit = 5;
+}
+
+message ListMemoryEvidenceReply {
+  repeated MemoryEvidenceChunkSnapshot chunks = 1;
+}
+
 message RuntimeEventSnapshot {
   uint64 sequence_no = 1;
   string event_type = 2;
@@ -956,6 +987,14 @@ message GetSessionDiagnosticsReply {
   string latest_learning_intent_state = 57;
   string latest_learning_route_target = 58;
   string learning_degraded_reason = 59;
+  uint32 memory_evidence_chunk_count = 60;
+  uint32 memory_evidence_pending_review_count = 61;
+  string latest_memory_evidence_chunk_id = 62;
+  string latest_memory_evidence_source_kind = 63;
+  string latest_memory_evidence_lifecycle_state = 64;
+  uint32 memory_evidence_prompt_summary_count = 65;
+  string memory_evidence_source_ordering = 66;
+  string memory_evidence_degraded_reason = 67;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -1067,8 +1106,14 @@ message AggregatedDiagnosticsSnapshot {
   uint32 ready_follow_up_count = 15;
   uint32 watch_trigger_count = 16;
   uint32 goal_memory_link_count = 17;
-  repeated string degraded_sections = 18;
-  repeated GoalMemoryLinkSnapshot goal_memory_links = 19;
+  uint32 memory_evidence_chunk_count = 18;
+  uint32 memory_evidence_pending_review_count = 19;
+  string latest_memory_evidence_chunk_id = 20;
+  string latest_memory_evidence_source_kind = 21;
+  string latest_memory_evidence_lifecycle_state = 22;
+  string memory_evidence_degraded_reason = 23;
+  repeated string degraded_sections = 24;
+  repeated GoalMemoryLinkSnapshot goal_memory_links = 25;
 }
 
 message GetAggregatedDiagnosticsReply {
@@ -1440,6 +1485,10 @@ service SkillLifecycleControl {
   rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
   rpc RetireSkillRegistryEntry(RetireSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
   rpc RollbackSkillRegistryEntry(RollbackSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
+}
+
+service MemoryEvidenceControl {
+  rpc ListMemoryEvidence(ListMemoryEvidenceRequest) returns (ListMemoryEvidenceReply);
 }
 
 service TaskControl {

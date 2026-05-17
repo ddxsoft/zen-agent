@@ -82,7 +82,10 @@ pub trait ChannelStorePort: Send + Sync {
         limit: usize,
     ) -> Result<Vec<ChannelIngressDiagnostic>>;
     async fn record_egress_event(&self, event: EgressEvent) -> Result<EgressEvent>;
-    async fn get_egress_event(&self, egress_event_id: &EgressEventId) -> Result<Option<EgressEvent>>;
+    async fn get_egress_event(
+        &self,
+        egress_event_id: &EgressEventId,
+    ) -> Result<Option<EgressEvent>>;
     async fn enqueue_delivery_attempt(&self, attempt: DeliveryAttempt) -> Result<DeliveryAttempt>;
     async fn get_delivery_attempt(
         &self,

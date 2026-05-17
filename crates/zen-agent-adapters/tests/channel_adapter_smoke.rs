@@ -68,10 +68,7 @@ async fn email_transport_fixture_polls_inbound_messages() -> anyhow::Result<()> 
     assert_eq!(batch.next_cursor.as_deref(), Some("fixture-mail-2"));
     assert_eq!(batch.messages.len(), 1);
     assert_eq!(batch.messages[0].external_message_id, "fixture-mail-1");
-    assert_eq!(
-        batch.messages[0].external_thread_id,
-        "subject:v0.5.2-pilot"
-    );
+    assert_eq!(batch.messages[0].external_thread_id, "subject:v0.5.2-pilot");
     assert_eq!(batch.messages[0].external_user_id, "pilot@example.com");
     assert_eq!(batch.messages[0].attachments_json, "[]");
     Ok(())

@@ -82,6 +82,28 @@ fn goal_memory_link_supports_m4_source_kinds_and_dedupe_key() {
 }
 
 #[test]
+fn goal_memory_link_can_reference_memory_evidence_chunk_id() {
+    assert_eq!(
+        GoalMemoryLinkKind::MemoryEvidenceChunk.as_str(),
+        "MEMORY_EVIDENCE_CHUNK"
+    );
+
+    let link = GoalMemoryLink::new(
+        Uuid::new_v4(),
+        StewardshipGoalId(Uuid::new_v4()),
+        GoalMemoryLinkKind::MemoryEvidenceChunk,
+        "mev:abc123".to_owned(),
+        "memory evidence chunk mev:abc123".to_owned(),
+        "MEMORY_EVIDENCE_CHUNK:mev:abc123".to_owned(),
+        80,
+        OffsetDateTime::now_utc(),
+    );
+
+    assert_eq!(link.source_id, "mev:abc123");
+    link.validate().unwrap();
+}
+
+#[test]
 fn non_time_watch_triggers_validate_required_signal_evidence() {
     let now = OffsetDateTime::now_utc();
     let goal_id = StewardshipGoalId(Uuid::new_v4());
@@ -165,5 +187,7 @@ fn draft_follow_up_resume_payloads_round_trip_evidence() {
         blocked_reason: "workspace autonomy is OBSERVE_ONLY".to_owned(),
         trigger_evidence: "manual".to_owned(),
     };
-    assert!(serde_json::to_string(&blocked).unwrap().contains("OBSERVE_ONLY"));
+    assert!(serde_json::to_string(&blocked)
+        .unwrap()
+        .contains("OBSERVE_ONLY"));
 }

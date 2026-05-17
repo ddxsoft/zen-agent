@@ -100,17 +100,12 @@ impl ChannelTransportPort for EmailChannelAdapter {
         })
     }
 
-    async fn send_outbound(
-        &self,
-        message: OutboundChannelMessage,
-    ) -> Result<TransportSendOutcome> {
+    async fn send_outbound(&self, message: OutboundChannelMessage) -> Result<TransportSendOutcome> {
         if message
             .body_text
             .contains("simulate:transport-send-failure")
         {
-            return Err(anyhow!(
-                "transport send failed: simulated fixture failure"
-            ));
+            return Err(anyhow!("transport send failed: simulated fixture failure"));
         }
 
         Ok(TransportSendOutcome {

@@ -1,8 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{
-    PromptGuardReasonCode, PromptGuardVerdict, PromptGuardVerdictOutcome,
-};
+use zen_agent_domain::{PromptGuardReasonCode, PromptGuardVerdict, PromptGuardVerdictOutcome};
 use zen_agent_ports::{PromptGuardPort, PromptGuardRequest};
 
 #[derive(Debug, Default, Clone)]

@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -11,8 +11,8 @@ use zen_agent_domain::{
 use zen_agent_ports::StewardshipStorePort;
 
 use super::{
-    SqliteRuntimeStateStore,
     session_store::{format_timestamp, parse_timestamp},
+    SqliteRuntimeStateStore,
 };
 
 #[async_trait]
@@ -375,7 +375,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         .bind(link.goal_memory_link_id.0.to_string())
         .bind(link.goal_id.0.to_string())
         .bind(link.kind.as_str())
-        .bind(link.source_id.to_string())
+        .bind(link.source_id.clone())
         .bind(link.source_description.clone())
         .bind(link.dedupe_key.clone())
         .bind(i64::from(link.confidence))
@@ -470,7 +470,7 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
         )?),
         goal_id: StewardshipGoalId(Uuid::parse_str(row.get::<&str, _>("goal_id"))?),
         kind: parse_goal_memory_link_kind(row.get::<&str, _>("kind"))?,
-        source_id: Uuid::parse_str(row.get::<&str, _>("source_id"))?,
+        source_id: row.get("source_id"),
         source_description: row.get("source_description"),
         dedupe_key: row.get("dedupe_key"),
         confidence: row.get::<i64, _>("confidence") as u8,
@@ -535,6 +535,7 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "FOLLOW_UP_TASK" => Ok(GoalMemoryLinkKind::FollowUpTask),
         "CHANNEL_EVIDENCE" => Ok(GoalMemoryLinkKind::ChannelEvidence),
         "LEARNING_INTENT" => Ok(GoalMemoryLinkKind::LearningIntent),
+        "MEMORY_EVIDENCE_CHUNK" => Ok(GoalMemoryLinkKind::MemoryEvidenceChunk),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
     }
 }
