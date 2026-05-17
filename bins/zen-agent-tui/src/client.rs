@@ -1148,7 +1148,7 @@ pub async fn fetch_chat_workflow_snapshot(
     session_id: String,
 ) -> Result<ChatWorkflowSnapshot> {
     let diagnostics =
-        fetch_session_diagnostics(endpoint.clone(), session_id.clone(), 0, 12).await?;
+        fetch_session_diagnostics(endpoint.clone(), session_id.clone(), 0, 64).await?;
     let transcript = fetch_session_transcript(endpoint, session_id).await?;
 
     Ok(ChatWorkflowSnapshot {

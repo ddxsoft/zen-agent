@@ -269,3 +269,25 @@ fn v0_5_2_release_closure_links_pilot_draft_goal_diagnostics_and_v0_6_entry() {
     assert!(rollback.contains("goal memory links"));
     assert!(rollback.contains("dedupe keys"));
 }
+
+#[test]
+fn v0_5_3_coverage_matrix_tracks_all_milestone_leaves() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for leaf in [
+        "prompt guard verdict",
+        "tool output compaction",
+        "feature-to-test coverage matrix",
+        "self-improvement prompt contract",
+        "learning intent routing",
+        "memory evidence tree lite",
+        "natural-language schedule intent",
+        "recurring follow-up triggers",
+        "scheduler gate",
+        "authorized scheduled automation",
+        "tool dialect abstraction",
+        "proactive diagnostics",
+    ] {
+        assert!(matrix.contains(leaf), "missing coverage leaf: {leaf}");
+    }
+}

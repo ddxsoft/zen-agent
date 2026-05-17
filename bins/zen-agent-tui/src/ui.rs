@@ -1291,6 +1291,11 @@ pub fn draw_chat_workflow(frame: &mut Frame, snapshot: &ChatWorkflowSnapshot) {
             snapshot
                 .runtime_events
                 .iter()
+                .rev()
+                .take(5)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
                 .map(|event| event.event_type.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),

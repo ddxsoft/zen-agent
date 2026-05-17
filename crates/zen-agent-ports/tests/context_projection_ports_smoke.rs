@@ -3,12 +3,16 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{SessionContextProjectionId, SessionContextProjectionRecord, SessionId};
+use zen_agent_domain::{
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+};
 use zen_agent_ports::ContextProjectionStorePort;
 
 #[derive(Clone, Default)]
 struct InMemoryProjectionStore {
     projection: Arc<Mutex<Option<SessionContextProjectionRecord>>>,
+    tool_projection: Arc<Mutex<Option<ToolOutputContextProjectionRecord>>>,
 }
 
 #[async_trait]
@@ -29,6 +33,28 @@ impl ContextProjectionStorePort for InMemoryProjectionStore {
             .projection
             .lock()
             .expect("projection lock poisoned")
+            .clone())
+    }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        *self
+            .tool_projection
+            .lock()
+            .expect("tool projection lock poisoned") = Some(projection.clone());
+        Ok(projection)
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        _tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        Ok(self
+            .tool_projection
+            .lock()
+            .expect("tool projection lock poisoned")
             .clone())
     }
 }
@@ -60,5 +86,39 @@ async fn projection_store_port_roundtrips_latest_projection() -> Result<()> {
 
     assert_eq!(loaded.through_sequence_no, 8);
     assert_eq!(loaded.compressed_transcript, "Earlier transcript context");
+    Ok(())
+}
+
+#[tokio::test]
+async fn projection_store_port_roundtrips_tool_output_projection() -> Result<()> {
+    let store = InMemoryProjectionStore::default();
+    let projection = ToolOutputContextProjectionRecord::new(
+        SessionId(Uuid::from_u128(11)),
+        "task-1",
+        "tool-call-1",
+        "native.shell.run",
+        "{\"stdout\":\"full output\"}",
+        "{\"summary_kind\":\"shell_head_tail\"}",
+        ToolOutputCompactionEvidence::new(
+            "tool-call-1",
+            "native.shell.run",
+            ToolOutputCompactionRule::ShellOutputHeadTail,
+            24,
+            16,
+            None,
+        )?,
+    )?;
+
+    store
+        .insert_tool_output_projection(projection.clone())
+        .await?;
+    let loaded = store
+        .get_tool_output_projection("tool-call-1")
+        .await?
+        .expect("tool projection should exist");
+
+    assert_eq!(loaded.tool_call_id, "tool-call-1");
+    assert_eq!(loaded.tool_name, "native.shell.run");
+    assert_eq!(loaded.evidence.rule.as_str(), "shell_output_head_tail");
     Ok(())
 }

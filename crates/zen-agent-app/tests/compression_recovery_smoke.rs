@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use uuid::Uuid;
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
-use zen_agent_domain::{SessionContextProjectionRecord, SessionId};
+use zen_agent_domain::{
+    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
+};
 use zen_agent_ports::ContextProjectionStorePort;
 
 #[derive(Debug, Clone, Default)]
@@ -28,6 +30,20 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     ) -> Result<Option<SessionContextProjectionRecord>> {
         Ok(None)
     }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        _tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -44,6 +60,20 @@ impl ContextProjectionStorePort for FailingProjectionStore {
         _session_id: &SessionId,
     ) -> Result<Option<SessionContextProjectionRecord>> {
         anyhow::bail!("projection store read fault injected");
+    }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        Ok(projection)
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        _tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        Ok(None)
     }
 }
 
