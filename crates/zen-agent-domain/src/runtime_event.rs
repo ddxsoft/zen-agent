@@ -15,6 +15,7 @@ pub enum RuntimeEventKind {
     DraftFollowUpResumeCreated,
     DraftFollowUpResumeBlocked,
     DraftFollowUpResumeApprovalEscalated,
+    PromptGuardVerdictRecorded,
     ModelCallStarted,
     ModelCallCompleted,
     AssistantDelta,
@@ -52,6 +53,7 @@ impl RuntimeEventKind {
             Self::DraftFollowUpResumeApprovalEscalated => {
                 "DraftFollowUpResumeApprovalEscalated"
             }
+            Self::PromptGuardVerdictRecorded => "PromptGuardVerdictRecorded",
             Self::ModelCallStarted => "ModelCallStarted",
             Self::ModelCallCompleted => "ModelCallCompleted",
             Self::AssistantDelta => "AssistantDelta",
@@ -144,6 +146,16 @@ pub struct DraftFollowUpResumeApprovalEscalatedPayload {
     pub autonomy_decision_kind: String,
     pub approval_reason: String,
     pub trigger_evidence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptGuardVerdictRecordedPayload {
+    pub task_id: String,
+    pub outcome: String,
+    pub reason_code: String,
+    pub source_kind: String,
+    pub score: u8,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

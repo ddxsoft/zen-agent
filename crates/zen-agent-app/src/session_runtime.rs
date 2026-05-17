@@ -4,7 +4,10 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_adapters::{EmailChannelAdapter, FeishuChannelAdapter};
+use zen_agent_adapters::{
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmailChannelAdapter,
+    FeishuChannelAdapter,
+};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
@@ -27,16 +30,19 @@ use zen_agent_domain::{
     MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, ModelCallCompletedPayload,
     ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
-    ProfileFactState, ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
+    ProfileFactState, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateId, SkillCandidateState, SkillContextAttachedPayload,
     SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
     SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
     TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
     ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolPolicyRequest,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
     ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
     WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
@@ -45,10 +51,11 @@ use zen_agent_ports::{
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     GatewayBindingStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolRegistryPort, ToolSpecQuery,
+    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort,
+    TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutionContext,
+    ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -580,6 +587,8 @@ pub struct SessionRuntimeAppService<
     context_projection_store: P,
     tool_registry: R,
     tool_executor: X,
+    prompt_guard: BuiltinPromptInjectionGuard,
+    tool_output_compactor: BuiltinToolOutputCompactor,
     chat_model: M,
     policy_evaluator: Y,
     budget_ledger: Z,
@@ -611,6 +620,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         context_projection_store: P,
         tool_registry: R,
         tool_executor: X,
+        prompt_guard: BuiltinPromptInjectionGuard,
+        tool_output_compactor: BuiltinToolOutputCompactor,
         chat_model: M,
         policy_evaluator: Y,
         budget_ledger: Z,
@@ -638,6 +649,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             context_projection_store,
             tool_registry,
             tool_executor,
+            prompt_guard,
+            tool_output_compactor,
             chat_model,
             policy_evaluator,
             budget_ledger,
@@ -1604,6 +1617,69 @@ where
                     &trigger,
                     channel_evidence.as_ref(),
                 );
+                let guard_verdict = self
+                    .prompt_guard
+                    .evaluate_prompt(PromptGuardRequest {
+                        workspace_id: session.workspace_id.clone(),
+                        session_id: Some(session.session_id.0.to_string()),
+                        task_id: None,
+                        source_kind: PromptGuardSourceKind::ScheduledAutomationPrompt,
+                        source_text: prompt_text.clone(),
+                    })
+                    .await?;
+                if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
+                    let blocked_reason = match guard_verdict.outcome {
+                        PromptGuardVerdictOutcome::Review => format!(
+                            "prompt guard review required: {}",
+                            guard_verdict.detail
+                        ),
+                        PromptGuardVerdictOutcome::Block => {
+                            format!("prompt guard blocked: {}", guard_verdict.detail)
+                        }
+                        PromptGuardVerdictOutcome::Allow => unreachable!(),
+                    };
+                    self.record_draft_resume_decision_event(
+                        &follow_up,
+                        &goal,
+                        &trigger,
+                        RuntimeEventKind::DraftFollowUpResumeBlocked,
+                        serde_json::to_string(&DraftFollowUpResumeBlockedPayload {
+                            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                            goal_id: goal.goal_id.0.to_string(),
+                            source_session_id: follow_up.session_id.0.to_string(),
+                            autonomy_decision_kind: decision.decision_kind.clone(),
+                            blocked_reason: blocked_reason.clone(),
+                            trigger_evidence: trigger.trigger_evidence.clone(),
+                        })?,
+                    )
+                    .await?;
+                    return Ok(DraftFollowUpResumeSnapshot {
+                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                        goal_id: goal.goal_id.0.to_string(),
+                        source_session_id: follow_up.session_id.0.to_string(),
+                        draft_task_id: String::new(),
+                        status: "BLOCKED".to_owned(),
+                        autonomy_decision_kind: decision.decision_kind,
+                        blocked_reason,
+                        delegation_scope_id: matching_scope
+                            .as_ref()
+                            .map(|scope| scope.delegation_scope_id.0.to_string())
+                            .unwrap_or_default(),
+                        channel_adapter_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.adapter_id.clone())
+                            .unwrap_or_default(),
+                        external_thread_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.external_thread_id.clone())
+                            .unwrap_or_default(),
+                        source_channel_message_id: channel_evidence
+                            .as_ref()
+                            .map(|value| value.external_message_id.clone())
+                            .unwrap_or_default(),
+                        trigger_evidence: trigger.trigger_evidence,
+                    });
+                }
                 let result = self
                     .submit_prompt_for_session(
                         session,
@@ -3612,6 +3688,45 @@ where
             .await?;
         next_sequence_no += 1;
 
+        let guard_source_kind = if channel_evidence_snapshot.is_some() {
+            PromptGuardSourceKind::ChannelIngress
+        } else if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
+            PromptGuardSourceKind::ScheduledAutomationPrompt
+        } else {
+            PromptGuardSourceKind::UserPrompt
+        };
+        let guard_verdict = self
+            .evaluate_prompt_guard_for_task(
+                &session,
+                &planned_task.task_id,
+                &prompt_text,
+                guard_source_kind,
+                &mut next_sequence_no,
+            )
+            .await?;
+        if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
+            let reason = match guard_verdict.outcome {
+                PromptGuardVerdictOutcome::Review => {
+                    format!("prompt guard review required: {}", guard_verdict.detail)
+                }
+                PromptGuardVerdictOutcome::Block => {
+                    format!("prompt guard blocked: {}", guard_verdict.detail)
+                }
+                PromptGuardVerdictOutcome::Allow => unreachable!(),
+            };
+            let _ = self
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
+                    planned_task,
+                    TaskLifecycleState::Failed,
+                    &reason,
+                    &mut task_events,
+                    &mut next_sequence_no,
+                )
+                .await;
+            return Err(anyhow!(reason));
+        }
+
         for attachment in &skill_attachments {
             self.runtime_event_store
                 .append_event(RuntimeEventRecord {
@@ -3743,6 +3858,9 @@ where
         recovery_note.push_str(&profile_facts.len().to_string());
         recovery_note.push_str(" profile_context_note=");
         recovery_note.push_str(&profile_context_note);
+        let replay_events = self
+            .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+            .await?;
         let (messages, prompt_trace) = assemble_turn_messages_with_trace(
             &session.workspace_id,
             &memories,
@@ -3750,7 +3868,7 @@ where
             &skill_blocks,
             channel_evidence_snapshot.as_ref(),
             prompt_context.compressed_block.as_deref(),
-            &prompt_context.replay_events,
+            &replay_events,
             &prompt_text,
             prompt_context.compressed_block.is_some(),
             prompt_context.through_sequence_no,
@@ -3786,6 +3904,101 @@ where
             prompt_mode,
         )
         .await
+    }
+
+    async fn evaluate_prompt_guard_for_task(
+        &self,
+        session: &SessionRecord,
+        task_id: &TaskId,
+        prompt_text: &str,
+        source_kind: PromptGuardSourceKind,
+        next_sequence_no: &mut i64,
+    ) -> Result<PromptGuardVerdict> {
+        let verdict = self
+            .prompt_guard
+            .evaluate_prompt(PromptGuardRequest {
+                workspace_id: session.workspace_id.clone(),
+                session_id: Some(session.session_id.0.to_string()),
+                task_id: Some(task_id.0.to_string()),
+                source_kind,
+                source_text: prompt_text.to_owned(),
+            })
+            .await?;
+
+        self.append_runtime_event(
+            &session.session_id,
+            next_sequence_no,
+            RuntimeEventKind::PromptGuardVerdictRecorded,
+            serde_json::to_string(&PromptGuardVerdictRecordedPayload {
+                task_id: task_id.0.to_string(),
+                outcome: verdict.outcome.as_str().to_owned(),
+                reason_code: verdict.reason_code.as_str().to_owned(),
+                source_kind: verdict.source_kind.as_str().to_owned(),
+                score: verdict.score,
+                detail: verdict.detail.clone(),
+            })?,
+        )
+        .await?;
+
+        Ok(verdict)
+    }
+
+    async fn compact_tool_output_for_replay(
+        &self,
+        session: &SessionRecord,
+        task_id: &TaskId,
+        tool_call: &ToolCallRecord,
+        original_output_json: &str,
+    ) -> Result<String> {
+        let request = ToolOutputCompactionRequest {
+            workspace_id: session.workspace_id.clone(),
+            session_id: session.session_id.0.to_string(),
+            task_id: task_id.0.to_string(),
+            tool_call_id: tool_call.tool_call_id.0.to_string(),
+            tool_name: tool_call.tool_name.clone(),
+            original_output_json: original_output_json.to_owned(),
+        };
+
+        match self.tool_output_compactor.compact_tool_output(request).await {
+            Ok(compacted) => {
+                let projection = ToolOutputContextProjectionRecord::new(
+                    session.session_id.clone(),
+                    task_id.0.to_string(),
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    original_output_json.to_owned(),
+                    compacted.compacted_output_json.clone(),
+                    compacted.evidence,
+                )?;
+                self.context_projection_store
+                    .insert_tool_output_projection(projection)
+                    .await?;
+                Ok(compacted.compacted_output_json)
+            }
+            Err(error) => {
+                let evidence = ToolOutputCompactionEvidence::new(
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    ToolOutputCompactionRule::None,
+                    original_output_json.len(),
+                    original_output_json.len(),
+                    Some(format!("compaction_failed: {error}")),
+                )?;
+                let projection = ToolOutputContextProjectionRecord::new(
+                    session.session_id.clone(),
+                    task_id.0.to_string(),
+                    tool_call.tool_call_id.0.to_string(),
+                    tool_call.tool_name.clone(),
+                    original_output_json.to_owned(),
+                    original_output_json.to_owned(),
+                    evidence,
+                )?;
+                self.context_projection_store
+                    .insert_tool_output_projection(projection)
+                    .await?;
+                Ok(original_output_json.to_owned())
+            }
+        }
     }
 
     pub async fn remember_user_memory(
@@ -5632,6 +5845,50 @@ where
             .collect())
     }
 
+    pub async fn get_tool_output_projection(
+        &self,
+        tool_call_id: String,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        self.context_projection_store
+            .get_tool_output_projection(&tool_call_id)
+            .await
+    }
+
+    async fn build_replay_events_with_compacted_tool_outputs(
+        &self,
+        replay_events: &[RuntimeEventRecord],
+    ) -> Result<Vec<RuntimeEventRecord>> {
+        let mut effective_events = Vec::with_capacity(replay_events.len());
+        for event in replay_events {
+            if event.event_kind != RuntimeEventKind::ToolCallCompleted {
+                effective_events.push(event.clone());
+                continue;
+            }
+
+            let mut payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
+            let Some(projection) = self
+                .context_projection_store
+                .get_tool_output_projection(&payload.tool_call_id)
+                .await?
+            else {
+                effective_events.push(event.clone());
+                continue;
+            };
+
+            payload.output_json = projection.compacted_output_json;
+            effective_events.push(RuntimeEventRecord {
+                event_id: event.event_id.clone(),
+                session_id: event.session_id.clone(),
+                sequence_no: event.sequence_no,
+                event_kind: event.event_kind.clone(),
+                payload_json: serde_json::to_string(&payload)?,
+                recorded_at: event.recorded_at,
+            });
+        }
+
+        Ok(effective_events)
+    }
+
     pub async fn get_background_job(
         &self,
         background_job_id: String,
@@ -6050,6 +6307,11 @@ where
                         recovery_note.push_str(&profile_facts.len().to_string());
                         recovery_note.push_str(" profile_context_note=");
                         recovery_note.push_str(&profile_context_note);
+                        let replay_events = self
+                            .build_replay_events_with_compacted_tool_outputs(
+                                &prompt_context.replay_events,
+                            )
+                            .await?;
                         let (messages, prompt_trace) = assemble_replay_messages_with_trace(
                             &session.workspace_id,
                             &memories,
@@ -6057,7 +6319,7 @@ where
                             &[],
                             None,
                             prompt_context.compressed_block.as_deref(),
-                            &prompt_context.replay_events,
+                            &replay_events,
                             prompt_context.compressed_block.is_some(),
                             prompt_context.through_sequence_no,
                             prompt_context.source_first_sequence_no,
@@ -6065,7 +6327,7 @@ where
                             prompt_context.compression_reason.as_deref(),
                             memories.len(),
                             0,
-                            prompt_context.replay_events.len(),
+                            replay_events.len(),
                             recovery_note,
                         )?;
                         let mut prompt_trace = prompt_trace;
@@ -6809,6 +7071,7 @@ where
         )
         .await?;
 
+        let waiting_task_id = waiting_task.task_id.clone();
         let executing_task = self
             .transition_task_and_record_runtime_event(
                 &session.session_id,
@@ -6819,6 +7082,14 @@ where
                 &mut next_sequence_no,
             )
             .await?;
+        let compacted_output_json = self
+            .compact_tool_output_for_replay(
+                &session,
+                &waiting_task_id,
+                &tool_call,
+                &execution.output_json,
+            )
+            .await?;
         Ok(RegisteredToolExecutionOutcome {
             task: executing_task,
             tool_result_message: ModelMessage::tool(
@@ -6826,7 +7097,7 @@ where
                     .provider_tool_call_id
                     .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
                 Some(tool_call.tool_name.clone()),
-                execution.output_json,
+                compacted_output_json,
             ),
             next_sequence_no,
         })

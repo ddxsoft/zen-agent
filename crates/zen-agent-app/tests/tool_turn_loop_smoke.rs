@@ -310,6 +310,51 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_output_compaction_stores_original_and_compacted_projection_separately() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please request approval to run verbose shell output".to_owned(),
+        )
+        .await?;
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("approval id should exist");
+
+    let approved = service
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    let tool_calls = service.list_task_tool_calls(approved.task_id.clone()).await?;
+    assert_eq!(tool_calls.len(), 1);
+
+    let original_output = tool_calls[0].output_json.clone().unwrap_or_default();
+    assert!(original_output.contains("full output marker"));
+    let projection = service
+        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .await?
+        .expect("tool projection");
+    assert!(projection.compacted_output_json.len() < projection.original_output_json.len());
+    assert_eq!(projection.evidence.rule.as_str(), "shell_output_head_tail");
+
+    let transcript = service
+        .get_session_transcript(started.session_id.clone())
+        .await?;
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.text.contains("approved-shell-finished:")));
+    assert!(transcript
+        .items
+        .iter()
+        .any(|item| item.text.contains("shell_head_tail")));
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

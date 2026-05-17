@@ -16,6 +16,7 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::DraftFollowUpResumeCreated
             | RuntimeEventKind::DraftFollowUpResumeBlocked
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
+            | RuntimeEventKind::PromptGuardVerdictRecorded
             | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected

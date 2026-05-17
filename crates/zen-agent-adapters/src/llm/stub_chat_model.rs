@@ -116,6 +116,37 @@ impl ChatModelPort for StubChatModel {
             });
         }
 
+        if prompt.contains("request approval to run verbose shell output") {
+            if let Some(tool_message) = last_tool {
+                return Ok(ChatCompletionResult {
+                    outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                        assistant_message: ModelMessage::assistant(format!(
+                            "approved-shell-finished: {}",
+                            tool_message.content
+                        )),
+                    },
+                });
+            }
+
+            let command = if cfg!(windows) {
+                "Write-Output (\"full output marker`n\" * 200)"
+            } else {
+                "yes 'full output marker' | head -n 200"
+            };
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls {
+                    tool_calls: vec![ModelToolCall {
+                        tool_call_id: "stub-shell-approval-tool-call".to_owned(),
+                        tool_name: "native.shell.run".to_owned(),
+                        arguments_json: format!(
+                            "{{\"command\":{}}}",
+                            serde_json::to_string(command)?
+                        ),
+                    }],
+                },
+            });
+        }
+
         if prompt.contains("call an unknown tool") {
             return Ok(ChatCompletionResult {
                 outcome: ChatCompletionOutcome::ToolCalls {

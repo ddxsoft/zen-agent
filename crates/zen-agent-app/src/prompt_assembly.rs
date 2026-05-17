@@ -234,6 +234,7 @@ pub fn assemble_replay_messages_with_trace(
             | RuntimeEventKind::DraftFollowUpResumeCreated
             | RuntimeEventKind::DraftFollowUpResumeBlocked
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
+            | RuntimeEventKind::PromptGuardVerdictRecorded
             | RuntimeEventKind::SkillContextAttached => {}
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;

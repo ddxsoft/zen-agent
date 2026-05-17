@@ -107,6 +107,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "DraftFollowUpResumeApprovalEscalated" => {
             Ok(RuntimeEventKind::DraftFollowUpResumeApprovalEscalated)
         }
+        "PromptGuardVerdictRecorded" => Ok(RuntimeEventKind::PromptGuardVerdictRecorded),
         "ModelCallStarted" => Ok(RuntimeEventKind::ModelCallStarted),
         "ModelCallCompleted" => Ok(RuntimeEventKind::ModelCallCompleted),
         "AssistantDelta" => Ok(RuntimeEventKind::AssistantDelta),
