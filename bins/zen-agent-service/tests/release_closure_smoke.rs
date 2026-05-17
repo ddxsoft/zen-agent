@@ -1,12 +1,24 @@
 use anyhow::Result;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use zen_agent_proto::control::{
     session_control_client::SessionControlClient, StartSessionRequest, SubmitPromptRequest,
 };
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn read_workspace_file(relative: &str) -> String {
+    std::fs::read_to_string(workspace_root().join(relative)).expect(relative)
+}
 
 #[tokio::test]
 async fn local_profile_release_validation_covers_status_extensions_compatibility_and_diagnostics(
@@ -924,6 +936,57 @@ async fn v0_5_2_release_validation_covers_transport_prompt_draft_goal_and_aggreg
     let _ = shutdown_tx.send(());
     server.await??;
     Ok(())
+}
+
+#[test]
+fn v0_5_3_release_closure_links_proactive_runtime_evidence_limitations_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-18-zen-agent-v0.5.3-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let design =
+        read_workspace_file("docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-design.md");
+    let operator =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-rollback-boundary.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    for milestone in [
+        "V0.5.3-M1",
+        "V0.5.3-M2",
+        "V0.5.3-M3",
+        "V0.5.3-M4",
+        "V0.5.3-M5",
+        "V0.5.3-M6",
+        "V0.5.3-M8",
+    ] {
+        assert!(closure.contains(milestone), "missing {milestone}");
+    }
+    for term in [
+        "prompt guard",
+        "tool compaction",
+        "learning intent",
+        "memory evidence",
+        "schedule intent",
+        "recurring trigger",
+        "scheduler gate",
+        "scheduled automation",
+    ] {
+        assert!(closure.contains(term), "missing {term}");
+    }
+    assert!(closure.contains("## M7 Defer Boundary"));
+    assert!(closure.contains("## v0.6 Entry Criteria"));
+    assert!(milestones.contains("2026-05-18-zen-agent-v0.5.3-release-closure.md"));
+    assert!(design.contains("M7 defer boundary"));
+    assert!(operator.contains("Proactive Diagnostics"));
+    assert!(limitations.contains("Memory Evidence Tree Lite"));
+    assert!(rollback.contains("Preserve During Rollback"));
 }
 
 async fn start_session(endpoint: String) -> Result<String> {

@@ -425,3 +425,73 @@ fn v0_5_3_m6_docs_freeze_authorized_scheduled_automation_contract_and_operator_n
     assert!(notes.contains("audit evidence"));
     assert!(notes.contains("M8 owns release closure"));
 }
+
+#[test]
+fn v0_5_3_m8_docs_freeze_release_closure_operator_limits_rollback_and_v0_6_entry() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let design =
+        read_workspace_file("docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-design.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-18-zen-agent-v0.5.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-18-zen-agent-v0.5.3-rollback-boundary.md");
+
+    assert!(milestones.contains("### V0.5.3-M8：Proactive diagnostics、operator docs 与 release closure"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-18"));
+    assert!(milestones.contains(
+        "2026-05-15-zen-agent-v0.5.3-m8-release-closure-proactive-runtime-implementation-plan.md"
+    ));
+    assert!(milestones.contains("2026-05-18-zen-agent-v0.5.3-release-closure.md"));
+    assert!(milestones.contains("2026-05-18-zen-agent-v0.5.3-operator-guide.md"));
+    assert!(milestones.contains("2026-05-18-zen-agent-v0.5.3-known-limitations.md"));
+    assert!(milestones.contains("2026-05-18-zen-agent-v0.5.3-rollback-boundary.md"));
+
+    assert!(matrix.contains("| `v0.5.3` | proactive diagnostics | `V0.5.3-M8`"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-service/tests/grpc_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-cli/tests/cli_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-tui/tests/tui_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-service/tests/release_closure_smoke.rs"));
+    assert!(matrix.contains("covered | M8 release closure frozen on 2026-05-18"));
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Proactive Diagnostics Contract"));
+    assert!(closure.contains("## Memory Evidence Tree Lite Contract"));
+    assert!(closure.contains("content-addressed id"));
+    assert!(closure.contains("provenance metadata"));
+    assert!(closure.contains("deterministic ingest transaction"));
+    assert!(closure.contains("lifecycle states"));
+    assert!(closure.contains("goal/session/workspace retrieval"));
+    assert!(closure.contains("background job derivation"));
+    assert!(closure.contains("## M7 Defer Boundary"));
+    assert!(closure.contains("## v0.6 Entry Criteria"));
+
+    assert!(operator.contains("GetAggregatedDiagnostics"));
+    assert!(operator.contains("ListScheduledAutomationRuns"));
+    assert!(operator.contains("ExecuteScheduledAutomationRuns"));
+    assert!(operator.contains("prompt guard verdicts"));
+    assert!(operator.contains("tool compaction evidence"));
+    assert!(operator.contains("degraded sections"));
+
+    assert!(limitations.contains("no second real channel pilot"));
+    assert!(limitations.contains("no browser/voice/ACP/MCP server"));
+    assert!(limitations.contains("no tool dialect abstraction"));
+    assert!(limitations.contains("deterministic local evidence"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("prompt guard verdict evidence"));
+    assert!(rollback.contains("compaction projections"));
+    assert!(rollback.contains("scheduled automation runs"));
+    assert!(rollback.contains("goal memory link evidence"));
+
+    assert!(design.contains("v0.5.3` release closure freezes proactive diagnostics"));
+    assert!(design.contains("M7 defer boundary"));
+}
