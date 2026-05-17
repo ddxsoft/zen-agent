@@ -15,13 +15,13 @@ mod skill_context;
 mod stewardship;
 mod transcript_projection;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use memory_context::RecordingChatModel;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use zen_agent_adapters::{
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
@@ -56,7 +56,7 @@ pub use channel_ingress::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
-pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
+pub use context_recovery::{SessionPromptContext, load_or_rebuild_session_prompt_context};
 pub use follow_up_scheduler::{
     CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
     FollowUpSchedulerTickResult, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
@@ -68,7 +68,8 @@ pub use service_shell::{
 pub use session_runtime::{
     ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
     ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySnapshot,
-    GatewaySubmitPromptResult, InterruptSessionResult, MemorySnapshot, PluginSnapshot,
+    GatewaySubmitPromptResult, InterruptSessionResult, LearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot, LearningIntentSourceSnapshot, MemorySnapshot, PluginSnapshot,
     ProfileFactSnapshot, RememberedApprovalDecisionSnapshot, RespondApprovalOptions,
     ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
     SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
@@ -881,8 +882,8 @@ pub async fn build_projection_read_test_service_with_database_url(
     ))
 }
 
-pub async fn build_memory_recall_failing_test_service(
-) -> anyhow::Result<RecallFailingTestAppService> {
+pub async fn build_memory_recall_failing_test_service()
+-> anyhow::Result<RecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-memory-recall-failing-app-{}.sqlite3",
@@ -975,8 +976,8 @@ pub async fn build_memory_write_failing_test_service() -> anyhow::Result<WriteFa
     ))
 }
 
-pub async fn build_profile_recall_failing_test_service(
-) -> anyhow::Result<ProfileRecallFailingTestAppService> {
+pub async fn build_profile_recall_failing_test_service()
+-> anyhow::Result<ProfileRecallFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-profile-recall-failing-app-{}.sqlite3",
@@ -1019,8 +1020,8 @@ pub async fn build_profile_recall_failing_test_service(
     ))
 }
 
-pub async fn build_autonomy_audit_write_failing_test_service(
-) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
+pub async fn build_autonomy_audit_write_failing_test_service()
+-> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
     let mut path = std::env::temp_dir();
     path.push(format!(
         "zen-agent-autonomy-audit-write-failing-app-{}.sqlite3",

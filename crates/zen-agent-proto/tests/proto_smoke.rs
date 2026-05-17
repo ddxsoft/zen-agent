@@ -1,26 +1,30 @@
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
     ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
     GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
     GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
-    InterruptSessionReply, InterruptSessionRequest, ListExtensionsReply, ListExtensionsRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListTasksReply, ModelDescriptor, ProfileFactSnapshot,
-    ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, SkillCandidateContentBlock,
+    InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
+    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest, ListModelsReply,
+    ListModelsRequest, ListProfileFactsReply, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListTasksReply, ModelDescriptor, ProfileFactSnapshot, ProviderStatusSnapshot,
+    RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest, ReviewLearningIntentReply,
+    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RouteLearningIntentReply, RouteLearningIntentRequest, SkillCandidateContentBlock,
     SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[test]
@@ -391,13 +395,17 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
     assert_eq!(reply.recovery_projection_state, "REBUILT");
     assert_eq!(reply.active_model, "qwen2.5-coder");
     assert_eq!(reply.latest_provider_error_model, "qwen2.5-coder");
-    assert!(reply
-        .latest_failure_chain
-        .contains("provider_error: timeout"));
+    assert!(
+        reply
+            .latest_failure_chain
+            .contains("provider_error: timeout")
+    );
     assert!(reply.latest_recovery_path.contains("projection=REBUILT"));
-    assert!(reply
-        .latest_replay_rebuild_source
-        .contains("projection=REBUILT"));
+    assert!(
+        reply
+            .latest_replay_rebuild_source
+            .contains("projection=REBUILT")
+    );
 }
 
 #[test]
@@ -809,6 +817,80 @@ fn proto_exposes_skill_candidate_review_messages() {
     assert_eq!(
         reviewed.candidate.as_ref().expect("candidate").risk_label,
         "LOW"
+    );
+}
+
+#[test]
+fn proto_exposes_learning_intent_control_messages() {
+    let _client = std::any::type_name::<LearningIntentControlClient<tonic::transport::Channel>>();
+    let source = LearningIntentSourceSnapshot {
+        source_kind: "EXPERIENCE_RECORD".to_owned(),
+        source_id: "experience-1".to_owned(),
+    };
+    let route = LearningIntentRouteResultSnapshot {
+        target: "PROFILE_FACT".to_owned(),
+        target_id: "profile-1".to_owned(),
+        status: "ROUTED".to_owned(),
+        degraded_reason: String::new(),
+    };
+    let intent = LearningIntentSnapshot {
+        learning_intent_id: "intent-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        kind: "PROFILE_FACT_UPDATE".to_owned(),
+        proposed_content: "Prefer concise implementation plans.".to_owned(),
+        confidence: 88,
+        risk_label: "LOW".to_owned(),
+        dedupe_key: "profile:preference.output.concise_plans".to_owned(),
+        review_state: "PENDING_REVIEW".to_owned(),
+        source_session_id: "session-1".to_owned(),
+        source_task_id: "task-1".to_owned(),
+        source_goal_id: String::new(),
+        source_links: vec![source],
+        route_result: Some(route),
+    };
+    let list = ListLearningIntentsRequest {
+        workspace_id: "default".to_owned(),
+        state_filter: "PENDING_REVIEW".to_owned(),
+        limit: 20,
+    };
+    let listed = ListLearningIntentsReply {
+        intents: vec![intent.clone()],
+    };
+    let review = ReviewLearningIntentRequest {
+        learning_intent_id: intent.learning_intent_id.clone(),
+        decision: "APPROVED".to_owned(),
+        reviewed_by: "operator".to_owned(),
+        review_note: "stable preference".to_owned(),
+    };
+    let route_request = RouteLearningIntentRequest {
+        learning_intent_id: intent.learning_intent_id.clone(),
+        operator_id: "operator".to_owned(),
+        route_note: "route profile".to_owned(),
+    };
+    let reviewed = ReviewLearningIntentReply {
+        intent: Some(intent.clone()),
+    };
+    let routed = RouteLearningIntentReply {
+        intent: Some(intent),
+    };
+
+    assert_eq!(list.state_filter, "PENDING_REVIEW");
+    assert_eq!(listed.intents[0].kind, "PROFILE_FACT_UPDATE");
+    assert_eq!(listed.intents[0].risk_label, "LOW");
+    assert_eq!(review.decision, "APPROVED");
+    assert_eq!(route_request.operator_id, "operator");
+    assert_eq!(
+        reviewed.intent.as_ref().expect("reviewed").review_state,
+        "PENDING_REVIEW"
+    );
+    assert_eq!(
+        routed
+            .intent
+            .as_ref()
+            .and_then(|intent| intent.route_result.as_ref())
+            .expect("route")
+            .target,
+        "PROFILE_FACT"
     );
 }
 

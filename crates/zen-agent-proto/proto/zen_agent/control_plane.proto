@@ -675,6 +675,65 @@ message ListSkillCandidatesReply {
   repeated SkillCandidateSnapshot candidates = 1;
 }
 
+message LearningIntentSourceSnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message LearningIntentRouteResultSnapshot {
+  string target = 1;
+  string target_id = 2;
+  string status = 3;
+  string degraded_reason = 4;
+}
+
+message LearningIntentSnapshot {
+  string learning_intent_id = 1;
+  string workspace_id = 2;
+  string kind = 3;
+  string proposed_content = 4;
+  uint32 confidence = 5;
+  string risk_label = 6;
+  string dedupe_key = 7;
+  string review_state = 8;
+  string source_session_id = 9;
+  string source_task_id = 10;
+  string source_goal_id = 11;
+  repeated LearningIntentSourceSnapshot source_links = 12;
+  optional LearningIntentRouteResultSnapshot route_result = 13;
+}
+
+message ListLearningIntentsRequest {
+  string workspace_id = 1;
+  string state_filter = 2;
+  uint32 limit = 3;
+}
+
+message ListLearningIntentsReply {
+  repeated LearningIntentSnapshot intents = 1;
+}
+
+message ReviewLearningIntentRequest {
+  string learning_intent_id = 1;
+  string decision = 2;
+  string reviewed_by = 3;
+  string review_note = 4;
+}
+
+message ReviewLearningIntentReply {
+  optional LearningIntentSnapshot intent = 1;
+}
+
+message RouteLearningIntentRequest {
+  string learning_intent_id = 1;
+  string operator_id = 2;
+  string route_note = 3;
+}
+
+message RouteLearningIntentReply {
+  optional LearningIntentSnapshot intent = 1;
+}
+
 message GetSkillCandidateRequest {
   string skill_candidate_id = 1;
 }
@@ -1360,6 +1419,12 @@ service SkillCandidateControl {
   rpc ListSkillCandidates(ListSkillCandidatesRequest) returns (ListSkillCandidatesReply);
   rpc GetSkillCandidate(GetSkillCandidateRequest) returns (GetSkillCandidateReply);
   rpc ReviewSkillCandidate(ReviewSkillCandidateRequest) returns (ReviewSkillCandidateReply);
+}
+
+service LearningIntentControl {
+  rpc ListLearningIntents(ListLearningIntentsRequest) returns (ListLearningIntentsReply);
+  rpc ReviewLearningIntent(ReviewLearningIntentRequest) returns (ReviewLearningIntentReply);
+  rpc RouteLearningIntent(RouteLearningIntentRequest) returns (RouteLearningIntentReply);
 }
 
 service SkillLifecycleControl {
