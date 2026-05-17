@@ -631,7 +631,7 @@ pub struct DraftFollowUpResumeSnapshot {
     pub trigger_evidence: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WatchTriggerSnapshot {
     pub watch_trigger_id: String,
     pub goal_id: String,
@@ -644,6 +644,17 @@ pub struct WatchTriggerSnapshot {
     pub task_id: String,
     pub fire_reason: String,
     pub cancel_reason: String,
+    pub origin_schedule_intent_id: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub last_fired_at: String,
+    pub run_count: u32,
+    pub failure_count: u32,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub pause_reason: String,
+    pub degraded_reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -728,6 +739,14 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_schedule_intent_state: Option<String>,
     pub latest_schedule_next_due_at: Option<String>,
     pub schedule_intent_degraded_reason: Option<String>,
+    pub recurring_trigger_count: u32,
+    pub due_recurring_trigger_count: u32,
+    pub latest_recurring_trigger_id: Option<String>,
+    pub latest_recurring_next_due_at: Option<String>,
+    pub latest_recurring_last_fired_at: Option<String>,
+    pub latest_scheduler_gate_policy: Option<String>,
+    pub latest_scheduler_gate_reason: Option<String>,
+    pub recurring_trigger_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -2959,6 +2978,17 @@ fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTrigge
         task_id: trigger.task_id,
         fire_reason: trigger.fire_reason,
         cancel_reason: trigger.cancel_reason,
+        origin_schedule_intent_id: trigger.origin_schedule_intent_id,
+        recurrence_summary: trigger.recurrence_summary,
+        timezone: trigger.timezone,
+        next_due_at: trigger.next_due_at,
+        last_fired_at: trigger.last_fired_at,
+        run_count: trigger.run_count,
+        failure_count: trigger.failure_count,
+        scheduler_gate_policy: trigger.scheduler_gate_policy,
+        scheduler_gate_reason: trigger.scheduler_gate_reason,
+        pause_reason: trigger.pause_reason,
+        degraded_reason: trigger.degraded_reason,
     }
 }
 
@@ -3060,6 +3090,14 @@ fn map_aggregated_diagnostics_snapshot(
         latest_schedule_intent_state: non_empty(snapshot.latest_schedule_intent_state),
         latest_schedule_next_due_at: non_empty(snapshot.latest_schedule_next_due_at),
         schedule_intent_degraded_reason: non_empty(snapshot.schedule_intent_degraded_reason),
+        recurring_trigger_count: snapshot.recurring_trigger_count,
+        due_recurring_trigger_count: snapshot.due_recurring_trigger_count,
+        latest_recurring_trigger_id: non_empty(snapshot.latest_recurring_trigger_id),
+        latest_recurring_next_due_at: non_empty(snapshot.latest_recurring_next_due_at),
+        latest_recurring_last_fired_at: non_empty(snapshot.latest_recurring_last_fired_at),
+        latest_scheduler_gate_policy: non_empty(snapshot.latest_scheduler_gate_policy),
+        latest_scheduler_gate_reason: non_empty(snapshot.latest_scheduler_gate_reason),
+        recurring_trigger_degraded_reason: non_empty(snapshot.recurring_trigger_degraded_reason),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links

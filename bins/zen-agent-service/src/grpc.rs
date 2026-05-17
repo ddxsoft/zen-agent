@@ -43,20 +43,21 @@ use zen_agent_proto::control::{
     skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
-    ActivateSkillVersionRequest,
+    ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
-    BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelScheduleIntentReply,
-    CancelScheduleIntentRequest, CancelTaskReply, CancelTaskRequest,
-    ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot,
-    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateFollowUpReply,
-    CreateFollowUpRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
-    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
-    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
+    CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
+    CancelTaskReply, CancelTaskRequest, ChannelBindingDecisionSnapshot,
+    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
+    ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
+    CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateScheduleIntentReply, CreateScheduleIntentRequest, CreateStewardshipGoalReply,
+    CreateStewardshipGoalRequest, CreateWatchTriggerReply, CreateWatchTriggerRequest,
+    DecideAutonomyReply, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
@@ -94,20 +95,22 @@ use zen_agent_proto::control::{
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
     ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
     ManualResumeFollowUpReply, ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PollChannelTransportReply,
-    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot, RebindChannelThreadReply, RebindChannelThreadRequest,
-    RejectChannelBindingReply, RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot,
-    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
-    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest, ResumeSessionReply,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RuntimeEventSnapshot,
-    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot, SetAutonomyLevelReply,
-    SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
+    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
+    RebindChannelThreadReply, RebindChannelThreadRequest, RejectChannelBindingReply,
+    RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot, ResetChannelBindingReply,
+    ResetChannelBindingRequest, ResetProfileFactsReply, ResetProfileFactsRequest,
+    RespondApprovalReply, RespondApprovalRequest, ResumeRecurringTriggerReply,
+    ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeDelegationScopeReply,
+    RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    SetAutonomyLevelReply, SetAutonomyLevelRequest, SetChannelEnabledReply,
+    SetChannelEnabledRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
@@ -1110,6 +1113,82 @@ impl StewardshipControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(CancelScheduleIntentReply { intent }))
     }
 
+    async fn activate_schedule_intent(
+        &self,
+        request: tonic::Request<ActivateScheduleIntentRequest>,
+    ) -> Result<tonic::Response<ActivateScheduleIntentReply>, tonic::Status> {
+        let request = request.into_inner();
+        let result = self
+            .session_runtime
+            .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+                schedule_intent_id: request.schedule_intent_id,
+                operator_note: request.operator_note,
+            })
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ActivateScheduleIntentReply {
+            intent: Some(map_schedule_intent_snapshot(result.schedule_intent)),
+            follow_up_task_id: result.follow_up_task_id,
+            watch_trigger_id: result.watch_trigger_id,
+            created: result.created,
+        }))
+    }
+
+    async fn pause_recurring_trigger(
+        &self,
+        request: tonic::Request<PauseRecurringTriggerRequest>,
+    ) -> Result<tonic::Response<PauseRecurringTriggerReply>, tonic::Status> {
+        let request = request.into_inner();
+        let trigger = self
+            .session_runtime
+            .pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
+                watch_trigger_id: request.watch_trigger_id,
+                reason: request.reason,
+            })
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_watch_trigger_snapshot);
+        Ok(tonic::Response::new(PauseRecurringTriggerReply { trigger }))
+    }
+
+    async fn resume_recurring_trigger(
+        &self,
+        request: tonic::Request<ResumeRecurringTriggerRequest>,
+    ) -> Result<tonic::Response<ResumeRecurringTriggerReply>, tonic::Status> {
+        let request = request.into_inner();
+        let trigger = self
+            .session_runtime
+            .resume_recurring_trigger(zen_agent_app::ResumeRecurringTriggerRequest {
+                watch_trigger_id: request.watch_trigger_id,
+                reason: request.reason,
+            })
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_watch_trigger_snapshot);
+        Ok(tonic::Response::new(ResumeRecurringTriggerReply {
+            trigger,
+        }))
+    }
+
+    async fn cancel_recurring_trigger(
+        &self,
+        request: tonic::Request<CancelRecurringTriggerRequest>,
+    ) -> Result<tonic::Response<CancelRecurringTriggerReply>, tonic::Status> {
+        let request = request.into_inner();
+        let trigger = self
+            .session_runtime
+            .cancel_recurring_trigger(zen_agent_app::CancelRecurringTriggerRequest {
+                watch_trigger_id: request.watch_trigger_id,
+                reason: request.reason,
+            })
+            .await
+            .map_err(map_stewardship_error)?
+            .map(map_watch_trigger_snapshot);
+        Ok(tonic::Response::new(CancelRecurringTriggerReply {
+            trigger,
+        }))
+    }
+
     async fn evaluate_follow_up_triggers(
         &self,
         request: tonic::Request<EvaluateFollowUpTriggersRequest>,
@@ -1125,6 +1204,10 @@ impl StewardshipControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(EvaluateFollowUpTriggersReply {
             fired_trigger_count: result.fired_trigger_count as u64,
             ready_follow_up_count: result.ready_follow_up_count as u64,
+            rescheduled_trigger_count: result.rescheduled_trigger_count as u64,
+            skipped_trigger_count: result.skipped_trigger_count as u64,
+            gated_trigger_count: result.gated_trigger_count as u64,
+            degraded_trigger_count: result.degraded_trigger_count as u64,
         }))
     }
 
@@ -2890,6 +2973,17 @@ fn map_watch_trigger_snapshot(
         cancel_reason: trigger.cancel_reason,
         created_at: trigger.created_at,
         updated_at: trigger.updated_at,
+        origin_schedule_intent_id: trigger.origin_schedule_intent_id.unwrap_or_default(),
+        recurrence_summary: trigger.recurrence_summary,
+        timezone: trigger.timezone,
+        next_due_at: trigger.next_due_at.unwrap_or_default(),
+        last_fired_at: trigger.last_fired_at.unwrap_or_default(),
+        run_count: trigger.run_count,
+        failure_count: trigger.failure_count,
+        scheduler_gate_policy: trigger.scheduler_gate_policy,
+        scheduler_gate_reason: trigger.scheduler_gate_reason.unwrap_or_default(),
+        pause_reason: trigger.pause_reason,
+        degraded_reason: trigger.degraded_reason,
     }
 }
 
@@ -2978,6 +3072,16 @@ fn map_aggregated_diagnostics_snapshot(
         latest_schedule_next_due_at: snapshot.latest_schedule_next_due_at.unwrap_or_default(),
         schedule_intent_degraded_reason: snapshot
             .schedule_intent_degraded_reason
+            .unwrap_or_default(),
+        recurring_trigger_count: snapshot.recurring_trigger_count,
+        due_recurring_trigger_count: snapshot.due_recurring_trigger_count,
+        latest_recurring_trigger_id: snapshot.latest_recurring_trigger_id.unwrap_or_default(),
+        latest_recurring_next_due_at: snapshot.latest_recurring_next_due_at.unwrap_or_default(),
+        latest_recurring_last_fired_at: snapshot.latest_recurring_last_fired_at.unwrap_or_default(),
+        latest_scheduler_gate_policy: snapshot.latest_scheduler_gate_policy.unwrap_or_default(),
+        latest_scheduler_gate_reason: snapshot.latest_scheduler_gate_reason.unwrap_or_default(),
+        recurring_trigger_degraded_reason: snapshot
+            .recurring_trigger_degraded_reason
             .unwrap_or_default(),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot

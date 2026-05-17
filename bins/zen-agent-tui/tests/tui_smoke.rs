@@ -685,8 +685,13 @@ fn tui_renders_stewardship_status_panel() {
         channel_adapter_id: "email.default".to_owned(),
         external_thread_id: "subject:renewal".to_owned(),
         task_id: String::new(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        run_count: 1,
         fire_reason: "CHANNEL_MESSAGE trigger fired: message=mail-1".to_owned(),
         cancel_reason: String::new(),
+        ..Default::default()
     }];
     let rendered =
         zen_agent_tui::ui::render_stewardship_status_for_test(&goals, &follow_ups, &triggers);
@@ -694,6 +699,8 @@ fn tui_renders_stewardship_status_panel() {
     assert!(rendered.contains("READY"));
     assert!(rendered.contains("CHANNEL_MESSAGE"));
     assert!(rendered.contains("mail-1"));
+    assert!(rendered.contains("DAILY 09:00"));
+    assert!(rendered.contains("NORMAL"));
 }
 
 #[test]
@@ -1809,6 +1816,14 @@ fn tui_renders_aggregated_diagnostics_panel() {
         latest_schedule_intent_state: Some("PENDING_REVIEW".to_owned()),
         latest_schedule_next_due_at: Some("2026-05-18T09:00:00Z".to_owned()),
         schedule_intent_degraded_reason: None,
+        recurring_trigger_count: 1,
+        due_recurring_trigger_count: 0,
+        latest_recurring_trigger_id: Some("trigger-1".to_owned()),
+        latest_recurring_next_due_at: Some("2026-05-18T09:00:00Z".to_owned()),
+        latest_recurring_last_fired_at: None,
+        latest_scheduler_gate_policy: Some("NORMAL".to_owned()),
+        latest_scheduler_gate_reason: None,
+        recurring_trigger_degraded_reason: None,
         degraded_sections: vec![],
         goal_memory_links: vec![],
     };
@@ -1821,6 +1836,8 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("email.default"));
     assert!(rendered.contains("schedule_intents: 1"));
     assert!(rendered.contains("schedule-1"));
+    assert!(rendered.contains("recurring_triggers: 1"));
+    assert!(rendered.contains("trigger-1"));
 }
 
 #[tokio::test]

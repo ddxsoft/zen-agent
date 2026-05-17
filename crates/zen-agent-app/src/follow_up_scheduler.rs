@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use time::{Duration, OffsetDateTime};
+use time::{Date, Duration, Month, OffsetDateTime, Time};
 use zen_agent_domain::ScheduleIntentRecurrence;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +17,10 @@ pub struct CreateWatchTriggerRequest {
 pub struct FollowUpSchedulerTickResult {
     pub fired_trigger_count: usize,
     pub ready_follow_up_count: usize,
+    pub rescheduled_trigger_count: usize,
+    pub skipped_trigger_count: usize,
+    pub gated_trigger_count: usize,
+    pub degraded_trigger_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +69,38 @@ pub struct CreateScheduleIntentRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivateScheduleIntentRequest {
+    pub schedule_intent_id: String,
+    pub operator_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivateScheduleIntentResult {
+    pub schedule_intent: ScheduleIntentSnapshot,
+    pub follow_up_task_id: String,
+    pub watch_trigger_id: String,
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PauseRecurringTriggerRequest {
+    pub watch_trigger_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeRecurringTriggerRequest {
+    pub watch_trigger_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancelRecurringTriggerRequest {
+    pub watch_trigger_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleIntentSnapshot {
     pub schedule_intent_id: String,
     pub workspace_id: String,
@@ -109,6 +145,37 @@ pub fn parse_schedule_intent_text_for_test(
     now: OffsetDateTime,
 ) -> Result<ParsedScheduleIntent> {
     Ok(parse_schedule_intent_text(source_text, now))
+}
+
+pub fn compute_next_due_after_for_test(
+    recurrence: &ScheduleIntentRecurrence,
+    after: OffsetDateTime,
+) -> Result<OffsetDateTime> {
+    compute_next_due_after(recurrence, after)
+}
+
+pub(crate) fn compute_next_due_after(
+    recurrence: &ScheduleIntentRecurrence,
+    after: OffsetDateTime,
+) -> Result<OffsetDateTime> {
+    match recurrence {
+        ScheduleIntentRecurrence::Daily { hour, minute } => {
+            Ok(next_daily_due(after, *hour, *minute))
+        }
+        ScheduleIntentRecurrence::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => Ok(next_weekly_due(after, *weekday, *hour, *minute)),
+        ScheduleIntentRecurrence::Monthly {
+            day_of_month,
+            hour,
+            minute,
+        } => next_monthly_due_after(after, *day_of_month, *hour, *minute),
+        ScheduleIntentRecurrence::Cron { expression } => {
+            compute_simple_cron_next_due(expression, after)
+        }
+    }
 }
 
 pub(crate) fn parse_schedule_intent_text(
@@ -361,12 +428,24 @@ fn next_daily_due(now: OffsetDateTime, hour: u8, minute: u8) -> OffsetDateTime {
 
 fn next_weekly_due(now: OffsetDateTime, weekday: u8, hour: u8, minute: u8) -> OffsetDateTime {
     let current = now.weekday().number_from_monday();
-    let mut days = i64::from((weekday + 7 - current) % 7);
-    let same_day_candidate = next_daily_due(now, hour, minute);
-    if days == 0 && same_day_candidate.date() != now.date() {
-        days = 7;
+    let time = match Time::from_hms(hour, minute, 0) {
+        Ok(time) => time,
+        Err(_) => return now + Duration::days(7),
+    };
+    for offset in 0..=7 {
+        let candidate_day = now + Duration::days(offset);
+        if candidate_day.weekday().number_from_monday() == weekday {
+            let candidate = candidate_day
+                .date()
+                .with_time(time)
+                .assume_offset(now.offset());
+            if candidate > now {
+                return candidate;
+            }
+        }
     }
-    next_daily_due(now + Duration::days(days), hour, minute)
+    let days = i64::from((weekday + 7 - current) % 7).max(1);
+    now + Duration::days(days)
 }
 
 fn next_monthly_due(
@@ -379,6 +458,44 @@ fn next_monthly_due(
     next_daily_due(now + Duration::days(30), hour, minute)
 }
 
+fn next_monthly_due_after(
+    after: OffsetDateTime,
+    day_of_month: u8,
+    hour: u8,
+    minute: u8,
+) -> Result<OffsetDateTime> {
+    let time = Time::from_hms(hour, minute, 0)?;
+    let mut year = after.year();
+    let mut month = after.month();
+    for _ in 0..24 {
+        if let Some(candidate) = calendar_candidate(year, month, day_of_month, time, after) {
+            if candidate > after {
+                return Ok(candidate);
+            }
+        }
+        (year, month) = next_month(year, month);
+    }
+    Err(anyhow!("unsupported monthly recurrence"))
+}
+
+fn calendar_candidate(
+    year: i32,
+    month: Month,
+    day_of_month: u8,
+    time: Time,
+    after: OffsetDateTime,
+) -> Option<OffsetDateTime> {
+    let date = Date::from_calendar_date(year, month, day_of_month).ok()?;
+    Some(date.with_time(time).assume_offset(after.offset()))
+}
+
+fn next_month(year: i32, month: Month) -> (i32, Month) {
+    match month.next() {
+        Month::January => (year + 1, Month::January),
+        next => (year, next),
+    }
+}
+
 fn next_cron_due(tokens: &[&str], now: OffsetDateTime) -> OffsetDateTime {
     let minute = tokens.get(1).and_then(|value| value.parse::<u8>().ok());
     let hour = tokens.get(2).and_then(|value| value.parse::<u8>().ok());
@@ -388,6 +505,39 @@ fn next_cron_due(tokens: &[&str], now: OffsetDateTime) -> OffsetDateTime {
         }
         _ => now + Duration::days(1),
     }
+}
+
+fn compute_simple_cron_next_due(expression: &str, after: OffsetDateTime) -> Result<OffsetDateTime> {
+    let fields = expression.split_whitespace().collect::<Vec<_>>();
+    if fields.len() != 5 {
+        return Err(anyhow!("unsupported cron recurrence: expected five fields"));
+    }
+    let minute = fields[0]
+        .parse::<u8>()
+        .map_err(|_| anyhow!("unsupported cron recurrence: minute must be numeric"))?;
+    let hour = fields[1]
+        .parse::<u8>()
+        .map_err(|_| anyhow!("unsupported cron recurrence: hour must be numeric"))?;
+    if hour > 23 || minute > 59 {
+        return Err(anyhow!("unsupported cron recurrence: time out of range"));
+    }
+    if fields[2] != "*" || fields[3] != "*" {
+        return Err(anyhow!(
+            "unsupported cron recurrence: day and month fields must be wildcard"
+        ));
+    }
+    if fields[4] == "*" {
+        return Ok(next_daily_due(after, hour, minute));
+    }
+    let weekday = fields[4]
+        .parse::<u8>()
+        .map_err(|_| anyhow!("unsupported cron recurrence: weekday must be numeric"))?;
+    if !(1..=7).contains(&weekday) {
+        return Err(anyhow!(
+            "unsupported cron recurrence: weekday must be 1..=7"
+        ));
+    }
+    Ok(next_weekly_due(after, weekday, hour, minute))
 }
 
 fn infer_action_summary(source_text: &str) -> String {

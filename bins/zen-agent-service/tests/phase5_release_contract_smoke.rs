@@ -360,3 +360,37 @@ fn v0_5_3_m4_docs_freeze_schedule_intent_contract_and_operator_notes() {
     assert!(notes.contains("watch_trigger_created=false"));
     assert!(notes.contains("M5 owns recurring trigger creation"));
 }
+
+#[test]
+fn v0_5_3_m5_docs_freeze_recurring_trigger_contract_and_operator_notes() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.3-m5-recurring-trigger-notes.md",
+    );
+
+    assert!(matrix.contains("| `v0.5.3` | recurring follow-up triggers | `V0.5.3-M5`"));
+    assert!(matrix.contains("| `v0.5.3` | scheduler gate | `V0.5.3-M5`"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/service_shell_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-proto/tests/proto_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-service/tests/grpc_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-cli/tests/cli_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-tui/tests/tui_smoke.rs"));
+    assert!(matrix.contains("M5 recurring trigger lifecycle frozen on 2026-05-17"));
+    assert!(matrix.contains("M5 scheduler gate paused/throttled evidence frozen on 2026-05-17"));
+    assert!(milestones.contains("### V0.5.3-M5：Recurring follow-up triggers 与 scheduler gate"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-17"));
+    assert!(milestones.contains("recurring trigger with scheduler gate"));
+    assert!(milestones
+        .contains("M5 不执行工具、不发送 channel message、不创建 scheduled automation run"));
+    assert!(
+        milestones.contains("aggregated diagnostics reports recurring trigger gate and next due")
+    );
+    assert!(notes.contains("service-owned watch trigger truth"));
+    assert!(notes.contains("PAUSED"));
+    assert!(notes.contains("THROTTLED"));
+    assert!(notes
+        .contains("M6 owns any delivery, tool execution, approval escalation, or autonomy action"));
+}

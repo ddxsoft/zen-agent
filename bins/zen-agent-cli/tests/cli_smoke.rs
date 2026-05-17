@@ -958,14 +958,21 @@ fn cli_formats_autonomy_audit_workspace_and_trigger_fire_reason() {
         channel_adapter_id: "email.default".to_owned(),
         external_thread_id: "subject:renewal".to_owned(),
         task_id: String::new(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        run_count: 1,
         fire_reason: "CHANNEL_MESSAGE trigger fired: message=mail-1".to_owned(),
         cancel_reason: String::new(),
+        ..Default::default()
     }];
     let rendered = zen_agent_cli::format_watch_triggers(&triggers);
     assert!(rendered.contains("CHANNEL_MESSAGE"));
     assert!(rendered.contains("FIRED"));
     assert!(rendered.contains("mail-1"));
     assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("recurrence: DAILY 09:00"));
+    assert!(rendered.contains("gate: NORMAL"));
 }
 
 #[test]

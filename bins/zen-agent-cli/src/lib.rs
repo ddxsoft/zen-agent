@@ -963,8 +963,16 @@ pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> Strin
                     "channel_adapter_id: {channel_adapter_id}\n",
                     "external_thread_id: {external_thread_id}\n",
                     "task_id: {task_id}\n",
+                    "recurrence: {recurrence}\n",
+                    "next_due: {next_due}\n",
+                    "last_fired: {last_fired}\n",
+                    "gate: {gate}\n",
+                    "gate_reason: {gate_reason}\n",
+                    "run_count: {run_count}\n",
+                    "failure_count: {failure_count}\n",
                     "fire_reason: {fire_reason}\n",
-                    "cancel_reason: {cancel_reason}\n"
+                    "cancel_reason: {cancel_reason}\n",
+                    "degraded_reason: {degraded_reason}\n"
                 ),
                 watch_trigger_id = trigger.watch_trigger_id,
                 goal_id = trigger.goal_id,
@@ -975,8 +983,16 @@ pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> Strin
                 channel_adapter_id = trigger.channel_adapter_id,
                 external_thread_id = trigger.external_thread_id,
                 task_id = trigger.task_id,
+                recurrence = trigger.recurrence_summary,
+                next_due = trigger.next_due_at,
+                last_fired = trigger.last_fired_at,
+                gate = trigger.scheduler_gate_policy,
+                gate_reason = trigger.scheduler_gate_reason,
+                run_count = trigger.run_count,
+                failure_count = trigger.failure_count,
                 fire_reason = trigger.fire_reason,
                 cancel_reason = trigger.cancel_reason,
+                degraded_reason = trigger.degraded_reason,
             )
         })
         .collect::<Vec<_>>()
@@ -1105,6 +1121,14 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "latest_schedule_intent_state: {latest_schedule_intent_state}\n",
             "latest_schedule_next_due_at: {latest_schedule_next_due_at}\n",
             "schedule_intent_degraded_reason: {schedule_intent_degraded_reason}\n",
+            "recurring_trigger_count: {recurring_trigger_count}\n",
+            "due_recurring_trigger_count: {due_recurring_trigger_count}\n",
+            "latest_recurring_trigger_id: {latest_recurring_trigger_id}\n",
+            "latest_recurring_next_due_at: {latest_recurring_next_due_at}\n",
+            "latest_recurring_last_fired_at: {latest_recurring_last_fired_at}\n",
+            "latest_scheduler_gate_policy: {latest_scheduler_gate_policy}\n",
+            "latest_scheduler_gate_reason: {latest_scheduler_gate_reason}\n",
+            "recurring_trigger_degraded_reason: {recurring_trigger_degraded_reason}\n",
             "degraded_sections: {degraded_sections}\n",
             "goal_memory_links:\n{link_lines}\n"
         ),
@@ -1144,6 +1168,32 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             .unwrap_or(""),
         schedule_intent_degraded_reason = snapshot
             .schedule_intent_degraded_reason
+            .as_deref()
+            .unwrap_or(""),
+        recurring_trigger_count = snapshot.recurring_trigger_count,
+        due_recurring_trigger_count = snapshot.due_recurring_trigger_count,
+        latest_recurring_trigger_id = snapshot
+            .latest_recurring_trigger_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_recurring_next_due_at = snapshot
+            .latest_recurring_next_due_at
+            .as_deref()
+            .unwrap_or(""),
+        latest_recurring_last_fired_at = snapshot
+            .latest_recurring_last_fired_at
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduler_gate_policy = snapshot
+            .latest_scheduler_gate_policy
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduler_gate_reason = snapshot
+            .latest_scheduler_gate_reason
+            .as_deref()
+            .unwrap_or(""),
+        recurring_trigger_degraded_reason = snapshot
+            .recurring_trigger_degraded_reason
             .as_deref()
             .unwrap_or(""),
         degraded_sections = snapshot.degraded_sections.join(","),

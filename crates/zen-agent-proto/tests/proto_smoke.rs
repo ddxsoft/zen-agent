@@ -541,6 +541,10 @@ fn proto_exposes_m2_stewardship_control_contract() {
     let tick = zen_agent_proto::control::EvaluateFollowUpTriggersReply {
         fired_trigger_count: 1,
         ready_follow_up_count: 1,
+        rescheduled_trigger_count: 1,
+        skipped_trigger_count: 0,
+        gated_trigger_count: 0,
+        degraded_trigger_count: 0,
     };
     let schedule_created = zen_agent_proto::control::CreateScheduleIntentReply {
         intent: Some(schedule_intent.clone()),
@@ -632,6 +636,17 @@ fn proto_exposes_m3_watch_trigger_reason_fields_and_autonomy_workspace_contract(
         cancel_reason: String::new(),
         created_at: "2026-05-14T00:00:00Z".to_owned(),
         updated_at: "2026-05-14T00:00:00Z".to_owned(),
+        origin_schedule_intent_id: String::new(),
+        recurrence_summary: String::new(),
+        timezone: String::new(),
+        next_due_at: String::new(),
+        last_fired_at: String::new(),
+        run_count: 0,
+        failure_count: 0,
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        pause_reason: String::new(),
+        degraded_reason: String::new(),
     };
     let audit = AutonomyAuditEventSnapshot {
         autonomy_audit_event_id: "audit-1".to_owned(),

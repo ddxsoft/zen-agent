@@ -5,8 +5,8 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
-    SessionId, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId,
-    WatchTriggerKind, WatchTriggerState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId,
+    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -211,6 +211,17 @@ async fn sqlite_stewardship_store_lists_non_time_trigger_signals() -> Result<()>
             kind: WatchTriggerKind::ChannelMessage,
             state: WatchTriggerState::Active,
             due_at: None,
+            origin_schedule_intent_id: None,
+            recurrence: None,
+            timezone: String::new(),
+            next_due_at: None,
+            last_fired_at: None,
+            run_count: 0,
+            failure_count: 0,
+            scheduler_gate_policy: SchedulerGatePolicy::Normal,
+            scheduler_gate_reason: None,
+            pause_reason: String::new(),
+            degraded_reason: String::new(),
             channel_adapter_id: "email.default".to_owned(),
             external_thread_id: "subject:renewal".to_owned(),
             task_id: None,
@@ -228,6 +239,17 @@ async fn sqlite_stewardship_store_lists_non_time_trigger_signals() -> Result<()>
             kind: WatchTriggerKind::TaskOutcome,
             state: WatchTriggerState::Active,
             due_at: None,
+            origin_schedule_intent_id: None,
+            recurrence: None,
+            timezone: String::new(),
+            next_due_at: None,
+            last_fired_at: None,
+            run_count: 0,
+            failure_count: 0,
+            scheduler_gate_policy: SchedulerGatePolicy::Normal,
+            scheduler_gate_reason: None,
+            pause_reason: String::new(),
+            degraded_reason: String::new(),
             channel_adapter_id: String::new(),
             external_thread_id: String::new(),
             task_id: Some(task_id.clone()),
@@ -248,6 +270,84 @@ async fn sqlite_stewardship_store_lists_non_time_trigger_signals() -> Result<()>
     assert_eq!(
         store
             .list_active_task_outcome_watch_triggers(&task_id, 10)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_persists_recurring_watch_trigger_gate_and_recurrence_fields() -> Result<()> {
+    let db_url = temp_sqlite_database_url("stewardship-recurring-trigger");
+    let now = OffsetDateTime::now_utc();
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let goal = first
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Daily recurring report",
+            "Keep a recurring report trigger.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let follow_up = first
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "draft daily report",
+            now,
+        ))
+        .await?;
+    let schedule_intent_id = ScheduleIntentId(Uuid::new_v4());
+    let mut trigger = WatchTrigger::recurring_time_due(
+        Uuid::new_v4(),
+        goal.goal_id.clone(),
+        follow_up.follow_up_task_id,
+        schedule_intent_id.clone(),
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::days(1),
+        now,
+    );
+    trigger.mark_gate_delayed(
+        SchedulerGatePolicy::Throttled,
+        SchedulerGateReason::HostPressure,
+        "host pressure delayed recurring trigger",
+        now + Duration::minutes(1),
+    );
+    trigger.failure_count = 1;
+    let saved = first.upsert_watch_trigger(trigger).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let reloaded = reopened
+        .get_watch_trigger(&saved.watch_trigger_id)
+        .await?
+        .expect("recurring trigger");
+
+    assert_eq!(reloaded.origin_schedule_intent_id, Some(schedule_intent_id));
+    assert_eq!(
+        reloaded.recurrence.expect("recurrence").summary(),
+        "DAILY 09:00"
+    );
+    assert_eq!(reloaded.timezone, "UTC");
+    assert_eq!(reloaded.next_due_at, saved.next_due_at);
+    assert_eq!(reloaded.run_count, 0);
+    assert_eq!(reloaded.failure_count, 1);
+    assert_eq!(
+        reloaded.scheduler_gate_policy,
+        SchedulerGatePolicy::Throttled
+    );
+    assert_eq!(
+        reloaded.scheduler_gate_reason,
+        Some(SchedulerGateReason::HostPressure)
+    );
+    assert_eq!(
+        reopened
+            .list_active_watch_triggers_due_before(now + Duration::days(2), 10)
             .await?
             .len(),
         1

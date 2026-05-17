@@ -764,6 +764,22 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             kind TEXT NOT NULL CHECK(kind IN ('TIME','CHANNEL_MESSAGE','TASK_OUTCOME','MANUAL')),
             state TEXT NOT NULL CHECK(state IN ('ACTIVE','FIRED','CANCELED')),
             due_at TEXT,
+            origin_schedule_intent_id TEXT,
+            recurrence_kind TEXT,
+            recurrence_hour INTEGER,
+            recurrence_minute INTEGER,
+            recurrence_weekday INTEGER,
+            recurrence_day_of_month INTEGER,
+            recurrence_cron TEXT,
+            timezone TEXT NOT NULL DEFAULT '',
+            next_due_at TEXT,
+            last_fired_at TEXT,
+            run_count INTEGER NOT NULL DEFAULT 0,
+            failure_count INTEGER NOT NULL DEFAULT 0,
+            scheduler_gate_policy TEXT NOT NULL DEFAULT 'NORMAL',
+            scheduler_gate_reason TEXT,
+            pause_reason TEXT NOT NULL DEFAULT '',
+            degraded_reason TEXT NOT NULL DEFAULT '',
             channel_adapter_id TEXT NOT NULL DEFAULT '',
             external_thread_id TEXT NOT NULL DEFAULT '',
             task_id TEXT NOT NULL DEFAULT '',
@@ -778,13 +794,65 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_column(pool, "watch_triggers", "origin_schedule_intent_id", "TEXT").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_kind", "TEXT").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_hour", "INTEGER").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_minute", "INTEGER").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_weekday", "INTEGER").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_day_of_month", "INTEGER").await?;
+    ensure_column(pool, "watch_triggers", "recurrence_cron", "TEXT").await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "timezone",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(pool, "watch_triggers", "next_due_at", "TEXT").await?;
+    ensure_column(pool, "watch_triggers", "last_fired_at", "TEXT").await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "run_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "failure_count",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "scheduler_gate_policy",
+        "TEXT NOT NULL DEFAULT 'NORMAL'",
+    )
+    .await?;
+    ensure_column(pool, "watch_triggers", "scheduler_gate_reason", "TEXT").await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "pause_reason",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "watch_triggers",
+        "degraded_reason",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
 
     sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS goal_memory_links (
             goal_memory_link_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT','MEMORY_EVIDENCE_CHUNK')),
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT','MEMORY_EVIDENCE_CHUNK','SCHEDULE_INTENT','WATCH_TRIGGER')),
             source_id TEXT NOT NULL,
             source_description TEXT NOT NULL,
             dedupe_key TEXT NOT NULL DEFAULT '',
@@ -792,6 +860,33 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             created_at TEXT NOT NULL,
             FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
         );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_recurring_due
+        ON watch_triggers(state, kind, next_due_at, watch_trigger_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_schedule_intent
+        ON watch_triggers(origin_schedule_intent_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_watch_triggers_gate_policy
+        ON watch_triggers(scheduler_gate_policy, updated_at DESC, watch_trigger_id DESC);
         "#,
     )
     .execute(pool)

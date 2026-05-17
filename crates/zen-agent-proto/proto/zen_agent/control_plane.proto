@@ -1070,6 +1070,17 @@ message WatchTriggerSnapshot {
   string cancel_reason = 11;
   string created_at = 12;
   string updated_at = 13;
+  string origin_schedule_intent_id = 14;
+  string recurrence_summary = 15;
+  string timezone = 16;
+  string next_due_at = 17;
+  string last_fired_at = 18;
+  uint32 run_count = 19;
+  uint32 failure_count = 20;
+  string scheduler_gate_policy = 21;
+  string scheduler_gate_reason = 22;
+  string pause_reason = 23;
+  string degraded_reason = 24;
 }
 
 message ScheduleIntentSnapshot {
@@ -1146,6 +1157,14 @@ message AggregatedDiagnosticsSnapshot {
   string latest_schedule_intent_state = 29;
   string latest_schedule_next_due_at = 30;
   string schedule_intent_degraded_reason = 31;
+  uint32 recurring_trigger_count = 32;
+  uint32 due_recurring_trigger_count = 33;
+  string latest_recurring_trigger_id = 34;
+  string latest_recurring_next_due_at = 35;
+  string latest_recurring_last_fired_at = 36;
+  string latest_scheduler_gate_policy = 37;
+  string latest_scheduler_gate_reason = 38;
+  string recurring_trigger_degraded_reason = 39;
 }
 
 message GetAggregatedDiagnosticsReply {
@@ -1296,6 +1315,45 @@ message CancelScheduleIntentReply {
   optional ScheduleIntentSnapshot intent = 1;
 }
 
+message ActivateScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string operator_note = 2;
+}
+
+message ActivateScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+  string follow_up_task_id = 2;
+  string watch_trigger_id = 3;
+  bool created = 4;
+}
+
+message PauseRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message PauseRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message ResumeRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message ResumeRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
+message CancelRecurringTriggerRequest {
+  string watch_trigger_id = 1;
+  string reason = 2;
+}
+
+message CancelRecurringTriggerReply {
+  optional WatchTriggerSnapshot trigger = 1;
+}
+
 message EvaluateFollowUpTriggersRequest {
   uint32 limit = 1;
 }
@@ -1303,6 +1361,10 @@ message EvaluateFollowUpTriggersRequest {
 message EvaluateFollowUpTriggersReply {
   uint64 fired_trigger_count = 1;
   uint64 ready_follow_up_count = 2;
+  uint64 rescheduled_trigger_count = 3;
+  uint64 skipped_trigger_count = 4;
+  uint64 gated_trigger_count = 5;
+  uint64 degraded_trigger_count = 6;
 }
 
 message ManualResumeFollowUpRequest {
@@ -1495,6 +1557,10 @@ service StewardshipControl {
   rpc ListScheduleIntents(ListScheduleIntentsRequest) returns (ListScheduleIntentsReply);
   rpc GetScheduleIntent(GetScheduleIntentRequest) returns (GetScheduleIntentReply);
   rpc CancelScheduleIntent(CancelScheduleIntentRequest) returns (CancelScheduleIntentReply);
+  rpc ActivateScheduleIntent(ActivateScheduleIntentRequest) returns (ActivateScheduleIntentReply);
+  rpc PauseRecurringTrigger(PauseRecurringTriggerRequest) returns (PauseRecurringTriggerReply);
+  rpc ResumeRecurringTrigger(ResumeRecurringTriggerRequest) returns (ResumeRecurringTriggerReply);
+  rpc CancelRecurringTrigger(CancelRecurringTriggerRequest) returns (CancelRecurringTriggerReply);
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
   rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
   rpc DraftResumeFollowUp(DraftResumeFollowUpRequest) returns (DraftResumeFollowUpReply);

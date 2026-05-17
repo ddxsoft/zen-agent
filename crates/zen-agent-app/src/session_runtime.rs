@@ -37,9 +37,10 @@ use zen_agent_domain::{
     PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
     PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentTargetAction, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
     SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
@@ -82,9 +83,11 @@ use crate::{
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{
-        parse_schedule_intent_text, CreateScheduleIntentRequest, CreateWatchTriggerRequest,
-        DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
-        NonTimeTriggerFireResult, ScheduleIntentSnapshot,
+        compute_next_due_after, parse_schedule_intent_text, ActivateScheduleIntentRequest,
+        ActivateScheduleIntentResult, CancelRecurringTriggerRequest, CreateScheduleIntentRequest,
+        CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
+        FollowUpSchedulerTickResult, NonTimeTriggerFireResult, PauseRecurringTriggerRequest,
+        ResumeRecurringTriggerRequest, ScheduleIntentSnapshot,
     },
     learning_projection::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
@@ -642,6 +645,18 @@ struct ScheduleIntentDiagnostics {
     degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecurringTriggerDiagnostics {
+    count: u32,
+    due_count: u32,
+    latest_id: Option<String>,
+    latest_next_due_at: Option<String>,
+    latest_last_fired_at: Option<String>,
+    latest_gate_policy: Option<String>,
+    latest_gate_reason: Option<String>,
+    degraded_reason: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -1113,7 +1128,7 @@ where
         if let Some(goal_id) = persisted.goal_id.clone() {
             self.record_goal_memory_link_idempotent(
                 goal_id,
-                GoalMemoryLinkKind::FollowUpTask,
+                GoalMemoryLinkKind::ScheduleIntent,
                 persisted.schedule_intent_id.0,
                 format!(
                     "Schedule intent {} created with {}",
@@ -1176,6 +1191,133 @@ where
                 .await?,
         )
         .map(Some)
+    }
+
+    pub async fn approve_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        note: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
+        let Some(mut intent) = self
+            .stewardship_store
+            .get_schedule_intent(&schedule_intent_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        intent.approve(note, OffsetDateTime::now_utc());
+        build_schedule_intent_snapshot(
+            self.stewardship_store
+                .upsert_schedule_intent(intent)
+                .await?,
+        )
+        .map(Some)
+    }
+
+    pub async fn activate_schedule_intent(
+        &self,
+        request: ActivateScheduleIntentRequest,
+    ) -> Result<ActivateScheduleIntentResult> {
+        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(&request.schedule_intent_id)?);
+        let Some(intent) = self
+            .stewardship_store
+            .get_schedule_intent(&schedule_intent_id)
+            .await?
+        else {
+            return Err(anyhow!("schedule intent not found"));
+        };
+        if intent.state != ScheduleIntentState::Approved {
+            return Err(anyhow!("schedule intent is not approved"));
+        }
+        if intent.review_state.as_str() != "APPROVED" {
+            return Err(anyhow!("schedule intent review is not approved"));
+        }
+        let Some(goal_id) = intent.goal_id.clone() else {
+            return Err(anyhow!("approved schedule intent requires goal id"));
+        };
+        let Some(goal) = self.stewardship_store.get_goal(&goal_id).await? else {
+            return Err(anyhow!("stewardship goal not found"));
+        };
+        if goal.state.as_str() != "ACTIVE" {
+            return Err(anyhow!("stewardship goal is not active"));
+        }
+
+        let existing = self
+            .stewardship_store
+            .list_watch_triggers_for_goal(&goal_id, 100)
+            .await?
+            .into_iter()
+            .find(|trigger| {
+                trigger.origin_schedule_intent_id.as_ref() == Some(&schedule_intent_id)
+                    && trigger.is_recurring()
+                    && trigger.state != WatchTriggerState::Canceled
+            });
+        if let Some(trigger) = existing {
+            return Ok(ActivateScheduleIntentResult {
+                schedule_intent: build_schedule_intent_snapshot_with_trigger_state(intent, true)?,
+                follow_up_task_id: trigger.follow_up_task_id.0.to_string(),
+                watch_trigger_id: trigger.watch_trigger_id.0.to_string(),
+                created: false,
+            });
+        }
+
+        let session = self.create_session_record().await?;
+        let now = OffsetDateTime::now_utc();
+        let follow_up = self
+            .stewardship_store
+            .upsert_follow_up(FollowUpTask::new(
+                FollowUpTaskId(Uuid::new_v4()),
+                goal_id.clone(),
+                session.session_id,
+                intent.action_summary.clone(),
+                now,
+            ))
+            .await?;
+        let trigger = self
+            .stewardship_store
+            .upsert_watch_trigger(WatchTrigger::recurring_time_due(
+                Uuid::new_v4(),
+                goal_id.clone(),
+                follow_up.follow_up_task_id.clone(),
+                schedule_intent_id.clone(),
+                intent.recurrence.clone(),
+                intent.timezone.clone(),
+                intent.next_due_at,
+                now,
+            ))
+            .await?;
+        self.record_goal_memory_link_idempotent(
+            goal_id.clone(),
+            GoalMemoryLinkKind::ScheduleIntent,
+            schedule_intent_id.0,
+            format!(
+                "Schedule intent {} activated by operator: {}",
+                schedule_intent_id.0, request.operator_note
+            ),
+            format!("SCHEDULE_INTENT:{}", schedule_intent_id.0),
+            90,
+        )
+        .await?;
+        self.record_goal_memory_link_idempotent(
+            goal_id,
+            GoalMemoryLinkKind::WatchTrigger,
+            trigger.watch_trigger_id.0,
+            format!(
+                "Recurring watch trigger {} created from schedule intent {}",
+                trigger.watch_trigger_id.0, schedule_intent_id.0
+            ),
+            format!("WATCH_TRIGGER:{}", trigger.watch_trigger_id.0),
+            90,
+        )
+        .await?;
+
+        Ok(ActivateScheduleIntentResult {
+            schedule_intent: build_schedule_intent_snapshot_with_trigger_state(intent, true)?,
+            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+            watch_trigger_id: trigger.watch_trigger_id.0.to_string(),
+            created: true,
+        })
     }
 
     pub async fn set_workspace_autonomy_level(
@@ -1559,6 +1701,17 @@ where
             kind: parse_watch_trigger_kind_value(&request.kind)?,
             state: WatchTriggerState::Active,
             due_at: request.due_at,
+            origin_schedule_intent_id: None,
+            recurrence: None,
+            timezone: String::new(),
+            next_due_at: None,
+            last_fired_at: None,
+            run_count: 0,
+            failure_count: 0,
+            scheduler_gate_policy: SchedulerGatePolicy::Normal,
+            scheduler_gate_reason: None,
+            pause_reason: String::new(),
+            degraded_reason: String::new(),
             channel_adapter_id: request.channel_adapter_id.unwrap_or_default(),
             external_thread_id: request.external_thread_id.unwrap_or_default(),
             task_id: request
@@ -1604,6 +1757,102 @@ where
             .transpose()
     }
 
+    pub async fn pause_recurring_trigger(
+        &self,
+        request: PauseRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
+        let Some(mut trigger) = self
+            .stewardship_store
+            .get_watch_trigger(&watch_trigger_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !trigger.is_recurring() {
+            return Err(anyhow!("watch trigger is not recurring"));
+        }
+        trigger.pause(request.reason.clone(), OffsetDateTime::now_utc());
+        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+        self.record_goal_memory_link_idempotent(
+            trigger.goal_id.clone(),
+            GoalMemoryLinkKind::WatchTrigger,
+            trigger.watch_trigger_id.0,
+            format!(
+                "Recurring watch trigger {} paused: {}",
+                trigger.watch_trigger_id.0, request.reason
+            ),
+            format!("WATCH_TRIGGER_PAUSE:{}", trigger.watch_trigger_id.0),
+            85,
+        )
+        .await?;
+        build_watch_trigger_snapshot(trigger).map(Some)
+    }
+
+    pub async fn resume_recurring_trigger(
+        &self,
+        request: ResumeRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
+        let Some(mut trigger) = self
+            .stewardship_store
+            .get_watch_trigger(&watch_trigger_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !trigger.is_recurring() {
+            return Err(anyhow!("watch trigger is not recurring"));
+        }
+        trigger.resume(OffsetDateTime::now_utc());
+        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+        self.record_goal_memory_link_idempotent(
+            trigger.goal_id.clone(),
+            GoalMemoryLinkKind::WatchTrigger,
+            trigger.watch_trigger_id.0,
+            format!(
+                "Recurring watch trigger {} resumed: {}",
+                trigger.watch_trigger_id.0, request.reason
+            ),
+            format!("WATCH_TRIGGER_RESUME:{}", trigger.watch_trigger_id.0),
+            85,
+        )
+        .await?;
+        build_watch_trigger_snapshot(trigger).map(Some)
+    }
+
+    pub async fn cancel_recurring_trigger(
+        &self,
+        request: CancelRecurringTriggerRequest,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
+        let watch_trigger_id = WatchTriggerId(Uuid::parse_str(&request.watch_trigger_id)?);
+        let Some(mut trigger) = self
+            .stewardship_store
+            .get_watch_trigger(&watch_trigger_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        if !trigger.is_recurring() {
+            return Err(anyhow!("watch trigger is not recurring"));
+        }
+        trigger.cancel(request.reason.clone(), OffsetDateTime::now_utc());
+        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+        self.record_goal_memory_link_idempotent(
+            trigger.goal_id.clone(),
+            GoalMemoryLinkKind::WatchTrigger,
+            trigger.watch_trigger_id.0,
+            format!(
+                "Recurring watch trigger {} canceled: {}",
+                trigger.watch_trigger_id.0, request.reason
+            ),
+            format!("WATCH_TRIGGER_CANCEL:{}", trigger.watch_trigger_id.0),
+            85,
+        )
+        .await?;
+        build_watch_trigger_snapshot(trigger).map(Some)
+    }
+
     pub async fn evaluate_follow_up_triggers(
         &self,
         now: OffsetDateTime,
@@ -1615,10 +1864,86 @@ where
             .await?;
         let mut fired_trigger_count = 0;
         let mut ready_follow_up_count = 0;
+        let mut rescheduled_trigger_count = 0;
+        let mut skipped_trigger_count = 0;
+        let mut gated_trigger_count = 0;
+        let mut degraded_trigger_count = 0;
         for mut trigger in triggers {
             if trigger.kind != WatchTriggerKind::Time || trigger.due_at.is_none_or(|due| due > now)
             {
                 continue;
+            }
+            if trigger.is_recurring() {
+                match trigger.scheduler_gate_policy {
+                    SchedulerGatePolicy::Paused => {
+                        trigger.mark_gate_delayed(
+                            SchedulerGatePolicy::Paused,
+                            trigger
+                                .scheduler_gate_reason
+                                .clone()
+                                .unwrap_or(SchedulerGateReason::UserDisabled),
+                            "scheduler gate paused recurring trigger",
+                            now,
+                        );
+                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+                        self.record_goal_memory_link_idempotent(
+                            trigger.goal_id.clone(),
+                            GoalMemoryLinkKind::WatchTrigger,
+                            trigger.watch_trigger_id.0,
+                            format!(
+                                "Recurring watch trigger {} skipped by scheduler gate PAUSED",
+                                trigger.watch_trigger_id.0
+                            ),
+                            format!(
+                                "WATCH_TRIGGER_GATE:{}:{}:{}",
+                                trigger.watch_trigger_id.0,
+                                trigger.scheduler_gate_policy.as_str(),
+                                format_rfc3339(trigger.updated_at)?
+                            ),
+                            80,
+                        )
+                        .await?;
+                        skipped_trigger_count += 1;
+                        gated_trigger_count += 1;
+                        continue;
+                    }
+                    SchedulerGatePolicy::Throttled => {
+                        let delayed_due = now + Duration::minutes(15);
+                        trigger.due_at = Some(delayed_due);
+                        trigger.next_due_at = Some(delayed_due);
+                        trigger.mark_gate_delayed(
+                            SchedulerGatePolicy::Throttled,
+                            trigger
+                                .scheduler_gate_reason
+                                .clone()
+                                .unwrap_or(SchedulerGateReason::HostPressure),
+                            "scheduler gate throttled recurring trigger",
+                            now,
+                        );
+                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+                        self.record_goal_memory_link_idempotent(
+                            trigger.goal_id.clone(),
+                            GoalMemoryLinkKind::WatchTrigger,
+                            trigger.watch_trigger_id.0,
+                            format!(
+                                "Recurring watch trigger {} delayed by scheduler gate THROTTLED",
+                                trigger.watch_trigger_id.0
+                            ),
+                            format!(
+                                "WATCH_TRIGGER_GATE:{}:{}:{}",
+                                trigger.watch_trigger_id.0,
+                                trigger.scheduler_gate_policy.as_str(),
+                                format_rfc3339(trigger.updated_at)?
+                            ),
+                            80,
+                        )
+                        .await?;
+                        skipped_trigger_count += 1;
+                        gated_trigger_count += 1;
+                        continue;
+                    }
+                    SchedulerGatePolicy::Aggressive | SchedulerGatePolicy::Normal => {}
+                }
             }
             let Some(mut follow_up) = self
                 .stewardship_store
@@ -1627,9 +1952,43 @@ where
             else {
                 continue;
             };
-            trigger.fire("TIME trigger fired", now);
-            follow_up.mark_ready("TIME trigger fired", now);
-            self.stewardship_store.upsert_watch_trigger(trigger).await?;
+            if trigger.is_recurring() {
+                let Some(recurrence) = trigger.recurrence.clone() else {
+                    continue;
+                };
+                let next_due = match compute_next_due_after(&recurrence, now) {
+                    Ok(next_due) => next_due,
+                    Err(error) => {
+                        trigger.failure_count = trigger.failure_count.saturating_add(1);
+                        trigger.degraded_reason = error.to_string();
+                        let trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
+                        self.record_goal_memory_link_idempotent(
+                            trigger.goal_id.clone(),
+                            GoalMemoryLinkKind::WatchTrigger,
+                            trigger.watch_trigger_id.0,
+                            format!(
+                                "Recurring watch trigger {} degraded: {}",
+                                trigger.watch_trigger_id.0, trigger.degraded_reason
+                            ),
+                            format!(
+                                "WATCH_TRIGGER_DEGRADED:{}:{}",
+                                trigger.watch_trigger_id.0, trigger.failure_count
+                            ),
+                            70,
+                        )
+                        .await?;
+                        degraded_trigger_count += 1;
+                        continue;
+                    }
+                };
+                trigger.mark_recurring_fired("recurring TIME trigger fired", next_due, now);
+                follow_up.mark_ready("recurring TIME trigger fired", now);
+                rescheduled_trigger_count += 1;
+            } else {
+                trigger.fire("TIME trigger fired", now);
+                follow_up.mark_ready("TIME trigger fired", now);
+            }
+            let persisted_trigger = self.stewardship_store.upsert_watch_trigger(trigger).await?;
             let follow_up = self.stewardship_store.upsert_follow_up(follow_up).await?;
             self.record_goal_memory_link_idempotent(
                 follow_up.goal_id.clone(),
@@ -1643,12 +2002,56 @@ where
                 85,
             )
             .await?;
+            if persisted_trigger.is_recurring() {
+                self.record_goal_memory_link_idempotent(
+                    persisted_trigger.goal_id.clone(),
+                    GoalMemoryLinkKind::WatchTrigger,
+                    persisted_trigger.watch_trigger_id.0,
+                    format!(
+                        "Recurring watch trigger {} fired and rescheduled to {}",
+                        persisted_trigger.watch_trigger_id.0,
+                        persisted_trigger
+                            .next_due_at
+                            .map(format_rfc3339)
+                            .transpose()?
+                            .unwrap_or_default()
+                    ),
+                    format!(
+                        "WATCH_TRIGGER_FIRE:{}:{}",
+                        persisted_trigger.watch_trigger_id.0, persisted_trigger.run_count
+                    ),
+                    85,
+                )
+                .await?;
+                if let Some(next_due_at) = persisted_trigger.next_due_at {
+                    self.record_goal_memory_link_idempotent(
+                        persisted_trigger.goal_id.clone(),
+                        GoalMemoryLinkKind::WatchTrigger,
+                        persisted_trigger.watch_trigger_id.0,
+                        format!(
+                            "Recurring watch trigger {} rescheduled",
+                            persisted_trigger.watch_trigger_id.0
+                        ),
+                        format!(
+                            "WATCH_TRIGGER_RESCHEDULE:{}:{}",
+                            persisted_trigger.watch_trigger_id.0,
+                            format_rfc3339(next_due_at)?
+                        ),
+                        85,
+                    )
+                    .await?;
+                }
+            }
             fired_trigger_count += 1;
             ready_follow_up_count += 1;
         }
         Ok(FollowUpSchedulerTickResult {
             fired_trigger_count,
             ready_follow_up_count,
+            rescheduled_trigger_count,
+            skipped_trigger_count,
+            gated_trigger_count,
+            degraded_trigger_count,
         })
     }
 
@@ -6050,6 +6453,20 @@ where
                 .await?
             }
         };
+        let recurring_trigger_diagnostics = match active_goal.as_ref() {
+            Some(goal) => {
+                let triggers = self
+                    .stewardship_store
+                    .list_watch_triggers_for_goal(&goal.goal_id, limit)
+                    .await?;
+                build_recurring_trigger_diagnostics(triggers, OffsetDateTime::now_utc())?
+            }
+            None => build_recurring_trigger_diagnostics(Vec::new(), OffsetDateTime::now_utc())?,
+        };
+        let mut degraded_sections = Vec::new();
+        if recurring_trigger_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("recurring_triggers".to_owned());
+        }
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "SESSION".to_owned(),
@@ -6082,7 +6499,15 @@ where
             latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
             latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
             schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
-            degraded_sections: Vec::new(),
+            recurring_trigger_count: recurring_trigger_diagnostics.count,
+            due_recurring_trigger_count: recurring_trigger_diagnostics.due_count,
+            latest_recurring_trigger_id: recurring_trigger_diagnostics.latest_id,
+            latest_recurring_next_due_at: recurring_trigger_diagnostics.latest_next_due_at,
+            latest_recurring_last_fired_at: recurring_trigger_diagnostics.latest_last_fired_at,
+            latest_scheduler_gate_policy: recurring_trigger_diagnostics.latest_gate_policy,
+            latest_scheduler_gate_reason: recurring_trigger_diagnostics.latest_gate_reason,
+            recurring_trigger_degraded_reason: recurring_trigger_diagnostics.degraded_reason,
+            degraded_sections,
             goal_memory_links,
         })
     }
@@ -6125,6 +6550,12 @@ where
         let schedule_intent_diagnostics = self
             .collect_schedule_intent_diagnostics_for_goal(&goal_id_value, limit)
             .await?;
+        let recurring_trigger_diagnostics =
+            build_recurring_trigger_diagnostics(triggers.clone(), OffsetDateTime::now_utc())?;
+        let mut degraded_sections = Vec::new();
+        if recurring_trigger_diagnostics.degraded_reason.is_some() {
+            degraded_sections.push("recurring_triggers".to_owned());
+        }
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "GOAL".to_owned(),
@@ -6163,7 +6594,15 @@ where
             latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
             latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
             schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
-            degraded_sections: Vec::new(),
+            recurring_trigger_count: recurring_trigger_diagnostics.count,
+            due_recurring_trigger_count: recurring_trigger_diagnostics.due_count,
+            latest_recurring_trigger_id: recurring_trigger_diagnostics.latest_id,
+            latest_recurring_next_due_at: recurring_trigger_diagnostics.latest_next_due_at,
+            latest_recurring_last_fired_at: recurring_trigger_diagnostics.latest_last_fired_at,
+            latest_scheduler_gate_policy: recurring_trigger_diagnostics.latest_gate_policy,
+            latest_scheduler_gate_reason: recurring_trigger_diagnostics.latest_gate_reason,
+            recurring_trigger_degraded_reason: recurring_trigger_diagnostics.degraded_reason,
+            degraded_sections,
             goal_memory_links,
         })
     }
@@ -6217,6 +6656,14 @@ where
             latest_schedule_intent_state: None,
             latest_schedule_next_due_at: None,
             schedule_intent_degraded_reason: None,
+            recurring_trigger_count: 0,
+            due_recurring_trigger_count: 0,
+            latest_recurring_trigger_id: None,
+            latest_recurring_next_due_at: None,
+            latest_recurring_last_fired_at: None,
+            latest_scheduler_gate_policy: None,
+            latest_scheduler_gate_reason: None,
+            recurring_trigger_degraded_reason: None,
             degraded_sections: Vec::new(),
             goal_memory_links: Vec::new(),
         })
@@ -9059,6 +9506,13 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
 }
 
 fn build_schedule_intent_snapshot(intent: ScheduleIntent) -> Result<ScheduleIntentSnapshot> {
+    build_schedule_intent_snapshot_with_trigger_state(intent, false)
+}
+
+fn build_schedule_intent_snapshot_with_trigger_state(
+    intent: ScheduleIntent,
+    watch_trigger_created: bool,
+) -> Result<ScheduleIntentSnapshot> {
     Ok(ScheduleIntentSnapshot {
         schedule_intent_id: intent.schedule_intent_id.0.to_string(),
         workspace_id: intent.workspace_id,
@@ -9083,7 +9537,7 @@ fn build_schedule_intent_snapshot(intent: ScheduleIntent) -> Result<ScheduleInte
         review_note: intent.review_note,
         blocked_reason: intent.blocked_reason,
         cancel_reason: intent.cancel_reason,
-        watch_trigger_created: false,
+        watch_trigger_created,
         created_at: format_rfc3339(intent.created_at)?,
         updated_at: format_rfc3339(intent.updated_at)?,
     })
@@ -9117,6 +9571,55 @@ fn build_schedule_intent_diagnostics(
                 && intent.state.as_str() != "PENDING_REVIEW"
             {
                 Some(intent.review_note.clone())
+            } else {
+                None
+            }
+        }),
+    })
+}
+
+fn build_recurring_trigger_diagnostics(
+    triggers: Vec<WatchTrigger>,
+    now: OffsetDateTime,
+) -> Result<RecurringTriggerDiagnostics> {
+    let recurring = triggers
+        .into_iter()
+        .filter(|trigger| trigger.is_recurring())
+        .collect::<Vec<_>>();
+    let due_count = recurring
+        .iter()
+        .filter(|trigger| {
+            trigger.state == WatchTriggerState::Active
+                && trigger.due_at.is_some_and(|due_at| due_at <= now)
+        })
+        .count() as u32;
+    let latest = recurring.first();
+    Ok(RecurringTriggerDiagnostics {
+        count: recurring.len() as u32,
+        due_count,
+        latest_id: latest.map(|trigger| trigger.watch_trigger_id.0.to_string()),
+        latest_next_due_at: latest
+            .and_then(|trigger| trigger.next_due_at)
+            .map(format_rfc3339)
+            .transpose()?,
+        latest_last_fired_at: latest
+            .and_then(|trigger| trigger.last_fired_at)
+            .map(format_rfc3339)
+            .transpose()?,
+        latest_gate_policy: latest.map(|trigger| trigger.scheduler_gate_policy.as_str().to_owned()),
+        latest_gate_reason: latest.and_then(|trigger| {
+            trigger
+                .scheduler_gate_reason
+                .as_ref()
+                .map(|reason| reason.as_str().to_owned())
+        }),
+        degraded_reason: latest.and_then(|trigger| {
+            if !trigger.degraded_reason.trim().is_empty() {
+                Some(trigger.degraded_reason.clone())
+            } else if trigger.scheduler_gate_policy == SchedulerGatePolicy::Paused {
+                Some("scheduler gate paused".to_owned())
+            } else if trigger.scheduler_gate_policy == SchedulerGatePolicy::Throttled {
+                Some("scheduler gate throttled".to_owned())
             } else {
                 None
             }

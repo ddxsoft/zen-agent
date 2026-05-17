@@ -97,6 +97,44 @@ impl WatchTriggerState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SchedulerGatePolicy {
+    Aggressive,
+    Normal,
+    Throttled,
+    Paused,
+}
+
+impl SchedulerGatePolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Aggressive => "AGGRESSIVE",
+            Self::Normal => "NORMAL",
+            Self::Throttled => "THROTTLED",
+            Self::Paused => "PAUSED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SchedulerGateReason {
+    UserDisabled,
+    SignedOut,
+    HostPressure,
+    Unknown,
+}
+
+impl SchedulerGateReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::UserDisabled => "USER_DISABLED",
+            Self::SignedOut => "SIGNED_OUT",
+            Self::HostPressure => "HOST_PRESSURE",
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GoalMemoryLinkKind {
     ExperienceRecord,
     ProfileFact,
@@ -106,6 +144,8 @@ pub enum GoalMemoryLinkKind {
     ChannelEvidence,
     LearningIntent,
     MemoryEvidenceChunk,
+    ScheduleIntent,
+    WatchTrigger,
 }
 
 impl GoalMemoryLinkKind {
@@ -119,6 +159,8 @@ impl GoalMemoryLinkKind {
             Self::ChannelEvidence => "CHANNEL_EVIDENCE",
             Self::LearningIntent => "LEARNING_INTENT",
             Self::MemoryEvidenceChunk => "MEMORY_EVIDENCE_CHUNK",
+            Self::ScheduleIntent => "SCHEDULE_INTENT",
+            Self::WatchTrigger => "WATCH_TRIGGER",
         }
     }
 }
@@ -402,6 +444,13 @@ impl ScheduleIntent {
         self.updated_at = now;
     }
 
+    pub fn approve(&mut self, note: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::Approved;
+        self.review_state = ScheduleIntentReviewState::Approved;
+        self.review_note = note.into();
+        self.updated_at = now;
+    }
+
     pub fn require_review(&mut self, note: impl Into<String>, now: OffsetDateTime) {
         self.state = ScheduleIntentState::ReviewNeeded;
         self.review_note = note.into();
@@ -548,6 +597,17 @@ pub struct WatchTrigger {
     pub kind: WatchTriggerKind,
     pub state: WatchTriggerState,
     pub due_at: Option<OffsetDateTime>,
+    pub origin_schedule_intent_id: Option<ScheduleIntentId>,
+    pub recurrence: Option<ScheduleIntentRecurrence>,
+    pub timezone: String,
+    pub next_due_at: Option<OffsetDateTime>,
+    pub last_fired_at: Option<OffsetDateTime>,
+    pub run_count: u32,
+    pub failure_count: u32,
+    pub scheduler_gate_policy: SchedulerGatePolicy,
+    pub scheduler_gate_reason: Option<SchedulerGateReason>,
+    pub pause_reason: String,
+    pub degraded_reason: String,
     pub channel_adapter_id: String,
     pub external_thread_id: String,
     pub task_id: Option<TaskId>,
@@ -572,6 +632,17 @@ impl WatchTrigger {
             kind: WatchTriggerKind::Time,
             state: WatchTriggerState::Active,
             due_at: Some(due_at),
+            origin_schedule_intent_id: None,
+            recurrence: None,
+            timezone: String::new(),
+            next_due_at: None,
+            last_fired_at: None,
+            run_count: 0,
+            failure_count: 0,
+            scheduler_gate_policy: SchedulerGatePolicy::Normal,
+            scheduler_gate_reason: None,
+            pause_reason: String::new(),
+            degraded_reason: String::new(),
             channel_adapter_id: String::new(),
             external_thread_id: String::new(),
             task_id: None,
@@ -582,9 +653,95 @@ impl WatchTrigger {
         }
     }
 
+    pub fn recurring_time_due(
+        watch_trigger_id: Uuid,
+        goal_id: StewardshipGoalId,
+        follow_up_task_id: FollowUpTaskId,
+        origin_schedule_intent_id: ScheduleIntentId,
+        recurrence: ScheduleIntentRecurrence,
+        timezone: impl Into<String>,
+        next_due_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Self {
+        Self {
+            watch_trigger_id: WatchTriggerId(watch_trigger_id),
+            goal_id,
+            follow_up_task_id,
+            kind: WatchTriggerKind::Time,
+            state: WatchTriggerState::Active,
+            due_at: Some(next_due_at),
+            origin_schedule_intent_id: Some(origin_schedule_intent_id),
+            recurrence: Some(recurrence),
+            timezone: timezone.into(),
+            next_due_at: Some(next_due_at),
+            last_fired_at: None,
+            run_count: 0,
+            failure_count: 0,
+            scheduler_gate_policy: SchedulerGatePolicy::Normal,
+            scheduler_gate_reason: None,
+            pause_reason: String::new(),
+            degraded_reason: String::new(),
+            channel_adapter_id: String::new(),
+            external_thread_id: String::new(),
+            task_id: None,
+            fire_reason: String::new(),
+            cancel_reason: String::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        self.recurrence.is_some()
+    }
+
     pub fn fire(&mut self, reason: impl Into<String>, now: OffsetDateTime) {
         self.state = WatchTriggerState::Fired;
         self.fire_reason = reason.into();
+        self.updated_at = now;
+    }
+
+    pub fn mark_recurring_fired(
+        &mut self,
+        reason: impl Into<String>,
+        next_due_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) {
+        self.state = WatchTriggerState::Active;
+        self.fire_reason = reason.into();
+        self.last_fired_at = Some(now);
+        self.run_count = self.run_count.saturating_add(1);
+        self.due_at = Some(next_due_at);
+        self.next_due_at = Some(next_due_at);
+        self.scheduler_gate_policy = SchedulerGatePolicy::Normal;
+        self.scheduler_gate_reason = None;
+        self.updated_at = now;
+    }
+
+    pub fn mark_gate_delayed(
+        &mut self,
+        policy: SchedulerGatePolicy,
+        reason: SchedulerGateReason,
+        degraded_reason: impl Into<String>,
+        now: OffsetDateTime,
+    ) {
+        self.scheduler_gate_policy = policy;
+        self.scheduler_gate_reason = Some(reason);
+        self.degraded_reason = degraded_reason.into();
+        self.updated_at = now;
+    }
+
+    pub fn pause(&mut self, reason: impl Into<String>, now: OffsetDateTime) {
+        self.scheduler_gate_policy = SchedulerGatePolicy::Paused;
+        self.scheduler_gate_reason = Some(SchedulerGateReason::UserDisabled);
+        self.pause_reason = reason.into();
+        self.updated_at = now;
+    }
+
+    pub fn resume(&mut self, now: OffsetDateTime) {
+        self.scheduler_gate_policy = SchedulerGatePolicy::Normal;
+        self.scheduler_gate_reason = None;
+        self.pause_reason.clear();
         self.updated_at = now;
     }
 
@@ -619,6 +776,49 @@ impl WatchTrigger {
                 );
             }
             WatchTriggerKind::Manual => {}
+        }
+        if self.is_recurring() {
+            ensure!(
+                self.kind == WatchTriggerKind::Time,
+                "recurring watch trigger must be a TIME trigger"
+            );
+            ensure!(
+                self.origin_schedule_intent_id.is_some(),
+                "recurring watch trigger origin schedule intent is required"
+            );
+            ensure!(
+                self.due_at.is_some(),
+                "recurring watch trigger due_at is required"
+            );
+            ensure!(
+                self.next_due_at.is_some(),
+                "recurring watch trigger next_due_at is required"
+            );
+            ensure!(
+                !self.timezone.trim().is_empty(),
+                "recurring watch trigger timezone is required"
+            );
+            if self.state == WatchTriggerState::Fired {
+                anyhow::bail!("recurring watch trigger must remain ACTIVE after firing");
+            }
+        }
+        if self.scheduler_gate_policy == SchedulerGatePolicy::Paused {
+            ensure!(
+                self.scheduler_gate_reason.is_some() || !self.pause_reason.trim().is_empty(),
+                "paused recurring trigger requires gate reason or pause reason"
+            );
+        }
+        if self.scheduler_gate_policy == SchedulerGatePolicy::Throttled {
+            ensure!(
+                self.scheduler_gate_reason.is_some(),
+                "throttled recurring trigger requires gate reason"
+            );
+        }
+        if self.state == WatchTriggerState::Canceled {
+            ensure!(
+                !self.cancel_reason.trim().is_empty(),
+                "canceled watch trigger cancel_reason is required"
+            );
         }
         Ok(())
     }

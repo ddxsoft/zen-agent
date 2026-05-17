@@ -3,9 +3,9 @@ use uuid::Uuid;
 use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
-    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction, SessionId,
-    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger,
-    WatchTriggerKind, WatchTriggerState,
+    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId,
+    StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerKind, WatchTriggerState,
 };
 
 #[test]
@@ -118,6 +118,17 @@ fn non_time_watch_triggers_validate_required_signal_evidence() {
         kind: WatchTriggerKind::ChannelMessage,
         state: WatchTriggerState::Active,
         due_at: None,
+        origin_schedule_intent_id: None,
+        recurrence: None,
+        timezone: String::new(),
+        next_due_at: None,
+        last_fired_at: None,
+        run_count: 0,
+        failure_count: 0,
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        scheduler_gate_reason: None,
+        pause_reason: String::new(),
+        degraded_reason: String::new(),
         channel_adapter_id: "email.default".to_owned(),
         external_thread_id: "subject:renewal".to_owned(),
         task_id: None,
@@ -137,6 +148,17 @@ fn non_time_watch_triggers_validate_required_signal_evidence() {
         kind: WatchTriggerKind::TaskOutcome,
         state: WatchTriggerState::Active,
         due_at: None,
+        origin_schedule_intent_id: None,
+        recurrence: None,
+        timezone: String::new(),
+        next_due_at: None,
+        last_fired_at: None,
+        run_count: 0,
+        failure_count: 0,
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        scheduler_gate_reason: None,
+        pause_reason: String::new(),
+        degraded_reason: String::new(),
         channel_adapter_id: String::new(),
         external_thread_id: String::new(),
         task_id: Some(TaskId(Uuid::new_v4())),
@@ -313,4 +335,93 @@ fn schedule_intent_validates_cron_timezone_and_next_due_boundary() {
     let mut invalid_due = valid;
     invalid_due.next_due_at = now;
     assert!(invalid_due.validate().is_err());
+}
+
+#[test]
+fn recurring_watch_trigger_validates_gate_policy_and_reschedule_state() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let next_due = now + Duration::days(1);
+    let mut trigger = WatchTrigger::recurring_time_due(
+        Uuid::from_u128(10),
+        StewardshipGoalId(Uuid::from_u128(11)),
+        FollowUpTaskId(Uuid::from_u128(12)),
+        ScheduleIntentId(Uuid::from_u128(13)),
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        next_due,
+        now,
+    );
+
+    assert_eq!(SchedulerGatePolicy::Aggressive.as_str(), "AGGRESSIVE");
+    assert_eq!(SchedulerGatePolicy::Normal.as_str(), "NORMAL");
+    assert_eq!(SchedulerGatePolicy::Throttled.as_str(), "THROTTLED");
+    assert_eq!(SchedulerGatePolicy::Paused.as_str(), "PAUSED");
+    assert_eq!(SchedulerGateReason::UserDisabled.as_str(), "USER_DISABLED");
+    assert_eq!(SchedulerGateReason::SignedOut.as_str(), "SIGNED_OUT");
+    assert_eq!(SchedulerGateReason::HostPressure.as_str(), "HOST_PRESSURE");
+    assert_eq!(SchedulerGateReason::Unknown.as_str(), "UNKNOWN");
+    assert!(trigger.is_recurring());
+    assert!(trigger.validate().is_ok());
+    assert_eq!(trigger.run_count, 0);
+
+    let second_due = next_due + Duration::days(1);
+    trigger.mark_recurring_fired("recurring TIME trigger fired", second_due, next_due);
+    assert_eq!(trigger.state, WatchTriggerState::Active);
+    assert_eq!(trigger.run_count, 1);
+    assert_eq!(trigger.last_fired_at, Some(next_due));
+    assert_eq!(trigger.due_at, Some(second_due));
+    assert_eq!(trigger.next_due_at, Some(second_due));
+    assert!(trigger.validate().is_ok());
+}
+
+#[test]
+fn recurring_watch_trigger_pause_throttle_and_cancel_keep_audit_fields() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let mut trigger = WatchTrigger::recurring_time_due(
+        Uuid::from_u128(20),
+        StewardshipGoalId(Uuid::from_u128(21)),
+        FollowUpTaskId(Uuid::from_u128(22)),
+        ScheduleIntentId(Uuid::from_u128(23)),
+        ScheduleIntentRecurrence::Weekly {
+            weekday: 5,
+            hour: 17,
+            minute: 30,
+        },
+        "UTC",
+        now + Duration::days(5),
+        now,
+    );
+
+    trigger.pause("operator disabled schedule", now);
+    assert_eq!(trigger.scheduler_gate_policy, SchedulerGatePolicy::Paused);
+    assert_eq!(
+        trigger.scheduler_gate_reason,
+        Some(SchedulerGateReason::UserDisabled)
+    );
+    assert!(trigger.validate().is_ok());
+
+    trigger.mark_gate_delayed(
+        SchedulerGatePolicy::Throttled,
+        SchedulerGateReason::HostPressure,
+        "host pressure delayed recurring trigger",
+        now + Duration::minutes(1),
+    );
+    assert_eq!(
+        trigger.scheduler_gate_policy,
+        SchedulerGatePolicy::Throttled
+    );
+    assert_eq!(trigger.failure_count, 0);
+    assert!(trigger.validate().is_ok());
+
+    trigger.cancel(
+        "operator canceled recurring trigger",
+        now + Duration::minutes(2),
+    );
+    assert_eq!(trigger.state, WatchTriggerState::Canceled);
+    assert_eq!(
+        trigger.origin_schedule_intent_id,
+        Some(ScheduleIntentId(Uuid::from_u128(23)))
+    );
+    assert!(!trigger.cancel_reason.is_empty());
+    assert!(trigger.validate().is_ok());
 }

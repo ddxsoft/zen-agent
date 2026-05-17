@@ -1,10 +1,16 @@
 use time::{Duration, OffsetDateTime};
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    build_sqlite_backed_app_service, parse_schedule_intent_text_for_test,
-    ChannelBindingReviewRequest, ChannelIngressRequest, CreateFollowUpRequest,
-    CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
-    DraftFollowUpResumeRequest, RespondApprovalOptions,
+    build_sqlite_backed_app_service, build_sqlite_backed_app_service_with_database_url,
+    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
+    ActivateScheduleIntentRequest, CancelRecurringTriggerRequest, ChannelBindingReviewRequest,
+    ChannelIngressRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    PauseRecurringTriggerRequest, RespondApprovalOptions, ResumeRecurringTriggerRequest,
+    SqliteSessionRuntimeAppService,
 };
+use zen_agent_domain::{ScheduleIntentRecurrence, SchedulerGatePolicy, SchedulerGateReason};
+use zen_agent_ports::StewardshipStorePort;
 
 #[test]
 fn parser_extracts_daily_weekly_monthly_and_cron_baselines() -> anyhow::Result<()> {
@@ -42,6 +48,61 @@ fn parser_marks_ambiguous_schedule_for_clarification() {
 
     assert!(parsed.ambiguous_reason.contains("ambiguous"));
     assert_eq!(parsed.state, "CLARIFICATION_NEEDED");
+}
+
+#[test]
+fn recurrence_daily_next_due_is_strictly_after_now() -> anyhow::Result<()> {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let next = compute_next_due_after_for_test(
+        &ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        now,
+    )?;
+    assert_eq!(next, time::macros::datetime!(2026-05-18 09:00 UTC));
+    Ok(())
+}
+
+#[test]
+fn recurrence_weekly_monthly_and_simple_cron_compute_next_due() -> anyhow::Result<()> {
+    let now = time::macros::datetime!(2026-05-17 10:00 UTC);
+    let weekly = compute_next_due_after_for_test(
+        &ScheduleIntentRecurrence::Weekly {
+            weekday: 5,
+            hour: 17,
+            minute: 30,
+        },
+        now,
+    )?;
+    assert_eq!(weekly, time::macros::datetime!(2026-05-22 17:30 UTC));
+
+    let monthly = compute_next_due_after_for_test(
+        &ScheduleIntentRecurrence::Monthly {
+            day_of_month: 1,
+            hour: 9,
+            minute: 0,
+        },
+        now,
+    )?;
+    assert_eq!(monthly, time::macros::datetime!(2026-06-01 09:00 UTC));
+
+    let cron = compute_next_due_after_for_test(
+        &ScheduleIntentRecurrence::Cron {
+            expression: "0 9 * * 1".to_owned(),
+        },
+        now,
+    )?;
+    assert_eq!(cron, time::macros::datetime!(2026-05-18 09:00 UTC));
+
+    let unsupported = compute_next_due_after_for_test(
+        &ScheduleIntentRecurrence::Cron {
+            expression: "*/5 9 * * 1".to_owned(),
+        },
+        now,
+    );
+    assert!(unsupported
+        .unwrap_err()
+        .to_string()
+        .contains("unsupported cron recurrence"));
+    Ok(())
 }
 
 #[tokio::test]
@@ -128,6 +189,290 @@ async fn blocked_prompt_guard_prevents_schedule_intent_activation() -> anyhow::R
         1
     );
     assert_eq!(blocked.watch_trigger_created, false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approved_schedule_intent_creates_recurring_watch_trigger_once() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Daily report".to_owned(),
+            success_criteria: "draft every day".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved intent");
+
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            operator_note: "create recurring trigger".to_owned(),
+        })
+        .await?;
+    assert!(activated.created);
+    assert!(activated.schedule_intent.watch_trigger_created);
+
+    let trigger = service
+        .get_watch_trigger(&activated.watch_trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(trigger.kind, "TIME");
+    assert_eq!(trigger.state, "ACTIVE");
+    assert_eq!(trigger.recurrence_summary, "DAILY 09:00");
+    assert_eq!(
+        trigger.origin_schedule_intent_id.as_deref(),
+        Some(intent.schedule_intent_id.as_str())
+    );
+
+    let second = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            operator_note: "idempotent retry".to_owned(),
+        })
+        .await?;
+    assert!(!second.created);
+    assert_eq!(second.watch_trigger_id, activated.watch_trigger_id);
+    assert_eq!(
+        service
+            .list_watch_triggers_for_goal(&goal.goal_id, 10)
+            .await?
+            .len(),
+        1
+    );
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| link.kind == "SCHEDULE_INTENT"));
+    assert!(links.iter().any(|link| link.kind == "WATCH_TRIGGER"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn daily_recurring_trigger_fires_once_and_reschedules_next_due() -> anyhow::Result<()> {
+    let (service, goal_id, trigger_id) = create_approved_daily_recurring_trigger().await?;
+    let before = service
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger before");
+    let due = OffsetDateTime::parse(
+        before.next_due_at.as_deref().expect("next due"),
+        &time::format_description::well_known::Rfc3339,
+    )?;
+
+    let tick = service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    assert_eq!(tick.fired_trigger_count, 1);
+    assert_eq!(tick.ready_follow_up_count, 1);
+    assert_eq!(tick.rescheduled_trigger_count, 1);
+
+    let after = service
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger after");
+    assert_eq!(after.state, "ACTIVE");
+    assert_eq!(after.run_count, 1);
+    assert!(after.last_fired_at.is_some());
+    assert_ne!(after.next_due_at, before.next_due_at);
+    assert!(service
+        .list_goal_memory_links(&goal_id, 50)
+        .await?
+        .iter()
+        .any(|link| link.source_description.contains("rescheduled")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn paused_recurring_trigger_does_not_fire_and_records_gate_evidence() -> anyhow::Result<()> {
+    let (service, goal_id, trigger_id) = create_approved_daily_recurring_trigger().await?;
+    let paused = service
+        .pause_recurring_trigger(PauseRecurringTriggerRequest {
+            watch_trigger_id: trigger_id.clone(),
+            reason: "operator pause".to_owned(),
+        })
+        .await?
+        .expect("paused");
+    let due = OffsetDateTime::parse(
+        paused.next_due_at.as_deref().expect("next due"),
+        &time::format_description::well_known::Rfc3339,
+    )?;
+    let tick = service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    assert_eq!(tick.fired_trigger_count, 0);
+    assert_eq!(tick.gated_trigger_count, 1);
+    assert_eq!(tick.skipped_trigger_count, 1);
+    let after = service
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("trigger");
+    assert_eq!(after.scheduler_gate_policy, "PAUSED");
+    assert_eq!(after.run_count, 0);
+    assert!(service
+        .list_goal_memory_links(&goal_id, 50)
+        .await?
+        .iter()
+        .any(|link| link.source_description.contains("PAUSED")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn pause_resume_and_cancel_recurring_trigger_lifecycle() -> anyhow::Result<()> {
+    let (service, _goal_id, trigger_id) = create_approved_daily_recurring_trigger().await?;
+    let paused = service
+        .pause_recurring_trigger(PauseRecurringTriggerRequest {
+            watch_trigger_id: trigger_id.clone(),
+            reason: "operator pause".to_owned(),
+        })
+        .await?
+        .expect("paused");
+    assert_eq!(paused.scheduler_gate_policy, "PAUSED");
+    assert_eq!(
+        paused.scheduler_gate_reason.as_deref(),
+        Some("USER_DISABLED")
+    );
+    assert_eq!(paused.pause_reason, "operator pause");
+
+    let resumed = service
+        .resume_recurring_trigger(ResumeRecurringTriggerRequest {
+            watch_trigger_id: trigger_id.clone(),
+            reason: "operator resume".to_owned(),
+        })
+        .await?
+        .expect("resumed");
+    assert_eq!(resumed.scheduler_gate_policy, "NORMAL");
+    assert!(resumed.scheduler_gate_reason.is_none());
+    assert!(resumed.pause_reason.is_empty());
+
+    let canceled = service
+        .cancel_recurring_trigger(CancelRecurringTriggerRequest {
+            watch_trigger_id: trigger_id,
+            reason: "operator cancel".to_owned(),
+        })
+        .await?
+        .expect("canceled");
+    assert_eq!(canceled.state, "CANCELED");
+    assert_eq!(canceled.cancel_reason, "operator cancel");
+    assert_eq!(canceled.recurrence_summary, "DAILY 09:00");
+    Ok(())
+}
+
+#[tokio::test]
+async fn throttled_recurring_trigger_delays_without_losing_recurrence() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m5-throttled-recurring");
+    let (service, _goal_id, trigger_id) =
+        create_approved_daily_recurring_trigger_with_database_url(&db_url).await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            &trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    trigger.mark_gate_delayed(
+        SchedulerGatePolicy::Throttled,
+        SchedulerGateReason::HostPressure,
+        "host pressure",
+        OffsetDateTime::now_utc(),
+    );
+    let due = trigger.next_due_at.expect("next due");
+    store.upsert_watch_trigger(trigger).await?;
+
+    let tick = service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    assert_eq!(tick.fired_trigger_count, 0);
+    assert_eq!(tick.gated_trigger_count, 1);
+    assert_eq!(tick.skipped_trigger_count, 1);
+
+    let delayed = service
+        .get_watch_trigger(&trigger_id)
+        .await?
+        .expect("delayed trigger");
+    assert_eq!(delayed.scheduler_gate_policy, "THROTTLED");
+    assert_eq!(delayed.recurrence_summary, "DAILY 09:00");
+    assert_eq!(delayed.run_count, 0);
+    assert!(
+        OffsetDateTime::parse(
+            delayed.next_due_at.as_deref().expect("delayed due"),
+            &time::format_description::well_known::Rfc3339,
+        )? > due
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn recurrence_compute_failure_increments_failure_count_and_degraded_reason(
+) -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m5-recurring-degraded");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Unsupported cron".to_owned(),
+            success_criteria: "degrade unsupported cron runtime".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id),
+            natural_language: "cron */5 9 * * 1 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate unsupported cron".to_owned(),
+        })
+        .await?;
+    let trigger = service
+        .get_watch_trigger(&activated.watch_trigger_id)
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::parse(
+        trigger.next_due_at.as_deref().expect("next due"),
+        &time::format_description::well_known::Rfc3339,
+    )?;
+
+    let tick = service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    assert_eq!(tick.degraded_trigger_count, 1);
+    let degraded = service
+        .get_watch_trigger(&activated.watch_trigger_id)
+        .await?
+        .expect("degraded");
+    assert_eq!(degraded.failure_count, 1);
+    assert!(degraded
+        .degraded_reason
+        .contains("unsupported cron recurrence"));
     Ok(())
 }
 
@@ -581,4 +926,59 @@ async fn prompt_guard_review_blocks_draft_resume_before_draft_task_creation() ->
         .contains("prompt guard review required"));
     assert!(blocked.draft_task_id.is_empty());
     Ok(())
+}
+
+async fn create_approved_daily_recurring_trigger(
+) -> anyhow::Result<(SqliteSessionRuntimeAppService, String, String)> {
+    let service = build_sqlite_backed_app_service().await?;
+    create_approved_daily_recurring_trigger_with_service(service).await
+}
+
+async fn create_approved_daily_recurring_trigger_with_database_url(
+    db_url: &str,
+) -> anyhow::Result<(SqliteSessionRuntimeAppService, String, String)> {
+    let service = build_sqlite_backed_app_service_with_database_url(db_url).await?;
+    create_approved_daily_recurring_trigger_with_service(service).await
+}
+
+async fn create_approved_daily_recurring_trigger_with_service(
+    service: SqliteSessionRuntimeAppService,
+) -> anyhow::Result<(SqliteSessionRuntimeAppService, String, String)> {
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Daily recurring report".to_owned(),
+            success_criteria: "recurring report trigger exists".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring trigger".to_owned(),
+        })
+        .await?;
+    Ok((service, goal.goal_id, activated.watch_trigger_id))
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

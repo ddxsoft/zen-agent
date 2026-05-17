@@ -1276,7 +1276,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(10),
+        Constraint::Length(11),
         Constraint::Min(6),
     ])
     .split(frame.area());
@@ -1307,7 +1307,8 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "autonomy: {}\n",
                 "draft: {} {}\n",
                 "follow_ups: {} ready={} triggers={} memory_links={}\n",
-                "schedule_intents: {} pending={} latest={} state={} next_due={}"
+                "schedule_intents: {} pending={} latest={} state={} next_due={}\n",
+                "recurring_triggers: {} due={} latest={} gate={} reason={} next_due={}"
             ),
             snapshot.active_goal_id.as_deref().unwrap_or(""),
             snapshot.latest_task_id.as_deref().unwrap_or(""),
@@ -1337,6 +1338,24 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 .unwrap_or(""),
             snapshot
                 .latest_schedule_next_due_at
+                .as_deref()
+                .unwrap_or(""),
+            snapshot.recurring_trigger_count,
+            snapshot.due_recurring_trigger_count,
+            snapshot
+                .latest_recurring_trigger_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduler_gate_policy
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduler_gate_reason
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_recurring_next_due_at
                 .as_deref()
                 .unwrap_or(""),
         ))
@@ -2115,13 +2134,16 @@ pub fn render_stewardship_status_for_test(
         .iter()
         .map(|trigger| {
             format!(
-                "{} | {} | {} | {} | {} | {} | {}",
+                "{} | {} | {} | {} | {} | next_due={} | gate={} | runs={} failures={} | {}",
                 trigger.watch_trigger_id,
                 trigger.kind,
                 trigger.state,
-                trigger.channel_adapter_id,
-                trigger.external_thread_id,
+                trigger.recurrence_summary,
                 trigger.fire_reason,
+                trigger.next_due_at,
+                trigger.scheduler_gate_policy,
+                trigger.run_count,
+                trigger.failure_count,
                 trigger.cancel_reason
             )
         })

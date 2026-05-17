@@ -7,9 +7,9 @@ use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, SessionId, StewardshipGoal, StewardshipGoalId,
-    StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind,
-    WatchTriggerState,
+    ScheduleIntentTargetAction, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -193,20 +193,47 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
 
     async fn upsert_watch_trigger(&self, trigger: WatchTrigger) -> Result<WatchTrigger> {
         trigger.validate()?;
+        let (
+            recurrence_kind,
+            recurrence_hour,
+            recurrence_minute,
+            recurrence_weekday,
+            recurrence_day_of_month,
+            recurrence_cron,
+        ) = optional_watch_recurrence_columns(trigger.recurrence.as_ref());
         sqlx::query(
             r#"
             INSERT INTO watch_triggers (
                 watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                channel_adapter_id, external_thread_id, task_id, fire_reason,
-                cancel_reason, created_at, updated_at
+                origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
             ON CONFLICT(watch_trigger_id) DO UPDATE SET
                 goal_id = excluded.goal_id,
                 follow_up_task_id = excluded.follow_up_task_id,
                 kind = excluded.kind,
                 state = excluded.state,
                 due_at = excluded.due_at,
+                origin_schedule_intent_id = excluded.origin_schedule_intent_id,
+                recurrence_kind = excluded.recurrence_kind,
+                recurrence_hour = excluded.recurrence_hour,
+                recurrence_minute = excluded.recurrence_minute,
+                recurrence_weekday = excluded.recurrence_weekday,
+                recurrence_day_of_month = excluded.recurrence_day_of_month,
+                recurrence_cron = excluded.recurrence_cron,
+                timezone = excluded.timezone,
+                next_due_at = excluded.next_due_at,
+                last_fired_at = excluded.last_fired_at,
+                run_count = excluded.run_count,
+                failure_count = excluded.failure_count,
+                scheduler_gate_policy = excluded.scheduler_gate_policy,
+                scheduler_gate_reason = excluded.scheduler_gate_reason,
+                pause_reason = excluded.pause_reason,
+                degraded_reason = excluded.degraded_reason,
                 channel_adapter_id = excluded.channel_adapter_id,
                 external_thread_id = excluded.external_thread_id,
                 task_id = excluded.task_id,
@@ -221,6 +248,32 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         .bind(trigger.kind.as_str())
         .bind(trigger.state.as_str())
         .bind(format_optional_timestamp(trigger.due_at)?)
+        .bind(
+            trigger
+                .origin_schedule_intent_id
+                .as_ref()
+                .map(|id| id.0.to_string()),
+        )
+        .bind(recurrence_kind)
+        .bind(recurrence_hour)
+        .bind(recurrence_minute)
+        .bind(recurrence_weekday)
+        .bind(recurrence_day_of_month)
+        .bind(recurrence_cron)
+        .bind(trigger.timezone.clone())
+        .bind(format_optional_timestamp(trigger.next_due_at)?)
+        .bind(format_optional_timestamp(trigger.last_fired_at)?)
+        .bind(i64::from(trigger.run_count))
+        .bind(i64::from(trigger.failure_count))
+        .bind(trigger.scheduler_gate_policy.as_str())
+        .bind(
+            trigger
+                .scheduler_gate_reason
+                .as_ref()
+                .map(SchedulerGateReason::as_str),
+        )
+        .bind(trigger.pause_reason.clone())
+        .bind(trigger.degraded_reason.clone())
         .bind(trigger.channel_adapter_id.clone())
         .bind(trigger.external_thread_id.clone())
         .bind(
@@ -246,8 +299,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let row = sqlx::query(
             r#"
             SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                   channel_adapter_id, external_thread_id, task_id, fire_reason,
-                   cancel_reason, created_at, updated_at
+                   origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                   recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                   next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                   scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                   external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             FROM watch_triggers
             WHERE watch_trigger_id = ?1
             "#,
@@ -266,8 +322,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             r#"
             SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                   channel_adapter_id, external_thread_id, task_id, fire_reason,
-                   cancel_reason, created_at, updated_at
+                   origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                   recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                   next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                   scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                   external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             FROM watch_triggers
             WHERE state = 'ACTIVE'
               AND kind = 'TIME'
@@ -293,8 +352,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             r#"
             SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                   channel_adapter_id, external_thread_id, task_id, fire_reason,
-                   cancel_reason, created_at, updated_at
+                   origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                   recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                   next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                   scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                   external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             FROM watch_triggers
             WHERE state = 'ACTIVE'
               AND kind = 'CHANNEL_MESSAGE'
@@ -320,8 +382,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             r#"
             SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                   channel_adapter_id, external_thread_id, task_id, fire_reason,
-                   cancel_reason, created_at, updated_at
+                   origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                   recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                   next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                   scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                   external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             FROM watch_triggers
             WHERE state = 'ACTIVE'
               AND kind = 'TASK_OUTCOME'
@@ -345,8 +410,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             r#"
             SELECT watch_trigger_id, goal_id, follow_up_task_id, kind, state, due_at,
-                   channel_adapter_id, external_thread_id, task_id, fire_reason,
-                   cancel_reason, created_at, updated_at
+                   origin_schedule_intent_id, recurrence_kind, recurrence_hour, recurrence_minute,
+                   recurrence_weekday, recurrence_day_of_month, recurrence_cron, timezone,
+                   next_due_at, last_fired_at, run_count, failure_count, scheduler_gate_policy,
+                   scheduler_gate_reason, pause_reason, degraded_reason, channel_adapter_id,
+                   external_thread_id, task_id, fire_reason, cancel_reason, created_at, updated_at
             FROM watch_triggers
             WHERE goal_id = ?1
             ORDER BY updated_at DESC, watch_trigger_id DESC
@@ -627,6 +695,30 @@ fn map_watch_trigger_row(row: sqlx::sqlite::SqliteRow) -> Result<WatchTrigger> {
         kind: parse_watch_trigger_kind(row.get::<&str, _>("kind"))?,
         state: parse_watch_trigger_state(row.get::<&str, _>("state"))?,
         due_at: parse_optional_timestamp(row.get::<Option<String>, _>("due_at"))?,
+        origin_schedule_intent_id: row
+            .get::<Option<String>, _>("origin_schedule_intent_id")
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(ScheduleIntentId),
+        recurrence: parse_optional_watch_recurrence(&row)?,
+        timezone: row.get("timezone"),
+        next_due_at: parse_optional_timestamp(row.get::<Option<String>, _>("next_due_at"))?,
+        last_fired_at: parse_optional_timestamp(row.get::<Option<String>, _>("last_fired_at"))?,
+        run_count: row.get::<i64, _>("run_count") as u32,
+        failure_count: row.get::<i64, _>("failure_count") as u32,
+        scheduler_gate_policy: parse_scheduler_gate_policy(
+            row.get::<&str, _>("scheduler_gate_policy"),
+        )?,
+        scheduler_gate_reason: row
+            .get::<Option<String>, _>("scheduler_gate_reason")
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(parse_scheduler_gate_reason)
+            .transpose()?,
+        pause_reason: row.get("pause_reason"),
+        degraded_reason: row.get("degraded_reason"),
         channel_adapter_id: row.get("channel_adapter_id"),
         external_thread_id: row.get("external_thread_id"),
         task_id: if task_id.trim().is_empty() {
@@ -736,6 +828,61 @@ fn schedule_recurrence_columns(
     }
 }
 
+fn optional_watch_recurrence_columns(
+    recurrence: Option<&ScheduleIntentRecurrence>,
+) -> (
+    Option<&'static str>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+) {
+    match recurrence {
+        Some(ScheduleIntentRecurrence::Daily { hour, minute }) => (
+            Some("DAILY"),
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            None,
+            None,
+            None,
+        ),
+        Some(ScheduleIntentRecurrence::Weekly {
+            weekday,
+            hour,
+            minute,
+        }) => (
+            Some("WEEKLY"),
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            Some(i64::from(*weekday)),
+            None,
+            None,
+        ),
+        Some(ScheduleIntentRecurrence::Monthly {
+            day_of_month,
+            hour,
+            minute,
+        }) => (
+            Some("MONTHLY"),
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            None,
+            Some(i64::from(*day_of_month)),
+            None,
+        ),
+        Some(ScheduleIntentRecurrence::Cron { expression }) => (
+            Some("CRON"),
+            None,
+            None,
+            None,
+            None,
+            Some(expression.clone()),
+        ),
+        None => (None, None, None, None, None, None),
+    }
+}
+
 fn format_optional_timestamp(value: Option<OffsetDateTime>) -> Result<Option<String>> {
     value.map(format_timestamp).transpose()
 }
@@ -794,7 +941,54 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "CHANNEL_EVIDENCE" => Ok(GoalMemoryLinkKind::ChannelEvidence),
         "LEARNING_INTENT" => Ok(GoalMemoryLinkKind::LearningIntent),
         "MEMORY_EVIDENCE_CHUNK" => Ok(GoalMemoryLinkKind::MemoryEvidenceChunk),
+        "SCHEDULE_INTENT" => Ok(GoalMemoryLinkKind::ScheduleIntent),
+        "WATCH_TRIGGER" => Ok(GoalMemoryLinkKind::WatchTrigger),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
+    }
+}
+
+fn parse_optional_watch_recurrence(
+    row: &sqlx::sqlite::SqliteRow,
+) -> Result<Option<ScheduleIntentRecurrence>> {
+    let Some(kind) = row.get::<Option<String>, _>("recurrence_kind") else {
+        return Ok(None);
+    };
+    if kind.trim().is_empty() {
+        return Ok(None);
+    }
+    let hour = row
+        .get::<Option<i64>, _>("recurrence_hour")
+        .map(|value| value as u8);
+    let minute = row
+        .get::<Option<i64>, _>("recurrence_minute")
+        .map(|value| value as u8);
+    match kind.as_str() {
+        "DAILY" => Ok(Some(ScheduleIntentRecurrence::Daily {
+            hour: hour.ok_or_else(|| anyhow!("daily recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("daily recurrence minute missing"))?,
+        })),
+        "WEEKLY" => Ok(Some(ScheduleIntentRecurrence::Weekly {
+            weekday: row
+                .get::<Option<i64>, _>("recurrence_weekday")
+                .ok_or_else(|| anyhow!("weekly recurrence weekday missing"))?
+                as u8,
+            hour: hour.ok_or_else(|| anyhow!("weekly recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("weekly recurrence minute missing"))?,
+        })),
+        "MONTHLY" => Ok(Some(ScheduleIntentRecurrence::Monthly {
+            day_of_month: row
+                .get::<Option<i64>, _>("recurrence_day_of_month")
+                .ok_or_else(|| anyhow!("monthly recurrence day missing"))?
+                as u8,
+            hour: hour.ok_or_else(|| anyhow!("monthly recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("monthly recurrence minute missing"))?,
+        })),
+        "CRON" => Ok(Some(ScheduleIntentRecurrence::Cron {
+            expression: row
+                .get::<Option<String>, _>("recurrence_cron")
+                .unwrap_or_default(),
+        })),
+        value => Err(anyhow!("unknown watch recurrence kind: {value}")),
     }
 }
 
@@ -861,5 +1055,25 @@ fn parse_schedule_intent_review_state(value: &str) -> Result<ScheduleIntentRevie
         "APPROVED" => Ok(ScheduleIntentReviewState::Approved),
         "REJECTED" => Ok(ScheduleIntentReviewState::Rejected),
         _ => Err(anyhow!("unknown schedule intent review state: {value}")),
+    }
+}
+
+fn parse_scheduler_gate_policy(value: &str) -> Result<SchedulerGatePolicy> {
+    match value {
+        "AGGRESSIVE" => Ok(SchedulerGatePolicy::Aggressive),
+        "NORMAL" => Ok(SchedulerGatePolicy::Normal),
+        "THROTTLED" => Ok(SchedulerGatePolicy::Throttled),
+        "PAUSED" => Ok(SchedulerGatePolicy::Paused),
+        _ => Err(anyhow!("unknown scheduler gate policy: {value}")),
+    }
+}
+
+fn parse_scheduler_gate_reason(value: &str) -> Result<SchedulerGateReason> {
+    match value {
+        "USER_DISABLED" => Ok(SchedulerGateReason::UserDisabled),
+        "SIGNED_OUT" => Ok(SchedulerGateReason::SignedOut),
+        "HOST_PRESSURE" => Ok(SchedulerGateReason::HostPressure),
+        "UNKNOWN" => Ok(SchedulerGateReason::Unknown),
+        _ => Err(anyhow!("unknown scheduler gate reason: {value}")),
     }
 }

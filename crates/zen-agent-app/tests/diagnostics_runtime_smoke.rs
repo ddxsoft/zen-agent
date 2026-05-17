@@ -10,6 +10,126 @@ use zen_agent_domain::{
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
 #[tokio::test]
+async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Recurring diagnostics".to_owned(),
+            success_criteria: "show recurring trigger evidence".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?;
+    let activated = service
+        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring diagnostics".to_owned(),
+        })
+        .await?;
+
+    let diagnostics = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: None,
+            goal_id: Some(goal.goal_id),
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+    assert_eq!(diagnostics.recurring_trigger_count, 1);
+    assert_eq!(
+        diagnostics.latest_recurring_trigger_id.as_deref(),
+        Some(activated.watch_trigger_id.as_str())
+    );
+    assert_eq!(
+        diagnostics.latest_scheduler_gate_policy.as_deref(),
+        Some("NORMAL")
+    );
+    assert!(diagnostics.latest_recurring_next_due_at.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn aggregated_diagnostics_reports_paused_scheduler_gate_degraded_section() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Paused recurring diagnostics".to_owned(),
+            success_criteria: "show paused recurring trigger".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?;
+    let activated = service
+        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring diagnostics".to_owned(),
+        })
+        .await?;
+    service
+        .pause_recurring_trigger(zen_agent_app::PauseRecurringTriggerRequest {
+            watch_trigger_id: activated.watch_trigger_id,
+            reason: "operator pause".to_owned(),
+        })
+        .await?;
+
+    let diagnostics = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: None,
+            goal_id: Some(goal.goal_id),
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+    assert_eq!(
+        diagnostics.latest_scheduler_gate_policy.as_deref(),
+        Some("PAUSED")
+    );
+    assert_eq!(
+        diagnostics.latest_scheduler_gate_reason.as_deref(),
+        Some("USER_DISABLED")
+    );
+    assert!(diagnostics
+        .recurring_trigger_degraded_reason
+        .as_deref()
+        .unwrap_or_default()
+        .contains("paused"));
+    assert!(diagnostics
+        .degraded_sections
+        .contains(&"recurring_triggers".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_schedule_intent_counts_and_latest_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let goal = service

@@ -61,10 +61,12 @@ pub use compatibility::{
 };
 pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use follow_up_scheduler::{
-    parse_schedule_intent_text_for_test, CreateScheduleIntentRequest, CreateWatchTriggerRequest,
-    DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
-    ManualFollowUpResumeRequest, NonTimeTriggerFireResult, ParsedScheduleIntent,
-    ScheduleIntentSnapshot,
+    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
+    ActivateScheduleIntentRequest, ActivateScheduleIntentResult, CancelRecurringTriggerRequest,
+    CreateScheduleIntentRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
+    NonTimeTriggerFireResult, ParsedScheduleIntent, PauseRecurringTriggerRequest,
+    ResumeRecurringTriggerRequest, ScheduleIntentSnapshot,
 };
 pub use prompt_assembly::render_channel_prompt_evidence;
 pub use service_shell::{
