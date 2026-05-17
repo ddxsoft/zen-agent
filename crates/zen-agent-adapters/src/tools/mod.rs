@@ -1,9 +1,11 @@
 mod legacy_tool_compatibility_executor;
 mod native_and_legacy_tool_executor;
 mod native_tool_executor;
+mod output_compactor;
 mod registry;
 mod stub_tool_executor;
 
+pub use output_compactor::BuiltinToolOutputCompactor;
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_tool_executor::NativeToolExecutor;

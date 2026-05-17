@@ -1,7 +1,10 @@
 use anyhow::Result;
-use zen_agent_adapters::NativeToolExecutor;
-use zen_agent_domain::SandboxProfile;
-use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
+use zen_agent_adapters::{BuiltinToolOutputCompactor, NativeToolExecutor};
+use zen_agent_domain::{SandboxProfile, ToolOutputCompactionRule};
+use zen_agent_ports::{
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort,
+};
 
 #[tokio::test]
 async fn native_echo_tool_returns_structured_json_output() -> Result<()> {
@@ -263,4 +266,33 @@ fn test_context_with_root(
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }
+}
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-1".to_owned(),
+            tool_name: "native.shell.run".to_owned(),
+            original_output_json: serde_json::json!({
+                "exit_code": 0,
+                "stdout": "line\n".repeat(500),
+                "stderr": "",
+                "stdout_truncated": false,
+                "stderr_truncated": false
+            })
+            .to_string(),
+        })
+        .await?;
+
+    assert!(result.compacted_output_json.len() < result.evidence.original_byte_count);
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::ShellOutputHeadTail
+    );
+    Ok(())
 }

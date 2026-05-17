@@ -15,11 +15,13 @@ pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
-pub use policy::{StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog};
+pub use policy::{
+    BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+};
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor,
-    StaticToolRegistry, StubToolExecutor,
+    BuiltinToolOutputCompactor, LegacyToolCompatibilityExecutor,
+    NativeAndLegacyToolExecutor, NativeToolExecutor, StaticToolRegistry, StubToolExecutor,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {
