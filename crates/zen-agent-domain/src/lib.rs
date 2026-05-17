@@ -110,8 +110,10 @@ pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
     GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
     ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction,
-    SchedulerGatePolicy, SchedulerGateReason, StewardshipGoal, StewardshipGoalId,
-    StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, StewardshipGoal,
+    StewardshipGoalId, StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{

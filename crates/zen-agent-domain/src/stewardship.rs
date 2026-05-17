@@ -20,6 +20,9 @@ pub struct GoalMemoryLinkId(pub Uuid);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ScheduleIntentId(pub Uuid);
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScheduledAutomationRunId(pub Uuid);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StewardshipGoalState {
     Active,
@@ -146,6 +149,7 @@ pub enum GoalMemoryLinkKind {
     MemoryEvidenceChunk,
     ScheduleIntent,
     WatchTrigger,
+    ScheduledAutomationRun,
 }
 
 impl GoalMemoryLinkKind {
@@ -161,7 +165,151 @@ impl GoalMemoryLinkKind {
             Self::MemoryEvidenceChunk => "MEMORY_EVIDENCE_CHUNK",
             Self::ScheduleIntent => "SCHEDULE_INTENT",
             Self::WatchTrigger => "WATCH_TRIGGER",
+            Self::ScheduledAutomationRun => "SCHEDULED_AUTOMATION_RUN",
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduledAutomationRunKind {
+    ObserveOnly,
+    DraftOnly,
+    ApprovalRequired,
+    ScopedChannelSend,
+    ScopedToolExecution,
+}
+
+impl ScheduledAutomationRunKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ObserveOnly => "OBSERVE_ONLY",
+            Self::DraftOnly => "DRAFT_ONLY",
+            Self::ApprovalRequired => "APPROVAL_REQUIRED",
+            Self::ScopedChannelSend => "SCOPED_CHANNEL_SEND",
+            Self::ScopedToolExecution => "SCOPED_TOOL_EXECUTION",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduledAutomationRunState {
+    Pending,
+    Observed,
+    DraftCreated,
+    ApprovalPending,
+    DeliveryQueued,
+    ToolExecuted,
+    Blocked,
+    Degraded,
+}
+
+impl ScheduledAutomationRunState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "PENDING",
+            Self::Observed => "OBSERVED",
+            Self::DraftCreated => "DRAFT_CREATED",
+            Self::ApprovalPending => "APPROVAL_PENDING",
+            Self::DeliveryQueued => "DELIVERY_QUEUED",
+            Self::ToolExecuted => "TOOL_EXECUTED",
+            Self::Blocked => "BLOCKED",
+            Self::Degraded => "DEGRADED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledAutomationRun {
+    pub scheduled_automation_run_id: ScheduledAutomationRunId,
+    pub workspace_id: String,
+    pub goal_id: StewardshipGoalId,
+    pub follow_up_task_id: FollowUpTaskId,
+    pub watch_trigger_id: WatchTriggerId,
+    pub origin_schedule_intent_id: Option<ScheduleIntentId>,
+    pub trigger_run_count: u32,
+    pub kind: ScheduledAutomationRunKind,
+    pub state: ScheduledAutomationRunState,
+    pub dedupe_key: String,
+    pub action_summary: String,
+    pub autonomy_level: String,
+    pub autonomy_decision_kind: String,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub prompt_guard_verdict: String,
+    pub approval_request_id: Option<String>,
+    pub delivery_attempt_id: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub draft_task_id: Option<String>,
+    pub audit_event_id: Option<String>,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ScheduledAutomationRun {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "scheduled automation run workspace id is required"
+        );
+        ensure!(
+            self.trigger_run_count > 0,
+            "scheduled automation run trigger run count must be greater than zero"
+        );
+        ensure!(
+            !self.dedupe_key.trim().is_empty(),
+            "scheduled automation run dedupe key is required"
+        );
+        ensure!(
+            !self.action_summary.trim().is_empty(),
+            "scheduled automation run action summary is required"
+        );
+        if self.state == ScheduledAutomationRunState::Blocked {
+            ensure!(
+                !self.blocked_reason.trim().is_empty(),
+                "blocked scheduled automation run requires blocked reason"
+            );
+        }
+        if self.state == ScheduledAutomationRunState::Degraded {
+            ensure!(
+                !self.degraded_reason.trim().is_empty(),
+                "degraded scheduled automation run requires degraded reason"
+            );
+        }
+        if self.state == ScheduledAutomationRunState::DeliveryQueued {
+            ensure!(
+                self.delivery_attempt_id
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "delivery queued scheduled automation run requires delivery attempt id"
+            );
+        }
+        if self.state == ScheduledAutomationRunState::ToolExecuted {
+            ensure!(
+                self.tool_call_id
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "tool executed scheduled automation run requires tool call id"
+            );
+        }
+        if self.state == ScheduledAutomationRunState::DraftCreated {
+            ensure!(
+                self.draft_task_id
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "draft created scheduled automation run requires draft task id"
+            );
+        }
+        if self.state == ScheduledAutomationRunState::ApprovalPending {
+            ensure!(
+                self.approval_request_id
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty()),
+                "approval pending scheduled automation run requires approval request id"
+            );
+        }
+        Ok(())
     }
 }
 

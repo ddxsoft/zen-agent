@@ -386,6 +386,10 @@ pub(crate) enum StewardshipCommand {
         #[command(subcommand)]
         command: TriggerCommand,
     },
+    ScheduledAutomation {
+        #[command(subcommand)]
+        command: ScheduledAutomationCommand,
+    },
     Memory {
         #[command(subcommand)]
         command: MemoryCommand,
@@ -559,6 +563,21 @@ pub(crate) enum TriggerCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum ScheduledAutomationCommand {
+    Tick {
+        #[arg(long, default_value = "default")]
+        workspace_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    List {
+        goal_id: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum MemoryCommand {
     List {
         goal_id: String,
@@ -571,8 +590,8 @@ pub(crate) enum MemoryCommand {
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
-        DelegationCommand, LearningIntentCommand, ProfileCommand, SkillCandidateCommand,
-        SkillLifecycleCommand, StewardshipCommand, StewardshipGoalCommand,
+        DelegationCommand, LearningIntentCommand, ProfileCommand, ScheduledAutomationCommand,
+        SkillCandidateCommand, SkillLifecycleCommand, StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -1029,6 +1048,52 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn cli_parser_accepts_scheduled_automation_commands() {
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "stewardship",
+            "scheduled-automation",
+            "tick",
+            "--workspace-id",
+            "default",
+            "--limit",
+            "5",
+        ]);
+        match cli.command {
+            Command::Stewardship {
+                command:
+                    StewardshipCommand::ScheduledAutomation {
+                        command:
+                            ScheduledAutomationCommand::Tick {
+                                workspace_id,
+                                limit,
+                            },
+                    },
+            } => {
+                assert_eq!(workspace_id, "default");
+                assert_eq!(limit, 5);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "stewardship",
+            "scheduled-automation",
+            "list",
+            "goal-1",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Command::Stewardship {
+                command: StewardshipCommand::ScheduledAutomation {
+                    command: ScheduledAutomationCommand::List { .. }
+                }
+            }
+        ));
     }
 }
 
@@ -1516,6 +1581,31 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         "{}",
                         zen_agent_cli::run_trigger_resume_command(endpoint, follow_up_id, reason)
                             .await?
+                    );
+                }
+            },
+            StewardshipCommand::ScheduledAutomation { command } => match command {
+                ScheduledAutomationCommand::Tick {
+                    workspace_id,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_scheduled_automation_tick_command(
+                            endpoint,
+                            workspace_id,
+                            limit,
+                        )
+                        .await?
+                    );
+                }
+                ScheduledAutomationCommand::List { goal_id, limit } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_scheduled_automation_list_command(
+                            endpoint, goal_id, limit,
+                        )
+                        .await?
                     );
                 }
             },

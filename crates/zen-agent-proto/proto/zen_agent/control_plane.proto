@@ -1109,6 +1109,34 @@ message ScheduleIntentSnapshot {
   string updated_at = 23;
 }
 
+message ScheduledAutomationRunSnapshot {
+  string scheduled_automation_run_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string follow_up_task_id = 4;
+  string watch_trigger_id = 5;
+  string origin_schedule_intent_id = 6;
+  uint32 trigger_run_count = 7;
+  string kind = 8;
+  string state = 9;
+  string dedupe_key = 10;
+  string action_summary = 11;
+  string autonomy_level = 12;
+  string autonomy_decision_kind = 13;
+  string scheduler_gate_policy = 14;
+  string scheduler_gate_reason = 15;
+  string prompt_guard_verdict = 16;
+  string approval_request_id = 17;
+  string delivery_attempt_id = 18;
+  string tool_call_id = 19;
+  string draft_task_id = 20;
+  string audit_event_id = 21;
+  string blocked_reason = 22;
+  string degraded_reason = 23;
+  string created_at = 24;
+  string updated_at = 25;
+}
+
 message GoalMemoryLinkSnapshot {
   string goal_memory_link_id = 1;
   string goal_id = 2;
@@ -1165,6 +1193,15 @@ message AggregatedDiagnosticsSnapshot {
   string latest_scheduler_gate_policy = 37;
   string latest_scheduler_gate_reason = 38;
   string recurring_trigger_degraded_reason = 39;
+  uint32 scheduled_automation_run_count = 40;
+  string latest_scheduled_automation_run_id = 41;
+  string latest_scheduled_automation_state = 42;
+  string latest_scheduled_automation_kind = 43;
+  string latest_scheduled_automation_autonomy_decision_kind = 44;
+  string latest_scheduled_automation_delivery_attempt_id = 45;
+  string latest_scheduled_automation_tool_call_id = 46;
+  string latest_scheduled_automation_approval_request_id = 47;
+  string scheduled_automation_degraded_reason = 48;
 }
 
 message GetAggregatedDiagnosticsReply {
@@ -1367,6 +1404,31 @@ message EvaluateFollowUpTriggersReply {
   uint64 degraded_trigger_count = 6;
 }
 
+message ExecuteScheduledAutomationRunsRequest {
+  string workspace_id = 1;
+  uint32 limit = 2;
+}
+
+message ExecuteScheduledAutomationRunsReply {
+  uint64 inspected_count = 1;
+  uint64 observed_count = 2;
+  uint64 draft_created_count = 3;
+  uint64 approval_created_count = 4;
+  uint64 delivery_queued_count = 5;
+  uint64 tool_executed_count = 6;
+  uint64 blocked_count = 7;
+  uint64 degraded_count = 8;
+}
+
+message ListScheduledAutomationRunsRequest {
+  string goal_id = 1;
+  uint32 limit = 2;
+}
+
+message ListScheduledAutomationRunsReply {
+  repeated ScheduledAutomationRunSnapshot runs = 1;
+}
+
 message ManualResumeFollowUpRequest {
   string follow_up_task_id = 1;
   string reason = 2;
@@ -1562,6 +1624,8 @@ service StewardshipControl {
   rpc ResumeRecurringTrigger(ResumeRecurringTriggerRequest) returns (ResumeRecurringTriggerReply);
   rpc CancelRecurringTrigger(CancelRecurringTriggerRequest) returns (CancelRecurringTriggerReply);
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
+  rpc ExecuteScheduledAutomationRuns(ExecuteScheduledAutomationRunsRequest) returns (ExecuteScheduledAutomationRunsReply);
+  rpc ListScheduledAutomationRuns(ListScheduledAutomationRunsRequest) returns (ListScheduledAutomationRunsReply);
   rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
   rpc DraftResumeFollowUp(DraftResumeFollowUpRequest) returns (DraftResumeFollowUpReply);
   rpc ListGoalMemoryLinks(ListGoalMemoryLinksRequest) returns (ListGoalMemoryLinksReply);

@@ -5,8 +5,10 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId,
-    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -418,6 +420,226 @@ async fn sqlite_persists_schedule_intent_without_creating_watch_trigger() -> Res
         0
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_scheduled_automation_runs_are_idempotent_and_listed_by_goal() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduled-run-store")).await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Daily automation",
+            "Record each scheduled run.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let follow_up = store
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "observe schedule",
+            now,
+        ))
+        .await?;
+    let trigger = store
+        .upsert_watch_trigger(WatchTrigger::recurring_time_due(
+            Uuid::new_v4(),
+            goal.goal_id.clone(),
+            follow_up.follow_up_task_id.clone(),
+            ScheduleIntentId(Uuid::new_v4()),
+            ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+            "UTC",
+            now + Duration::days(1),
+            now,
+        ))
+        .await?;
+    let dedupe_key = format!("WATCH_TRIGGER:{}:RUN:1", trigger.watch_trigger_id.0);
+    let mut run = scheduled_observe_run(
+        goal.goal_id.clone(),
+        follow_up.follow_up_task_id,
+        trigger.watch_trigger_id,
+        trigger.origin_schedule_intent_id,
+        dedupe_key.clone(),
+        now,
+    );
+
+    let first = store.upsert_scheduled_automation_run(run.clone()).await?;
+    run.scheduled_automation_run_id = ScheduledAutomationRunId(Uuid::new_v4());
+    run.action_summary = "observe schedule duplicate".to_owned();
+    let second = store.upsert_scheduled_automation_run(run).await?;
+
+    assert_eq!(
+        first.scheduled_automation_run_id,
+        second.scheduled_automation_run_id
+    );
+    assert_eq!(second.action_summary, "observe schedule duplicate");
+    assert_eq!(
+        store
+            .get_scheduled_automation_run_by_dedupe_key(&dedupe_key)
+            .await?
+            .expect("run")
+            .dedupe_key,
+        dedupe_key
+    );
+    let listed = store
+        .list_scheduled_automation_runs_for_goal(&goal.goal_id, 10)
+        .await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, ScheduledAutomationRunState::Observed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_lists_scheduled_automation_candidates_without_existing_run() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("scheduled-run-candidates"))
+            .await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Candidate goal",
+            "Find fired recurring trigger evidence.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let other_workspace_goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "other",
+            "Other workspace",
+            "Do not list in default.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let follow_up = store
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "observe schedule",
+            now,
+        ))
+        .await?;
+    let other_follow_up = store
+        .upsert_follow_up(FollowUpTask::new(
+            FollowUpTaskId(Uuid::new_v4()),
+            other_workspace_goal.goal_id.clone(),
+            SessionId(Uuid::new_v4()),
+            "other schedule",
+            now,
+        ))
+        .await?;
+    let mut candidate = WatchTrigger::recurring_time_due(
+        Uuid::new_v4(),
+        goal.goal_id.clone(),
+        follow_up.follow_up_task_id.clone(),
+        ScheduleIntentId(Uuid::new_v4()),
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::days(1),
+        now,
+    );
+    candidate.mark_recurring_fired(
+        "recurring TIME trigger fired",
+        now + Duration::days(2),
+        now + Duration::days(1),
+    );
+    let candidate = store.upsert_watch_trigger(candidate).await?;
+
+    let mut other_candidate = WatchTrigger::recurring_time_due(
+        Uuid::new_v4(),
+        other_workspace_goal.goal_id,
+        other_follow_up.follow_up_task_id,
+        ScheduleIntentId(Uuid::new_v4()),
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::days(1),
+        now,
+    );
+    other_candidate.mark_recurring_fired(
+        "recurring TIME trigger fired",
+        now + Duration::days(2),
+        now + Duration::days(1),
+    );
+    store.upsert_watch_trigger(other_candidate).await?;
+
+    assert_eq!(
+        store
+            .list_scheduled_automation_candidates("default", 10)
+            .await?
+            .len(),
+        1
+    );
+
+    let dedupe_key = format!(
+        "WATCH_TRIGGER:{}:RUN:{}",
+        candidate.watch_trigger_id.0, candidate.run_count
+    );
+    store
+        .upsert_scheduled_automation_run(scheduled_observe_run(
+            goal.goal_id,
+            follow_up.follow_up_task_id,
+            candidate.watch_trigger_id,
+            candidate.origin_schedule_intent_id,
+            dedupe_key,
+            now,
+        ))
+        .await?;
+
+    assert_eq!(
+        store
+            .list_scheduled_automation_candidates("default", 10)
+            .await?
+            .len(),
+        0
+    );
+    Ok(())
+}
+
+fn scheduled_observe_run(
+    goal_id: StewardshipGoalId,
+    follow_up_task_id: FollowUpTaskId,
+    watch_trigger_id: WatchTriggerId,
+    origin_schedule_intent_id: Option<ScheduleIntentId>,
+    dedupe_key: String,
+    now: OffsetDateTime,
+) -> ScheduledAutomationRun {
+    ScheduledAutomationRun {
+        scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        goal_id,
+        follow_up_task_id,
+        watch_trigger_id,
+        origin_schedule_intent_id,
+        trigger_run_count: 1,
+        kind: ScheduledAutomationRunKind::ObserveOnly,
+        state: ScheduledAutomationRunState::Observed,
+        dedupe_key,
+        action_summary: "observe schedule".to_owned(),
+        autonomy_level: "OBSERVE_ONLY".to_owned(),
+        autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: "UNKNOWN".to_owned(),
+        prompt_guard_verdict: "ALLOW".to_owned(),
+        approval_request_id: None,
+        delivery_attempt_id: None,
+        tool_call_id: None,
+        draft_task_id: None,
+        audit_event_id: None,
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

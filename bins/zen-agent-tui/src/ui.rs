@@ -1276,7 +1276,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(11),
+        Constraint::Length(13),
         Constraint::Min(6),
     ])
     .split(frame.area());
@@ -1308,7 +1308,8 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "draft: {} {}\n",
                 "follow_ups: {} ready={} triggers={} memory_links={}\n",
                 "schedule_intents: {} pending={} latest={} state={} next_due={}\n",
-                "recurring_triggers: {} due={} latest={} gate={} reason={} next_due={}"
+                "recurring_triggers: {} due={} latest={} gate={} reason={} next_due={}\n",
+                "scheduled_automation: {} latest={} state={} kind={} decision={} delivery={} tool={} approval={} degraded={}"
             ),
             snapshot.active_goal_id.as_deref().unwrap_or(""),
             snapshot.latest_task_id.as_deref().unwrap_or(""),
@@ -1356,6 +1357,39 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 .unwrap_or(""),
             snapshot
                 .latest_recurring_next_due_at
+                .as_deref()
+                .unwrap_or(""),
+            snapshot.scheduled_automation_run_count,
+            snapshot
+                .latest_scheduled_automation_run_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_state
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_kind
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_autonomy_decision_kind
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_delivery_attempt_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_tool_call_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_scheduled_automation_approval_request_id
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .scheduled_automation_degraded_reason
                 .as_deref()
                 .unwrap_or(""),
         ))

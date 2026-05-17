@@ -1,4 +1,11 @@
 use anyhow::Result;
+use time::{Duration, OffsetDateTime};
+use zen_agent_adapters::SqliteRuntimeStateStore;
+use zen_agent_app::{
+    ActivateScheduleIntentRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
+    ExecuteScheduledAutomationRunsRequest, GrantDelegationScopeRequest,
+};
+use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Result<()> {
@@ -770,4 +777,202 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+#[tokio::test]
+async fn scoped_auto_scheduled_tool_execution_requires_tool_scope_and_audit_write() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m6-scheduled-tool-allowed");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) = create_scoped_tool_schedule(&service, "native.echo", &[]).await?;
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["TOOL_EXECUTION".to_owned()],
+            allowed_tools: vec!["native.echo".to_owned()],
+            allowed_channels: vec![],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow scheduled audit tool".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.tool_executed_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state.as_str(), "TOOL_EXECUTED");
+    assert!(runs[0].tool_call_id.is_some());
+    assert!(runs[0].audit_event_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_tool_execution_policy_requires_approval_creates_approval_request() -> Result<()>
+{
+    let db_url = temp_sqlite_database_url("m6-scheduled-tool-approval");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_scoped_tool_schedule(&service, "native.fs.write", &[]).await?;
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["TOOL_EXECUTION".to_owned()],
+            allowed_tools: vec!["native.fs.write".to_owned()],
+            allowed_channels: vec![],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow scheduled write approval".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.approval_created_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state.as_str(), "APPROVAL_PENDING");
+    assert!(runs[0].approval_request_id.is_some());
+    assert!(runs[0].tool_call_id.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_tool_execution_denied_by_policy_is_blocked() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m6-scheduled-tool-denied");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) = create_scoped_tool_schedule(&service, "unknown.tool", &[]).await?;
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["TOOL_EXECUTION".to_owned()],
+            allowed_tools: vec!["unknown.tool".to_owned()],
+            allowed_channels: vec![],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow unknown tool to reach policy".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.blocked_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state.as_str(), "BLOCKED");
+    assert!(runs[0].blocked_reason.contains("policy"));
+    assert!(runs[0].tool_call_id.is_none());
+    Ok(())
+}
+
+async fn create_scoped_tool_schedule(
+    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    tool_name: &str,
+    extra_allowed_tools: &[String],
+) -> Result<(String, String)> {
+    service
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Scheduled tool audit".to_owned(),
+            success_criteria: "tool execution is bounded".to_owned(),
+            stewardship_scope: "scheduled tool".to_owned(),
+        })
+        .await?;
+    let mut allowed_tools = vec![tool_name.to_owned()];
+    allowed_tools.extend(extra_allowed_tools.iter().cloned());
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC scheduled tool audit".to_owned(),
+            target_channel_id: None,
+            allowed_tools,
+            required_autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring trigger".to_owned(),
+        })
+        .await?;
+    Ok((goal.goal_id, activated.watch_trigger_id))
+}
+
+async fn force_recurring_trigger_due(db_url: &str, trigger_id: &str) -> Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

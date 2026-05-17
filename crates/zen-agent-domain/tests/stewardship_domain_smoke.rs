@@ -4,8 +4,10 @@ use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
     ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId,
-    StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 
 #[test]
@@ -81,6 +83,126 @@ fn goal_memory_link_supports_m4_source_kinds_and_dedupe_key() {
     assert_eq!(link.dedupe_key, "CHANNEL_EVIDENCE:email.default:message-1");
     assert_eq!(link.confidence, 80);
     link.validate().unwrap();
+}
+
+#[test]
+fn scheduled_automation_run_kinds_states_and_link_kind_have_stable_names() {
+    assert_eq!(
+        ScheduledAutomationRunKind::ObserveOnly.as_str(),
+        "OBSERVE_ONLY"
+    );
+    assert_eq!(ScheduledAutomationRunKind::DraftOnly.as_str(), "DRAFT_ONLY");
+    assert_eq!(
+        ScheduledAutomationRunKind::ApprovalRequired.as_str(),
+        "APPROVAL_REQUIRED"
+    );
+    assert_eq!(
+        ScheduledAutomationRunKind::ScopedChannelSend.as_str(),
+        "SCOPED_CHANNEL_SEND"
+    );
+    assert_eq!(
+        ScheduledAutomationRunKind::ScopedToolExecution.as_str(),
+        "SCOPED_TOOL_EXECUTION"
+    );
+
+    assert_eq!(ScheduledAutomationRunState::Pending.as_str(), "PENDING");
+    assert_eq!(ScheduledAutomationRunState::Observed.as_str(), "OBSERVED");
+    assert_eq!(
+        ScheduledAutomationRunState::DraftCreated.as_str(),
+        "DRAFT_CREATED"
+    );
+    assert_eq!(
+        ScheduledAutomationRunState::ApprovalPending.as_str(),
+        "APPROVAL_PENDING"
+    );
+    assert_eq!(
+        ScheduledAutomationRunState::DeliveryQueued.as_str(),
+        "DELIVERY_QUEUED"
+    );
+    assert_eq!(
+        ScheduledAutomationRunState::ToolExecuted.as_str(),
+        "TOOL_EXECUTED"
+    );
+    assert_eq!(ScheduledAutomationRunState::Blocked.as_str(), "BLOCKED");
+    assert_eq!(ScheduledAutomationRunState::Degraded.as_str(), "DEGRADED");
+    assert_eq!(
+        GoalMemoryLinkKind::ScheduledAutomationRun.as_str(),
+        "SCHEDULED_AUTOMATION_RUN"
+    );
+}
+
+#[test]
+fn scheduled_automation_run_validates_required_evidence() {
+    let now = OffsetDateTime::now_utc();
+    let mut run = ScheduledAutomationRun {
+        scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        goal_id: StewardshipGoalId(Uuid::new_v4()),
+        follow_up_task_id: FollowUpTaskId(Uuid::new_v4()),
+        watch_trigger_id: WatchTriggerId(Uuid::new_v4()),
+        origin_schedule_intent_id: Some(ScheduleIntentId(Uuid::new_v4())),
+        trigger_run_count: 1,
+        kind: ScheduledAutomationRunKind::ObserveOnly,
+        state: ScheduledAutomationRunState::Observed,
+        dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        action_summary: "observe recurring trigger".to_owned(),
+        autonomy_level: "OBSERVE_ONLY".to_owned(),
+        autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: "UNKNOWN".to_owned(),
+        prompt_guard_verdict: "ALLOW".to_owned(),
+        approval_request_id: None,
+        delivery_attempt_id: None,
+        tool_call_id: None,
+        draft_task_id: None,
+        audit_event_id: None,
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        created_at: now,
+        updated_at: now,
+    };
+
+    assert!(run.validate().is_ok());
+
+    run.trigger_run_count = 0;
+    assert!(run.validate().is_err());
+    run.trigger_run_count = 1;
+
+    run.dedupe_key.clear();
+    assert!(run.validate().is_err());
+    run.dedupe_key = "WATCH_TRIGGER:trigger-1:RUN:1".to_owned();
+
+    run.state = ScheduledAutomationRunState::Blocked;
+    assert!(run.validate().is_err());
+    run.blocked_reason = "scheduler gate paused".to_owned();
+    assert!(run.validate().is_ok());
+
+    run.state = ScheduledAutomationRunState::Degraded;
+    run.blocked_reason.clear();
+    assert!(run.validate().is_err());
+    run.degraded_reason = "delivery binding missing".to_owned();
+    assert!(run.validate().is_ok());
+
+    run.state = ScheduledAutomationRunState::DeliveryQueued;
+    run.degraded_reason.clear();
+    assert!(run.validate().is_err());
+    run.delivery_attempt_id = Some("delivery-1".to_owned());
+    assert!(run.validate().is_ok());
+
+    run.state = ScheduledAutomationRunState::ToolExecuted;
+    assert!(run.validate().is_err());
+    run.tool_call_id = Some("tool-1".to_owned());
+    assert!(run.validate().is_ok());
+
+    run.state = ScheduledAutomationRunState::DraftCreated;
+    assert!(run.validate().is_err());
+    run.draft_task_id = Some("draft-1".to_owned());
+    assert!(run.validate().is_ok());
+
+    run.state = ScheduledAutomationRunState::ApprovalPending;
+    assert!(run.validate().is_err());
+    run.approval_request_id = Some("approval-1".to_owned());
+    assert!(run.validate().is_ok());
 }
 
 #[test]

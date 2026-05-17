@@ -33,12 +33,13 @@ use zen_agent_proto::control::{
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
-    GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
-    GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
+    EvaluateFollowUpTriggersRequest, ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
+    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    GetAggregatedDiagnosticsRequest, GetAutonomyLevelRequest, GetFollowUpRequest,
+    GetProfileFactRequest, GetProviderStatusRequest, GetScheduleIntentRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -50,9 +51,10 @@ use zen_agent_proto::control::{
     ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
     ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListModelsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
-    ListScheduleIntentsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
-    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
-    ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListWatchTriggersRequest, ManualResumeFollowUpRequest,
+    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
@@ -64,7 +66,8 @@ use zen_agent_proto::control::{
     ReviewSkillCandidateRequest, RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
-    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot, SetAutonomyLevelRequest,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
@@ -693,6 +696,47 @@ pub struct GoalMemoryLinkSnapshot {
     pub source_description: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduledAutomationRunSnapshot {
+    pub scheduled_automation_run_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub follow_up_task_id: String,
+    pub watch_trigger_id: String,
+    pub origin_schedule_intent_id: String,
+    pub trigger_run_count: u32,
+    pub kind: String,
+    pub state: String,
+    pub dedupe_key: String,
+    pub action_summary: String,
+    pub autonomy_level: String,
+    pub autonomy_decision_kind: String,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub prompt_guard_verdict: String,
+    pub approval_request_id: String,
+    pub delivery_attempt_id: String,
+    pub tool_call_id: String,
+    pub draft_task_id: String,
+    pub audit_event_id: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduledAutomationTickResult {
+    pub inspected_count: u64,
+    pub observed_count: u64,
+    pub draft_created_count: u64,
+    pub approval_created_count: u64,
+    pub delivery_queued_count: u64,
+    pub tool_executed_count: u64,
+    pub blocked_count: u64,
+    pub degraded_count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryEvidenceProvenanceSnapshot {
     pub source_kind: String,
@@ -747,6 +791,15 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_scheduler_gate_policy: Option<String>,
     pub latest_scheduler_gate_reason: Option<String>,
     pub recurring_trigger_degraded_reason: Option<String>,
+    pub scheduled_automation_run_count: u32,
+    pub latest_scheduled_automation_run_id: Option<String>,
+    pub latest_scheduled_automation_state: Option<String>,
+    pub latest_scheduled_automation_kind: Option<String>,
+    pub latest_scheduled_automation_autonomy_decision_kind: Option<String>,
+    pub latest_scheduled_automation_delivery_attempt_id: Option<String>,
+    pub latest_scheduled_automation_tool_call_id: Option<String>,
+    pub latest_scheduled_automation_approval_request_id: Option<String>,
+    pub scheduled_automation_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -1724,6 +1777,51 @@ pub async fn evaluate_follow_up_triggers(
         fired_trigger_count: reply.fired_trigger_count,
         ready_follow_up_count: reply.ready_follow_up_count,
     })
+}
+
+pub async fn execute_scheduled_automation_runs(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<ScheduledAutomationTickResult> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(ScheduledAutomationTickResult {
+        inspected_count: reply.inspected_count,
+        observed_count: reply.observed_count,
+        draft_created_count: reply.draft_created_count,
+        approval_created_count: reply.approval_created_count,
+        delivery_queued_count: reply.delivery_queued_count,
+        tool_executed_count: reply.tool_executed_count,
+        blocked_count: reply.blocked_count,
+        degraded_count: reply.degraded_count,
+    })
+}
+
+pub async fn list_scheduled_automation_runs(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<Vec<ScheduledAutomationRunSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_scheduled_automation_runs(ListScheduledAutomationRunsRequest {
+            goal_id,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .runs
+        .into_iter()
+        .map(map_scheduled_automation_run_snapshot)
+        .collect())
 }
 
 pub async fn manual_resume_follow_up(
@@ -3098,12 +3196,63 @@ fn map_aggregated_diagnostics_snapshot(
         latest_scheduler_gate_policy: non_empty(snapshot.latest_scheduler_gate_policy),
         latest_scheduler_gate_reason: non_empty(snapshot.latest_scheduler_gate_reason),
         recurring_trigger_degraded_reason: non_empty(snapshot.recurring_trigger_degraded_reason),
+        scheduled_automation_run_count: snapshot.scheduled_automation_run_count,
+        latest_scheduled_automation_run_id: non_empty(snapshot.latest_scheduled_automation_run_id),
+        latest_scheduled_automation_state: non_empty(snapshot.latest_scheduled_automation_state),
+        latest_scheduled_automation_kind: non_empty(snapshot.latest_scheduled_automation_kind),
+        latest_scheduled_automation_autonomy_decision_kind: non_empty(
+            snapshot.latest_scheduled_automation_autonomy_decision_kind,
+        ),
+        latest_scheduled_automation_delivery_attempt_id: non_empty(
+            snapshot.latest_scheduled_automation_delivery_attempt_id,
+        ),
+        latest_scheduled_automation_tool_call_id: non_empty(
+            snapshot.latest_scheduled_automation_tool_call_id,
+        ),
+        latest_scheduled_automation_approval_request_id: non_empty(
+            snapshot.latest_scheduled_automation_approval_request_id,
+        ),
+        scheduled_automation_degraded_reason: non_empty(
+            snapshot.scheduled_automation_degraded_reason,
+        ),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links
             .into_iter()
             .map(map_goal_memory_link_snapshot)
             .collect(),
+    }
+}
+
+fn map_scheduled_automation_run_snapshot(
+    run: ProtoScheduledAutomationRunSnapshot,
+) -> ScheduledAutomationRunSnapshot {
+    ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: run.scheduled_automation_run_id,
+        workspace_id: run.workspace_id,
+        goal_id: run.goal_id,
+        follow_up_task_id: run.follow_up_task_id,
+        watch_trigger_id: run.watch_trigger_id,
+        origin_schedule_intent_id: run.origin_schedule_intent_id,
+        trigger_run_count: run.trigger_run_count,
+        kind: run.kind,
+        state: run.state,
+        dedupe_key: run.dedupe_key,
+        action_summary: run.action_summary,
+        autonomy_level: run.autonomy_level,
+        autonomy_decision_kind: run.autonomy_decision_kind,
+        scheduler_gate_policy: run.scheduler_gate_policy,
+        scheduler_gate_reason: run.scheduler_gate_reason,
+        prompt_guard_verdict: run.prompt_guard_verdict,
+        approval_request_id: run.approval_request_id,
+        delivery_attempt_id: run.delivery_attempt_id,
+        tool_call_id: run.tool_call_id,
+        draft_task_id: run.draft_task_id,
+        audit_event_id: run.audit_event_id,
+        blocked_reason: run.blocked_reason,
+        degraded_reason: run.degraded_reason,
+        created_at: run.created_at,
+        updated_at: run.updated_at,
     }
 }
 

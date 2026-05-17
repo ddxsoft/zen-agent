@@ -61,21 +61,22 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExplainFollowUpReply,
-    ExplainFollowUpRequest, ExplainProfileFactReply, ExplainProfileFactRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
-    GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
-    GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply, GetProfileFactRequest,
-    GetProviderStatusReply, GetProviderStatusRequest, GetScheduleIntentReply,
-    GetScheduleIntentRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
-    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
-    GetSkillCandidateRequest, GetStewardshipGoalReply, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
-    GetVersionReply, GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, InterruptSessionReply,
-    InterruptSessionRequest,
+    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
+    ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
+    ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
+    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply,
+    GetAutonomyLevelRequest, GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply,
+    GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
+    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
+    GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -91,12 +92,13 @@ use zen_agent_proto::control::{
     ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
     ListProfileFactsReply, ListProfileFactsRequest, ListRememberedApprovalsReply,
     ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillRegistryEntriesReply,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
-    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
-    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
-    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
+    ListStewardshipGoalsReply, ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest,
+    ListWatchTriggersReply, ListWatchTriggersRequest, ManualResumeFollowUpReply,
+    ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
     RebindChannelThreadReply, RebindChannelThreadRequest, RejectChannelBindingReply,
     RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot, ResetChannelBindingReply,
@@ -108,9 +110,9 @@ use zen_agent_proto::control::{
     RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
     RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
-    SetAutonomyLevelReply, SetAutonomyLevelRequest, SetChannelEnabledReply,
-    SetChannelEnabledRequest, SkillCandidateContentBlock,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
+    SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
+    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
@@ -1208,6 +1210,59 @@ impl StewardshipControl for ControlPlaneGrpc {
             skipped_trigger_count: result.skipped_trigger_count as u64,
             gated_trigger_count: result.gated_trigger_count as u64,
             degraded_trigger_count: result.degraded_trigger_count as u64,
+        }))
+    }
+
+    async fn execute_scheduled_automation_runs(
+        &self,
+        request: tonic::Request<ExecuteScheduledAutomationRunsRequest>,
+    ) -> Result<tonic::Response<ExecuteScheduledAutomationRunsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let result = self
+            .session_runtime
+            .execute_scheduled_automation_runs(
+                zen_agent_app::ExecuteScheduledAutomationRunsRequest {
+                    workspace_id: if request.workspace_id.is_empty() {
+                        "default".to_owned()
+                    } else {
+                        request.workspace_id
+                    },
+                    now: OffsetDateTime::now_utc(),
+                    limit: limit_or_default(request.limit, 20),
+                },
+            )
+            .await
+            .map_err(map_stewardship_error)?;
+        Ok(tonic::Response::new(ExecuteScheduledAutomationRunsReply {
+            inspected_count: result.inspected_count as u64,
+            observed_count: result.observed_count as u64,
+            draft_created_count: result.draft_created_count as u64,
+            approval_created_count: result.approval_created_count as u64,
+            delivery_queued_count: result.delivery_queued_count as u64,
+            tool_executed_count: result.tool_executed_count as u64,
+            blocked_count: result.blocked_count as u64,
+            degraded_count: result.degraded_count as u64,
+        }))
+    }
+
+    async fn list_scheduled_automation_runs(
+        &self,
+        request: tonic::Request<ListScheduledAutomationRunsRequest>,
+    ) -> Result<tonic::Response<ListScheduledAutomationRunsReply>, tonic::Status> {
+        let request = request.into_inner();
+        let runs = self
+            .session_runtime
+            .list_scheduled_automation_runs_for_goal(
+                request.goal_id,
+                limit_or_default(request.limit, 20),
+            )
+            .await
+            .map_err(map_stewardship_error)?
+            .into_iter()
+            .map(map_scheduled_automation_run_snapshot)
+            .collect();
+        Ok(tonic::Response::new(ListScheduledAutomationRunsReply {
+            runs,
         }))
     }
 
@@ -3017,6 +3072,38 @@ fn map_schedule_intent_snapshot(
     }
 }
 
+fn map_scheduled_automation_run_snapshot(
+    run: zen_agent_app::ScheduledAutomationRunSnapshot,
+) -> ProtoScheduledAutomationRunSnapshot {
+    ProtoScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: run.scheduled_automation_run_id,
+        workspace_id: run.workspace_id,
+        goal_id: run.goal_id,
+        follow_up_task_id: run.follow_up_task_id,
+        watch_trigger_id: run.watch_trigger_id,
+        origin_schedule_intent_id: run.origin_schedule_intent_id,
+        trigger_run_count: run.trigger_run_count,
+        kind: run.kind,
+        state: run.state,
+        dedupe_key: run.dedupe_key,
+        action_summary: run.action_summary,
+        autonomy_level: run.autonomy_level,
+        autonomy_decision_kind: run.autonomy_decision_kind,
+        scheduler_gate_policy: run.scheduler_gate_policy,
+        scheduler_gate_reason: run.scheduler_gate_reason,
+        prompt_guard_verdict: run.prompt_guard_verdict,
+        approval_request_id: run.approval_request_id,
+        delivery_attempt_id: run.delivery_attempt_id,
+        tool_call_id: run.tool_call_id,
+        draft_task_id: run.draft_task_id,
+        audit_event_id: run.audit_event_id,
+        blocked_reason: run.blocked_reason,
+        degraded_reason: run.degraded_reason,
+        created_at: run.created_at,
+        updated_at: run.updated_at,
+    }
+}
+
 fn map_goal_memory_link_snapshot(
     link: zen_agent_app::GoalMemoryLinkSnapshot,
 ) -> ProtoGoalMemoryLinkSnapshot {
@@ -3082,6 +3169,31 @@ fn map_aggregated_diagnostics_snapshot(
         latest_scheduler_gate_reason: snapshot.latest_scheduler_gate_reason.unwrap_or_default(),
         recurring_trigger_degraded_reason: snapshot
             .recurring_trigger_degraded_reason
+            .unwrap_or_default(),
+        scheduled_automation_run_count: snapshot.scheduled_automation_run_count,
+        latest_scheduled_automation_run_id: snapshot
+            .latest_scheduled_automation_run_id
+            .unwrap_or_default(),
+        latest_scheduled_automation_state: snapshot
+            .latest_scheduled_automation_state
+            .unwrap_or_default(),
+        latest_scheduled_automation_kind: snapshot
+            .latest_scheduled_automation_kind
+            .unwrap_or_default(),
+        latest_scheduled_automation_autonomy_decision_kind: snapshot
+            .latest_scheduled_automation_autonomy_decision_kind
+            .unwrap_or_default(),
+        latest_scheduled_automation_delivery_attempt_id: snapshot
+            .latest_scheduled_automation_delivery_attempt_id
+            .unwrap_or_default(),
+        latest_scheduled_automation_tool_call_id: snapshot
+            .latest_scheduled_automation_tool_call_id
+            .unwrap_or_default(),
+        latest_scheduled_automation_approval_request_id: snapshot
+            .latest_scheduled_automation_approval_request_id
+            .unwrap_or_default(),
+        scheduled_automation_degraded_reason: snapshot
+            .scheduled_automation_degraded_reason
             .unwrap_or_default(),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot

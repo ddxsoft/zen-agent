@@ -888,6 +888,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "ResumeRecurringTrigger".to_owned(),
             "CancelRecurringTrigger".to_owned(),
             "EvaluateFollowUpTriggers".to_owned(),
+            "ExecuteScheduledAutomationRuns".to_owned(),
+            "ListScheduledAutomationRuns".to_owned(),
             "ManualResumeFollowUp".to_owned(),
             "ListGoalMemoryLinks".to_owned(),
             "SetAutonomyLevel".to_owned(),
@@ -932,6 +934,51 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetTaskDiagnostics".to_owned(),
         ]
     );
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_stewardship_exposes_scheduled_automation_run_rpcs() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let goal = stewardship
+        .create_stewardship_goal(zen_agent_proto::control::CreateStewardshipGoalRequest {
+            title: "Scheduled automation RPC".to_owned(),
+            success_criteria: "RPCs expose run state".to_owned(),
+            stewardship_scope: "scheduled automation".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .goal
+        .expect("goal");
+
+    let listed = stewardship
+        .list_scheduled_automation_runs(
+            zen_agent_proto::control::ListScheduledAutomationRunsRequest {
+                goal_id: goal.goal_id,
+                limit: 10,
+            },
+        )
+        .await?
+        .into_inner();
+    let tick = stewardship
+        .execute_scheduled_automation_runs(
+            zen_agent_proto::control::ExecuteScheduledAutomationRunsRequest {
+                workspace_id: "default".to_owned(),
+                limit: 10,
+            },
+        )
+        .await?
+        .into_inner();
+
+    assert!(listed.runs.is_empty());
+    assert_eq!(tick.inspected_count, 0);
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())

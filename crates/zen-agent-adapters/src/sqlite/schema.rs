@@ -852,13 +852,50 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         CREATE TABLE IF NOT EXISTS goal_memory_links (
             goal_memory_link_id TEXT PRIMARY KEY,
             goal_id TEXT NOT NULL,
-            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT','MEMORY_EVIDENCE_CHUNK','SCHEDULE_INTENT','WATCH_TRIGGER')),
+            kind TEXT NOT NULL CHECK(kind IN ('EXPERIENCE_RECORD','PROFILE_FACT','SKILL_VERSION','TASK','FOLLOW_UP_TASK','CHANNEL_EVIDENCE','LEARNING_INTENT','MEMORY_EVIDENCE_CHUNK','SCHEDULE_INTENT','WATCH_TRIGGER','SCHEDULED_AUTOMATION_RUN')),
             source_id TEXT NOT NULL,
             source_description TEXT NOT NULL,
             dedupe_key TEXT NOT NULL DEFAULT '',
             confidence INTEGER NOT NULL DEFAULT 100 CHECK(confidence >= 0 AND confidence <= 100),
             created_at TEXT NOT NULL,
             FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS scheduled_automation_runs (
+            scheduled_automation_run_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            goal_id TEXT NOT NULL,
+            follow_up_task_id TEXT NOT NULL,
+            watch_trigger_id TEXT NOT NULL,
+            origin_schedule_intent_id TEXT,
+            trigger_run_count INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            state TEXT NOT NULL,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            action_summary TEXT NOT NULL,
+            autonomy_level TEXT NOT NULL,
+            autonomy_decision_kind TEXT NOT NULL,
+            scheduler_gate_policy TEXT NOT NULL,
+            scheduler_gate_reason TEXT NOT NULL,
+            prompt_guard_verdict TEXT NOT NULL,
+            approval_request_id TEXT,
+            delivery_attempt_id TEXT,
+            tool_call_id TEXT,
+            draft_task_id TEXT,
+            audit_event_id TEXT,
+            blocked_reason TEXT NOT NULL DEFAULT '',
+            degraded_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id),
+            FOREIGN KEY(follow_up_task_id) REFERENCES follow_up_tasks(follow_up_task_id),
+            FOREIGN KEY(watch_trigger_id) REFERENCES watch_triggers(watch_trigger_id)
         );
         "#,
     )
@@ -887,6 +924,33 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_watch_triggers_gate_policy
         ON watch_triggers(scheduler_gate_policy, updated_at DESC, watch_trigger_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_scheduled_automation_runs_goal_updated
+        ON scheduled_automation_runs(goal_id, updated_at DESC, scheduled_automation_run_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_scheduled_automation_runs_watch_trigger_run
+        ON scheduled_automation_runs(watch_trigger_id, trigger_run_count);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_scheduled_automation_runs_state_updated
+        ON scheduled_automation_runs(state, updated_at DESC, scheduled_automation_run_id DESC);
         "#,
     )
     .execute(pool)

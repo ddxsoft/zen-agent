@@ -4,7 +4,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     FollowUpTask, FollowUpTaskId, GoalMemoryLink, ScheduleIntent, ScheduleIntentId,
-    StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId,
+    ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger,
+    WatchTriggerId,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -122,6 +123,36 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
             _goal_id: &StewardshipGoalId,
             _limit: usize,
         ) -> Result<Vec<ScheduleIntent>> {
+            Ok(vec![])
+        }
+
+        async fn upsert_scheduled_automation_run(
+            &self,
+            run: ScheduledAutomationRun,
+        ) -> Result<ScheduledAutomationRun> {
+            Ok(run)
+        }
+
+        async fn get_scheduled_automation_run_by_dedupe_key(
+            &self,
+            _dedupe_key: &str,
+        ) -> Result<Option<ScheduledAutomationRun>> {
+            Ok(None)
+        }
+
+        async fn list_scheduled_automation_runs_for_goal(
+            &self,
+            _goal_id: &StewardshipGoalId,
+            _limit: usize,
+        ) -> Result<Vec<ScheduledAutomationRun>> {
+            Ok(vec![])
+        }
+
+        async fn list_scheduled_automation_candidates(
+            &self,
+            _workspace_id: &str,
+            _limit: usize,
+        ) -> Result<Vec<WatchTrigger>> {
             Ok(vec![])
         }
 

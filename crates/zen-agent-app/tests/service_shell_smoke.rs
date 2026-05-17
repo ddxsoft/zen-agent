@@ -56,6 +56,8 @@ fn service_shell_reports_phase4_tool_baseline() {
             "ResumeRecurringTrigger".to_owned(),
             "CancelRecurringTrigger".to_owned(),
             "EvaluateFollowUpTriggers".to_owned(),
+            "ExecuteScheduledAutomationRuns".to_owned(),
+            "ListScheduledAutomationRuns".to_owned(),
             "ManualResumeFollowUp".to_owned(),
             "ListGoalMemoryLinks".to_owned(),
             "SetAutonomyLevel".to_owned(),

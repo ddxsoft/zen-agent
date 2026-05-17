@@ -10,6 +10,7 @@ use zen_agent_proto::control::{
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
+    ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
@@ -19,14 +20,15 @@ use zen_agent_proto::control::{
     LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
     ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
     ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply,
+    ListProfileFactsReply, ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
     ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
     ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply, SubmitPromptReply,
-    SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
+    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SkillCandidateContentBlock,
+    SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
     WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
@@ -566,6 +568,71 @@ fn proto_exposes_m2_stewardship_control_contract() {
         false
     );
     assert_eq!(schedule_listed.intents[0].recurrence_summary, "DAILY 09:00");
+}
+
+#[test]
+fn proto_exposes_m6_scheduled_automation_run_contract() {
+    let _client = std::any::type_name::<StewardshipControlClient<tonic::transport::Channel>>();
+    let run = ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: "run-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        follow_up_task_id: "follow-1".to_owned(),
+        watch_trigger_id: "trigger-1".to_owned(),
+        origin_schedule_intent_id: "sched-1".to_owned(),
+        trigger_run_count: 1,
+        kind: "OBSERVE_ONLY".to_owned(),
+        state: "OBSERVED".to_owned(),
+        dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        action_summary: "observe".to_owned(),
+        autonomy_level: "OBSERVE_ONLY".to_owned(),
+        autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        prompt_guard_verdict: "ALLOW".to_owned(),
+        approval_request_id: String::new(),
+        delivery_attempt_id: String::new(),
+        tool_call_id: String::new(),
+        draft_task_id: String::new(),
+        audit_event_id: String::new(),
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        created_at: "2026-05-17T00:00:00Z".to_owned(),
+        updated_at: "2026-05-17T00:00:00Z".to_owned(),
+    };
+    let tick = ExecuteScheduledAutomationRunsReply {
+        inspected_count: 1,
+        observed_count: 1,
+        draft_created_count: 0,
+        approval_created_count: 0,
+        delivery_queued_count: 0,
+        tool_executed_count: 0,
+        blocked_count: 0,
+        degraded_count: 0,
+    };
+    let diagnostics = zen_agent_proto::control::AggregatedDiagnosticsSnapshot {
+        scheduled_automation_run_count: 1,
+        latest_scheduled_automation_run_id: run.scheduled_automation_run_id.clone(),
+        latest_scheduled_automation_state: run.state.clone(),
+        latest_scheduled_automation_kind: run.kind.clone(),
+        latest_scheduled_automation_autonomy_decision_kind: run.autonomy_decision_kind.clone(),
+        ..Default::default()
+    };
+    let listed = ListScheduledAutomationRunsReply {
+        runs: vec![run.clone()],
+    };
+
+    let _ = ExecuteScheduledAutomationRunsRequest {
+        workspace_id: "default".to_owned(),
+        limit: 10,
+    };
+    let _ = ListScheduledAutomationRunsRequest {
+        goal_id: run.goal_id.clone(),
+        limit: 10,
+    };
+    assert_eq!(tick.observed_count, 1);
+    assert_eq!(listed.runs[0].state, "OBSERVED");
+    assert_eq!(diagnostics.latest_scheduled_automation_state, "OBSERVED");
 }
 
 #[test]

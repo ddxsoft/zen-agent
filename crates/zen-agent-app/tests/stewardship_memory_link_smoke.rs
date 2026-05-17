@@ -1,9 +1,13 @@
 use anyhow::Result;
+use time::{Duration, OffsetDateTime};
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
     build_memory_aware_test_service, build_sqlite_backed_app_service, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-    DraftFollowUpResumeRequest,
+    ChannelIngressRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, DraftFollowUpResumeRequest,
+    ExecuteScheduledAutomationRunsRequest,
 };
+use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn completed_runtime_task_can_be_linked_to_goal_memory_without_changing_learning_truth(
@@ -344,6 +348,62 @@ async fn goal_memory_link_can_reference_memory_evidence_chunk() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn scheduled_automation_run_creates_goal_memory_link_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("scheduled-automation-link");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    service
+        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Scheduled automation evidence".to_owned(),
+            success_criteria: "Scheduled automation runs are linked.".to_owned(),
+            stewardship_scope: "scheduled automation".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC observe scheduled automation".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(zen_agent_app::ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate scheduled automation".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    let links = service.list_goal_memory_links(&goal.goal_id, 20).await?;
+    assert!(links.iter().any(|link| {
+        link.kind == "SCHEDULED_AUTOMATION_RUN"
+            && link.source_description.contains("Scheduled automation run")
+            && link.source_description.contains("OBSERVED")
+    }));
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill(
     app: &zen_agent_app::MemoryAwareTestAppService,
     session_id: &str,
@@ -383,4 +443,25 @@ async fn seed_and_activate_lifecycle_skill(
     .await?
     .expect("activated");
     Ok(imported)
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+async fn force_recurring_trigger_due(db_url: &str, trigger_id: &str) -> Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
 }

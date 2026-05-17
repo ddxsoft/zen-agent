@@ -34,8 +34,8 @@ use zen_agent_domain::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
     MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
-    ScheduleIntent, ScheduleIntentId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
-    WatchTriggerId, WorkspaceId,
+    ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId,
+    WatchTrigger, WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
@@ -64,9 +64,10 @@ pub use follow_up_scheduler::{
     compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, CancelRecurringTriggerRequest,
     CreateScheduleIntentRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-    DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, ManualFollowUpResumeRequest,
-    NonTimeTriggerFireResult, ParsedScheduleIntent, PauseRecurringTriggerRequest,
-    ResumeRecurringTriggerRequest, ScheduleIntentSnapshot,
+    DraftFollowUpResumeSnapshot, ExecuteScheduledAutomationRunsRequest,
+    FollowUpSchedulerTickResult, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
+    ParsedScheduleIntent, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+    ScheduleIntentSnapshot, ScheduledAutomationTickResult,
 };
 pub use prompt_assembly::render_channel_prompt_evidence;
 pub use service_shell::{
@@ -86,8 +87,9 @@ pub use session_runtime::{
 };
 pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
 pub use stewardship::{
-    AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
+    build_scheduled_automation_run_snapshot, AggregatedDiagnosticsRequest,
+    AggregatedDiagnosticsSnapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
+    FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduledAutomationRunSnapshot,
     StewardshipGoalSnapshot, WatchTriggerSnapshot,
 };
 
@@ -392,6 +394,42 @@ impl StewardshipStorePort for FaultInjectingAutonomyStore {
     ) -> Result<Vec<ScheduleIntent>> {
         self.inner
             .list_schedule_intents_for_goal(goal_id, limit)
+            .await
+    }
+
+    async fn upsert_scheduled_automation_run(
+        &self,
+        run: ScheduledAutomationRun,
+    ) -> Result<ScheduledAutomationRun> {
+        self.inner.upsert_scheduled_automation_run(run).await
+    }
+
+    async fn get_scheduled_automation_run_by_dedupe_key(
+        &self,
+        dedupe_key: &str,
+    ) -> Result<Option<ScheduledAutomationRun>> {
+        self.inner
+            .get_scheduled_automation_run_by_dedupe_key(dedupe_key)
+            .await
+    }
+
+    async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<ScheduledAutomationRun>> {
+        self.inner
+            .list_scheduled_automation_runs_for_goal(goal_id, limit)
+            .await
+    }
+
+    async fn list_scheduled_automation_candidates(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        self.inner
+            .list_scheduled_automation_candidates(workspace_id, limit)
             .await
     }
 
@@ -1110,6 +1148,12 @@ pub async fn build_autonomy_audit_write_failing_test_service(
         uuid::Uuid::new_v4()
     ));
     let database_url = format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"));
+    build_autonomy_audit_write_failing_test_service_with_database_url(&database_url).await
+}
+
+pub async fn build_autonomy_audit_write_failing_test_service_with_database_url(
+    database_url: &str,
+) -> anyhow::Result<AutonomyAuditWriteFailingTestAppService> {
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
     let workspace_root = unique_temp_workspace_root("zen-agent-autonomy-audit-write-failing");
     std::fs::create_dir_all(&workspace_root)?;

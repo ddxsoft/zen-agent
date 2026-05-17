@@ -1,15 +1,20 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    build_sqlite_backed_app_service, build_sqlite_backed_app_service_with_database_url,
-    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
-    ActivateScheduleIntentRequest, CancelRecurringTriggerRequest, ChannelBindingReviewRequest,
-    ChannelIngressRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
-    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    build_scheduled_automation_run_snapshot, build_sqlite_backed_app_service,
+    build_sqlite_backed_app_service_with_database_url, compute_next_due_after_for_test,
+    parse_schedule_intent_text_for_test, ActivateScheduleIntentRequest,
+    CancelRecurringTriggerRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
+    CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
+    CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
     PauseRecurringTriggerRequest, RespondApprovalOptions, ResumeRecurringTriggerRequest,
     SqliteSessionRuntimeAppService,
 };
-use zen_agent_domain::{ScheduleIntentRecurrence, SchedulerGatePolicy, SchedulerGateReason};
+use zen_agent_domain::{
+    ScheduleIntentId, ScheduleIntentRecurrence, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, StewardshipGoalId,
+};
 use zen_agent_ports::StewardshipStorePort;
 
 #[test]
@@ -59,6 +64,82 @@ fn recurrence_daily_next_due_is_strictly_after_now() -> anyhow::Result<()> {
     )?;
     assert_eq!(next, time::macros::datetime!(2026-05-18 09:00 UTC));
     Ok(())
+}
+
+#[test]
+fn scheduled_automation_run_snapshot_maps_observe_only() -> anyhow::Result<()> {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let run = scheduled_run_fixture(
+        ScheduledAutomationRunKind::ObserveOnly,
+        ScheduledAutomationRunState::Observed,
+        now,
+    );
+
+    let snapshot = build_scheduled_automation_run_snapshot(run)?;
+
+    assert_eq!(snapshot.kind, "OBSERVE_ONLY");
+    assert_eq!(snapshot.state, "OBSERVED");
+    assert_eq!(snapshot.trigger_run_count, 1);
+    assert_eq!(snapshot.prompt_guard_verdict, "ALLOW");
+    assert_eq!(snapshot.created_at, "2026-05-17T09:00:00Z");
+    assert!(snapshot.approval_request_id.is_empty());
+    assert!(snapshot.delivery_attempt_id.is_empty());
+    assert!(snapshot.tool_call_id.is_empty());
+    assert!(snapshot.draft_task_id.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scheduled_automation_tick_result_counts_all_outcomes() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let runs = vec![
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ObserveOnly,
+            ScheduledAutomationRunState::Observed,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::DraftOnly,
+            ScheduledAutomationRunState::DraftCreated,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ApprovalRequired,
+            ScheduledAutomationRunState::ApprovalPending,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ScopedChannelSend,
+            ScheduledAutomationRunState::DeliveryQueued,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ScopedToolExecution,
+            ScheduledAutomationRunState::ToolExecuted,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ObserveOnly,
+            ScheduledAutomationRunState::Blocked,
+            now,
+        ),
+        scheduled_run_fixture(
+            ScheduledAutomationRunKind::ObserveOnly,
+            ScheduledAutomationRunState::Degraded,
+            now,
+        ),
+    ];
+
+    let result = zen_agent_app::ScheduledAutomationTickResult::from_runs(7, &runs);
+
+    assert_eq!(result.inspected_count, 7);
+    assert_eq!(result.observed_count, 1);
+    assert_eq!(result.draft_created_count, 1);
+    assert_eq!(result.approval_created_count, 1);
+    assert_eq!(result.delivery_queued_count, 1);
+    assert_eq!(result.tool_executed_count, 1);
+    assert_eq!(result.blocked_count, 1);
+    assert_eq!(result.degraded_count, 1);
 }
 
 #[test]
@@ -294,6 +375,120 @@ async fn daily_recurring_trigger_fires_once_and_reschedules_next_due() -> anyhow
         .await?
         .iter()
         .any(|link| link.source_description.contains("rescheduled")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn observe_only_scheduled_automation_records_run_without_side_effects() -> anyhow::Result<()>
+{
+    let db_url = temp_sqlite_database_url("m6-observe-only");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.inspected_count, 1);
+    assert_eq!(tick.observed_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::Observed);
+    assert!(runs[0].draft_task_id.is_none());
+    assert!(runs[0].approval_request_id.is_none());
+    assert!(runs[0].delivery_attempt_id.is_none());
+    assert!(runs[0].tool_call_id.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn draft_only_scheduled_automation_creates_draft_and_no_delivery_attempt(
+) -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m6-draft-only");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "DRAFT_ONLY").await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.inspected_count, 1);
+    assert_eq!(tick.draft_created_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::DraftCreated);
+    assert!(runs[0].draft_task_id.is_some());
+    assert!(runs[0].delivery_attempt_id.is_none());
+    let draft = service
+        .inspect_task(runs[0].draft_task_id.clone().expect("draft task"), 0, 20)
+        .await?;
+    assert!(draft.task.input_text.contains("scheduled automation"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_automation_run_is_idempotent_per_trigger_run_count() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m6-idempotent");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let request = ExecuteScheduledAutomationRunsRequest {
+        workspace_id: "default".to_owned(),
+        now: due + Duration::minutes(2),
+        limit: 10,
+    };
+    let first = service
+        .execute_scheduled_automation_runs(request.clone())
+        .await?;
+    let second = service.execute_scheduled_automation_runs(request).await?;
+
+    assert_eq!(first.observed_count, 1);
+    assert_eq!(second.inspected_count, 0);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert_eq!(
+        store
+            .list_scheduled_automation_runs_for_goal(
+                &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+                10,
+            )
+            .await?
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -975,6 +1170,107 @@ async fn create_approved_daily_recurring_trigger_with_service(
         })
         .await?;
     Ok((service, goal.goal_id, activated.watch_trigger_id))
+}
+
+async fn create_approved_recurring_trigger_for_level(
+    service: &SqliteSessionRuntimeAppService,
+    autonomy_level: &str,
+) -> anyhow::Result<(String, String)> {
+    service
+        .set_workspace_autonomy_level("default", autonomy_level)
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: format!("Scheduled automation {autonomy_level}"),
+            success_criteria: "recurring automation run is recorded".to_owned(),
+            stewardship_scope: "scheduled automation".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC scheduled automation report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: autonomy_level.to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring trigger".to_owned(),
+        })
+        .await?;
+    Ok((goal.goal_id, activated.watch_trigger_id))
+}
+
+async fn force_recurring_trigger_due(
+    db_url: &str,
+    trigger_id: &str,
+) -> anyhow::Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
+}
+
+fn scheduled_run_fixture(
+    kind: ScheduledAutomationRunKind,
+    state: ScheduledAutomationRunState,
+    now: OffsetDateTime,
+) -> ScheduledAutomationRun {
+    ScheduledAutomationRun {
+        scheduled_automation_run_id: ScheduledAutomationRunId(uuid::Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        goal_id: StewardshipGoalId(uuid::Uuid::new_v4()),
+        follow_up_task_id: zen_agent_domain::FollowUpTaskId(uuid::Uuid::new_v4()),
+        watch_trigger_id: zen_agent_domain::WatchTriggerId(uuid::Uuid::new_v4()),
+        origin_schedule_intent_id: Some(ScheduleIntentId(uuid::Uuid::new_v4())),
+        trigger_run_count: 1,
+        kind,
+        state: state.clone(),
+        dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        action_summary: "observe schedule".to_owned(),
+        autonomy_level: "OBSERVE_ONLY".to_owned(),
+        autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: "UNKNOWN".to_owned(),
+        prompt_guard_verdict: "ALLOW".to_owned(),
+        approval_request_id: (state == ScheduledAutomationRunState::ApprovalPending)
+            .then(|| "approval-1".to_owned()),
+        delivery_attempt_id: (state == ScheduledAutomationRunState::DeliveryQueued)
+            .then(|| "delivery-1".to_owned()),
+        tool_call_id: (state == ScheduledAutomationRunState::ToolExecuted)
+            .then(|| "tool-1".to_owned()),
+        draft_task_id: (state == ScheduledAutomationRunState::DraftCreated)
+            .then(|| "draft-1".to_owned()),
+        audit_event_id: None,
+        blocked_reason: if state == ScheduledAutomationRunState::Blocked {
+            "blocked".to_owned()
+        } else {
+            String::new()
+        },
+        degraded_reason: if state == ScheduledAutomationRunState::Degraded {
+            "degraded".to_owned()
+        } else {
+            String::new()
+        },
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 fn temp_sqlite_database_url(name: &str) -> String {

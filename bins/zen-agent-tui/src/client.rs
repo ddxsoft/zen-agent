@@ -681,6 +681,15 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_scheduler_gate_policy: Option<String>,
     pub latest_scheduler_gate_reason: Option<String>,
     pub recurring_trigger_degraded_reason: Option<String>,
+    pub scheduled_automation_run_count: u32,
+    pub latest_scheduled_automation_run_id: Option<String>,
+    pub latest_scheduled_automation_state: Option<String>,
+    pub latest_scheduled_automation_kind: Option<String>,
+    pub latest_scheduled_automation_autonomy_decision_kind: Option<String>,
+    pub latest_scheduled_automation_delivery_attempt_id: Option<String>,
+    pub latest_scheduled_automation_tool_call_id: Option<String>,
+    pub latest_scheduled_automation_approval_request_id: Option<String>,
+    pub scheduled_automation_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -2095,6 +2104,25 @@ fn map_aggregated_diagnostics_snapshot(
         latest_scheduler_gate_policy: non_empty(snapshot.latest_scheduler_gate_policy),
         latest_scheduler_gate_reason: non_empty(snapshot.latest_scheduler_gate_reason),
         recurring_trigger_degraded_reason: non_empty(snapshot.recurring_trigger_degraded_reason),
+        scheduled_automation_run_count: snapshot.scheduled_automation_run_count,
+        latest_scheduled_automation_run_id: non_empty(snapshot.latest_scheduled_automation_run_id),
+        latest_scheduled_automation_state: non_empty(snapshot.latest_scheduled_automation_state),
+        latest_scheduled_automation_kind: non_empty(snapshot.latest_scheduled_automation_kind),
+        latest_scheduled_automation_autonomy_decision_kind: non_empty(
+            snapshot.latest_scheduled_automation_autonomy_decision_kind,
+        ),
+        latest_scheduled_automation_delivery_attempt_id: non_empty(
+            snapshot.latest_scheduled_automation_delivery_attempt_id,
+        ),
+        latest_scheduled_automation_tool_call_id: non_empty(
+            snapshot.latest_scheduled_automation_tool_call_id,
+        ),
+        latest_scheduled_automation_approval_request_id: non_empty(
+            snapshot.latest_scheduled_automation_approval_request_id,
+        ),
+        scheduled_automation_degraded_reason: non_empty(
+            snapshot.scheduled_automation_degraded_reason,
+        ),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links

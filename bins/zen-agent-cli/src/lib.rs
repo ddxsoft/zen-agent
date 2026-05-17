@@ -1047,6 +1047,68 @@ pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> Str
         .join("\n")
 }
 
+pub fn format_scheduled_automation_runs(runs: &[client::ScheduledAutomationRunSnapshot]) -> String {
+    if runs.is_empty() {
+        return "scheduled_automation_runs: none\n".to_owned();
+    }
+    runs.iter()
+        .map(|run| {
+            format!(
+                concat!(
+                    "scheduled_automation_run_id: {id}\n",
+                    "goal_id: {goal_id}\n",
+                    "watch_trigger_id: {watch_trigger_id}\n",
+                    "kind: {kind}\n",
+                    "state: {state}\n",
+                    "autonomy_decision_kind: {decision}\n",
+                    "delivery_attempt_id: {delivery}\n",
+                    "tool_call_id: {tool}\n",
+                    "approval_request_id: {approval}\n",
+                    "blocked_reason: {blocked}\n",
+                    "degraded_reason: {degraded}\n"
+                ),
+                id = run.scheduled_automation_run_id,
+                goal_id = run.goal_id,
+                watch_trigger_id = run.watch_trigger_id,
+                kind = run.kind,
+                state = run.state,
+                decision = run.autonomy_decision_kind,
+                delivery = run.delivery_attempt_id,
+                tool = run.tool_call_id,
+                approval = run.approval_request_id,
+                blocked = run.blocked_reason,
+                degraded = run.degraded_reason,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_scheduled_automation_tick_result(
+    result: &client::ScheduledAutomationTickResult,
+) -> String {
+    format!(
+        concat!(
+            "inspected_count: {inspected}\n",
+            "observed_count: {observed}\n",
+            "draft_created_count: {drafts}\n",
+            "approval_created_count: {approvals}\n",
+            "delivery_queued_count: {deliveries}\n",
+            "tool_executed_count: {tools}\n",
+            "blocked_count: {blocked}\n",
+            "degraded_count: {degraded}\n"
+        ),
+        inspected = result.inspected_count,
+        observed = result.observed_count,
+        drafts = result.draft_created_count,
+        approvals = result.approval_created_count,
+        deliveries = result.delivery_queued_count,
+        tools = result.tool_executed_count,
+        blocked = result.blocked_count,
+        degraded = result.degraded_count,
+    )
+}
+
 pub fn format_memory_evidence(chunks: &[client::MemoryEvidenceSnapshot]) -> String {
     chunks
         .iter()
@@ -1129,6 +1191,15 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "latest_scheduler_gate_policy: {latest_scheduler_gate_policy}\n",
             "latest_scheduler_gate_reason: {latest_scheduler_gate_reason}\n",
             "recurring_trigger_degraded_reason: {recurring_trigger_degraded_reason}\n",
+            "scheduled_automation_run_count: {scheduled_automation_run_count}\n",
+            "latest_scheduled_automation_run_id: {latest_scheduled_automation_run_id}\n",
+            "latest_scheduled_automation_state: {latest_scheduled_automation_state}\n",
+            "latest_scheduled_automation_kind: {latest_scheduled_automation_kind}\n",
+            "latest_scheduled_automation_autonomy_decision_kind: {latest_scheduled_automation_autonomy_decision_kind}\n",
+            "latest_scheduled_automation_delivery_attempt_id: {latest_scheduled_automation_delivery_attempt_id}\n",
+            "latest_scheduled_automation_tool_call_id: {latest_scheduled_automation_tool_call_id}\n",
+            "latest_scheduled_automation_approval_request_id: {latest_scheduled_automation_approval_request_id}\n",
+            "scheduled_automation_degraded_reason: {scheduled_automation_degraded_reason}\n",
             "degraded_sections: {degraded_sections}\n",
             "goal_memory_links:\n{link_lines}\n"
         ),
@@ -1194,6 +1265,39 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             .unwrap_or(""),
         recurring_trigger_degraded_reason = snapshot
             .recurring_trigger_degraded_reason
+            .as_deref()
+            .unwrap_or(""),
+        scheduled_automation_run_count = snapshot.scheduled_automation_run_count,
+        latest_scheduled_automation_run_id = snapshot
+            .latest_scheduled_automation_run_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_state = snapshot
+            .latest_scheduled_automation_state
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_kind = snapshot
+            .latest_scheduled_automation_kind
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_autonomy_decision_kind = snapshot
+            .latest_scheduled_automation_autonomy_decision_kind
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_delivery_attempt_id = snapshot
+            .latest_scheduled_automation_delivery_attempt_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_tool_call_id = snapshot
+            .latest_scheduled_automation_tool_call_id
+            .as_deref()
+            .unwrap_or(""),
+        latest_scheduled_automation_approval_request_id = snapshot
+            .latest_scheduled_automation_approval_request_id
+            .as_deref()
+            .unwrap_or(""),
+        scheduled_automation_degraded_reason = snapshot
+            .scheduled_automation_degraded_reason
             .as_deref()
             .unwrap_or(""),
         degraded_sections = snapshot.degraded_sections.join(","),
@@ -1710,6 +1814,24 @@ pub async fn run_trigger_tick_command(endpoint: String, limit: usize) -> Result<
         "fired_trigger_count: {}\nready_follow_up_count: {}\n",
         evaluated.fired_trigger_count, evaluated.ready_follow_up_count
     ))
+}
+
+pub async fn run_scheduled_automation_tick_command(
+    endpoint: String,
+    workspace_id: String,
+    limit: usize,
+) -> Result<String> {
+    let snapshot = client::execute_scheduled_automation_runs(endpoint, workspace_id, limit).await?;
+    Ok(format_scheduled_automation_tick_result(&snapshot))
+}
+
+pub async fn run_scheduled_automation_list_command(
+    endpoint: String,
+    goal_id: String,
+    limit: usize,
+) -> Result<String> {
+    let runs = client::list_scheduled_automation_runs(endpoint, goal_id, limit).await?;
+    Ok(format_scheduled_automation_runs(&runs))
 }
 
 pub async fn run_trigger_resume_command(

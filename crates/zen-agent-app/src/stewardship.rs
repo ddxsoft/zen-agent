@@ -1,6 +1,8 @@
 use anyhow::Result;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
-use zen_agent_domain::{FollowUpTask, GoalMemoryLink, StewardshipGoal, WatchTrigger};
+use zen_agent_domain::{
+    FollowUpTask, GoalMemoryLink, ScheduledAutomationRun, StewardshipGoal, WatchTrigger,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateStewardshipGoalRequest {
@@ -81,6 +83,35 @@ pub struct GoalMemoryLinkSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationRunSnapshot {
+    pub scheduled_automation_run_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub follow_up_task_id: String,
+    pub watch_trigger_id: String,
+    pub origin_schedule_intent_id: String,
+    pub trigger_run_count: u32,
+    pub kind: String,
+    pub state: String,
+    pub dedupe_key: String,
+    pub action_summary: String,
+    pub autonomy_level: String,
+    pub autonomy_decision_kind: String,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub prompt_guard_verdict: String,
+    pub approval_request_id: String,
+    pub delivery_attempt_id: String,
+    pub tool_call_id: String,
+    pub draft_task_id: String,
+    pub audit_event_id: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AggregatedDiagnosticsRequest {
     pub session_id: Option<String>,
     pub goal_id: Option<String>,
@@ -127,6 +158,15 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_scheduler_gate_policy: Option<String>,
     pub latest_scheduler_gate_reason: Option<String>,
     pub recurring_trigger_degraded_reason: Option<String>,
+    pub scheduled_automation_run_count: u32,
+    pub latest_scheduled_automation_run_id: Option<String>,
+    pub latest_scheduled_automation_state: Option<String>,
+    pub latest_scheduled_automation_kind: Option<String>,
+    pub latest_scheduled_automation_autonomy_decision_kind: Option<String>,
+    pub latest_scheduled_automation_delivery_attempt_id: Option<String>,
+    pub latest_scheduled_automation_tool_call_id: Option<String>,
+    pub latest_scheduled_automation_approval_request_id: Option<String>,
+    pub scheduled_automation_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -206,6 +246,41 @@ pub(crate) fn build_goal_memory_link_snapshot(
         source_id: link.source_id.to_string(),
         source_description: link.source_description,
         created_at: format_rfc3339(link.created_at)?,
+    })
+}
+
+pub fn build_scheduled_automation_run_snapshot(
+    run: ScheduledAutomationRun,
+) -> Result<ScheduledAutomationRunSnapshot> {
+    Ok(ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: run.scheduled_automation_run_id.0.to_string(),
+        workspace_id: run.workspace_id,
+        goal_id: run.goal_id.0.to_string(),
+        follow_up_task_id: run.follow_up_task_id.0.to_string(),
+        watch_trigger_id: run.watch_trigger_id.0.to_string(),
+        origin_schedule_intent_id: run
+            .origin_schedule_intent_id
+            .map(|id| id.0.to_string())
+            .unwrap_or_default(),
+        trigger_run_count: run.trigger_run_count,
+        kind: run.kind.as_str().to_owned(),
+        state: run.state.as_str().to_owned(),
+        dedupe_key: run.dedupe_key,
+        action_summary: run.action_summary,
+        autonomy_level: run.autonomy_level,
+        autonomy_decision_kind: run.autonomy_decision_kind,
+        scheduler_gate_policy: run.scheduler_gate_policy,
+        scheduler_gate_reason: run.scheduler_gate_reason,
+        prompt_guard_verdict: run.prompt_guard_verdict,
+        approval_request_id: run.approval_request_id.unwrap_or_default(),
+        delivery_attempt_id: run.delivery_attempt_id.unwrap_or_default(),
+        tool_call_id: run.tool_call_id.unwrap_or_default(),
+        draft_task_id: run.draft_task_id.unwrap_or_default(),
+        audit_event_id: run.audit_event_id.unwrap_or_default(),
+        blocked_reason: run.blocked_reason,
+        degraded_reason: run.degraded_reason,
+        created_at: format_rfc3339(run.created_at)?,
+        updated_at: format_rfc3339(run.updated_at)?,
     })
 }
 

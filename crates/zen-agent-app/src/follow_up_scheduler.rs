@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use time::{Date, Duration, Month, OffsetDateTime, Time};
-use zen_agent_domain::ScheduleIntentRecurrence;
+use zen_agent_domain::{
+    ScheduleIntentRecurrence, ScheduledAutomationRun, ScheduledAutomationRunState,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateWatchTriggerRequest {
@@ -21,6 +23,59 @@ pub struct FollowUpSchedulerTickResult {
     pub skipped_trigger_count: usize,
     pub gated_trigger_count: usize,
     pub degraded_trigger_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecuteScheduledAutomationRunsRequest {
+    pub workspace_id: String,
+    pub now: OffsetDateTime,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledAutomationTickResult {
+    pub inspected_count: usize,
+    pub observed_count: usize,
+    pub draft_created_count: usize,
+    pub approval_created_count: usize,
+    pub delivery_queued_count: usize,
+    pub tool_executed_count: usize,
+    pub blocked_count: usize,
+    pub degraded_count: usize,
+}
+
+impl ScheduledAutomationTickResult {
+    pub fn empty(inspected_count: usize) -> Self {
+        Self {
+            inspected_count,
+            observed_count: 0,
+            draft_created_count: 0,
+            approval_created_count: 0,
+            delivery_queued_count: 0,
+            tool_executed_count: 0,
+            blocked_count: 0,
+            degraded_count: 0,
+        }
+    }
+
+    pub fn from_runs(inspected_count: usize, runs: &[ScheduledAutomationRun]) -> Self {
+        let mut result = Self::empty(inspected_count);
+        for run in runs {
+            match run.state {
+                ScheduledAutomationRunState::Observed => result.observed_count += 1,
+                ScheduledAutomationRunState::DraftCreated => result.draft_created_count += 1,
+                ScheduledAutomationRunState::ApprovalPending => {
+                    result.approval_created_count += 1;
+                }
+                ScheduledAutomationRunState::DeliveryQueued => result.delivery_queued_count += 1,
+                ScheduledAutomationRunState::ToolExecuted => result.tool_executed_count += 1,
+                ScheduledAutomationRunState::Blocked => result.blocked_count += 1,
+                ScheduledAutomationRunState::Degraded => result.degraded_count += 1,
+                ScheduledAutomationRunState::Pending => {}
+            }
+        }
+        result
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

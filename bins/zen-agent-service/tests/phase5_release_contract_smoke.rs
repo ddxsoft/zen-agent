@@ -394,3 +394,34 @@ fn v0_5_3_m5_docs_freeze_recurring_trigger_contract_and_operator_notes() {
     assert!(notes
         .contains("M6 owns any delivery, tool execution, approval escalation, or autonomy action"));
 }
+
+#[test]
+fn v0_5_3_m6_docs_freeze_authorized_scheduled_automation_contract_and_operator_notes() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.3-m6-authorized-scheduled-automation-notes.md",
+    );
+
+    assert!(matrix.contains("| `v0.5.3` | authorized scheduled automation | `V0.5.3-M6`"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/autonomy_policy_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/channel_delivery_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/stewardship_memory_link_smoke.rs"));
+    assert!(matrix.contains("M6 authorized scheduled automation frozen on 2026-05-17"));
+    assert!(milestones.contains("### V0.5.3-M6：Authorized scheduled automation execution"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-17。M6 freezes authorized scheduled automation execution; M8 owns release closure, operator docs, known limitations, rollback boundary, and v0.6 entry criteria."));
+    assert!(notes.contains("OBSERVE_ONLY"));
+    assert!(notes.contains("DRAFT_ONLY"));
+    assert!(notes.contains("ASK_BEFORE_ACTION"));
+    assert!(notes.contains("SCOPED_AUTO_ACTION"));
+    assert!(notes.contains("delivery outbox"));
+    assert!(notes.contains("tool policy"));
+    assert!(notes.contains("sandbox"));
+    assert!(notes.contains("budget"));
+    assert!(notes.contains("approval"));
+    assert!(notes.contains("audit evidence"));
+    assert!(notes.contains("M8 owns release closure"));
+}

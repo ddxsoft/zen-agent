@@ -1824,6 +1824,15 @@ fn tui_renders_aggregated_diagnostics_panel() {
         latest_scheduler_gate_policy: Some("NORMAL".to_owned()),
         latest_scheduler_gate_reason: None,
         recurring_trigger_degraded_reason: None,
+        scheduled_automation_run_count: 1,
+        latest_scheduled_automation_run_id: Some("run-1".to_owned()),
+        latest_scheduled_automation_state: Some("OBSERVED".to_owned()),
+        latest_scheduled_automation_kind: Some("OBSERVE_ONLY".to_owned()),
+        latest_scheduled_automation_autonomy_decision_kind: Some("OBSERVE_ONLY".to_owned()),
+        latest_scheduled_automation_delivery_attempt_id: None,
+        latest_scheduled_automation_tool_call_id: None,
+        latest_scheduled_automation_approval_request_id: None,
+        scheduled_automation_degraded_reason: None,
         degraded_sections: vec![],
         goal_memory_links: vec![],
     };
@@ -1838,6 +1847,9 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("schedule-1"));
     assert!(rendered.contains("recurring_triggers: 1"));
     assert!(rendered.contains("trigger-1"));
+    assert!(rendered.contains("scheduled_automation: 1"));
+    assert!(rendered.contains("run-1"));
+    assert!(rendered.contains("OBSERVED"));
 }
 
 #[tokio::test]

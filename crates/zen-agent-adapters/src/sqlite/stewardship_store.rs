@@ -7,9 +7,10 @@ use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, SchedulerGatePolicy, SchedulerGateReason, SessionId,
-    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
-    WatchTriggerKind, WatchTriggerState,
+    ScheduleIntentTargetAction, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState,
+    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -17,6 +18,21 @@ use super::{
     session_store::{format_timestamp, parse_timestamp},
     SqliteRuntimeStateStore,
 };
+
+macro_rules! scheduled_automation_run_select_sql {
+    ($clause:literal) => {
+        concat!(
+            "SELECT scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id, ",
+            "watch_trigger_id, origin_schedule_intent_id, trigger_run_count, kind, state, ",
+            "dedupe_key, action_summary, autonomy_level, autonomy_decision_kind, ",
+            "scheduler_gate_policy, scheduler_gate_reason, prompt_guard_verdict, ",
+            "approval_request_id, delivery_attempt_id, tool_call_id, draft_task_id, ",
+            "audit_event_id, blocked_reason, degraded_reason, created_at, updated_at ",
+            "FROM scheduled_automation_runs ",
+            $clause
+        )
+    };
+}
 
 #[async_trait]
 impl StewardshipStorePort for SqliteRuntimeStateStore {
@@ -603,6 +619,153 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_schedule_intent_row).collect()
     }
 
+    async fn upsert_scheduled_automation_run(
+        &self,
+        run: ScheduledAutomationRun,
+    ) -> Result<ScheduledAutomationRun> {
+        run.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO scheduled_automation_runs (
+                scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id,
+                watch_trigger_id, origin_schedule_intent_id, trigger_run_count, kind, state,
+                dedupe_key, action_summary, autonomy_level, autonomy_decision_kind,
+                scheduler_gate_policy, scheduler_gate_reason, prompt_guard_verdict,
+                approval_request_id, delivery_attempt_id, tool_call_id, draft_task_id,
+                audit_event_id, blocked_reason, degraded_reason, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+            ON CONFLICT(dedupe_key) DO UPDATE SET
+                workspace_id = excluded.workspace_id,
+                goal_id = excluded.goal_id,
+                follow_up_task_id = excluded.follow_up_task_id,
+                watch_trigger_id = excluded.watch_trigger_id,
+                origin_schedule_intent_id = excluded.origin_schedule_intent_id,
+                trigger_run_count = excluded.trigger_run_count,
+                kind = excluded.kind,
+                state = excluded.state,
+                action_summary = excluded.action_summary,
+                autonomy_level = excluded.autonomy_level,
+                autonomy_decision_kind = excluded.autonomy_decision_kind,
+                scheduler_gate_policy = excluded.scheduler_gate_policy,
+                scheduler_gate_reason = excluded.scheduler_gate_reason,
+                prompt_guard_verdict = excluded.prompt_guard_verdict,
+                approval_request_id = excluded.approval_request_id,
+                delivery_attempt_id = excluded.delivery_attempt_id,
+                tool_call_id = excluded.tool_call_id,
+                draft_task_id = excluded.draft_task_id,
+                audit_event_id = excluded.audit_event_id,
+                blocked_reason = excluded.blocked_reason,
+                degraded_reason = excluded.degraded_reason,
+                updated_at = excluded.updated_at
+            RETURNING scheduled_automation_run_id, workspace_id, goal_id, follow_up_task_id,
+                      watch_trigger_id, origin_schedule_intent_id, trigger_run_count, kind,
+                      state, dedupe_key, action_summary, autonomy_level, autonomy_decision_kind,
+                      scheduler_gate_policy, scheduler_gate_reason, prompt_guard_verdict,
+                      approval_request_id, delivery_attempt_id, tool_call_id, draft_task_id,
+                      audit_event_id, blocked_reason, degraded_reason, created_at, updated_at
+            "#,
+        )
+        .bind(run.scheduled_automation_run_id.0.to_string())
+        .bind(run.workspace_id.clone())
+        .bind(run.goal_id.0.to_string())
+        .bind(run.follow_up_task_id.0.to_string())
+        .bind(run.watch_trigger_id.0.to_string())
+        .bind(
+            run.origin_schedule_intent_id
+                .as_ref()
+                .map(|id| id.0.to_string()),
+        )
+        .bind(i64::from(run.trigger_run_count))
+        .bind(run.kind.as_str())
+        .bind(run.state.as_str())
+        .bind(run.dedupe_key.clone())
+        .bind(run.action_summary.clone())
+        .bind(run.autonomy_level.clone())
+        .bind(run.autonomy_decision_kind.clone())
+        .bind(run.scheduler_gate_policy.clone())
+        .bind(run.scheduler_gate_reason.clone())
+        .bind(run.prompt_guard_verdict.clone())
+        .bind(run.approval_request_id.clone())
+        .bind(run.delivery_attempt_id.clone())
+        .bind(run.tool_call_id.clone())
+        .bind(run.draft_task_id.clone())
+        .bind(run.audit_event_id.clone())
+        .bind(run.blocked_reason.clone())
+        .bind(run.degraded_reason.clone())
+        .bind(format_timestamp(run.created_at)?)
+        .bind(format_timestamp(run.updated_at)?)
+        .fetch_one(&self.pool)
+        .await
+        .map(map_scheduled_automation_run_row)?
+    }
+
+    async fn get_scheduled_automation_run_by_dedupe_key(
+        &self,
+        dedupe_key: &str,
+    ) -> Result<Option<ScheduledAutomationRun>> {
+        let row = sqlx::query(scheduled_automation_run_select_sql!(
+            "WHERE dedupe_key = ?1"
+        ))
+        .bind(dedupe_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_scheduled_automation_run_row).transpose()
+    }
+
+    async fn list_scheduled_automation_runs_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<ScheduledAutomationRun>> {
+        let rows = sqlx::query(scheduled_automation_run_select_sql!(
+            "WHERE goal_id = ?1 ORDER BY updated_at DESC, scheduled_automation_run_id DESC LIMIT ?2"
+        ))
+        .bind(goal_id.0.to_string())
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(map_scheduled_automation_run_row)
+            .collect()
+    }
+
+    async fn list_scheduled_automation_candidates(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<Vec<WatchTrigger>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT wt.watch_trigger_id, wt.goal_id, wt.follow_up_task_id, wt.kind, wt.state,
+                   wt.due_at, wt.origin_schedule_intent_id, wt.recurrence_kind,
+                   wt.recurrence_hour, wt.recurrence_minute, wt.recurrence_weekday,
+                   wt.recurrence_day_of_month, wt.recurrence_cron, wt.timezone,
+                   wt.next_due_at, wt.last_fired_at, wt.run_count, wt.failure_count,
+                   wt.scheduler_gate_policy, wt.scheduler_gate_reason, wt.pause_reason,
+                   wt.degraded_reason, wt.channel_adapter_id, wt.external_thread_id,
+                   wt.task_id, wt.fire_reason, wt.cancel_reason, wt.created_at, wt.updated_at
+            FROM watch_triggers wt
+            INNER JOIN stewardship_goals sg ON sg.goal_id = wt.goal_id
+            LEFT JOIN scheduled_automation_runs sar
+              ON sar.dedupe_key = ('WATCH_TRIGGER:' || wt.watch_trigger_id || ':RUN:' || wt.run_count)
+            WHERE sg.workspace_id = ?1
+              AND wt.kind = 'TIME'
+              AND wt.recurrence_kind IS NOT NULL
+              AND wt.run_count > 0
+              AND wt.last_fired_at IS NOT NULL
+              AND sar.scheduled_automation_run_id IS NULL
+            ORDER BY wt.last_fired_at ASC, wt.watch_trigger_id ASC
+            LIMIT ?2
+            "#,
+        )
+        .bind(workspace_id)
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_watch_trigger_row).collect()
+    }
+
     async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
         link.validate()?;
         sqlx::query(
@@ -745,6 +908,48 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
         dedupe_key: row.get("dedupe_key"),
         confidence: row.get::<i64, _>("confidence") as u8,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    })
+}
+
+fn map_scheduled_automation_run_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<ScheduledAutomationRun> {
+    Ok(ScheduledAutomationRun {
+        scheduled_automation_run_id: ScheduledAutomationRunId(Uuid::parse_str(
+            row.get::<&str, _>("scheduled_automation_run_id"),
+        )?),
+        workspace_id: row.get("workspace_id"),
+        goal_id: StewardshipGoalId(Uuid::parse_str(row.get::<&str, _>("goal_id"))?),
+        follow_up_task_id: FollowUpTaskId(Uuid::parse_str(
+            row.get::<&str, _>("follow_up_task_id"),
+        )?),
+        watch_trigger_id: WatchTriggerId(Uuid::parse_str(row.get::<&str, _>("watch_trigger_id"))?),
+        origin_schedule_intent_id: row
+            .get::<Option<String>, _>("origin_schedule_intent_id")
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(ScheduleIntentId),
+        trigger_run_count: row.get::<i64, _>("trigger_run_count") as u32,
+        kind: parse_scheduled_automation_run_kind(row.get::<&str, _>("kind"))?,
+        state: parse_scheduled_automation_run_state(row.get::<&str, _>("state"))?,
+        dedupe_key: row.get("dedupe_key"),
+        action_summary: row.get("action_summary"),
+        autonomy_level: row.get("autonomy_level"),
+        autonomy_decision_kind: row.get("autonomy_decision_kind"),
+        scheduler_gate_policy: row.get("scheduler_gate_policy"),
+        scheduler_gate_reason: row.get("scheduler_gate_reason"),
+        prompt_guard_verdict: row.get("prompt_guard_verdict"),
+        approval_request_id: row.get("approval_request_id"),
+        delivery_attempt_id: row.get("delivery_attempt_id"),
+        tool_call_id: row.get("tool_call_id"),
+        draft_task_id: row.get("draft_task_id"),
+        audit_event_id: row.get("audit_event_id"),
+        blocked_reason: row.get("blocked_reason"),
+        degraded_reason: row.get("degraded_reason"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
     })
 }
 
@@ -943,7 +1148,33 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "MEMORY_EVIDENCE_CHUNK" => Ok(GoalMemoryLinkKind::MemoryEvidenceChunk),
         "SCHEDULE_INTENT" => Ok(GoalMemoryLinkKind::ScheduleIntent),
         "WATCH_TRIGGER" => Ok(GoalMemoryLinkKind::WatchTrigger),
+        "SCHEDULED_AUTOMATION_RUN" => Ok(GoalMemoryLinkKind::ScheduledAutomationRun),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
+    }
+}
+
+fn parse_scheduled_automation_run_kind(value: &str) -> Result<ScheduledAutomationRunKind> {
+    match value {
+        "OBSERVE_ONLY" => Ok(ScheduledAutomationRunKind::ObserveOnly),
+        "DRAFT_ONLY" => Ok(ScheduledAutomationRunKind::DraftOnly),
+        "APPROVAL_REQUIRED" => Ok(ScheduledAutomationRunKind::ApprovalRequired),
+        "SCOPED_CHANNEL_SEND" => Ok(ScheduledAutomationRunKind::ScopedChannelSend),
+        "SCOPED_TOOL_EXECUTION" => Ok(ScheduledAutomationRunKind::ScopedToolExecution),
+        _ => Err(anyhow!("unknown scheduled automation run kind: {value}")),
+    }
+}
+
+fn parse_scheduled_automation_run_state(value: &str) -> Result<ScheduledAutomationRunState> {
+    match value {
+        "PENDING" => Ok(ScheduledAutomationRunState::Pending),
+        "OBSERVED" => Ok(ScheduledAutomationRunState::Observed),
+        "DRAFT_CREATED" => Ok(ScheduledAutomationRunState::DraftCreated),
+        "APPROVAL_PENDING" => Ok(ScheduledAutomationRunState::ApprovalPending),
+        "DELIVERY_QUEUED" => Ok(ScheduledAutomationRunState::DeliveryQueued),
+        "TOOL_EXECUTED" => Ok(ScheduledAutomationRunState::ToolExecuted),
+        "BLOCKED" => Ok(ScheduledAutomationRunState::Blocked),
+        "DEGRADED" => Ok(ScheduledAutomationRunState::Degraded),
+        _ => Err(anyhow!("unknown scheduled automation run state: {value}")),
     }
 }
 

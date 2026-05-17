@@ -976,6 +976,33 @@ fn cli_formats_autonomy_audit_workspace_and_trigger_fire_reason() {
 }
 
 #[test]
+fn cli_formats_scheduled_automation_runs_and_tick_result() {
+    let run = zen_agent_cli::client::ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: "run-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        watch_trigger_id: "trigger-1".to_owned(),
+        kind: "OBSERVE_ONLY".to_owned(),
+        state: "OBSERVED".to_owned(),
+        autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
+        ..Default::default()
+    };
+    let tick = zen_agent_cli::client::ScheduledAutomationTickResult {
+        inspected_count: 1,
+        observed_count: 1,
+        ..Default::default()
+    };
+
+    let runs = zen_agent_cli::format_scheduled_automation_runs(&[run]);
+    let result = zen_agent_cli::format_scheduled_automation_tick_result(&tick);
+
+    assert!(runs.contains("scheduled_automation_run_id: run-1"));
+    assert!(runs.contains("state: OBSERVED"));
+    assert!(runs.contains("autonomy_decision_kind: OBSERVE_ONLY"));
+    assert!(result.contains("inspected_count: 1"));
+    assert!(result.contains("observed_count: 1"));
+}
+
+#[test]
 fn cli_diagnostics_formats_latest_tool_outcome_contract() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         latest_tool_name: "native.fs.write".to_owned(),

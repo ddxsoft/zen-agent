@@ -1,8 +1,13 @@
+use time::{Duration, OffsetDateTime};
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
-    DraftFollowUpResumeRequest,
+    build_sqlite_backed_app_service, build_sqlite_backed_app_service_with_database_url,
+    ActivateScheduleIntentRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
+    CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
+    CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
+    GrantDelegationScopeRequest,
 };
+use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_truth(
@@ -313,4 +318,233 @@ async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> 
     assert_eq!(draft.status, "DRAFT_CREATED");
     assert_eq!(before, after);
     Ok(())
+}
+
+#[tokio::test]
+async fn scoped_auto_scheduled_send_enters_delivery_outbox_with_matching_delegation(
+) -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m6-scheduled-send");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["CHANNEL_SEND".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["email.default".to_owned()],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow scheduled send".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.delivery_queued_count, 1);
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].state, "QUEUED");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state.as_str(), "DELIVERY_QUEUED");
+    assert_eq!(
+        runs[0].delivery_attempt_id.as_deref(),
+        Some(attempts[0].delivery_attempt_id.as_str())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn scoped_auto_scheduled_send_without_delegation_is_blocked() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m6-scheduled-send-no-delegation");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.blocked_count, 1);
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state.as_str(), "BLOCKED");
+    assert!(runs[0].blocked_reason.contains("delegation"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_guard_review_blocks_scoped_auto_scheduled_send() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m6-scheduled-send-guard");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) = create_scoped_channel_schedule(&service, &db_url).await?;
+    service
+        .grant_delegation_scope(GrantDelegationScopeRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal_id.clone(),
+            autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+            allowed_actions: vec!["CHANNEL_SEND".to_owned()],
+            allowed_tools: vec![],
+            allowed_channels: vec!["email.default".to_owned()],
+            starts_at: OffsetDateTime::now_utc() - Duration::minutes(1),
+            expires_at: OffsetDateTime::now_utc() + Duration::hours(1),
+            grant_reason: "allow scheduled send".to_owned(),
+        })
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            &trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let mut intent = store
+        .get_schedule_intent(&trigger.origin_schedule_intent_id.expect("intent"))
+        .await?
+        .expect("intent");
+    intent.prompt_guard_verdict = "REVIEW".to_owned();
+    store.upsert_schedule_intent(intent).await?;
+    let due = force_recurring_trigger_due(&db_url, &trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.blocked_count, 1);
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert!(runs[0].blocked_reason.contains("prompt guard"));
+    Ok(())
+}
+
+async fn create_scoped_channel_schedule(
+    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    db_url: &str,
+) -> anyhow::Result<(String, String)> {
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("email.default")
+        .await?;
+    service
+        .set_workspace_autonomy_level("default", "SCOPED_AUTO_ACTION")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Scheduled channel send".to_owned(),
+            success_criteria: "send is queued only".to_owned(),
+            stewardship_scope: "scheduled channel".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC scheduled channel update".to_owned(),
+            target_channel_id: Some("email.default".to_owned()),
+            allowed_tools: vec![],
+            required_autonomy_level: "SCOPED_AUTO_ACTION".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate recurring trigger".to_owned(),
+        })
+        .await?;
+    let follow_up = service
+        .get_follow_up(&activated.follow_up_task_id)
+        .await?
+        .expect("follow-up");
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "email.default".to_owned(),
+            external_user_id: "scheduled@example.com".to_owned(),
+            external_thread_id: "subject:scheduled".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: Some(follow_up.session_id),
+            reason: "approve scheduled delivery path".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            &activated.watch_trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    trigger.channel_adapter_id = "email.default".to_owned();
+    trigger.external_thread_id = "subject:scheduled".to_owned();
+    store.upsert_watch_trigger(trigger).await?;
+    Ok((goal.goal_id, activated.watch_trigger_id))
+}
+
+async fn force_recurring_trigger_due(
+    db_url: &str,
+    trigger_id: &str,
+) -> anyhow::Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
