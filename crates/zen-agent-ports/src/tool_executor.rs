@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
-use zen_agent_domain::SandboxProfile;
+use zen_agent_domain::{SandboxProfile, ToolOutputCompactionEvidence};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolExecutionContext {
@@ -36,7 +36,31 @@ pub struct ToolExecutionResult {
     pub output_json: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutputCompactionRequest {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub task_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub original_output_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutputCompactionResult {
+    pub compacted_output_json: String,
+    pub evidence: ToolOutputCompactionEvidence,
+}
+
 #[async_trait]
 pub trait ToolExecutorPort: Send + Sync {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult>;
+}
+
+#[async_trait]
+pub trait ToolOutputCompactorPort: Send + Sync {
+    async fn compact_tool_output(
+        &self,
+        request: ToolOutputCompactionRequest,
+    ) -> Result<ToolOutputCompactionResult>;
 }

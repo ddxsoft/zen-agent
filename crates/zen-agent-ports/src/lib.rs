@@ -43,7 +43,7 @@ pub use extension_catalog::ExtensionCatalogPort;
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use learning_store::ExperienceRecordStorePort;
 pub use memory_store::MemoryStorePort;
-pub use policy::PolicyEvaluatorPort;
+pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use sandbox_profile::SandboxProfileCatalogPort;
@@ -56,6 +56,7 @@ pub use task_store::TaskStorePort;
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactionResult, ToolOutputCompactorPort,
 };
 pub use tool_registry::{ToolRegistryPort, ToolSpecQuery};
 

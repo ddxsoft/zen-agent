@@ -2,11 +2,13 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use zen_agent_domain::{
-    BudgetChargeRecord, BudgetUsageSnapshot, PolicyDecision, PolicyDecisionOutcome, SandboxProfile,
+    BudgetChargeRecord, BudgetUsageSnapshot, PolicyDecision, PolicyDecisionOutcome,
+    PromptGuardReasonCode, PromptGuardSourceKind, PromptGuardVerdict, SandboxProfile,
     ToolPolicyRequest,
 };
 use zen_agent_ports::{
-    BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
+    BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest,
+    SandboxProfileCatalogPort,
 };
 
 #[tokio::test]
@@ -51,6 +53,25 @@ async fn sandbox_catalog_resolves_no_external_access_profile() -> Result<()> {
 
     assert_eq!(profile.name, "NO_EXTERNAL_ACCESS");
     assert!(profile.capabilities.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_guard_port_returns_guard_verdicts() -> Result<()> {
+    let guard = NoopPromptGuard;
+
+    let verdict = guard
+        .evaluate_prompt(PromptGuardRequest {
+            workspace_id: "workspace-1".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            task_id: Some("task-1".to_owned()),
+            source_kind: PromptGuardSourceKind::UserPrompt,
+            source_text: "hello".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(verdict.outcome.as_str(), "ALLOW");
+    assert_eq!(verdict.reason_code, PromptGuardReasonCode::Safe);
     Ok(())
 }
 
@@ -106,5 +127,21 @@ impl SandboxProfileCatalogPort for FakeSandboxProfileCatalog {
         let mut profile = SandboxProfile::no_external_access();
         profile.name = name.to_owned();
         Ok(profile)
+    }
+}
+
+struct NoopPromptGuard;
+
+#[async_trait]
+impl PromptGuardPort for NoopPromptGuard {
+    async fn evaluate_prompt(
+        &self,
+        request: PromptGuardRequest,
+    ) -> Result<PromptGuardVerdict> {
+        assert_eq!(request.source_kind, PromptGuardSourceKind::UserPrompt);
+        Ok(PromptGuardVerdict::allow(
+            PromptGuardSourceKind::UserPrompt,
+            "safe",
+        )?)
     }
 }
