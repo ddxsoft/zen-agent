@@ -120,6 +120,34 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS learning_intents (
+            learning_intent_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            proposed_content TEXT NOT NULL,
+            confidence INTEGER NOT NULL,
+            risk_label TEXT NOT NULL,
+            dedupe_key TEXT NOT NULL,
+            review_state TEXT NOT NULL,
+            source_session_id TEXT,
+            source_task_id TEXT,
+            source_goal_id TEXT,
+            source_links_json TEXT NOT NULL,
+            route_result_json TEXT,
+            reviewed_by TEXT,
+            review_note TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(workspace_id, dedupe_key),
+            CHECK (confidence >= 0 AND confidence <= 100)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS profile_facts (
             profile_fact_id TEXT PRIMARY KEY,
             profile_key TEXT NOT NULL UNIQUE,
@@ -1185,6 +1213,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_experience_records_source_range
         ON experience_records(session_id, source_first_sequence_no, source_last_sequence_no);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_learning_intents_workspace_dedupe
+        ON learning_intents(workspace_id, dedupe_key);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_learning_intents_workspace_state_updated
+        ON learning_intents(workspace_id, review_state, updated_at DESC, learning_intent_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_learning_intents_source_session_updated
+        ON learning_intents(source_session_id, updated_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_learning_intents_source_goal_updated
+        ON learning_intents(source_goal_id, updated_at DESC);
         "#,
     )
     .execute(pool)

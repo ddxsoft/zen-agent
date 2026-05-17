@@ -5,10 +5,13 @@ use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
-    LearningSignal, LearningSignalKind, SessionId, SessionLifecycleState, SessionRecord, TaskId,
-    TaskLifecycleState, TaskRecord,
+    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
+    LearningIntentRiskLabel, LearningIntentSourceLink, LearningSignal, LearningSignalKind,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId, TaskLifecycleState, TaskRecord,
 };
-use zen_agent_ports::{ExperienceRecordStorePort, SessionStorePort, TaskStorePort};
+use zen_agent_ports::{
+    ExperienceRecordStorePort, LearningIntentStorePort, SessionStorePort, TaskStorePort,
+};
 
 #[tokio::test]
 async fn sqlite_learning_store_persists_experience_record_across_reopen() -> Result<()> {
@@ -91,6 +94,66 @@ async fn sqlite_learning_store_lists_latest_experience_first_with_limit() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_learning_intent_dedupes_by_workspace_and_key() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v053-m2-learning-intent-dedupe");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first = make_learning_intent("default", "profile:key:one");
+    let second = LearningIntent {
+        learning_intent_id: LearningIntentId(Uuid::new_v4()),
+        proposed_content: "same dedupe key should not create a second active intent".to_owned(),
+        ..first.clone()
+    };
+
+    store.upsert_learning_intent(first.clone()).await?;
+    store.upsert_learning_intent(second).await?;
+
+    let loaded = store
+        .get_learning_intent_by_dedupe_key("default", "profile:key:one")
+        .await?
+        .expect("intent by dedupe key");
+    assert_eq!(loaded.learning_intent_id, first.learning_intent_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_learning_intent_persists_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v053-m2-learning-intent-reopen");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let intent = make_learning_intent("default", "profile:key:reopen");
+    store.upsert_learning_intent(intent.clone()).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_learning_intent(&intent.learning_intent_id)
+        .await?
+        .expect("intent after reopen");
+    assert_eq!(loaded.dedupe_key, "profile:key:reopen");
+    assert_eq!(loaded.kind.as_str(), "PROFILE_FACT_UPDATE");
+    assert_eq!(loaded.source_links.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_learning_intent_lists_by_state_latest_first() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v053-m2-learning-intent-list");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first = make_learning_intent("default", "profile:key:first");
+    let mut second = make_learning_intent("default", "profile:key:second");
+    second.updated_at = OffsetDateTime::UNIX_EPOCH + Duration::seconds(5);
+
+    store.upsert_learning_intent(first).await?;
+    store.upsert_learning_intent(second.clone()).await?;
+
+    let listed = store
+        .list_learning_intents("default", Some(LearningIntentReviewState::PendingReview), 1)
+        .await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].learning_intent_id, second.learning_intent_id);
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -145,4 +208,24 @@ fn make_experience(session_id: SessionId, task_id: TaskId) -> ExperienceRecord {
         created_at: now,
         updated_at: now,
     }
+}
+
+fn make_learning_intent(workspace_id: &str, dedupe_key: &str) -> LearningIntent {
+    LearningIntent::new(
+        LearningIntentId(Uuid::new_v4()),
+        workspace_id,
+        LearningIntentKind::ProfileFactUpdate,
+        "Prefer concise implementation plans.",
+        88,
+        LearningIntentRiskLabel::Low,
+        dedupe_key,
+        vec![LearningIntentSourceLink::experience(ExperienceRecordId(
+            Uuid::new_v4(),
+        ))],
+        Some(SessionId(Uuid::new_v4())),
+        Some(TaskId(Uuid::new_v4())),
+        None,
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("valid learning intent")
 }
