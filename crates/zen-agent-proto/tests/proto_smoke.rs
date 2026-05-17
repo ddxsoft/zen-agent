@@ -516,6 +516,21 @@ fn proto_exposes_m2_stewardship_control_contract() {
         source_description: "completed task".to_owned(),
         ..Default::default()
     };
+    let schedule_intent = zen_agent_proto::control::ScheduleIntentSnapshot {
+        schedule_intent_id: "sched-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: goal.goal_id.clone(),
+        action_summary: "daily report".to_owned(),
+        recurrence_kind: "DAILY".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        state: "PENDING_REVIEW".to_owned(),
+        review_state: "PENDING_REVIEW".to_owned(),
+        watch_trigger_created: false,
+        ..Default::default()
+    };
 
     let created = zen_agent_proto::control::CreateStewardshipGoalReply {
         goal: Some(goal.clone()),
@@ -527,12 +542,26 @@ fn proto_exposes_m2_stewardship_control_contract() {
         fired_trigger_count: 1,
         ready_follow_up_count: 1,
     };
+    let schedule_created = zen_agent_proto::control::CreateScheduleIntentReply {
+        intent: Some(schedule_intent.clone()),
+    };
+    let schedule_listed = zen_agent_proto::control::ListScheduleIntentsReply {
+        intents: vec![schedule_intent],
+    };
 
     assert_eq!(created.goal.expect("goal").state, "ACTIVE");
     assert_eq!(listed.follow_ups[0].state, "READY");
     assert_eq!(trigger.kind, "TIME");
     assert_eq!(link.kind, "TASK");
     assert_eq!(tick.ready_follow_up_count, 1);
+    assert_eq!(
+        schedule_created
+            .intent
+            .expect("intent")
+            .watch_trigger_created,
+        false
+    );
+    assert_eq!(schedule_listed.intents[0].recurrence_summary, "DAILY 09:00");
 }
 
 #[test]

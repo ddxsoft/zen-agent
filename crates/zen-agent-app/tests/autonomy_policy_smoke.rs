@@ -1,7 +1,8 @@
 use time::{Duration, OffsetDateTime};
 use zen_agent_app::{
     build_autonomy_audit_write_failing_test_service, build_sqlite_backed_app_service,
-    AutonomyDecisionRequest, DraftFollowUpResumeRequest, GrantDelegationScopeRequest,
+    AutonomyDecisionRequest, CreateScheduleIntentRequest, DraftFollowUpResumeRequest,
+    GrantDelegationScopeRequest,
 };
 
 #[tokio::test]
@@ -64,6 +65,37 @@ async fn autonomy_policy_requires_scope_and_records_audit_for_actions() -> anyho
     assert!(audit
         .iter()
         .any(|event| event.event_kind == "DECISION_RECORDED"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn schedule_intent_required_autonomy_above_workspace_level_needs_review() -> anyhow::Result<()>
+{
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Autonomy schedule".to_owned(),
+            success_criteria: "schedule needs review".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id),
+            natural_language: "daily at 09:00 UTC draft a report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(intent.state, "REVIEW_NEEDED");
+    assert!(intent.review_note.contains("autonomy"));
+    assert_eq!(intent.watch_trigger_created, false);
     Ok(())
 }
 

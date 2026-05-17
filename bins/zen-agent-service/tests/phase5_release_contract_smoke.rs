@@ -279,7 +279,6 @@ fn v0_5_3_coverage_matrix_tracks_all_milestone_leaves() {
         "recurring follow-up triggers",
         "scheduler gate",
         "authorized scheduled automation",
-        "tool dialect abstraction",
         "proactive diagnostics",
     ] {
         assert!(matrix.contains(leaf), "missing coverage leaf: {leaf}");
@@ -332,4 +331,32 @@ fn v0_5_3_m3_docs_freeze_memory_evidence_contract_and_operator_notes() {
     assert!(notes.contains("content-addressed"));
     assert!(notes.contains("ADMITTED + ACCEPTED"));
     assert!(notes.contains("do not own truth"));
+}
+
+#[test]
+fn v0_5_3_m4_docs_freeze_schedule_intent_contract_and_operator_notes() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.5/v0.5.3/2026-05-15-zen-agent-v0.5.3-development-milestones.md",
+    );
+    let notes = read_workspace_file(
+        "docs/operations/2026-05-15-zen-agent-v0.5.3-m4-schedule-intent-notes.md",
+    );
+
+    assert!(matrix.contains("| `v0.5.3` | natural-language schedule intent | `V0.5.3-M4`"));
+    assert!(matrix.contains("crates/zen-agent-domain/tests/stewardship_domain_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-adapters/tests/sqlite_stewardship_store_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/follow_up_scheduler_smoke.rs"));
+    assert!(matrix.contains("crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-service/tests/grpc_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-cli/tests/cli_smoke.rs"));
+    assert!(matrix.contains("bins/zen-agent-tui/tests/tui_smoke.rs"));
+    assert!(matrix.contains("M4 schedule intent proposal/review layer"));
+    assert!(milestones.contains("### V0.5.3-M4：Natural-language schedule intent"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-17"));
+    assert!(milestones.contains("watch_trigger_created=false"));
+    assert!(milestones.contains("aggregated diagnostics reports schedule intent counts"));
+    assert!(notes.contains("proposal and review layer"));
+    assert!(notes.contains("watch_trigger_created=false"));
+    assert!(notes.contains("M5 owns recurring trigger creation"));
 }

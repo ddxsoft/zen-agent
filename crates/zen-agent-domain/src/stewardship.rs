@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{SessionId, TaskId};
+use crate::{AutonomyLevel, SessionId, TaskId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StewardshipGoalId(pub Uuid);
@@ -16,6 +16,9 @@ pub struct WatchTriggerId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GoalMemoryLinkId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScheduleIntentId(pub Uuid);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StewardshipGoalState {
@@ -117,6 +120,298 @@ impl GoalMemoryLinkKind {
             Self::LearningIntent => "LEARNING_INTENT",
             Self::MemoryEvidenceChunk => "MEMORY_EVIDENCE_CHUNK",
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleIntentState {
+    PendingReview,
+    ReviewNeeded,
+    ClarificationNeeded,
+    Approved,
+    Canceled,
+    Blocked,
+}
+
+impl ScheduleIntentState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PendingReview => "PENDING_REVIEW",
+            Self::ReviewNeeded => "REVIEW_NEEDED",
+            Self::ClarificationNeeded => "CLARIFICATION_NEEDED",
+            Self::Approved => "APPROVED",
+            Self::Canceled => "CANCELED",
+            Self::Blocked => "BLOCKED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleIntentReviewState {
+    PendingReview,
+    Approved,
+    Rejected,
+}
+
+impl ScheduleIntentReviewState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PendingReview => "PENDING_REVIEW",
+            Self::Approved => "APPROVED",
+            Self::Rejected => "REJECTED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleIntentTargetAction {
+    DraftReport,
+    DraftFollowUp,
+    ObserveOnly,
+    ToolAudit,
+}
+
+impl ScheduleIntentTargetAction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::DraftReport => "DRAFT_REPORT",
+            Self::DraftFollowUp => "DRAFT_FOLLOW_UP",
+            Self::ObserveOnly => "OBSERVE_ONLY",
+            Self::ToolAudit => "TOOL_AUDIT",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleIntentRecurrence {
+    Daily {
+        hour: u8,
+        minute: u8,
+    },
+    Weekly {
+        weekday: u8,
+        hour: u8,
+        minute: u8,
+    },
+    Monthly {
+        day_of_month: u8,
+        hour: u8,
+        minute: u8,
+    },
+    Cron {
+        expression: String,
+    },
+}
+
+impl ScheduleIntentRecurrence {
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Daily { hour, minute } => format!("DAILY {hour:02}:{minute:02}"),
+            Self::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => format!("WEEKLY {weekday} {hour:02}:{minute:02}"),
+            Self::Monthly {
+                day_of_month,
+                hour,
+                minute,
+            } => format!("MONTHLY {day_of_month} {hour:02}:{minute:02}"),
+            Self::Cron { expression } => format!("CRON {}", expression.trim()),
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Daily { .. } => "DAILY",
+            Self::Weekly { .. } => "WEEKLY",
+            Self::Monthly { .. } => "MONTHLY",
+            Self::Cron { .. } => "CRON",
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Daily { hour, minute } => validate_time_parts(*hour, *minute),
+            Self::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => {
+                ensure!((1..=7).contains(weekday), "schedule weekday must be 1..=7");
+                validate_time_parts(*hour, *minute)
+            }
+            Self::Monthly {
+                day_of_month,
+                hour,
+                minute,
+            } => {
+                ensure!(
+                    (1..=31).contains(day_of_month),
+                    "schedule day_of_month must be 1..=31"
+                );
+                validate_time_parts(*hour, *minute)
+            }
+            Self::Cron { expression } => {
+                let field_count = expression
+                    .split_whitespace()
+                    .filter(|field| !field.trim().is_empty())
+                    .count();
+                ensure!(field_count == 5, "cron expression must have five fields");
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleIntent {
+    pub schedule_intent_id: ScheduleIntentId,
+    pub workspace_id: String,
+    pub goal_id: Option<StewardshipGoalId>,
+    pub goal_proposal: String,
+    pub action_summary: String,
+    pub recurrence: ScheduleIntentRecurrence,
+    pub timezone: String,
+    pub next_due_at: OffsetDateTime,
+    pub target_action: ScheduleIntentTargetAction,
+    pub target_channel_id: Option<String>,
+    pub allowed_tools: Vec<String>,
+    pub required_autonomy_level: AutonomyLevel,
+    pub source_text: String,
+    pub prompt_guard_verdict: String,
+    pub state: ScheduleIntentState,
+    pub review_state: ScheduleIntentReviewState,
+    pub review_note: String,
+    pub blocked_reason: String,
+    pub cancel_reason: String,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ScheduleIntent {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        schedule_intent_id: ScheduleIntentId,
+        workspace_id: impl Into<String>,
+        goal_id: Option<StewardshipGoalId>,
+        goal_proposal: impl Into<String>,
+        action_summary: impl Into<String>,
+        recurrence: ScheduleIntentRecurrence,
+        timezone: impl Into<String>,
+        next_due_at: OffsetDateTime,
+        target_action: ScheduleIntentTargetAction,
+        target_channel_id: Option<String>,
+        allowed_tools: Vec<String>,
+        required_autonomy_level: AutonomyLevel,
+        source_text: impl Into<String>,
+        prompt_guard_verdict: impl Into<String>,
+        now: OffsetDateTime,
+    ) -> Self {
+        Self {
+            schedule_intent_id,
+            workspace_id: workspace_id.into(),
+            goal_id,
+            goal_proposal: goal_proposal.into(),
+            action_summary: action_summary.into(),
+            recurrence,
+            timezone: timezone.into(),
+            next_due_at,
+            target_action,
+            target_channel_id,
+            allowed_tools,
+            required_autonomy_level,
+            source_text: source_text.into(),
+            prompt_guard_verdict: prompt_guard_verdict.into(),
+            state: ScheduleIntentState::PendingReview,
+            review_state: ScheduleIntentReviewState::PendingReview,
+            review_note: String::new(),
+            blocked_reason: String::new(),
+            cancel_reason: String::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "schedule intent workspace id is required"
+        );
+        ensure!(
+            self.goal_id.is_some() ^ !self.goal_proposal.trim().is_empty(),
+            "schedule intent requires exactly one of goal_id or goal_proposal"
+        );
+        ensure!(
+            !self.action_summary.trim().is_empty(),
+            "schedule intent action summary is required"
+        );
+        self.recurrence.validate()?;
+        ensure!(
+            valid_schedule_timezone(&self.timezone),
+            "schedule intent timezone is unsupported"
+        );
+        ensure!(
+            self.next_due_at > self.created_at,
+            "schedule intent next_due_at must be after created_at"
+        );
+        ensure!(
+            self.allowed_tools
+                .iter()
+                .all(|tool| !tool.trim().is_empty()),
+            "schedule intent allowed tools must not contain empty names"
+        );
+        ensure!(
+            !self.source_text.trim().is_empty(),
+            "schedule intent source text is required"
+        );
+        ensure!(
+            !self.prompt_guard_verdict.trim().is_empty(),
+            "schedule intent prompt guard verdict is required"
+        );
+        if self.state == ScheduleIntentState::Blocked {
+            ensure!(
+                !self.blocked_reason.trim().is_empty(),
+                "blocked schedule intent requires blocked reason"
+            );
+        }
+        if self.state == ScheduleIntentState::Canceled {
+            ensure!(
+                !self.cancel_reason.trim().is_empty(),
+                "canceled schedule intent requires cancel reason"
+            );
+        }
+        if self.state == ScheduleIntentState::Approved {
+            ensure!(
+                self.review_state == ScheduleIntentReviewState::Approved,
+                "approved schedule intent requires approved review state"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn block(&mut self, reason: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::Blocked;
+        self.blocked_reason = reason.into();
+        self.updated_at = now;
+    }
+
+    pub fn cancel(&mut self, reason: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::Canceled;
+        self.cancel_reason = reason.into();
+        self.updated_at = now;
+    }
+
+    pub fn require_review(&mut self, note: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::ReviewNeeded;
+        self.review_note = note.into();
+        self.updated_at = now;
+    }
+
+    pub fn require_clarification(&mut self, note: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::ClarificationNeeded;
+        self.review_note = note.into();
+        self.updated_at = now;
     }
 }
 
@@ -411,4 +706,24 @@ impl GoalMemorySourceId for &str {
     fn source_string(self) -> String {
         self.to_owned()
     }
+}
+
+fn validate_time_parts(hour: u8, minute: u8) -> Result<()> {
+    ensure!(hour <= 23, "schedule hour must be <= 23");
+    ensure!(minute <= 59, "schedule minute must be <= 59");
+    Ok(())
+}
+
+fn valid_schedule_timezone(value: &str) -> bool {
+    let value = value.trim();
+    if value == "UTC" || value == "Asia/Shanghai" {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() != 6 || !(bytes[0] == b'+' || bytes[0] == b'-') || bytes[3] != b':' {
+        return false;
+    }
+    let hour = value[1..3].parse::<u8>();
+    let minute = value[4..6].parse::<u8>();
+    matches!((hour, minute), (Ok(hour), Ok(minute)) if hour <= 23 && minute <= 59)
 }

@@ -854,6 +854,28 @@ fn cli_formats_stewardship_goals_followups_and_triggers() {
         cancel_reason: String::new(),
     }];
     assert!(zen_agent_cli::format_follow_ups(&follow_ups).contains("READY"));
+
+    let rendered = zen_agent_cli::format_schedule_intent_line(
+        &zen_agent_cli::client::ScheduleIntentSnapshot {
+            schedule_intent_id: "sched-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            goal_id: "goal-1".to_owned(),
+            action_summary: "daily report".to_owned(),
+            recurrence_summary: "DAILY 09:00".to_owned(),
+            timezone: "UTC".to_owned(),
+            next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+            state: "PENDING_REVIEW".to_owned(),
+            review_state: "PENDING_REVIEW".to_owned(),
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+            watch_trigger_created: false,
+            ..Default::default()
+        },
+    );
+    assert!(rendered.contains("sched-1"));
+    assert!(rendered.contains("DAILY 09:00"));
+    assert!(rendered.contains("next_due=2026-05-18T09:00:00Z"));
+    assert!(rendered.contains("review=PENDING_REVIEW"));
+    assert!(rendered.contains("watch_trigger_created=false"));
 }
 
 #[test]

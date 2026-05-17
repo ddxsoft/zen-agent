@@ -20,9 +20,9 @@ use crate::client::{
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
     LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot,
-    RuntimeEventSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot,
-    SkillCandidateSnapshot, SkillRegistryEntrySnapshot, StewardshipGoalSnapshot,
-    TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    RuntimeEventSnapshot, ScheduleIntentSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -740,6 +740,60 @@ pub fn render_learning_intents_to_string(
         .join("")
 }
 
+pub fn draw_schedule_intents(frame: &mut Frame, intents: &[ScheduleIntentSnapshot]) {
+    let pending_count = intents
+        .iter()
+        .filter(|intent| intent.review_state == "PENDING_REVIEW")
+        .count();
+    let body = if intents.is_empty() {
+        "pending=0\nSchedule intents: none".to_owned()
+    } else {
+        let rows = intents
+            .iter()
+            .map(|intent| {
+                format!(
+                    "{} | review={} | {} | next_due={} | autonomy={} | watch_trigger_created={}",
+                    intent.state,
+                    intent.review_state,
+                    intent.recurrence_summary,
+                    intent.next_due_at,
+                    intent.required_autonomy_level,
+                    intent.watch_trigger_created
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("pending={pending_count}\n{rows}")
+    };
+    frame.render_widget(
+        Paragraph::new(body).block(
+            Block::default()
+                .title("Schedule intents")
+                .borders(Borders::ALL),
+        ),
+        frame.area(),
+    );
+}
+
+pub fn render_schedule_intents_to_string(
+    intents: &[ScheduleIntentSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| draw_schedule_intents(frame, intents))
+        .expect("draw schedule intents");
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 pub fn render_skill_lifecycle_to_string(
     entries: &[SkillRegistryEntrySnapshot],
     width: u16,
@@ -1222,7 +1276,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(8),
+        Constraint::Length(10),
         Constraint::Min(6),
     ])
     .split(frame.area());
@@ -1252,7 +1306,8 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "delivery: {}\n",
                 "autonomy: {}\n",
                 "draft: {} {}\n",
-                "follow_ups: {} ready={} triggers={} memory_links={}"
+                "follow_ups: {} ready={} triggers={} memory_links={}\n",
+                "schedule_intents: {} pending={} latest={} state={} next_due={}"
             ),
             snapshot.active_goal_id.as_deref().unwrap_or(""),
             snapshot.latest_task_id.as_deref().unwrap_or(""),
@@ -1273,6 +1328,17 @@ pub fn draw_aggregated_diagnostics_dashboard(
             snapshot.ready_follow_up_count,
             snapshot.watch_trigger_count,
             snapshot.goal_memory_link_count,
+            snapshot.schedule_intent_count,
+            snapshot.pending_schedule_intent_count,
+            snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),
+            snapshot
+                .latest_schedule_intent_state
+                .as_deref()
+                .unwrap_or(""),
+            snapshot
+                .latest_schedule_next_due_at
+                .as_deref()
+                .unwrap_or(""),
         ))
         .block(Block::default().title("Summary").borders(Borders::ALL)),
         areas[1],

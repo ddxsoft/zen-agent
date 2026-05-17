@@ -1,7 +1,9 @@
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind, SessionId,
+    AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
+    GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction, SessionId,
     StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger,
     WatchTriggerKind, WatchTriggerState,
 };
@@ -190,4 +192,125 @@ fn draft_follow_up_resume_payloads_round_trip_evidence() {
     assert!(serde_json::to_string(&blocked)
         .unwrap()
         .contains("OBSERVE_ONLY"));
+}
+
+#[test]
+fn schedule_intent_validates_recurrence_timezone_and_target_action() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let intent = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::from_u128(1)),
+        "default",
+        Some(StewardshipGoalId(Uuid::from_u128(2))),
+        "",
+        "daily report",
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "Asia/Shanghai",
+        now + Duration::days(1),
+        ScheduleIntentTargetAction::DraftReport,
+        Some("email.default".to_owned()),
+        vec!["native.fs.read".to_owned()],
+        AutonomyLevel::DraftOnly,
+        "daily at 09:00 Asia/Shanghai draft report",
+        "ALLOW",
+        now,
+    );
+
+    assert!(intent.validate().is_ok());
+    assert_eq!(intent.state.as_str(), "PENDING_REVIEW");
+    assert_eq!(intent.recurrence.summary(), "DAILY 09:00");
+    assert_eq!(intent.review_state.as_str(), "PENDING_REVIEW");
+    assert_eq!(intent.target_action.as_str(), "DRAFT_REPORT");
+    assert_eq!(intent.required_autonomy_level.as_str(), "DRAFT_ONLY");
+}
+
+#[test]
+fn schedule_intent_rejects_missing_goal_and_goal_proposal_together() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let mut intent = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::from_u128(3)),
+        "default",
+        None,
+        "",
+        "weekly audit",
+        ScheduleIntentRecurrence::Weekly {
+            weekday: 5,
+            hour: 17,
+            minute: 0,
+        },
+        "UTC",
+        now + Duration::days(5),
+        ScheduleIntentTargetAction::DraftReport,
+        None,
+        vec![],
+        AutonomyLevel::DraftOnly,
+        "weekly friday at 17:00",
+        "ALLOW",
+        now,
+    );
+
+    assert!(intent.validate().is_err());
+    intent.goal_proposal = "Create goal: weekly repository audit".to_owned();
+    assert!(intent.validate().is_ok());
+}
+
+#[test]
+fn schedule_intent_states_and_review_states_have_stable_names() {
+    assert_eq!(
+        ScheduleIntentState::PendingReview.as_str(),
+        "PENDING_REVIEW"
+    );
+    assert_eq!(
+        ScheduleIntentState::ClarificationNeeded.as_str(),
+        "CLARIFICATION_NEEDED"
+    );
+    assert_eq!(ScheduleIntentState::Approved.as_str(), "APPROVED");
+    assert_eq!(ScheduleIntentState::Canceled.as_str(), "CANCELED");
+    assert_eq!(ScheduleIntentState::Blocked.as_str(), "BLOCKED");
+
+    assert_eq!(
+        ScheduleIntentReviewState::PendingReview.as_str(),
+        "PENDING_REVIEW"
+    );
+    assert_eq!(ScheduleIntentReviewState::Approved.as_str(), "APPROVED");
+    assert_eq!(ScheduleIntentReviewState::Rejected.as_str(), "REJECTED");
+}
+
+#[test]
+fn schedule_intent_validates_cron_timezone_and_next_due_boundary() {
+    let now = time::macros::datetime!(2026-05-17 09:00 UTC);
+    let valid = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::from_u128(4)),
+        "default",
+        Some(StewardshipGoalId(Uuid::from_u128(5))),
+        "",
+        "weekly cron report",
+        ScheduleIntentRecurrence::Cron {
+            expression: "0 9 * * 1".to_owned(),
+        },
+        "+08:00",
+        now + Duration::days(1),
+        ScheduleIntentTargetAction::ObserveOnly,
+        None,
+        vec![],
+        AutonomyLevel::ObserveOnly,
+        "cron 0 9 * * 1 +08:00",
+        "ALLOW",
+        now,
+    );
+    assert!(valid.validate().is_ok());
+    assert_eq!(valid.recurrence.summary(), "CRON 0 9 * * 1");
+
+    let mut invalid_cron = valid.clone();
+    invalid_cron.recurrence = ScheduleIntentRecurrence::Cron {
+        expression: "0 9 * * 1 extra".to_owned(),
+    };
+    assert!(invalid_cron.validate().is_err());
+
+    let mut invalid_timezone = valid.clone();
+    invalid_timezone.timezone = "Mars/Base".to_owned();
+    assert!(invalid_timezone.validate().is_err());
+
+    let mut invalid_due = valid;
+    invalid_due.next_due_at = now;
+    assert!(invalid_due.validate().is_err());
 }

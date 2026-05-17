@@ -108,8 +108,10 @@ pub use skill_lifecycle::{
 };
 pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
-    GoalMemoryLinkKind, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction, StewardshipGoal,
+    StewardshipGoalId, StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 pub use task::{TaskId, TaskLifecycleState, TaskRecord};
 pub use task_event::{

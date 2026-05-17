@@ -983,6 +983,31 @@ pub fn format_watch_triggers(triggers: &[client::WatchTriggerSnapshot]) -> Strin
         .join("\n")
 }
 
+pub fn format_schedule_intent_line(intent: &client::ScheduleIntentSnapshot) -> String {
+    format!(
+        "{} | {} | {} | next_due={} | review={} | autonomy={} | watch_trigger_created={}",
+        intent.state,
+        intent.recurrence_summary,
+        intent.schedule_intent_id,
+        intent.next_due_at,
+        intent.review_state,
+        intent.required_autonomy_level,
+        intent.watch_trigger_created
+    )
+}
+
+pub fn format_schedule_intents(intents: &[client::ScheduleIntentSnapshot]) -> String {
+    if intents.is_empty() {
+        return "schedule intents: none\n".to_owned();
+    }
+    intents
+        .iter()
+        .map(format_schedule_intent_line)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
 pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> String {
     links
         .iter()
@@ -1074,6 +1099,12 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "ready_follow_up_count: {ready_follow_up_count}\n",
             "watch_trigger_count: {watch_trigger_count}\n",
             "goal_memory_link_count: {goal_memory_link_count}\n",
+            "schedule_intent_count: {schedule_intent_count}\n",
+            "pending_schedule_intent_count: {pending_schedule_intent_count}\n",
+            "latest_schedule_intent_id: {latest_schedule_intent_id}\n",
+            "latest_schedule_intent_state: {latest_schedule_intent_state}\n",
+            "latest_schedule_next_due_at: {latest_schedule_next_due_at}\n",
+            "schedule_intent_degraded_reason: {schedule_intent_degraded_reason}\n",
             "degraded_sections: {degraded_sections}\n",
             "goal_memory_links:\n{link_lines}\n"
         ),
@@ -1100,6 +1131,21 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
         ready_follow_up_count = snapshot.ready_follow_up_count,
         watch_trigger_count = snapshot.watch_trigger_count,
         goal_memory_link_count = snapshot.goal_memory_link_count,
+        schedule_intent_count = snapshot.schedule_intent_count,
+        pending_schedule_intent_count = snapshot.pending_schedule_intent_count,
+        latest_schedule_intent_id = snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),
+        latest_schedule_intent_state = snapshot
+            .latest_schedule_intent_state
+            .as_deref()
+            .unwrap_or(""),
+        latest_schedule_next_due_at = snapshot
+            .latest_schedule_next_due_at
+            .as_deref()
+            .unwrap_or(""),
+        schedule_intent_degraded_reason = snapshot
+            .schedule_intent_degraded_reason
+            .as_deref()
+            .unwrap_or(""),
         degraded_sections = snapshot.degraded_sections.join(","),
         link_lines = link_lines,
     )
@@ -1551,6 +1597,61 @@ pub async fn run_trigger_list_command(
 ) -> Result<String> {
     let triggers = client::list_watch_triggers(endpoint, goal_id, limit).await?;
     Ok(format_watch_triggers(&triggers))
+}
+
+pub async fn run_schedule_intent_create_command(
+    endpoint: String,
+    workspace_id: String,
+    goal_id: Option<String>,
+    natural_language: String,
+    target_channel_id: Option<String>,
+    allowed_tools: Vec<String>,
+    required_autonomy_level: String,
+) -> Result<String> {
+    let intent = client::create_schedule_intent(
+        endpoint,
+        workspace_id,
+        goal_id,
+        natural_language,
+        target_channel_id,
+        allowed_tools,
+        required_autonomy_level,
+    )
+    .await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_intent_list_command(
+    endpoint: String,
+    workspace_id: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<String> {
+    let intents = client::list_schedule_intents(endpoint, workspace_id, state, limit).await?;
+    Ok(format_schedule_intents(&intents))
+}
+
+pub async fn run_schedule_intent_inspect_command(
+    endpoint: String,
+    schedule_intent_id: String,
+) -> Result<String> {
+    let intent = client::get_schedule_intent(endpoint, schedule_intent_id).await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_intent_cancel_command(
+    endpoint: String,
+    schedule_intent_id: String,
+    reason: String,
+) -> Result<String> {
+    let intent = client::cancel_schedule_intent(endpoint, schedule_intent_id, reason).await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
 }
 
 pub async fn run_trigger_tick_command(endpoint: String, limit: usize) -> Result<String> {

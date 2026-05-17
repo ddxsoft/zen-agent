@@ -591,6 +591,22 @@ pub struct WatchTriggerSnapshot {
     pub cancel_reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduleIntentSnapshot {
+    pub schedule_intent_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub goal_proposal: String,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub state: String,
+    pub review_state: String,
+    pub required_autonomy_level: String,
+    pub watch_trigger_created: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalMemoryLinkSnapshot {
     pub goal_memory_link_id: String,
@@ -640,6 +656,12 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub ready_follow_up_count: u32,
     pub watch_trigger_count: u32,
     pub goal_memory_link_count: u32,
+    pub schedule_intent_count: u32,
+    pub pending_schedule_intent_count: u32,
+    pub latest_schedule_intent_id: Option<String>,
+    pub latest_schedule_intent_state: Option<String>,
+    pub latest_schedule_next_due_at: Option<String>,
+    pub schedule_intent_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -2029,6 +2051,12 @@ fn map_aggregated_diagnostics_snapshot(
         ready_follow_up_count: snapshot.ready_follow_up_count,
         watch_trigger_count: snapshot.watch_trigger_count,
         goal_memory_link_count: snapshot.goal_memory_link_count,
+        schedule_intent_count: snapshot.schedule_intent_count,
+        pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
+        latest_schedule_intent_id: non_empty(snapshot.latest_schedule_intent_id),
+        latest_schedule_intent_state: non_empty(snapshot.latest_schedule_intent_state),
+        latest_schedule_next_due_at: non_empty(snapshot.latest_schedule_next_due_at),
+        schedule_intent_degraded_reason: non_empty(snapshot.schedule_intent_degraded_reason),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links

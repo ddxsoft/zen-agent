@@ -102,6 +102,12 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_memory_evidence_source_kind: Option<String>,
     pub latest_memory_evidence_lifecycle_state: Option<String>,
     pub memory_evidence_degraded_reason: Option<String>,
+    pub schedule_intent_count: u32,
+    pub pending_schedule_intent_count: u32,
+    pub latest_schedule_intent_id: Option<String>,
+    pub latest_schedule_intent_state: Option<String>,
+    pub latest_schedule_next_due_at: Option<String>,
+    pub schedule_intent_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }

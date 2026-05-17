@@ -697,6 +697,30 @@ fn tui_renders_stewardship_status_panel() {
 }
 
 #[test]
+fn tui_renders_schedule_intents_panel() {
+    let intents = vec![zen_agent_tui::client::ScheduleIntentSnapshot {
+        schedule_intent_id: "sched-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        action_summary: "daily report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        state: "PENDING_REVIEW".to_owned(),
+        review_state: "PENDING_REVIEW".to_owned(),
+        required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        watch_trigger_created: false,
+        ..Default::default()
+    }];
+    let rendered = zen_agent_tui::ui::render_schedule_intents_to_string(&intents, 180, 20);
+    assert!(rendered.contains("pending=1"));
+    assert!(rendered.contains("DAILY 09:00"));
+    assert!(rendered.contains("next_due=2026-05-18T09:00:00Z"));
+    assert!(rendered.contains("review=PENDING_REVIEW"));
+    assert!(rendered.contains("watch_trigger_created=false"));
+}
+
+#[test]
 fn tui_renders_memory_evidence_panel() {
     let chunks = vec![zen_agent_tui::client::MemoryEvidenceSnapshot {
         chunk_id: "mev:test".to_owned(),
@@ -1779,6 +1803,12 @@ fn tui_renders_aggregated_diagnostics_panel() {
         ready_follow_up_count: 1,
         watch_trigger_count: 1,
         goal_memory_link_count: 3,
+        schedule_intent_count: 1,
+        pending_schedule_intent_count: 1,
+        latest_schedule_intent_id: Some("schedule-1".to_owned()),
+        latest_schedule_intent_state: Some("PENDING_REVIEW".to_owned()),
+        latest_schedule_next_due_at: Some("2026-05-18T09:00:00Z".to_owned()),
+        schedule_intent_degraded_reason: None,
         degraded_sections: vec![],
         goal_memory_links: vec![],
     };
@@ -1789,6 +1819,8 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("goal-1"));
     assert!(rendered.contains("DRAFT_CREATED"));
     assert!(rendered.contains("email.default"));
+    assert!(rendered.contains("schedule_intents: 1"));
+    assert!(rendered.contains("schedule-1"));
 }
 
 #[tokio::test]

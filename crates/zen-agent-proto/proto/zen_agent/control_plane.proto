@@ -1072,6 +1072,32 @@ message WatchTriggerSnapshot {
   string updated_at = 13;
 }
 
+message ScheduleIntentSnapshot {
+  string schedule_intent_id = 1;
+  string workspace_id = 2;
+  string goal_id = 3;
+  string goal_proposal = 4;
+  string action_summary = 5;
+  string recurrence_kind = 6;
+  string recurrence_summary = 7;
+  string timezone = 8;
+  string next_due_at = 9;
+  string target_action = 10;
+  string target_channel_id = 11;
+  repeated string allowed_tools = 12;
+  string required_autonomy_level = 13;
+  string source_text = 14;
+  string prompt_guard_verdict = 15;
+  string state = 16;
+  string review_state = 17;
+  string review_note = 18;
+  string blocked_reason = 19;
+  string cancel_reason = 20;
+  bool watch_trigger_created = 21;
+  string created_at = 22;
+  string updated_at = 23;
+}
+
 message GoalMemoryLinkSnapshot {
   string goal_memory_link_id = 1;
   string goal_id = 2;
@@ -1114,6 +1140,12 @@ message AggregatedDiagnosticsSnapshot {
   string memory_evidence_degraded_reason = 23;
   repeated string degraded_sections = 24;
   repeated GoalMemoryLinkSnapshot goal_memory_links = 25;
+  uint32 schedule_intent_count = 26;
+  uint32 pending_schedule_intent_count = 27;
+  string latest_schedule_intent_id = 28;
+  string latest_schedule_intent_state = 29;
+  string latest_schedule_next_due_at = 30;
+  string schedule_intent_degraded_reason = 31;
 }
 
 message GetAggregatedDiagnosticsReply {
@@ -1222,6 +1254,46 @@ message ListWatchTriggersRequest {
 
 message ListWatchTriggersReply {
   repeated WatchTriggerSnapshot triggers = 1;
+}
+
+message CreateScheduleIntentRequest {
+  string workspace_id = 1;
+  string goal_id = 2;
+  string natural_language = 3;
+  string target_channel_id = 4;
+  repeated string allowed_tools = 5;
+  string required_autonomy_level = 6;
+}
+
+message CreateScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message ListScheduleIntentsRequest {
+  string workspace_id = 1;
+  string state = 2;
+  uint32 limit = 3;
+}
+
+message ListScheduleIntentsReply {
+  repeated ScheduleIntentSnapshot intents = 1;
+}
+
+message GetScheduleIntentRequest {
+  string schedule_intent_id = 1;
+}
+
+message GetScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message CancelScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string reason = 2;
+}
+
+message CancelScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
 }
 
 message EvaluateFollowUpTriggersRequest {
@@ -1419,6 +1491,10 @@ service StewardshipControl {
   rpc ExplainFollowUp(ExplainFollowUpRequest) returns (ExplainFollowUpReply);
   rpc CreateWatchTrigger(CreateWatchTriggerRequest) returns (CreateWatchTriggerReply);
   rpc ListWatchTriggers(ListWatchTriggersRequest) returns (ListWatchTriggersReply);
+  rpc CreateScheduleIntent(CreateScheduleIntentRequest) returns (CreateScheduleIntentReply);
+  rpc ListScheduleIntents(ListScheduleIntentsRequest) returns (ListScheduleIntentsReply);
+  rpc GetScheduleIntent(GetScheduleIntentRequest) returns (GetScheduleIntentReply);
+  rpc CancelScheduleIntent(CancelScheduleIntentRequest) returns (CancelScheduleIntentReply);
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
   rpc ManualResumeFollowUp(ManualResumeFollowUpRequest) returns (ManualResumeFollowUpReply);
   rpc DraftResumeFollowUp(DraftResumeFollowUpRequest) returns (DraftResumeFollowUpReply);

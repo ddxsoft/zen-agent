@@ -3,8 +3,10 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind, SessionId, StewardshipGoal,
-    StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    AutonomyLevel, FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
+    SessionId, StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -249,6 +251,71 @@ async fn sqlite_stewardship_store_lists_non_time_trigger_signals() -> Result<()>
             .await?
             .len(),
         1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_persists_schedule_intent_without_creating_watch_trigger() -> Result<()> {
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("schedule-intent")).await?;
+    let now = OffsetDateTime::now_utc();
+    let goal = store
+        .upsert_goal(StewardshipGoal::new(
+            StewardshipGoalId(Uuid::new_v4()),
+            "default",
+            "Daily report",
+            "Draft daily report.",
+            "schedule",
+            now,
+        ))
+        .await?;
+    let intent = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::new_v4()),
+        "default",
+        Some(goal.goal_id.clone()),
+        "",
+        "daily project report",
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::days(1),
+        ScheduleIntentTargetAction::DraftReport,
+        None,
+        vec!["native.fs.read".to_owned()],
+        AutonomyLevel::DraftOnly,
+        "daily at 09:00 UTC",
+        "ALLOW",
+        now,
+    );
+
+    let saved = store.upsert_schedule_intent(intent).await?;
+    let reloaded = store
+        .get_schedule_intent(&saved.schedule_intent_id)
+        .await?
+        .expect("intent");
+
+    assert_eq!(reloaded.action_summary, "daily project report");
+    assert_eq!(reloaded.recurrence.summary(), "DAILY 09:00");
+    assert_eq!(
+        store
+            .list_schedule_intents("default", Some("PENDING_REVIEW"), 10)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_schedule_intents_for_goal(&goal.goal_id, 10)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_watch_triggers_for_goal(&goal.goal_id, 10)
+            .await?
+            .len(),
+        0
     );
     Ok(())
 }

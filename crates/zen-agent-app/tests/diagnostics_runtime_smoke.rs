@@ -10,6 +10,46 @@ use zen_agent_domain::{
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
 #[tokio::test]
+async fn aggregated_diagnostics_reports_schedule_intent_counts_and_latest_due() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let goal = service
+        .create_stewardship_goal(zen_agent_app::CreateStewardshipGoalRequest {
+            title: "Schedule diagnostics".to_owned(),
+            success_criteria: "show schedule intent evidence".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?;
+    service
+        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
+        .await?;
+
+    let diagnostics = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: None,
+            goal_id: Some(goal.goal_id),
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+    assert_eq!(diagnostics.schedule_intent_count, 1);
+    assert_eq!(diagnostics.pending_schedule_intent_count, 1);
+    assert_eq!(
+        diagnostics.latest_schedule_intent_state.as_deref(),
+        Some("PENDING_REVIEW")
+    );
+    assert!(diagnostics.latest_schedule_next_due_at.is_some());
+    assert_eq!(diagnostics.schedule_intent_degraded_reason, None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_by_session_reports_goal_channel_autonomy_and_delivery() -> Result<()>
 {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;

@@ -36,7 +36,8 @@ use zen_agent_domain::{
     PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
     PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
     PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionId,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentTargetAction, SessionId,
     SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
@@ -81,8 +82,9 @@ use crate::{
     },
     context_recovery::load_or_rebuild_session_prompt_context,
     follow_up_scheduler::{
-        CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
-        FollowUpSchedulerTickResult, NonTimeTriggerFireResult,
+        parse_schedule_intent_text, CreateScheduleIntentRequest, CreateWatchTriggerRequest,
+        DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
+        NonTimeTriggerFireResult, ScheduleIntentSnapshot,
     },
     learning_projection::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
@@ -630,6 +632,16 @@ struct FollowUpTriggerEvidence {
     trigger_evidence: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScheduleIntentDiagnostics {
+    count: u32,
+    pending_count: u32,
+    latest_id: Option<String>,
+    latest_state: Option<String>,
+    latest_next_due_at: Option<String>,
+    degraded_reason: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -992,6 +1004,178 @@ where
         )
         .await?;
         build_follow_up_snapshot(follow_up)
+    }
+
+    pub async fn create_schedule_intent(
+        &self,
+        request: CreateScheduleIntentRequest,
+    ) -> Result<ScheduleIntentSnapshot> {
+        let now = OffsetDateTime::now_utc();
+        let workspace_id = if request.workspace_id.trim().is_empty() {
+            build_bootstrap_workspace().0
+        } else {
+            request.workspace_id.clone()
+        };
+        let guard_verdict = self
+            .prompt_guard
+            .evaluate_prompt(PromptGuardRequest {
+                workspace_id: workspace_id.clone(),
+                session_id: None,
+                task_id: None,
+                source_kind: PromptGuardSourceKind::ScheduleIntent,
+                source_text: request.natural_language.clone(),
+            })
+            .await?;
+        let parsed = parse_schedule_intent_text(&request.natural_language, now);
+        let goal_id = request
+            .goal_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(StewardshipGoalId);
+        let goal_proposal = if goal_id.is_none() {
+            format!("Create goal for schedule intent: {}", parsed.action_summary)
+        } else {
+            String::new()
+        };
+        if let Some(goal_id) = &goal_id {
+            let Some(goal) = self.stewardship_store.get_goal(goal_id).await? else {
+                return Err(anyhow!("stewardship goal not found"));
+            };
+            if goal.state.as_str() != "ACTIVE" {
+                return Err(anyhow!("stewardship goal is not active"));
+            }
+        }
+        if let Some(channel_id) = request.target_channel_id.as_deref() {
+            if !channel_id.trim().is_empty()
+                && self
+                    .gateway_binding_store
+                    .get_channel_by_adapter_id(channel_id)
+                    .await?
+                    .is_none()
+            {
+                return Err(anyhow!("target channel not found"));
+            }
+        }
+        let required_autonomy_level = AutonomyLevel::from_str(&request.required_autonomy_level)?;
+        let workspace_level = self
+            .autonomy_store
+            .get_workspace_autonomy_level(&workspace_id)
+            .await?;
+        let mut intent = ScheduleIntent::new(
+            ScheduleIntentId(Uuid::new_v4()),
+            workspace_id,
+            goal_id.clone(),
+            goal_proposal,
+            parsed.action_summary,
+            parsed.recurrence,
+            parsed.timezone,
+            parsed.next_due_at,
+            ScheduleIntentTargetAction::DraftReport,
+            request
+                .target_channel_id
+                .filter(|value| !value.trim().is_empty()),
+            request.allowed_tools,
+            required_autonomy_level.clone(),
+            request.natural_language,
+            guard_verdict.outcome.as_str(),
+            now,
+        );
+        intent.review_note = parsed.review_note;
+        if guard_verdict.outcome != PromptGuardVerdictOutcome::Allow {
+            intent.block(
+                format!(
+                    "prompt guard {}: {}",
+                    guard_verdict.outcome.as_str(),
+                    guard_verdict.detail
+                ),
+                now,
+            );
+        } else if parsed.state == "CLARIFICATION_NEEDED" {
+            intent.require_clarification(parsed.ambiguous_reason, now);
+        } else if goal_id.is_none() {
+            intent.require_review("schedule intent requires explicit goal confirmation", now);
+        } else if autonomy_rank(&required_autonomy_level) > autonomy_rank(&workspace_level) {
+            intent.require_review(
+                format!(
+                    "required autonomy {} exceeds workspace autonomy {}",
+                    required_autonomy_level.as_str(),
+                    workspace_level.as_str()
+                ),
+                now,
+            );
+        }
+        let persisted = self
+            .stewardship_store
+            .upsert_schedule_intent(intent)
+            .await?;
+        if let Some(goal_id) = persisted.goal_id.clone() {
+            self.record_goal_memory_link_idempotent(
+                goal_id,
+                GoalMemoryLinkKind::FollowUpTask,
+                persisted.schedule_intent_id.0,
+                format!(
+                    "Schedule intent {} created with {}",
+                    persisted.schedule_intent_id.0,
+                    persisted.recurrence.summary()
+                ),
+                format!("SCHEDULE_INTENT:{}", persisted.schedule_intent_id.0),
+                80,
+            )
+            .await?;
+        }
+        build_schedule_intent_snapshot(persisted)
+    }
+
+    pub async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntentSnapshot>> {
+        let intents = self
+            .stewardship_store
+            .list_schedule_intents(workspace_id, state.as_deref(), limit)
+            .await?;
+        intents
+            .into_iter()
+            .map(build_schedule_intent_snapshot)
+            .collect()
+    }
+
+    pub async fn get_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
+        self.stewardship_store
+            .get_schedule_intent(&schedule_intent_id)
+            .await?
+            .map(build_schedule_intent_snapshot)
+            .transpose()
+    }
+
+    pub async fn cancel_schedule_intent(
+        &self,
+        schedule_intent_id: &str,
+        reason: String,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(schedule_intent_id)?);
+        let Some(mut intent) = self
+            .stewardship_store
+            .get_schedule_intent(&schedule_intent_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        intent.cancel(reason, OffsetDateTime::now_utc());
+        build_schedule_intent_snapshot(
+            self.stewardship_store
+                .upsert_schedule_intent(intent)
+                .await?,
+        )
+        .map(Some)
     }
 
     pub async fn set_workspace_autonomy_level(
@@ -5853,6 +6037,19 @@ where
                 Some(session_id_value.clone()),
             )
             .await?;
+        let schedule_intent_diagnostics = match active_goal.as_ref() {
+            Some(goal) => {
+                self.collect_schedule_intent_diagnostics_for_goal(&goal.goal_id, limit)
+                    .await?
+            }
+            None => {
+                self.collect_schedule_intent_diagnostics_for_workspace(
+                    &diagnostics.session.workspace_id,
+                    limit,
+                )
+                .await?
+            }
+        };
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "SESSION".to_owned(),
@@ -5879,6 +6076,12 @@ where
             latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
                 .latest_lifecycle_state,
             memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
+            schedule_intent_count: schedule_intent_diagnostics.count,
+            pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
+            latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
+            latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
+            latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
+            schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
             degraded_sections: Vec::new(),
             goal_memory_links,
         })
@@ -5919,6 +6122,9 @@ where
                 None,
             )
             .await?;
+        let schedule_intent_diagnostics = self
+            .collect_schedule_intent_diagnostics_for_goal(&goal_id_value, limit)
+            .await?;
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "GOAL".to_owned(),
@@ -5951,6 +6157,12 @@ where
             latest_memory_evidence_lifecycle_state: memory_evidence_diagnostics
                 .latest_lifecycle_state,
             memory_evidence_degraded_reason: memory_evidence_diagnostics.degraded_reason,
+            schedule_intent_count: schedule_intent_diagnostics.count,
+            pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
+            latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
+            latest_schedule_intent_state: schedule_intent_diagnostics.latest_state,
+            latest_schedule_next_due_at: schedule_intent_diagnostics.latest_next_due_at,
+            schedule_intent_degraded_reason: schedule_intent_diagnostics.degraded_reason,
             degraded_sections: Vec::new(),
             goal_memory_links,
         })
@@ -5999,9 +6211,39 @@ where
             latest_memory_evidence_source_kind: None,
             latest_memory_evidence_lifecycle_state: None,
             memory_evidence_degraded_reason: None,
+            schedule_intent_count: 0,
+            pending_schedule_intent_count: 0,
+            latest_schedule_intent_id: None,
+            latest_schedule_intent_state: None,
+            latest_schedule_next_due_at: None,
+            schedule_intent_degraded_reason: None,
             degraded_sections: Vec::new(),
             goal_memory_links: Vec::new(),
         })
+    }
+
+    async fn collect_schedule_intent_diagnostics_for_workspace(
+        &self,
+        workspace_id: &str,
+        limit: usize,
+    ) -> Result<ScheduleIntentDiagnostics> {
+        let intents = self
+            .stewardship_store
+            .list_schedule_intents(workspace_id, None, limit)
+            .await?;
+        build_schedule_intent_diagnostics(intents)
+    }
+
+    async fn collect_schedule_intent_diagnostics_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<ScheduleIntentDiagnostics> {
+        let intents = self
+            .stewardship_store
+            .list_schedule_intents_for_goal(goal_id, limit)
+            .await?;
+        build_schedule_intent_diagnostics(intents)
     }
 
     pub async fn get_experience_record_for_task(
@@ -8816,6 +9058,72 @@ fn build_memory_evidence_snapshot(chunk: MemoryEvidenceChunk) -> MemoryEvidenceS
     }
 }
 
+fn build_schedule_intent_snapshot(intent: ScheduleIntent) -> Result<ScheduleIntentSnapshot> {
+    Ok(ScheduleIntentSnapshot {
+        schedule_intent_id: intent.schedule_intent_id.0.to_string(),
+        workspace_id: intent.workspace_id,
+        goal_id: intent
+            .goal_id
+            .map(|goal_id| goal_id.0.to_string())
+            .unwrap_or_default(),
+        goal_proposal: intent.goal_proposal,
+        action_summary: intent.action_summary,
+        recurrence_kind: intent.recurrence.kind().to_owned(),
+        recurrence_summary: intent.recurrence.summary(),
+        timezone: intent.timezone,
+        next_due_at: format_rfc3339(intent.next_due_at)?,
+        target_action: intent.target_action.as_str().to_owned(),
+        target_channel_id: intent.target_channel_id.unwrap_or_default(),
+        allowed_tools: intent.allowed_tools,
+        required_autonomy_level: intent.required_autonomy_level.as_str().to_owned(),
+        source_text: intent.source_text,
+        prompt_guard_verdict: intent.prompt_guard_verdict,
+        state: intent.state.as_str().to_owned(),
+        review_state: intent.review_state.as_str().to_owned(),
+        review_note: intent.review_note,
+        blocked_reason: intent.blocked_reason,
+        cancel_reason: intent.cancel_reason,
+        watch_trigger_created: false,
+        created_at: format_rfc3339(intent.created_at)?,
+        updated_at: format_rfc3339(intent.updated_at)?,
+    })
+}
+
+fn build_schedule_intent_diagnostics(
+    intents: Vec<ScheduleIntent>,
+) -> Result<ScheduleIntentDiagnostics> {
+    let pending_count = intents
+        .iter()
+        .filter(|intent| {
+            matches!(
+                intent.state.as_str(),
+                "PENDING_REVIEW" | "REVIEW_NEEDED" | "CLARIFICATION_NEEDED"
+            )
+        })
+        .count() as u32;
+    let latest = intents.first();
+    Ok(ScheduleIntentDiagnostics {
+        count: intents.len() as u32,
+        pending_count,
+        latest_id: latest.map(|intent| intent.schedule_intent_id.0.to_string()),
+        latest_state: latest.map(|intent| intent.state.as_str().to_owned()),
+        latest_next_due_at: latest
+            .map(|intent| format_rfc3339(intent.next_due_at))
+            .transpose()?,
+        degraded_reason: latest.and_then(|intent| {
+            if !intent.blocked_reason.trim().is_empty() {
+                Some(intent.blocked_reason.clone())
+            } else if !intent.review_note.trim().is_empty()
+                && intent.state.as_str() != "PENDING_REVIEW"
+            {
+                Some(intent.review_note.clone())
+            } else {
+                None
+            }
+        }),
+    })
+}
+
 fn build_experience_snapshot(record: ExperienceRecord) -> ExperienceRecordSnapshot {
     ExperienceRecordSnapshot {
         experience_id: record.experience_id.0.to_string(),
@@ -9158,6 +9466,15 @@ fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<Background
 
 fn format_rfc3339(value: OffsetDateTime) -> Result<String> {
     Ok(value.format(&time::format_description::well_known::Rfc3339)?)
+}
+
+fn autonomy_rank(level: &AutonomyLevel) -> u8 {
+    match level {
+        AutonomyLevel::ObserveOnly => 0,
+        AutonomyLevel::DraftOnly => 1,
+        AutonomyLevel::AskBeforeAction => 2,
+        AutonomyLevel::ScopedAutoAction => 3,
+    }
 }
 
 fn parse_optional_rfc3339(value: Option<&str>) -> Option<OffsetDateTime> {

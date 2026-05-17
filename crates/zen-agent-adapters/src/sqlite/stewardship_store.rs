@@ -4,9 +4,12 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
-    GoalMemoryLinkKind, SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState,
-    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
+    GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
+    ScheduleIntentTargetAction, SessionId, StewardshipGoal, StewardshipGoalId,
+    StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -357,6 +360,181 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         rows.into_iter().map(map_watch_trigger_row).collect()
     }
 
+    async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent> {
+        intent.validate()?;
+        let (
+            recurrence_hour,
+            recurrence_minute,
+            recurrence_weekday,
+            recurrence_day_of_month,
+            cron_expression,
+        ) = schedule_recurrence_columns(&intent.recurrence);
+        sqlx::query(
+            r#"
+            INSERT INTO schedule_intents (
+                schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
+                recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
+                recurrence_day_of_month, cron_expression, timezone, next_due_at, target_action,
+                target_channel_id, allowed_tools_json, required_autonomy_level, source_text,
+                prompt_guard_verdict, state, review_state, review_note, blocked_reason,
+                cancel_reason, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
+            ON CONFLICT(schedule_intent_id) DO UPDATE SET
+                workspace_id = excluded.workspace_id,
+                goal_id = excluded.goal_id,
+                goal_proposal = excluded.goal_proposal,
+                action_summary = excluded.action_summary,
+                recurrence_kind = excluded.recurrence_kind,
+                recurrence_hour = excluded.recurrence_hour,
+                recurrence_minute = excluded.recurrence_minute,
+                recurrence_weekday = excluded.recurrence_weekday,
+                recurrence_day_of_month = excluded.recurrence_day_of_month,
+                cron_expression = excluded.cron_expression,
+                timezone = excluded.timezone,
+                next_due_at = excluded.next_due_at,
+                target_action = excluded.target_action,
+                target_channel_id = excluded.target_channel_id,
+                allowed_tools_json = excluded.allowed_tools_json,
+                required_autonomy_level = excluded.required_autonomy_level,
+                source_text = excluded.source_text,
+                prompt_guard_verdict = excluded.prompt_guard_verdict,
+                state = excluded.state,
+                review_state = excluded.review_state,
+                review_note = excluded.review_note,
+                blocked_reason = excluded.blocked_reason,
+                cancel_reason = excluded.cancel_reason,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(intent.schedule_intent_id.0.to_string())
+        .bind(intent.workspace_id.clone())
+        .bind(intent.goal_id.as_ref().map(|id| id.0.to_string()))
+        .bind(intent.goal_proposal.clone())
+        .bind(intent.action_summary.clone())
+        .bind(intent.recurrence.kind())
+        .bind(recurrence_hour)
+        .bind(recurrence_minute)
+        .bind(recurrence_weekday)
+        .bind(recurrence_day_of_month)
+        .bind(cron_expression)
+        .bind(intent.timezone.clone())
+        .bind(format_timestamp(intent.next_due_at)?)
+        .bind(intent.target_action.as_str())
+        .bind(intent.target_channel_id.clone().unwrap_or_default())
+        .bind(serde_json::to_string(&intent.allowed_tools)?)
+        .bind(intent.required_autonomy_level.as_str())
+        .bind(intent.source_text.clone())
+        .bind(intent.prompt_guard_verdict.clone())
+        .bind(intent.state.as_str())
+        .bind(intent.review_state.as_str())
+        .bind(intent.review_note.clone())
+        .bind(intent.blocked_reason.clone())
+        .bind(intent.cancel_reason.clone())
+        .bind(format_timestamp(intent.created_at)?)
+        .bind(format_timestamp(intent.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(intent)
+    }
+
+    async fn get_schedule_intent(
+        &self,
+        intent_id: &ScheduleIntentId,
+    ) -> Result<Option<ScheduleIntent>> {
+        let row = sqlx::query(
+            r#"
+            SELECT schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
+                   recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
+                   recurrence_day_of_month, cron_expression, timezone, next_due_at,
+                   target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
+                   source_text, prompt_guard_verdict, state, review_state, review_note,
+                   blocked_reason, cancel_reason, created_at, updated_at
+            FROM schedule_intents
+            WHERE schedule_intent_id = ?1
+            "#,
+        )
+        .bind(intent_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_schedule_intent_row).transpose()
+    }
+
+    async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>> {
+        let rows = if let Some(state) = state {
+            sqlx::query(
+                r#"
+                SELECT schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
+                       recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
+                       recurrence_day_of_month, cron_expression, timezone, next_due_at,
+                       target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
+                       source_text, prompt_guard_verdict, state, review_state, review_note,
+                       blocked_reason, cancel_reason, created_at, updated_at
+                FROM schedule_intents
+                WHERE workspace_id = ?1 AND state = ?2
+                ORDER BY updated_at DESC, schedule_intent_id DESC
+                LIMIT ?3
+                "#,
+            )
+            .bind(workspace_id)
+            .bind(state)
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        } else {
+            sqlx::query(
+                r#"
+                SELECT schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
+                       recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
+                       recurrence_day_of_month, cron_expression, timezone, next_due_at,
+                       target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
+                       source_text, prompt_guard_verdict, state, review_state, review_note,
+                       blocked_reason, cancel_reason, created_at, updated_at
+                FROM schedule_intents
+                WHERE workspace_id = ?1
+                ORDER BY updated_at DESC, schedule_intent_id DESC
+                LIMIT ?2
+                "#,
+            )
+            .bind(workspace_id)
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?
+        };
+        rows.into_iter().map(map_schedule_intent_row).collect()
+    }
+
+    async fn list_schedule_intents_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
+                   recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
+                   recurrence_day_of_month, cron_expression, timezone, next_due_at,
+                   target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
+                   source_text, prompt_guard_verdict, state, review_state, review_note,
+                   blocked_reason, cancel_reason, created_at, updated_at
+            FROM schedule_intents
+            WHERE goal_id = ?1
+            ORDER BY updated_at DESC, schedule_intent_id DESC
+            LIMIT ?2
+            "#,
+        )
+        .bind(goal_id.0.to_string())
+        .bind(limit as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(map_schedule_intent_row).collect()
+    }
+
     async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink> {
         link.validate()?;
         sqlx::query(
@@ -478,6 +656,86 @@ fn map_goal_memory_link_row(row: sqlx::sqlite::SqliteRow) -> Result<GoalMemoryLi
     })
 }
 
+fn map_schedule_intent_row(row: sqlx::sqlite::SqliteRow) -> Result<ScheduleIntent> {
+    let goal_id: Option<String> = row.get("goal_id");
+    let target_channel_id: String = row.get("target_channel_id");
+    Ok(ScheduleIntent {
+        schedule_intent_id: ScheduleIntentId(Uuid::parse_str(
+            row.get::<&str, _>("schedule_intent_id"),
+        )?),
+        workspace_id: row.get("workspace_id"),
+        goal_id: goal_id
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(StewardshipGoalId),
+        goal_proposal: row.get("goal_proposal"),
+        action_summary: row.get("action_summary"),
+        recurrence: parse_schedule_recurrence(&row)?,
+        timezone: row.get("timezone"),
+        next_due_at: parse_timestamp(row.get::<&str, _>("next_due_at"))?,
+        target_action: parse_schedule_target_action(row.get::<&str, _>("target_action"))?,
+        target_channel_id: if target_channel_id.trim().is_empty() {
+            None
+        } else {
+            Some(target_channel_id)
+        },
+        allowed_tools: serde_json::from_str(row.get::<&str, _>("allowed_tools_json"))?,
+        required_autonomy_level: AutonomyLevel::from_str(
+            row.get::<&str, _>("required_autonomy_level"),
+        )?,
+        source_text: row.get("source_text"),
+        prompt_guard_verdict: row.get("prompt_guard_verdict"),
+        state: parse_schedule_intent_state(row.get::<&str, _>("state"))?,
+        review_state: parse_schedule_intent_review_state(row.get::<&str, _>("review_state"))?,
+        review_note: row.get("review_note"),
+        blocked_reason: row.get("blocked_reason"),
+        cancel_reason: row.get("cancel_reason"),
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn schedule_recurrence_columns(
+    recurrence: &ScheduleIntentRecurrence,
+) -> (Option<i64>, Option<i64>, Option<i64>, Option<i64>, String) {
+    match recurrence {
+        ScheduleIntentRecurrence::Daily { hour, minute } => (
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            None,
+            None,
+            String::new(),
+        ),
+        ScheduleIntentRecurrence::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => (
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            Some(i64::from(*weekday)),
+            None,
+            String::new(),
+        ),
+        ScheduleIntentRecurrence::Monthly {
+            day_of_month,
+            hour,
+            minute,
+        } => (
+            Some(i64::from(*hour)),
+            Some(i64::from(*minute)),
+            None,
+            Some(i64::from(*day_of_month)),
+            String::new(),
+        ),
+        ScheduleIntentRecurrence::Cron { expression } => {
+            (None, None, None, None, expression.clone())
+        }
+    }
+}
+
 fn format_optional_timestamp(value: Option<OffsetDateTime>) -> Result<Option<String>> {
     value.map(format_timestamp).transpose()
 }
@@ -537,5 +795,71 @@ fn parse_goal_memory_link_kind(value: &str) -> Result<GoalMemoryLinkKind> {
         "LEARNING_INTENT" => Ok(GoalMemoryLinkKind::LearningIntent),
         "MEMORY_EVIDENCE_CHUNK" => Ok(GoalMemoryLinkKind::MemoryEvidenceChunk),
         _ => Err(anyhow!("unknown goal memory link kind: {value}")),
+    }
+}
+
+fn parse_schedule_recurrence(row: &sqlx::sqlite::SqliteRow) -> Result<ScheduleIntentRecurrence> {
+    let hour = row
+        .get::<Option<i64>, _>("recurrence_hour")
+        .map(|value| value as u8);
+    let minute = row
+        .get::<Option<i64>, _>("recurrence_minute")
+        .map(|value| value as u8);
+    match row.get::<&str, _>("recurrence_kind") {
+        "DAILY" => Ok(ScheduleIntentRecurrence::Daily {
+            hour: hour.ok_or_else(|| anyhow!("daily recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("daily recurrence minute missing"))?,
+        }),
+        "WEEKLY" => Ok(ScheduleIntentRecurrence::Weekly {
+            weekday: row
+                .get::<Option<i64>, _>("recurrence_weekday")
+                .ok_or_else(|| anyhow!("weekly recurrence weekday missing"))?
+                as u8,
+            hour: hour.ok_or_else(|| anyhow!("weekly recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("weekly recurrence minute missing"))?,
+        }),
+        "MONTHLY" => Ok(ScheduleIntentRecurrence::Monthly {
+            day_of_month: row
+                .get::<Option<i64>, _>("recurrence_day_of_month")
+                .ok_or_else(|| anyhow!("monthly recurrence day missing"))?
+                as u8,
+            hour: hour.ok_or_else(|| anyhow!("monthly recurrence hour missing"))?,
+            minute: minute.ok_or_else(|| anyhow!("monthly recurrence minute missing"))?,
+        }),
+        "CRON" => Ok(ScheduleIntentRecurrence::Cron {
+            expression: row.get("cron_expression"),
+        }),
+        value => Err(anyhow!("unknown schedule recurrence kind: {value}")),
+    }
+}
+
+fn parse_schedule_target_action(value: &str) -> Result<ScheduleIntentTargetAction> {
+    match value {
+        "DRAFT_REPORT" => Ok(ScheduleIntentTargetAction::DraftReport),
+        "DRAFT_FOLLOW_UP" => Ok(ScheduleIntentTargetAction::DraftFollowUp),
+        "OBSERVE_ONLY" => Ok(ScheduleIntentTargetAction::ObserveOnly),
+        "TOOL_AUDIT" => Ok(ScheduleIntentTargetAction::ToolAudit),
+        _ => Err(anyhow!("unknown schedule target action: {value}")),
+    }
+}
+
+fn parse_schedule_intent_state(value: &str) -> Result<ScheduleIntentState> {
+    match value {
+        "PENDING_REVIEW" => Ok(ScheduleIntentState::PendingReview),
+        "REVIEW_NEEDED" => Ok(ScheduleIntentState::ReviewNeeded),
+        "CLARIFICATION_NEEDED" => Ok(ScheduleIntentState::ClarificationNeeded),
+        "APPROVED" => Ok(ScheduleIntentState::Approved),
+        "CANCELED" => Ok(ScheduleIntentState::Canceled),
+        "BLOCKED" => Ok(ScheduleIntentState::Blocked),
+        _ => Err(anyhow!("unknown schedule intent state: {value}")),
+    }
+}
+
+fn parse_schedule_intent_review_state(value: &str) -> Result<ScheduleIntentReviewState> {
+    match value {
+        "PENDING_REVIEW" => Ok(ScheduleIntentReviewState::PendingReview),
+        "APPROVED" => Ok(ScheduleIntentReviewState::Approved),
+        "REJECTED" => Ok(ScheduleIntentReviewState::Rejected),
+        _ => Err(anyhow!("unknown schedule intent review state: {value}")),
     }
 }

@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, TaskId,
-    WatchTrigger, WatchTriggerId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, ScheduleIntent, ScheduleIntentId,
+    StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId,
 };
 
 #[async_trait]
@@ -50,6 +50,23 @@ pub trait StewardshipStorePort: Send + Sync {
         goal_id: &StewardshipGoalId,
         limit: usize,
     ) -> Result<Vec<WatchTrigger>>;
+
+    async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent>;
+    async fn get_schedule_intent(
+        &self,
+        intent_id: &ScheduleIntentId,
+    ) -> Result<Option<ScheduleIntent>>;
+    async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>>;
+    async fn list_schedule_intents_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>>;
 
     async fn record_goal_memory_link(&self, link: GoalMemoryLink) -> Result<GoalMemoryLink>;
     async fn list_goal_memory_links(

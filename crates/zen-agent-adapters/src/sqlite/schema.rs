@@ -796,6 +796,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS schedule_intents (
+            schedule_intent_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            goal_id TEXT,
+            goal_proposal TEXT NOT NULL,
+            action_summary TEXT NOT NULL,
+            recurrence_kind TEXT NOT NULL CHECK(recurrence_kind IN ('DAILY','WEEKLY','MONTHLY','CRON')),
+            recurrence_hour INTEGER,
+            recurrence_minute INTEGER,
+            recurrence_weekday INTEGER,
+            recurrence_day_of_month INTEGER,
+            cron_expression TEXT NOT NULL,
+            timezone TEXT NOT NULL,
+            next_due_at TEXT NOT NULL,
+            target_action TEXT NOT NULL CHECK(target_action IN ('DRAFT_REPORT','DRAFT_FOLLOW_UP','OBSERVE_ONLY','TOOL_AUDIT')),
+            target_channel_id TEXT NOT NULL DEFAULT '',
+            allowed_tools_json TEXT NOT NULL,
+            required_autonomy_level TEXT NOT NULL,
+            source_text TEXT NOT NULL,
+            prompt_guard_verdict TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('PENDING_REVIEW','REVIEW_NEEDED','CLARIFICATION_NEEDED','APPROVED','CANCELED','BLOCKED')),
+            review_state TEXT NOT NULL CHECK(review_state IN ('PENDING_REVIEW','APPROVED','REJECTED')),
+            review_note TEXT NOT NULL DEFAULT '',
+            blocked_reason TEXT NOT NULL DEFAULT '',
+            cancel_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(goal_id) REFERENCES stewardship_goals(goal_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
     ensure_column(
         pool,
         "goal_memory_links",
@@ -989,6 +1025,33 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_goal_memory_links_goal_created
         ON goal_memory_links(goal_id, created_at DESC, goal_memory_link_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_schedule_intents_workspace_state_updated
+        ON schedule_intents(workspace_id, state, updated_at DESC, schedule_intent_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_schedule_intents_goal_updated
+        ON schedule_intents(goal_id, updated_at DESC, schedule_intent_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_schedule_intents_next_due
+        ON schedule_intents(next_due_at, state, schedule_intent_id);
         "#,
     )
     .execute(pool)

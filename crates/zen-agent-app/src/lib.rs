@@ -34,7 +34,8 @@ use zen_agent_domain::{
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
     MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
-    StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId, WorkspaceId,
+    ScheduleIntent, ScheduleIntentId, StewardshipGoal, StewardshipGoalId, WatchTrigger,
+    WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
@@ -60,8 +61,10 @@ pub use compatibility::{
 };
 pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use follow_up_scheduler::{
-    CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
-    FollowUpSchedulerTickResult, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
+    parse_schedule_intent_text_for_test, CreateScheduleIntentRequest, CreateWatchTriggerRequest,
+    DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
+    ManualFollowUpResumeRequest, NonTimeTriggerFireResult, ParsedScheduleIntent,
+    ScheduleIntentSnapshot,
 };
 pub use prompt_assembly::render_channel_prompt_evidence;
 pub use service_shell::{
@@ -355,6 +358,38 @@ impl StewardshipStorePort for FaultInjectingAutonomyStore {
     ) -> Result<Vec<WatchTrigger>> {
         self.inner
             .list_watch_triggers_for_goal(goal_id, limit)
+            .await
+    }
+
+    async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent> {
+        self.inner.upsert_schedule_intent(intent).await
+    }
+
+    async fn get_schedule_intent(
+        &self,
+        intent_id: &ScheduleIntentId,
+    ) -> Result<Option<ScheduleIntent>> {
+        self.inner.get_schedule_intent(intent_id).await
+    }
+
+    async fn list_schedule_intents(
+        &self,
+        workspace_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>> {
+        self.inner
+            .list_schedule_intents(workspace_id, state, limit)
+            .await
+    }
+
+    async fn list_schedule_intents_for_goal(
+        &self,
+        goal_id: &StewardshipGoalId,
+        limit: usize,
+    ) -> Result<Vec<ScheduleIntent>> {
+        self.inner
+            .list_schedule_intents_for_goal(goal_id, limit)
             .await
     }
 

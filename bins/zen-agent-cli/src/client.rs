@@ -20,24 +20,25 @@ use zen_agent_proto::control::{
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelFollowUpRequest, CancelTaskRequest,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelFollowUpRequest,
+    CancelScheduleIntentRequest, CancelTaskRequest,
     ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, CreateFollowUpRequest,
-    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
-    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
+    CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EvaluateFollowUpTriggersRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
+    GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -49,9 +50,9 @@ use zen_agent_proto::control::{
     ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
     ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListModelsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
-    ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
-    ListTasksRequest, ListWatchTriggersRequest, ManualResumeFollowUpRequest,
-    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    ListScheduleIntentsRequest, ListSkillCandidatesRequest, ListSkillRegistryEntriesRequest,
+    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
+    ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
@@ -62,7 +63,8 @@ use zen_agent_proto::control::{
     ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
     ReviewSkillCandidateRequest, RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot, SetAutonomyLevelRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
@@ -644,6 +646,33 @@ pub struct WatchTriggerSnapshot {
     pub cancel_reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduleIntentSnapshot {
+    pub schedule_intent_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub goal_proposal: String,
+    pub action_summary: String,
+    pub recurrence_kind: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub target_action: String,
+    pub target_channel_id: String,
+    pub allowed_tools: Vec<String>,
+    pub required_autonomy_level: String,
+    pub source_text: String,
+    pub prompt_guard_verdict: String,
+    pub state: String,
+    pub review_state: String,
+    pub review_note: String,
+    pub blocked_reason: String,
+    pub cancel_reason: String,
+    pub watch_trigger_created: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalMemoryLinkSnapshot {
     pub goal_memory_link_id: String,
@@ -693,6 +722,12 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub ready_follow_up_count: u32,
     pub watch_trigger_count: u32,
     pub goal_memory_link_count: u32,
+    pub schedule_intent_count: u32,
+    pub pending_schedule_intent_count: u32,
+    pub latest_schedule_intent_id: Option<String>,
+    pub latest_schedule_intent_state: Option<String>,
+    pub latest_schedule_next_due_at: Option<String>,
+    pub schedule_intent_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
 }
@@ -1579,6 +1614,80 @@ pub async fn list_watch_triggers(
         .into_iter()
         .map(map_watch_trigger_snapshot)
         .collect())
+}
+
+pub async fn create_schedule_intent(
+    endpoint: String,
+    workspace_id: String,
+    goal_id: Option<String>,
+    natural_language: String,
+    target_channel_id: Option<String>,
+    allowed_tools: Vec<String>,
+    required_autonomy_level: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id,
+            goal_id: goal_id.unwrap_or_default(),
+            natural_language,
+            target_channel_id: target_channel_id.unwrap_or_default(),
+            allowed_tools,
+            required_autonomy_level,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
+}
+
+pub async fn list_schedule_intents(
+    endpoint: String,
+    workspace_id: String,
+    state: Option<String>,
+    limit: usize,
+) -> Result<Vec<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_schedule_intents(ListScheduleIntentsRequest {
+            workspace_id,
+            state: state.unwrap_or_default(),
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .intents
+        .into_iter()
+        .map(map_schedule_intent_snapshot)
+        .collect())
+}
+
+pub async fn get_schedule_intent(
+    endpoint: String,
+    schedule_intent_id: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .get_schedule_intent(GetScheduleIntentRequest { schedule_intent_id })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
+}
+
+pub async fn cancel_schedule_intent(
+    endpoint: String,
+    schedule_intent_id: String,
+    reason: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .cancel_schedule_intent(CancelScheduleIntentRequest {
+            schedule_intent_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
 }
 
 pub async fn evaluate_follow_up_triggers(
@@ -2853,6 +2962,34 @@ fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTrigge
     }
 }
 
+fn map_schedule_intent_snapshot(intent: ProtoScheduleIntentSnapshot) -> ScheduleIntentSnapshot {
+    ScheduleIntentSnapshot {
+        schedule_intent_id: intent.schedule_intent_id,
+        workspace_id: intent.workspace_id,
+        goal_id: intent.goal_id,
+        goal_proposal: intent.goal_proposal,
+        action_summary: intent.action_summary,
+        recurrence_kind: intent.recurrence_kind,
+        recurrence_summary: intent.recurrence_summary,
+        timezone: intent.timezone,
+        next_due_at: intent.next_due_at,
+        target_action: intent.target_action,
+        target_channel_id: intent.target_channel_id,
+        allowed_tools: intent.allowed_tools,
+        required_autonomy_level: intent.required_autonomy_level,
+        source_text: intent.source_text,
+        prompt_guard_verdict: intent.prompt_guard_verdict,
+        state: intent.state,
+        review_state: intent.review_state,
+        review_note: intent.review_note,
+        blocked_reason: intent.blocked_reason,
+        cancel_reason: intent.cancel_reason,
+        watch_trigger_created: intent.watch_trigger_created,
+        created_at: intent.created_at,
+        updated_at: intent.updated_at,
+    }
+}
+
 fn map_goal_memory_link_snapshot(link: ProtoGoalMemoryLinkSnapshot) -> GoalMemoryLinkSnapshot {
     GoalMemoryLinkSnapshot {
         goal_memory_link_id: link.goal_memory_link_id,
@@ -2917,6 +3054,12 @@ fn map_aggregated_diagnostics_snapshot(
         ready_follow_up_count: snapshot.ready_follow_up_count,
         watch_trigger_count: snapshot.watch_trigger_count,
         goal_memory_link_count: snapshot.goal_memory_link_count,
+        schedule_intent_count: snapshot.schedule_intent_count,
+        pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
+        latest_schedule_intent_id: non_empty(snapshot.latest_schedule_intent_id),
+        latest_schedule_intent_state: non_empty(snapshot.latest_schedule_intent_state),
+        latest_schedule_next_due_at: non_empty(snapshot.latest_schedule_next_due_at),
+        schedule_intent_degraded_reason: non_empty(snapshot.schedule_intent_degraded_reason),
         degraded_sections: snapshot.degraded_sections,
         goal_memory_links: snapshot
             .goal_memory_links

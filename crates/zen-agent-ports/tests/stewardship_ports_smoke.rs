@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, StewardshipGoal, StewardshipGoalId, TaskId,
-    WatchTrigger, WatchTriggerId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, ScheduleIntent, ScheduleIntentId,
+    StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -94,6 +94,34 @@ async fn stewardship_store_port_covers_goals_followups_triggers_and_memory_links
             _goal_id: &StewardshipGoalId,
             _limit: usize,
         ) -> Result<Vec<WatchTrigger>> {
+            Ok(vec![])
+        }
+
+        async fn upsert_schedule_intent(&self, intent: ScheduleIntent) -> Result<ScheduleIntent> {
+            Ok(intent)
+        }
+
+        async fn get_schedule_intent(
+            &self,
+            _intent_id: &ScheduleIntentId,
+        ) -> Result<Option<ScheduleIntent>> {
+            Ok(None)
+        }
+
+        async fn list_schedule_intents(
+            &self,
+            _workspace_id: &str,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<ScheduleIntent>> {
+            Ok(vec![])
+        }
+
+        async fn list_schedule_intents_for_goal(
+            &self,
+            _goal_id: &StewardshipGoalId,
+            _limit: usize,
+        ) -> Result<Vec<ScheduleIntent>> {
             Ok(vec![])
         }
 
