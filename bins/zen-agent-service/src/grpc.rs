@@ -3152,6 +3152,27 @@ fn map_aggregated_diagnostics_snapshot(
         memory_evidence_degraded_reason: snapshot
             .memory_evidence_degraded_reason
             .unwrap_or_default(),
+        learning_intent_count: snapshot.learning_intent_count,
+        pending_learning_intent_count: snapshot.pending_learning_intent_count,
+        latest_learning_intent_kind: snapshot.latest_learning_intent_kind.unwrap_or_default(),
+        latest_learning_intent_state: snapshot.latest_learning_intent_state.unwrap_or_default(),
+        latest_learning_route_target: snapshot.latest_learning_route_target.unwrap_or_default(),
+        learning_degraded_reason: snapshot.learning_degraded_reason.unwrap_or_default(),
+        latest_prompt_guard_verdict: snapshot.latest_prompt_guard_verdict.unwrap_or_default(),
+        latest_prompt_guard_reason_code: snapshot
+            .latest_prompt_guard_reason_code
+            .unwrap_or_default(),
+        latest_tool_compaction_rule_id: snapshot.latest_tool_compaction_rule_id.unwrap_or_default(),
+        latest_tool_compaction_original_bytes: snapshot
+            .latest_tool_compaction_original_bytes
+            .unwrap_or_default(),
+        latest_tool_compaction_compacted_bytes: snapshot
+            .latest_tool_compaction_compacted_bytes
+            .unwrap_or_default(),
+        latest_tool_compaction_reason: snapshot.latest_tool_compaction_reason.unwrap_or_default(),
+        tool_compaction_degraded_reason: snapshot
+            .tool_compaction_degraded_reason
+            .unwrap_or_default(),
         schedule_intent_count: snapshot.schedule_intent_count,
         pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
         latest_schedule_intent_id: snapshot.latest_schedule_intent_id.unwrap_or_default(),

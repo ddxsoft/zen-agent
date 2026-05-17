@@ -611,6 +611,13 @@ fn proto_exposes_m6_scheduled_automation_run_contract() {
         degraded_count: 0,
     };
     let diagnostics = zen_agent_proto::control::AggregatedDiagnosticsSnapshot {
+        learning_intent_count: 1,
+        pending_learning_intent_count: 1,
+        latest_learning_intent_kind: "PROFILE_FACT_UPDATE".to_owned(),
+        latest_prompt_guard_verdict: "ALLOW".to_owned(),
+        latest_tool_compaction_rule_id: "json_field_prune".to_owned(),
+        latest_tool_compaction_original_bytes: 128,
+        latest_tool_compaction_compacted_bytes: 64,
         scheduled_automation_run_count: 1,
         latest_scheduled_automation_run_id: run.scheduled_automation_run_id.clone(),
         latest_scheduled_automation_state: run.state.clone(),
@@ -632,6 +639,19 @@ fn proto_exposes_m6_scheduled_automation_run_contract() {
     };
     assert_eq!(tick.observed_count, 1);
     assert_eq!(listed.runs[0].state, "OBSERVED");
+    assert_eq!(diagnostics.learning_intent_count, 1);
+    assert_eq!(diagnostics.pending_learning_intent_count, 1);
+    assert_eq!(
+        diagnostics.latest_learning_intent_kind,
+        "PROFILE_FACT_UPDATE"
+    );
+    assert_eq!(diagnostics.latest_prompt_guard_verdict, "ALLOW");
+    assert_eq!(
+        diagnostics.latest_tool_compaction_rule_id,
+        "json_field_prune"
+    );
+    assert_eq!(diagnostics.latest_tool_compaction_original_bytes, 128);
+    assert_eq!(diagnostics.latest_tool_compaction_compacted_bytes, 64);
     assert_eq!(diagnostics.latest_scheduled_automation_state, "OBSERVED");
 }
 

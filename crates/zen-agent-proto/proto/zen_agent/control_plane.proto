@@ -1202,6 +1202,19 @@ message AggregatedDiagnosticsSnapshot {
   string latest_scheduled_automation_tool_call_id = 46;
   string latest_scheduled_automation_approval_request_id = 47;
   string scheduled_automation_degraded_reason = 48;
+  uint32 learning_intent_count = 49;
+  uint32 pending_learning_intent_count = 50;
+  string latest_learning_intent_kind = 51;
+  string latest_learning_intent_state = 52;
+  string latest_learning_route_target = 53;
+  string learning_degraded_reason = 54;
+  string latest_prompt_guard_verdict = 55;
+  string latest_prompt_guard_reason_code = 56;
+  string latest_tool_compaction_rule_id = 57;
+  uint32 latest_tool_compaction_original_bytes = 58;
+  uint32 latest_tool_compaction_compacted_bytes = 59;
+  string latest_tool_compaction_reason = 60;
+  string tool_compaction_degraded_reason = 61;
 }
 
 message GetAggregatedDiagnosticsReply {

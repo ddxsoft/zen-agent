@@ -2765,7 +2765,7 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
         .await?;
     service
         .create_follow_up(zen_agent_app::CreateFollowUpRequest {
-            goal_id: goal.goal_id,
+            goal_id: goal.goal_id.clone(),
             session_id: session.session_id.clone(),
             action_summary: "aggregate over grpc".to_owned(),
         })
@@ -2773,8 +2773,25 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
     service
         .submit_prompt(
             session.session_id.clone(),
-            "hello grpc aggregate".to_owned(),
+            "\nLEARNING_INTENT: kind=PROFILE_FACT_UPDATE; confidence=88; risk=LOW; dedupe=profile:grpc.aggregate; content=Prefer grpc aggregate evidence."
+                .to_owned(),
         )
+        .await?;
+    service
+        .submit_prompt(
+            session.session_id.clone(),
+            "tool:native.echo {\"text\":\"grpc aggregate compaction\"}".to_owned(),
+        )
+        .await?;
+    service
+        .create_schedule_intent(zen_agent_app::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC observe scheduled automation".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
         .await?;
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
@@ -2792,6 +2809,14 @@ async fn grpc_aggregated_diagnostics_returns_goal_evidence_graph() -> Result<()>
     assert_eq!(snapshot.scope_kind, "SESSION");
     assert_eq!(snapshot.session_id, session.session_id);
     assert!(snapshot.goal_memory_link_count >= 1);
+    assert!(snapshot.learning_intent_count >= 1);
+    assert!(snapshot.pending_learning_intent_count >= 1);
+    assert_eq!(snapshot.latest_learning_intent_kind, "PROFILE_FACT_UPDATE");
+    assert_eq!(snapshot.latest_prompt_guard_verdict, "ALLOW");
+    assert!(!snapshot.latest_tool_compaction_rule_id.is_empty());
+    assert!(snapshot.latest_tool_compaction_original_bytes > 0);
+    assert!(snapshot.latest_tool_compaction_compacted_bytes > 0);
+    assert!(snapshot.schedule_intent_count >= 1);
 
     let _ = shutdown_tx.send(());
     server_task.await??;
