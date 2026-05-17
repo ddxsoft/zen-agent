@@ -39,9 +39,7 @@ pub struct RecoveryPromptInputs<'a> {
     pub replay_event_count: usize,
 }
 
-pub fn render_channel_prompt_evidence(
-    evidence: Option<&ChannelPromptEvidenceSnapshot>,
-) -> String {
+pub fn render_channel_prompt_evidence(evidence: Option<&ChannelPromptEvidenceSnapshot>) -> String {
     let Some(evidence) = evidence else {
         return String::new();
     };
@@ -206,6 +204,7 @@ pub fn assemble_replay_messages_with_trace(
         system.push_str("\n\n");
         system.push_str(block);
     }
+    system.push_str(&render_self_improvement_policy());
     system.push_str(&render_recovery_inputs(&RecoveryPromptInputs {
         projection_source: if used_compressed_projection {
             "persisted"
@@ -316,6 +315,17 @@ fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!("\n\nACTIVE PROFILE FACTS\n{lines}")
+}
+
+fn render_self_improvement_policy() -> String {
+    "\n\nSELF-IMPROVEMENT POLICY\n\
+     - You may propose learning intents when durable user preferences, project constraints, reusable workflows, approval patterns, or stable task conclusions appear.\n\
+     - Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK.\n\
+     - A learning intent must include proposed content, confidence 0-100, risk label LOW/MEDIUM/HIGH, and source rationale.\n\
+     - Do not write profile facts, skills, schedules, files, or databases directly.\n\
+     - Do not activate skills, create recurring schedules, execute tools, send channel messages, or bypass operator review.\n\
+     - High-risk, low-confidence, prompt-guard-review, or weak-evidence intents require review.\n"
+        .to_owned()
 }
 
 fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {

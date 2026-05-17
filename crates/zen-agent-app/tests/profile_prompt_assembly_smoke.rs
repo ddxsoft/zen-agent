@@ -65,3 +65,25 @@ async fn disabled_profile_facts_are_not_injected() -> Result<()> {
     assert!(!captured[0].content.contains("ACTIVE PROFILE FACTS"));
     Ok(())
 }
+
+#[tokio::test]
+async fn prompt_assembly_renders_self_improvement_policy() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id,
+            "finish this task and remember useful project constraints".to_owned(),
+        )
+        .await?;
+
+    let system = &captured[0].content;
+    assert!(system.contains("SELF-IMPROVEMENT POLICY"));
+    assert!(system.contains("You may propose learning intents"));
+    assert!(system
+        .contains("Do not write profile facts, skills, schedules, files, or databases directly"));
+    assert!(system.contains("Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK"));
+    assert!(system.contains("bypass operator review"));
+    Ok(())
+}
