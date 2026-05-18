@@ -1,9 +1,11 @@
 use anyhow::Result;
 use zen_agent_adapters::{
     CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
+    ToolRegistrySource,
 };
 use zen_agent_domain::{
-    ToolAvailability, ToolCategory, ToolPermissionLevel, ToolScope, ToolSource,
+    ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource,
+    ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
@@ -257,5 +259,64 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.shell.run",
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_records_duplicate_name_conflicts_deterministically() -> Result<()> {
+    let duplicate_legacy_source = ToolRegistrySource {
+        source_name: "legacy_compat".to_owned(),
+        tools: vec![ToolSpec::legacy_compat(
+            "native.echo",
+            "Duplicate echo from legacy source",
+            ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+        )],
+    };
+    let registry = CompositeToolRegistry::from_sources(vec![
+        StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+        duplicate_legacy_source,
+    ]);
+
+    assert!(registry.get_tool("native.echo").await?.is_none());
+
+    let tools = registry.list_tools(ToolSpecQuery::all()).await?;
+    assert!(!tools.iter().any(|tool| tool.name == "native.echo"));
+    assert!(tools.iter().any(|tool| tool.name == "native.fs.read"));
+
+    let conflicts = registry.list_conflicts().await?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].tool_name, "native.echo");
+    assert_eq!(
+        conflicts[0].source_names,
+        vec!["legacy_compat".to_owned(), "static_builtin".to_owned()]
+    );
+    assert_eq!(
+        conflicts[0].reason,
+        "duplicate tool name across registry sources"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_records_duplicate_names_within_one_source() -> Result<()> {
+    let source = ToolRegistrySource {
+        source_name: "static_builtin".to_owned(),
+        tools: vec![
+            ToolSpec::native(
+                "native.echo",
+                "Echo one",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            ),
+            ToolSpec::native(
+                "native.echo",
+                "Echo two",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            ),
+        ],
+    };
+    let registry = CompositeToolRegistry::from_sources(vec![source]);
+
+    assert!(registry.get_tool("native.echo").await?.is_none());
+    assert_eq!(registry.list_conflicts().await?.len(), 1);
     Ok(())
 }

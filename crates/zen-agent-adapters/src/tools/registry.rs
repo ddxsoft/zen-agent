@@ -51,20 +51,20 @@ pub struct CompositeToolRegistry {
 
 impl CompositeToolRegistry {
     pub fn from_sources(sources: Vec<ToolRegistrySource>) -> Self {
-        let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut occurrences: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for source in &sources {
             for tool in &source.tools {
-                owners
+                occurrences
                     .entry(tool.name.clone())
                     .or_default()
-                    .insert(source.source_name.clone());
+                    .push(source.source_name.clone());
             }
         }
 
-        let conflicted_names = owners
+        let conflicted_names = occurrences
             .iter()
-            .filter_map(|(name, source_names)| {
-                if source_names.len() > 1 {
+            .filter_map(|(name, source_occurrences)| {
+                if source_occurrences.len() > 1 {
                     Some(name.clone())
                 } else {
                     None
@@ -76,11 +76,13 @@ impl CompositeToolRegistry {
             .iter()
             .map(|name| ToolRegistryConflict {
                 tool_name: name.clone(),
-                source_names: owners
+                source_names: occurrences
                     .get(name)
                     .expect("conflicted source owners")
                     .iter()
                     .cloned()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
                     .collect(),
                 reason: "duplicate tool name across registry sources".to_owned(),
             })
