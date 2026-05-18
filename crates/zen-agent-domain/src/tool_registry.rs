@@ -218,4 +218,57 @@ impl ToolSpec {
             availability: ToolAvailability::Available,
         }
     }
+
+    pub fn with_category(mut self, category: ToolCategory) -> Self {
+        self.category = category;
+        self
+    }
+
+    pub fn with_scope(mut self, scope: ToolScope) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    pub fn with_permission_level(mut self, permission_level: ToolPermissionLevel) -> Self {
+        self.permission_level = permission_level;
+        self
+    }
+
+    pub fn with_toolset(mut self, toolset: impl Into<String>) -> Self {
+        self.toolset = toolset.into();
+        self
+    }
+
+    pub fn with_required_sandbox_capabilities(mut self, capabilities: Vec<String>) -> Self {
+        self.required_sandbox_capabilities = capabilities;
+        self
+    }
+
+    pub fn with_requires_approval_hint(mut self, requires_approval_hint: bool) -> Self {
+        self.requires_approval_hint = requires_approval_hint;
+        self
+    }
+
+    pub fn with_max_result_bytes(mut self, max_result_bytes: Option<usize>) -> Self {
+        self.max_result_bytes = max_result_bytes;
+        self
+    }
+
+    pub fn with_default_compaction_rule(
+        mut self,
+        default_compaction_rule: impl Into<String>,
+    ) -> Self {
+        self.default_compaction_rule = default_compaction_rule.into();
+        self
+    }
+
+    pub fn with_concurrency_safe(mut self, concurrency_safe: bool) -> Self {
+        self.concurrency_safe = concurrency_safe;
+        self
+    }
+
+    pub fn with_availability(mut self, availability: ToolAvailability) -> Self {
+        self.availability = availability;
+        self
+    }
 }

@@ -84,3 +84,29 @@ fn legacy_compat_constructor_sets_legacy_metadata_defaults() {
     assert_eq!(spec.availability, ToolAvailability::Available);
     assert!(!spec.is_high_frequency);
 }
+
+#[test]
+fn tool_spec_metadata_customizers_keep_constructor_calls_small() {
+    let spec = ToolSpec::native(
+        "native.fs.read",
+        "Read a UTF-8 workspace file",
+        ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
+    )
+    .with_category(ToolCategory::Filesystem)
+    .with_permission_level(ToolPermissionLevel::Read)
+    .with_toolset("filesystem")
+    .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+    .with_max_result_bytes(Some(64 * 1024))
+    .with_default_compaction_rule("text_file_preview")
+    .with_requires_approval_hint(false)
+    .with_concurrency_safe(true);
+
+    assert_eq!(spec.category, ToolCategory::Filesystem);
+    assert_eq!(spec.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(spec.toolset, "filesystem");
+    assert_eq!(spec.required_sandbox_capabilities, vec!["workspace_read"]);
+    assert_eq!(spec.max_result_bytes, Some(64 * 1024));
+    assert_eq!(spec.default_compaction_rule, "text_file_preview");
+    assert!(!spec.requires_approval_hint);
+    assert!(spec.concurrency_safe);
+}
