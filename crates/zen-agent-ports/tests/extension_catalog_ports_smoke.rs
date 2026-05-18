@@ -1,12 +1,15 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use std::sync::Mutex;
+use time::OffsetDateTime;
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind,
+    SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
+    WorkspaceId,
 };
-use zen_agent_ports::ExtensionCatalogPort;
+use zen_agent_ports::{ExtensionCatalogPort, SkillPackageStateStorePort};
 
 #[tokio::test]
 async fn extension_catalog_lists_gateways_plugins_and_skills() -> Result<()> {
@@ -43,7 +46,112 @@ async fn extension_catalog_package_lookup_keeps_blocked_packages_explainable() -
     Ok(())
 }
 
+#[tokio::test]
+async fn skill_package_state_store_tracks_disabled_names_by_workspace() -> Result<()> {
+    let store = FakeSkillPackageStateStore::default();
+    let workspace = WorkspaceId("workspace-a".to_owned());
+
+    assert!(store
+        .get_skill_package_state(&workspace, "skill-a")
+        .await?
+        .is_none());
+
+    store
+        .upsert_skill_package_state(SkillPackageStateRecord {
+            workspace_id: workspace.clone(),
+            skill_name: "skill-a".to_owned(),
+            runtime_state: SkillPackageRuntimeState::Disabled,
+            disabled_reason: Some("operator disabled".to_owned()),
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+    store
+        .upsert_skill_package_state(SkillPackageStateRecord {
+            workspace_id: workspace.clone(),
+            skill_name: "skill-b".to_owned(),
+            runtime_state: SkillPackageRuntimeState::Enabled,
+            disabled_reason: None,
+            updated_at: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let state = store
+        .get_skill_package_state(&workspace, "skill-a")
+        .await?
+        .expect("state");
+    assert_eq!(state.runtime_state, SkillPackageRuntimeState::Disabled);
+    assert_eq!(state.disabled_reason.as_deref(), Some("operator disabled"));
+    assert_eq!(
+        store.list_disabled_skill_names(&workspace).await?,
+        vec!["skill-a".to_owned()]
+    );
+    Ok(())
+}
+
 struct FakeExtensionCatalog;
+
+#[derive(Default)]
+struct FakeSkillPackageStateStore {
+    records: Mutex<Vec<SkillPackageStateRecord>>,
+}
+
+#[async_trait]
+impl SkillPackageStateStorePort for FakeSkillPackageStateStore {
+    async fn get_skill_package_state(
+        &self,
+        workspace_id: &WorkspaceId,
+        skill_name: &str,
+    ) -> Result<Option<SkillPackageStateRecord>> {
+        Ok(self
+            .records
+            .lock()
+            .expect("records")
+            .iter()
+            .find(|record| record.workspace_id == *workspace_id && record.skill_name == skill_name)
+            .cloned())
+    }
+
+    async fn upsert_skill_package_state(&self, record: SkillPackageStateRecord) -> Result<()> {
+        let mut records = self.records.lock().expect("records");
+        records.retain(|existing| {
+            existing.workspace_id != record.workspace_id || existing.skill_name != record.skill_name
+        });
+        records.push(record);
+        Ok(())
+    }
+
+    async fn list_skill_package_states(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<SkillPackageStateRecord>> {
+        let mut records = self
+            .records
+            .lock()
+            .expect("records")
+            .iter()
+            .filter(|record| record.workspace_id == *workspace_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        records.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+        Ok(records)
+    }
+
+    async fn list_disabled_skill_names(&self, workspace_id: &WorkspaceId) -> Result<Vec<String>> {
+        let mut names = self
+            .records
+            .lock()
+            .expect("records")
+            .iter()
+            .filter(|record| {
+                record.workspace_id == *workspace_id
+                    && record.runtime_state == SkillPackageRuntimeState::Disabled
+            })
+            .map(|record| record.skill_name.clone())
+            .collect::<Vec<_>>();
+        names.sort();
+        Ok(names)
+    }
+}
 
 #[async_trait]
 impl ExtensionCatalogPort for FakeExtensionCatalog {

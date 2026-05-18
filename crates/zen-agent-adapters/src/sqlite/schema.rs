@@ -205,6 +205,30 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS skill_package_states (
+            workspace_id TEXT NOT NULL,
+            skill_name TEXT NOT NULL,
+            runtime_state TEXT NOT NULL CHECK(runtime_state IN ('enabled', 'disabled')),
+            disabled_reason TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, skill_name)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_skill_package_states_disabled
+        ON skill_package_states(workspace_id, runtime_state);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS skill_registry_entries (
             skill_registry_entry_id TEXT PRIMARY KEY,
             stable_name TEXT NOT NULL UNIQUE,
