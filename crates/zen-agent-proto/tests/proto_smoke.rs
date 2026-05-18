@@ -17,19 +17,23 @@ use zen_agent_proto::control::{
     GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
     GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
     InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
-    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
+    ExplainSkillPackageReply, ExplainSkillPackageRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, LearningIntentSnapshot, LearningIntentSourceSnapshot,
+    ListExtensionsReply, ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
     ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
     ListProfileFactsReply, ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListTasksReply,
+    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillPackagesReply,
+    ListSkillPackagesRequest, ListTasksReply,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
     ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
     ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
     RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SkillCandidateContentBlock,
-    SkillCandidateSnapshot, SkillCandidateSource, StartSessionRequest, SubmitGatewayPromptReply,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateSnapshot,
+    SkillCandidateSource, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
-    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -231,6 +235,71 @@ fn proto_exposes_phase5_extension_ingress_contract() {
         zen_agent_proto::PROTO_BOUNDARY_PHASE,
         "p5-m1-extension-ingress"
     );
+}
+
+#[test]
+fn proto_exposes_v054_m3_skill_package_management_contract() {
+    let _ = std::any::type_name::<ListSkillPackagesRequest>();
+    let _ = std::any::type_name::<InspectSkillPackageRequest>();
+    let _ = std::any::type_name::<ViewSkillPackageFileRequest>();
+    let _ = std::any::type_name::<SetSkillPackageStateRequest>();
+    let _ = std::any::type_name::<ExplainSkillPackageRequest>();
+
+    let summary = SkillPackageSummary {
+        name: "skill.workspace-research".to_owned(),
+        description: "Workspace research guidance.".to_owned(),
+        version: "1.0.0".to_owned(),
+        category: "research".to_owned(),
+        tags: vec!["workspace".to_owned()],
+        source: "Workspace".to_owned(),
+        format: "DirectorySkillPackage".to_owned(),
+        runtime_state: "enabled".to_owned(),
+        disabled_reason: String::new(),
+        scan_verdict: "Allow".to_owned(),
+        is_attachable: true,
+        readiness_state: "ready".to_owned(),
+        linked_file_count: 1,
+        latest_evidence_kind: String::new(),
+        latest_evidence_reason_code: String::new(),
+        latest_evidence_reason: String::new(),
+    };
+    let listed = ListSkillPackagesReply {
+        packages: vec![summary],
+    };
+    let inspected = InspectSkillPackageReply {
+        package: None,
+    };
+    let viewed = ViewSkillPackageFileReply {
+        skill_name: "skill.workspace-research".to_owned(),
+        relative_path: "SKILL.md".to_owned(),
+        content: "# Skill".to_owned(),
+        size_bytes: 7,
+        truncated: false,
+    };
+    let updated = SetSkillPackageStateReply {
+        skill_name: "skill.workspace-research".to_owned(),
+        runtime_state: "disabled".to_owned(),
+        disabled_reason: "operator".to_owned(),
+        updated_at: "2026-05-18T00:00:00Z".to_owned(),
+    };
+    let explained = ExplainSkillPackageReply {
+        skill_name: "skill.workspace-research".to_owned(),
+        runtime_state: "disabled".to_owned(),
+        attach_decision: "skipped".to_owned(),
+        reason_code: "disabled".to_owned(),
+        reason: "skill package is disabled".to_owned(),
+        scan_verdict: "Allow".to_owned(),
+        disabled_reason: "operator".to_owned(),
+        latest_evidence_kind: String::new(),
+        latest_evidence_reason_code: String::new(),
+        latest_evidence_reason: String::new(),
+    };
+
+    assert_eq!(listed.packages[0].runtime_state, "enabled");
+    assert!(inspected.package.is_none());
+    assert_eq!(viewed.relative_path, "SKILL.md");
+    assert_eq!(updated.runtime_state, "disabled");
+    assert_eq!(explained.reason_code, "disabled");
 }
 
 #[test]
