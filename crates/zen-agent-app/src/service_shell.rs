@@ -134,6 +134,8 @@ impl ServiceShellAppService {
                 "GetSkillCandidate".to_owned(),
                 "ReviewSkillCandidate".to_owned(),
                 "ImportSkillCandidate".to_owned(),
+                "ImportSkillPackage".to_owned(),
+                "ExportSkillPackage".to_owned(),
                 "ListSkillRegistryEntries".to_owned(),
                 "ActivateSkillVersion".to_owned(),
                 "DisableSkillRegistryEntry".to_owned(),

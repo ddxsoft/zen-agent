@@ -97,8 +97,8 @@ pub use extensions::snapshot::{
 pub use learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
-    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot,
-    SkillVersionSnapshot,
+    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillPackageExportSnapshot,
+    SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};

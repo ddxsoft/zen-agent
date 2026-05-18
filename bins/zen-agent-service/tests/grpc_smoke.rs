@@ -22,7 +22,8 @@ use zen_agent_proto::control::{
     DisableProfileFactRequest, ExplainProfileFactRequest, GetAggregatedDiagnosticsRequest,
     GetProfileFactRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, InspectSkillPackageRequest,
+    ExportSkillPackageRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    ImportSkillPackageRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
@@ -1045,6 +1046,8 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "GetSkillCandidate".to_owned(),
             "ReviewSkillCandidate".to_owned(),
             "ImportSkillCandidate".to_owned(),
+            "ImportSkillPackage".to_owned(),
+            "ExportSkillPackage".to_owned(),
             "ListSkillRegistryEntries".to_owned(),
             "ActivateSkillVersion".to_owned(),
             "DisableSkillRegistryEntry".to_owned(),
@@ -1415,6 +1418,96 @@ async fn grpc_skill_lifecycle_imports_activates_and_rolls_back_versions() -> Res
         .entry
         .expect("rolled back entry");
     assert_eq!(rolled_back.versions.len(), 1);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_lifecycle_imports_and_exports_filesystem_package() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("planner");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.planner
+description: Planning package.
+version: 1.0.0
+category: planning
+---
+Prefer concise implementation plans.
+"#,
+    )?;
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut lifecycle_client = SkillLifecycleControlClient::connect(endpoint.clone()).await?;
+
+    let imported = lifecycle_client
+        .import_skill_package(ImportSkillPackageRequest {
+            skill_name: "skill.planner".to_owned(),
+            operator_note: "import package".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("imported entry");
+    assert!(imported.active_version_id.is_empty());
+    assert_eq!(imported.versions[0].rollout_state, "INACTIVE");
+    assert_eq!(
+        imported.versions[0].filesystem_provenance_kind,
+        "IMPORTED_PACKAGE"
+    );
+    assert_eq!(imported.versions[0].filesystem_package_name, "skill.planner");
+
+    let missing_active = lifecycle_client
+        .export_skill_package(ExportSkillPackageRequest {
+            skill_registry_entry_id: imported.skill_registry_entry_id.clone(),
+            target_package_dir: "exported/planner".to_owned(),
+            overwrite: false,
+            operator_note: "export inactive".to_owned(),
+        })
+        .await
+        .expect_err("inactive entry cannot export");
+    assert_eq!(missing_active.code(), tonic::Code::FailedPrecondition);
+
+    let activated = lifecycle_client
+        .activate_skill_version(ActivateSkillVersionRequest {
+            skill_registry_entry_id: imported.skill_registry_entry_id.clone(),
+            skill_version_id: imported.versions[0].skill_version_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("activated entry");
+    let exported = lifecycle_client
+        .export_skill_package(ExportSkillPackageRequest {
+            skill_registry_entry_id: activated.skill_registry_entry_id.clone(),
+            target_package_dir: "exported/planner".to_owned(),
+            overwrite: false,
+            operator_note: "export package".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .export
+        .expect("export snapshot");
+    assert_eq!(exported.skill_registry_entry_id, activated.skill_registry_entry_id);
+    assert_eq!(exported.skill_version_id, activated.active_version_id);
+    assert_eq!(exported.package_dir, "exported/planner");
+    assert_eq!(exported.skill_md_relative_path, "exported/planner/SKILL.md");
+
+    let conflict = lifecycle_client
+        .export_skill_package(ExportSkillPackageRequest {
+            skill_registry_entry_id: activated.skill_registry_entry_id,
+            target_package_dir: "exported/planner".to_owned(),
+            overwrite: false,
+            operator_note: "conflict".to_owned(),
+        })
+        .await
+        .expect_err("conflict should map to AlreadyExists");
+    assert_eq!(conflict.code(), tonic::Code::AlreadyExists);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

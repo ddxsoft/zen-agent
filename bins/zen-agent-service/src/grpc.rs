@@ -61,8 +61,8 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExplainSkillPackageReply,
-    ExplainSkillPackageRequest,
+    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExportSkillPackageReply,
+    ExportSkillPackageRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
@@ -77,7 +77,8 @@ use zen_agent_proto::control::{
     GetTaskRequest, GetVersionReply, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
-    ImportSkillCandidateRequest, InterruptSessionReply, InterruptSessionRequest,
+    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     InspectSkillPackageReply, InspectSkillPackageRequest,
@@ -117,7 +118,8 @@ use zen_agent_proto::control::{
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
     SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateContentBlock,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillCandidateSource as ProtoSkillCandidateSource, SkillPackageInspectSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource,
+    SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
     SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
@@ -1877,6 +1879,48 @@ impl SkillLifecycleControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn import_skill_package(
+        &self,
+        request: tonic::Request<ImportSkillPackageRequest>,
+    ) -> Result<tonic::Response<ImportSkillPackageReply>, tonic::Status> {
+        let request = request.into_inner();
+        let entry = self
+            .session_runtime
+            .learning()
+            .import_filesystem_skill_package(request.skill_name, request.operator_note)
+            .await
+            .map_err(map_skill_lifecycle_error)?;
+        Ok(tonic::Response::new(ImportSkillPackageReply {
+            entry: entry.map(map_skill_registry_entry_snapshot),
+        }))
+    }
+
+    async fn export_skill_package(
+        &self,
+        request: tonic::Request<ExportSkillPackageRequest>,
+    ) -> Result<tonic::Response<ExportSkillPackageReply>, tonic::Status> {
+        let request = request.into_inner();
+        let target_package_dir = if request.target_package_dir.is_empty() {
+            None
+        } else {
+            Some(request.target_package_dir)
+        };
+        let export = self
+            .session_runtime
+            .learning()
+            .export_active_skill_version(
+                request.skill_registry_entry_id,
+                target_package_dir,
+                request.overwrite,
+                request.operator_note,
+            )
+            .await
+            .map_err(map_skill_lifecycle_error)?;
+        Ok(tonic::Response::new(ExportSkillPackageReply {
+            export: export.map(map_skill_package_export_snapshot),
+        }))
+    }
+
     async fn list_skill_registry_entries(
         &self,
         request: tonic::Request<ListSkillRegistryEntriesRequest>,
@@ -3008,6 +3052,29 @@ fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_skill_lifecycle_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.contains("not found") || message.contains("not viewable") {
+        return tonic::Status::not_found("skill lifecycle target not found");
+    }
+    if message.contains("already exists") {
+        return tonic::Status::already_exists("skill package export target already exists");
+    }
+    if message.contains("no active version")
+        || message.contains("is not ACTIVE")
+        || message.contains("only ACCEPTED")
+    {
+        return tonic::Status::failed_precondition(message);
+    }
+    if message.contains("blocked")
+        || message.contains("export directory")
+        || message.contains("escapes skills root")
+    {
+        return tonic::Status::invalid_argument(message);
+    }
+    internal_error(error)
+}
+
 fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
     match error.to_string().as_str() {
         "stewardship goal not found" => tonic::Status::not_found("stewardship goal not found"),
@@ -3594,6 +3661,26 @@ fn map_skill_version_snapshot(
         operator_correction_count: version.operator_correction_count,
         latest_outcome: version.latest_outcome.unwrap_or_default(),
         source_candidate_id: version.source_candidate_id.unwrap_or_default(),
+        filesystem_provenance_kind: version.filesystem_provenance_kind.unwrap_or_default(),
+        filesystem_package_name: version.filesystem_package_name.unwrap_or_default(),
+        filesystem_package_version: version.filesystem_package_version.unwrap_or_default(),
+        filesystem_package_path: version.filesystem_package_path.unwrap_or_default(),
+        filesystem_operator_note: version.filesystem_operator_note.unwrap_or_default(),
+    }
+}
+
+fn map_skill_package_export_snapshot(
+    export: zen_agent_app::SkillPackageExportSnapshot,
+) -> ProtoSkillPackageExportSnapshot {
+    ProtoSkillPackageExportSnapshot {
+        skill_registry_entry_id: export.skill_registry_entry_id,
+        skill_version_id: export.skill_version_id,
+        stable_name: export.stable_name,
+        package_dir: export.package_dir,
+        skill_md_relative_path: export.skill_md_relative_path,
+        content_hash: export.content_hash,
+        operator_note: export.operator_note,
+        overwritten: export.overwritten,
     }
 }
 
