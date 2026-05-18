@@ -130,7 +130,10 @@ pub use tool_call::{
     ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
-pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
+pub use tool_registry::{
+    ToolAvailability, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
+    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

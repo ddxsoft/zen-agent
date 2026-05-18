@@ -16,6 +16,113 @@ impl ToolExecutionMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolCategory {
+    System,
+    Filesystem,
+    Shell,
+    Memory,
+    Scheduler,
+    Integration,
+    Agent,
+    Legacy,
+}
+
+impl ToolCategory {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Filesystem => "filesystem",
+            Self::Shell => "shell",
+            Self::Memory => "memory",
+            Self::Scheduler => "scheduler",
+            Self::Integration => "integration",
+            Self::Agent => "agent",
+            Self::Legacy => "legacy",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolScope {
+    ModelVisible,
+    CliRpcOnly,
+    InternalOnly,
+}
+
+impl ToolScope {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ModelVisible => "model_visible",
+            Self::CliRpcOnly => "cli_rpc_only",
+            Self::InternalOnly => "internal_only",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolPermissionLevel {
+    None,
+    Read,
+    Write,
+    Execute,
+    Dangerous,
+}
+
+impl ToolPermissionLevel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Execute => "execute",
+            Self::Dangerous => "dangerous",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolSource {
+    StaticBuiltin,
+    LegacyCompat,
+    Mcp,
+    Plugin,
+    SkillPackage,
+}
+
+impl ToolSource {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::StaticBuiltin => "static_builtin",
+            Self::LegacyCompat => "legacy_compat",
+            Self::Mcp => "mcp",
+            Self::Plugin => "plugin",
+            Self::SkillPackage => "skill_package",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolAvailability {
+    Available,
+    Unavailable,
+    SetupNeeded,
+    Disabled,
+    Degraded,
+}
+
+impl ToolAvailability {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Unavailable => "unavailable",
+            Self::SetupNeeded => "setup_needed",
+            Self::Disabled => "disabled",
+            Self::Degraded => "degraded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolInputSchema {
     pub required_fields: Vec<ToolInputField>,
 }
