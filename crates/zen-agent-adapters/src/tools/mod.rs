@@ -9,5 +9,8 @@ pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_tool_executor::NativeToolExecutor;
 pub use output_compactor::BuiltinToolOutputCompactor;
-pub use registry::{LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry};
+pub use registry::{
+    CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
+    ToolRegistrySource,
+};
 pub use stub_tool_executor::StubToolExecutor;

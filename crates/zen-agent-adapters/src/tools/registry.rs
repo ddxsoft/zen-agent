@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolSpec};
-use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
+use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
 fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
     tools
@@ -33,6 +35,84 @@ fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
         })
         .cloned()
         .collect()
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolRegistrySource {
+    pub source_name: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompositeToolRegistry {
+    tools: Vec<ToolSpec>,
+    conflicts: Vec<ToolRegistryConflict>,
+}
+
+impl CompositeToolRegistry {
+    pub fn from_sources(sources: Vec<ToolRegistrySource>) -> Self {
+        let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for source in &sources {
+            for tool in &source.tools {
+                owners
+                    .entry(tool.name.clone())
+                    .or_default()
+                    .insert(source.source_name.clone());
+            }
+        }
+
+        let conflicted_names = owners
+            .iter()
+            .filter_map(|(name, source_names)| {
+                if source_names.len() > 1 {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect::<BTreeSet<_>>();
+
+        let conflicts = conflicted_names
+            .iter()
+            .map(|name| ToolRegistryConflict {
+                tool_name: name.clone(),
+                source_names: owners
+                    .get(name)
+                    .expect("conflicted source owners")
+                    .iter()
+                    .cloned()
+                    .collect(),
+                reason: "duplicate tool name across registry sources".to_owned(),
+            })
+            .collect::<Vec<_>>();
+
+        let tools = sources
+            .into_iter()
+            .flat_map(|source| source.tools.into_iter())
+            .filter(|tool| !conflicted_names.contains(&tool.name))
+            .collect();
+
+        Self { tools, conflicts }
+    }
+}
+
+#[async_trait]
+impl ToolRegistryPort for CompositeToolRegistry {
+    async fn list_tools(&self, query: ToolSpecQuery) -> Result<Vec<ToolSpec>> {
+        Ok(filter_tools(&self.tools, query))
+    }
+
+    async fn get_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>> {
+        Ok(self
+            .tools
+            .iter()
+            .find(|tool| tool.name == tool_name)
+            .cloned())
+    }
+
+    async fn list_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
+        Ok(self.conflicts.clone())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +170,13 @@ impl StaticNativeToolRegistry {
             ],
         }
     }
+
+    pub fn into_source(self) -> ToolRegistrySource {
+        ToolRegistrySource {
+            source_name: "static_builtin".to_owned(),
+            tools: self.tools,
+        }
+    }
 }
 
 #[async_trait]
@@ -120,6 +207,13 @@ impl LegacyCompatToolRegistry {
                 "Compatibility adapter for legacy echo-style tool calls.",
                 ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
             )],
+        }
+    }
+
+    pub fn into_source(self) -> ToolRegistrySource {
+        ToolRegistrySource {
+            source_name: "legacy_compat".to_owned(),
+            tools: self.tools,
         }
     }
 }

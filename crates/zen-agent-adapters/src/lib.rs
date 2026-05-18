@@ -20,9 +20,9 @@ pub use policy::{
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    BuiltinToolOutputCompactor, LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor,
-    NativeToolExecutor, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
-    StubToolExecutor,
+    BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
+    LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor,
+    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

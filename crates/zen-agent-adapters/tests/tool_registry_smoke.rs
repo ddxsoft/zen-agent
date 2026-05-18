@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::{
-    LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
+    CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
 };
 use zen_agent_domain::{
     ToolAvailability, ToolCategory, ToolPermissionLevel, ToolScope, ToolSource,
@@ -196,5 +196,66 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
 
     assert!(native.get_tool("legacy.echo").await?.is_none());
     assert!(legacy.get_tool("native.echo").await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<()> {
+    let registry = CompositeToolRegistry::from_sources(vec![
+        StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+        LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+    ]);
+
+    let tools = registry.list_tools(ToolSpecQuery::all()).await?;
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+            "legacy.echo",
+        ]
+    );
+    assert!(registry.list_conflicts().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
+    let registry = CompositeToolRegistry::from_sources(vec![
+        StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+        LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+    ]);
+
+    let filesystem = registry
+        .list_tools(ToolSpecQuery::all().with_toolset("filesystem"))
+        .await?;
+    assert_eq!(
+        filesystem
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["native.fs.read", "native.fs.write"]
+    );
+
+    let high_frequency = registry
+        .list_tools(ToolSpecQuery::all().high_frequency_only())
+        .await?;
+    assert_eq!(
+        high_frequency
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
     Ok(())
 }
