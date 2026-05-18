@@ -5,7 +5,8 @@ use std::sync::{
     Arc,
 };
 use time::{Duration, OffsetDateTime};
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use uuid::Uuid;
+use zen_agent_adapters::{FilesystemSkillCatalog, SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
 };
@@ -1444,6 +1445,93 @@ async fn inspect_session_surfaces_active_skill_version_evidence() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn inspect_session_surfaces_lifecycle_filesystem_interop_provenance() -> Result<()> {
+    let fixture = DiagnosticsSkillPackageFixture::new("m4-filesystem-interop")?;
+    fixture.write_skill(
+        "planner",
+        r#"---
+name: skill.planner
+description: Planning package.
+version: 1.0.0
+category: planning
+---
+Prefer concise implementation plans.
+"#,
+    )?;
+    let app = fixture.build_service().await?;
+    let session = app.start_session().await?;
+    let imported = app
+        .learning()
+        .import_filesystem_skill_package(
+            "skill.planner".to_owned(),
+            "import package for diagnostics".to_owned(),
+        )
+        .await?
+        .expect("imported entry");
+    let activated = app
+        .learning()
+        .activate_skill_version(
+            imported.skill_registry_entry_id.clone(),
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?
+        .expect("activated entry");
+    app.learning()
+        .export_active_skill_version(
+            activated.skill_registry_entry_id.clone(),
+            Some("planner-export".to_owned()),
+            false,
+            "export for diagnostics".to_owned(),
+        )
+        .await?
+        .expect("exported package");
+
+    app.submit_prompt(
+        session.session_id.clone(),
+        "use lifecycle filesystem diagnostics".to_owned(),
+    )
+    .await?;
+    let diagnostics = app.inspect_session(session.session_id, 0, 64).await?;
+
+    assert_eq!(diagnostics.active_skill_version_count, Some(1));
+    assert!(diagnostics
+        .latest_active_skill_version_ids
+        .contains(&activated.versions[0].skill_version_id));
+    assert_eq!(
+        diagnostics
+            .latest_active_skill_filesystem_provenance_kind
+            .as_deref(),
+        Some("IMPORTED_PACKAGE")
+    );
+    assert_eq!(
+        diagnostics
+            .latest_active_skill_filesystem_package_name
+            .as_deref(),
+        Some("skill.planner")
+    );
+    assert_eq!(
+        diagnostics
+            .latest_active_skill_filesystem_package_path
+            .as_deref(),
+        Some("skills/planner")
+    );
+    assert_eq!(
+        diagnostics.latest_active_skill_content_hash.as_deref(),
+        Some(activated.versions[0].content_hash.as_str())
+    );
+    assert_eq!(
+        diagnostics.latest_exported_skill_package_path.as_deref(),
+        Some("skills/planner-export")
+    );
+    assert!(!diagnostics
+        .latest_active_skill_filesystem_package_path
+        .as_deref()
+        .unwrap_or_default()
+        .contains(&fixture.root.to_string_lossy().to_string()));
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::MemoryAwareTestAppService,
     session_id: &str,
@@ -1549,4 +1637,61 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+struct DiagnosticsSkillPackageFixture {
+    root: std::path::PathBuf,
+    profile_skills_dir: std::path::PathBuf,
+    workspace_skills_dir: std::path::PathBuf,
+}
+
+impl DiagnosticsSkillPackageFixture {
+    fn new(label: &str) -> Result<Self> {
+        let root =
+            std::env::temp_dir().join(format!("zen-agent-diagnostics-{label}-{}", Uuid::new_v4()));
+        let profile_skills_dir = root.join(".zen-agent").join("skills");
+        let workspace_skills_dir = root.join("skills");
+        std::fs::create_dir_all(&profile_skills_dir)?;
+        std::fs::create_dir_all(&workspace_skills_dir)?;
+        Ok(Self {
+            root,
+            profile_skills_dir,
+            workspace_skills_dir,
+        })
+    }
+
+    fn write_skill(&self, dir_name: &str, skill_md: &str) -> Result<()> {
+        let path = self.workspace_skills_dir.join(dir_name).join("SKILL.md");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, skill_md)?;
+        Ok(())
+    }
+
+    async fn build_service(
+        &self,
+    ) -> Result<
+        zen_agent_app::ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<
+            StubChatModel,
+            FilesystemSkillCatalog,
+        >,
+    > {
+        let database_path = self.root.join("app.sqlite3");
+        let database_url = format!(
+            "sqlite://{}",
+            database_path.to_string_lossy().replace('\\', "/")
+        );
+        let catalog = FilesystemSkillCatalog::new(
+            self.profile_skills_dir.clone(),
+            self.workspace_skills_dir.clone(),
+        );
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+            &database_url,
+            self.root.clone(),
+            StubChatModel,
+            catalog,
+        )
+        .await
+    }
 }

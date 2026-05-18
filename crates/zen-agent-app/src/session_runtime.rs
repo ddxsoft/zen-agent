@@ -100,6 +100,7 @@ use crate::{
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
+    learning::diagnostics::collect_active_skill_filesystem_diagnostics,
     learning::workflow::experience::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
     },
@@ -117,6 +118,7 @@ use crate::{
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
+    session::diagnostics::client_safe_relative_path,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
         resolve_skill_attachments as resolve_session_skill_attachments,
@@ -6502,6 +6504,13 @@ where
             .list_active_skill_versions()
             .await
             .unwrap_or_default();
+        let active_skill_filesystem_diagnostics = collect_active_skill_filesystem_diagnostics(
+            &active_skill_versions,
+            &self.skill_registry_store,
+            &self.extension_catalog,
+        )
+        .await
+        .unwrap_or_default();
         let latest_active_skill_version_ids = all_runtime_events
             .iter()
             .rev()
@@ -6638,6 +6647,17 @@ where
             profile_context_count,
             active_skill_version_count: Some(active_skill_versions.len() as u32),
             latest_active_skill_version_ids,
+            latest_active_skill_content_hash: active_skill_filesystem_diagnostics.content_hash,
+            latest_active_skill_filesystem_provenance_kind: active_skill_filesystem_diagnostics
+                .filesystem_provenance_kind,
+            latest_active_skill_filesystem_package_name: active_skill_filesystem_diagnostics
+                .filesystem_package_name,
+            latest_active_skill_filesystem_package_path: client_safe_relative_path(
+                active_skill_filesystem_diagnostics.filesystem_package_path,
+            ),
+            latest_exported_skill_package_path: client_safe_relative_path(
+                active_skill_filesystem_diagnostics.exported_package_path,
+            ),
             skill_context_state,
             memory_write_state,
             recovery_projection_state,
