@@ -266,4 +266,13 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
             .into_iter()
             .find(|package| package.metadata.name == skill_name))
     }
+
+    async fn view_skill_package_file(
+        &self,
+        _skill_name: &str,
+        _relative_path: &str,
+        _max_bytes: u64,
+    ) -> Result<Option<zen_agent_domain::SkillPackageFileViewDescriptor>> {
+        Ok(None)
+    }
 }

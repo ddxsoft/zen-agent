@@ -489,3 +489,164 @@ Main body.
         .contains(&"oversized linked file: references/huge.md".to_owned()));
     Ok(())
 }
+
+#[tokio::test]
+async fn filesystem_skill_catalog_views_skill_md_and_linked_files_with_bounds() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("viewable");
+    std::fs::create_dir_all(package_dir.join("references"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("references").join("guide.md"),
+        "reference guide",
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let skill_md = catalog
+        .view_skill_package_file("skill.viewable", "SKILL.md", 1024)
+        .await?
+        .expect("skill file");
+    let linked = catalog
+        .view_skill_package_file("skill.viewable", "references/guide.md", 1024)
+        .await?
+        .expect("linked file");
+
+    assert_eq!(skill_md.skill_name, "skill.viewable");
+    assert_eq!(skill_md.relative_path, "SKILL.md");
+    assert!(skill_md.content.contains("Main body."));
+    assert!(!skill_md.truncated);
+    assert_eq!(linked.content, "reference guide");
+    assert_eq!(linked.size_bytes, "reference guide".len() as u64);
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_rejects_unsafe_file_view_paths() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("viewable");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+
+Main body.
+"#,
+    )?;
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "outside")?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+
+    assert!(catalog
+        .view_skill_package_file("skill.viewable", "../outside.txt", 1024)
+        .await
+        .is_err());
+    assert!(catalog
+        .view_skill_package_file("skill.viewable", &outside.to_string_lossy(), 1024)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_rejects_symlink_escape_when_available() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("viewable");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+
+Main body.
+"#,
+    )?;
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "outside")?;
+    let link = package_dir.join("outside-link.txt");
+    if create_file_symlink(&outside, &link).is_err() {
+        return Ok(());
+    }
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    assert!(catalog
+        .view_skill_package_file("skill.viewable", "outside-link.txt", 1024)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_truncates_file_view_content() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("viewable");
+    std::fs::create_dir_all(package_dir.join("references"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(package_dir.join("references").join("long.txt"), "abcdef")?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let view = catalog
+        .view_skill_package_file("skill.viewable", "references/long.txt", 3)
+        .await?
+        .expect("truncated file");
+
+    assert_eq!(view.content, "abc");
+    assert_eq!(view.size_bytes, 6);
+    assert!(view.truncated);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_file_symlink(
+    original: impl AsRef<std::path::Path>,
+    link: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+#[cfg(windows)]
+fn create_file_symlink(
+    original: impl AsRef<std::path::Path>,
+    link: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(original, link)
+}

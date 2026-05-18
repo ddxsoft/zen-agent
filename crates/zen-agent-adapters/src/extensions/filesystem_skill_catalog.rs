@@ -2,13 +2,14 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind,
+    SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 use zen_agent_ports::ExtensionCatalogPort;
 
@@ -498,6 +499,75 @@ impl FilesystemSkillCatalog {
         )?;
         Ok(merged.into_values().collect())
     }
+
+    fn package_dir_for_view(&self, package: &SkillPackageDescriptor) -> Result<Option<PathBuf>> {
+        if package.format != SkillPackageFormat::DirectorySkillPackage {
+            return Ok(None);
+        }
+        let Some(relative_package_path) = package.source.relative_package_path.as_deref() else {
+            return Ok(None);
+        };
+        let package_dir = match package.source.kind {
+            SkillPackageSourceKind::Workspace => {
+                let entry = relative_package_path
+                    .strip_prefix("skills/")
+                    .ok_or_else(|| anyhow!("invalid workspace skill package path"))?;
+                self.workspace_skills_dir.join(entry)
+            }
+            SkillPackageSourceKind::Profile => {
+                let entry = relative_package_path
+                    .strip_prefix(".zen-agent/skills/")
+                    .or_else(|| relative_package_path.strip_prefix("skills/"))
+                    .ok_or_else(|| anyhow!("invalid profile skill package path"))?;
+                self.profile_skills_dir.join(entry)
+            }
+            SkillPackageSourceKind::Static => return Ok(None),
+        };
+        Ok(Some(package_dir))
+    }
+
+    fn validate_view_relative_path(relative_path: &str) -> Result<PathBuf> {
+        if relative_path.trim().is_empty() {
+            return Err(anyhow!("skill package file path cannot be empty"));
+        }
+        if relative_path.contains('\\') || relative_path.contains(':') {
+            return Err(anyhow!("skill package file path must be a relative slash path"));
+        }
+        let path = Path::new(relative_path);
+        if path.is_absolute() {
+            return Err(anyhow!("skill package file path must be relative"));
+        }
+        for component in path.components() {
+            match component {
+                std::path::Component::Normal(_) => {}
+                _ => return Err(anyhow!("unsafe skill package file path")),
+            }
+        }
+        Ok(path.to_path_buf())
+    }
+
+    fn read_bounded_file(
+        skill_name: &str,
+        relative_path: &str,
+        file_path: &Path,
+        max_bytes: u64,
+    ) -> Result<SkillPackageFileViewDescriptor> {
+        let size_bytes = std::fs::metadata(file_path)?.len();
+        let mut file = std::fs::File::open(file_path)?;
+        let mut bytes = Vec::new();
+        file.by_ref().take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+        let truncated = bytes.len() as u64 > max_bytes;
+        if truncated {
+            bytes.truncate(max_bytes as usize);
+        }
+        Ok(SkillPackageFileViewDescriptor {
+            skill_name: skill_name.to_owned(),
+            relative_path: relative_path.to_owned(),
+            content: String::from_utf8_lossy(&bytes).into_owned(),
+            size_bytes,
+            truncated,
+        })
+    }
 }
 
 #[async_trait]
@@ -540,5 +610,31 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             .merged_packages()?
             .into_iter()
             .find(|package| package.metadata.name == skill_name))
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        skill_name: &str,
+        relative_path: &str,
+        max_bytes: u64,
+    ) -> Result<Option<SkillPackageFileViewDescriptor>> {
+        let Some(package) = self.get_skill_package(skill_name).await? else {
+            return Ok(None);
+        };
+        let Some(package_dir) = self.package_dir_for_view(&package)? else {
+            return Ok(None);
+        };
+        let safe_relative_path = Self::validate_view_relative_path(relative_path)?;
+        let package_root = package_dir.canonicalize()?;
+        let requested_path = package_dir.join(safe_relative_path);
+        let requested_canonical = requested_path.canonicalize()?;
+        if !requested_canonical.starts_with(&package_root) {
+            return Err(anyhow!("skill package file path escapes package root"));
+        }
+        if !requested_canonical.is_file() {
+            return Err(anyhow!("skill package file path is not a file"));
+        }
+        Self::read_bounded_file(skill_name, relative_path, &requested_canonical, max_bytes)
+            .map(Some)
     }
 }

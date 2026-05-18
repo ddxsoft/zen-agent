@@ -3,8 +3,8 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind,
+    SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 use zen_agent_ports::ExtensionCatalogPort;
 
@@ -136,5 +136,14 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
             .await?
             .into_iter()
             .find(|package| package.metadata.name == skill_name))
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        _skill_name: &str,
+        _relative_path: &str,
+        _max_bytes: u64,
+    ) -> Result<Option<SkillPackageFileViewDescriptor>> {
+        Ok(None)
     }
 }
