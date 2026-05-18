@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use zen_agent_domain::{SkillPackageStateRecord, WorkspaceId};
 
 #[async_trait]
-pub trait SkillPackageStateStorePort: Send + Sync {
+pub trait SkillPackageStateStorePort: std::fmt::Debug + Send + Sync {
     async fn get_skill_package_state(
         &self,
         workspace_id: &WorkspaceId,

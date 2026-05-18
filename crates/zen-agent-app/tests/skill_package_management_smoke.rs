@@ -92,6 +92,50 @@ Use workspace evidence before guessing.
     Ok(())
 }
 
+#[tokio::test]
+async fn disabled_skill_package_state_prevents_runtime_attachment() -> Result<()> {
+    let fixture = SkillPackageFixture::new("runtime-disabled")?;
+    fixture.write_skill(
+        "disabled",
+        r#"---
+name: skill.disabled
+description: Disabled skill.
+version: 1.0.0
+category: disabled
+---
+DISABLED_BODY_SHOULD_NOT_LOAD
+"#,
+    )?;
+    let service = fixture.build_service().await?;
+
+    service
+        .extensions()
+        .disable_skill_package("skill.disabled".to_owned(), Some("operator test".to_owned()))
+        .await?;
+    let submitted = service
+        .submit_gateway_prompt(
+            "gateway.loopback".to_owned(),
+            "thread-disabled".to_owned(),
+            "summarize this".to_owned(),
+            vec!["skill.disabled".to_owned()],
+        )
+        .await?;
+
+    assert!(!submitted
+        .applied_skills
+        .iter()
+        .any(|skill| skill == "skill.disabled"));
+    let events = service
+        .list_runtime_events_after(submitted.session_id, 0)
+        .await?;
+    let skipped = events
+        .iter()
+        .find(|event| event.event_kind == "SkillContextSkipped")
+        .expect("skill skipped event");
+    assert!(skipped.payload_json.contains("\"reason_code\":\"disabled\""));
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

@@ -90,7 +90,7 @@ async fn skill_package_state_store_tracks_disabled_names_by_workspace() -> Resul
 
 struct FakeExtensionCatalog;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct FakeSkillPackageStateStore {
     records: Mutex<Vec<SkillPackageStateRecord>>,
 }

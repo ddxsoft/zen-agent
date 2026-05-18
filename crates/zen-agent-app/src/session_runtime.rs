@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
@@ -59,8 +59,8 @@ use zen_agent_ports::{
     GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
     PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
@@ -348,6 +348,7 @@ pub struct SessionRuntimeAppService<
     profile_fact_store: I,
     skill_candidate_store: J,
     skill_registry_store: L,
+    skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
     gateway_binding_store: G,
     stewardship_store: U,
     autonomy_store: U,
@@ -382,6 +383,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         profile_fact_store: I,
         skill_candidate_store: J,
         skill_registry_store: L,
+        skill_package_state_store: Arc<dyn SkillPackageStateStorePort>,
         gateway_binding_store: G,
         stewardship_store: U,
         autonomy_store: U,
@@ -411,6 +413,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             profile_fact_store,
             skill_candidate_store,
             skill_registry_store,
+            skill_package_state_store,
             gateway_binding_store,
             stewardship_store,
             autonomy_store,
@@ -429,8 +432,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.extension_catalog
     }
 
-    pub(crate) fn skill_package_state_store_ref(&self) -> &L {
-        &self.skill_registry_store
+    pub(crate) fn skill_package_state_store_ref(&self) -> &dyn SkillPackageStateStorePort {
+        self.skill_package_state_store.as_ref()
     }
 
     pub(crate) fn tool_registry_ref(&self) -> &R {
@@ -3294,7 +3297,9 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
-        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
+        let skill_resolution = self
+            .resolve_skill_attachments(&session.workspace_id, &skill_names)
+            .await?;
         self.submit_prompt_for_session(
             session,
             prompt_text,
@@ -3360,14 +3365,6 @@ where
             return Err(anyhow!("gateway not found"));
         };
 
-        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
-        let applied_skills = skill_resolution
-            .attached
-            .iter()
-            .filter(|attachment| attachment.source != "lifecycle")
-            .map(|attachment| attachment.skill_name.clone())
-            .collect();
-
         let existing_binding = self
             .gateway_binding_store
             .get_binding(&gateway_name, &external_thread_id)
@@ -3396,6 +3393,16 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
+
+        let skill_resolution = self
+            .resolve_skill_attachments(&session.workspace_id, &skill_names)
+            .await?;
+        let applied_skills = skill_resolution
+            .attached
+            .iter()
+            .filter(|attachment| attachment.source != "lifecycle")
+            .map(|attachment| attachment.skill_name.clone())
+            .collect();
 
         let result = self
             .submit_prompt_for_session(
@@ -3863,7 +3870,9 @@ where
             .gateway_binding_store
             .record_ingress_diagnostic(diagnostic)
             .await?;
-        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
+        let skill_resolution = self
+            .resolve_skill_attachments(&session.workspace_id, &skill_names)
+            .await?;
         let result = self
             .submit_prompt_for_session(
                 session,
@@ -4604,14 +4613,29 @@ where
 
     async fn resolve_skill_attachments(
         &self,
+        workspace_id: &str,
         skill_names: &[String],
     ) -> Result<SkillAttachmentResolution> {
+        let mut policy = self.skill_attachment_policy_source.snapshot();
+        for disabled in self
+            .skill_package_state_store
+            .list_disabled_skill_names(&zen_agent_domain::WorkspaceId(workspace_id.to_owned()))
+            .await?
+        {
+            if !policy
+                .disabled_skill_names
+                .iter()
+                .any(|existing| existing == &disabled)
+            {
+                policy.disabled_skill_names.push(disabled);
+            }
+        }
         resolve_session_skill_attachments(
             skill_names,
             &self.tool_registry,
             &self.extension_catalog,
             &self.skill_registry_store,
-            self.skill_attachment_policy_source.snapshot(),
+            policy,
         )
         .await
     }
