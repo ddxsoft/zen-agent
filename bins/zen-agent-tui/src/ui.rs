@@ -453,10 +453,12 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
         .map(|chunk| chunk.join(" | "))
         .collect::<Vec<_>>()
         .join("\n");
+    let skill_package_lines = render_skill_package_lines(snapshot);
 
     let areas = Layout::vertical([
         Constraint::Length(4),
         Constraint::Length(3),
+        Constraint::Length(7),
         Constraint::Min(3),
     ])
     .split(frame.area());
@@ -480,6 +482,15 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
     );
 
     frame.render_widget(
+        Paragraph::new(skill_package_lines).block(
+            Block::default()
+                .title("Skill Packages")
+                .borders(Borders::ALL),
+        ),
+        areas[2],
+    );
+
+    frame.render_widget(
         Paragraph::new(format!(
             "session_store_ready: {}\nsupported_rpcs:\n{}",
             snapshot.session_store_ready, rpc_lines
@@ -489,8 +500,47 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
                 .title("Session Shell")
                 .borders(Borders::ALL),
         ),
-        areas[2],
+        areas[3],
     );
+}
+
+fn render_skill_package_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
+    if snapshot.skill_packages.is_empty() {
+        return "no skill packages reported by service".to_owned();
+    }
+
+    snapshot
+        .skill_packages
+        .iter()
+        .map(|package| {
+            let note = if !package.disabled_reason.is_empty() {
+                format!(" | note={}", package.disabled_reason)
+            } else if !package.latest_evidence_reason_code.is_empty()
+                || !package.latest_evidence_reason.is_empty()
+            {
+                format!(
+                    " | note={} {}",
+                    package.latest_evidence_reason_code, package.latest_evidence_reason
+                )
+            } else if !package.latest_evidence_kind.is_empty() {
+                format!(" | note={}", package.latest_evidence_kind)
+            } else if package.is_attachable {
+                " | note=attachable".to_owned()
+            } else {
+                " | note=not attachable".to_owned()
+            };
+            format!(
+                "{} | state={} | source={} | scan={} | readiness={}{}",
+                package.name,
+                package.runtime_state,
+                package.source,
+                package.scan_verdict,
+                package.readiness_state,
+                note
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn render_status_to_terminal(snapshot: &ControlPlaneStatusSnapshot) -> Result<()> {

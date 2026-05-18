@@ -36,9 +36,47 @@ fn status_screen_renders_control_plane_snapshot() {
             "GetSessionDiagnostics".to_owned(),
             "GetTaskDiagnostics".to_owned(),
         ],
+        skill_packages: vec![
+            zen_agent_tui::client::SkillPackageSummarySnapshot {
+                name: "skill.safe-execution".to_owned(),
+                source: "Static".to_owned(),
+                runtime_state: "enabled".to_owned(),
+                disabled_reason: String::new(),
+                scan_verdict: "allow".to_owned(),
+                is_attachable: true,
+                readiness_state: "ready".to_owned(),
+                latest_evidence_kind: "attached".to_owned(),
+                latest_evidence_reason_code: String::new(),
+                latest_evidence_reason: String::new(),
+            },
+            zen_agent_tui::client::SkillPackageSummarySnapshot {
+                name: "skill.disabled".to_owned(),
+                source: "Profile".to_owned(),
+                runtime_state: "disabled".to_owned(),
+                disabled_reason: "operator disabled".to_owned(),
+                scan_verdict: "allow".to_owned(),
+                is_attachable: false,
+                readiness_state: "disabled".to_owned(),
+                latest_evidence_kind: "skipped".to_owned(),
+                latest_evidence_reason_code: "operator_disabled".to_owned(),
+                latest_evidence_reason: "operator disabled".to_owned(),
+            },
+            zen_agent_tui::client::SkillPackageSummarySnapshot {
+                name: "skill.setup-needed".to_owned(),
+                source: "Workspace".to_owned(),
+                runtime_state: "enabled".to_owned(),
+                disabled_reason: String::new(),
+                scan_verdict: "warn".to_owned(),
+                is_attachable: false,
+                readiness_state: "setup_needed".to_owned(),
+                latest_evidence_kind: "skipped".to_owned(),
+                latest_evidence_reason_code: "missing_env".to_owned(),
+                latest_evidence_reason: "requires API_TOKEN".to_owned(),
+            },
+        ],
     };
 
-    let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 120, 24);
+    let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 140, 28);
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));
@@ -63,6 +101,15 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("WatchTaskEvents"));
     assert!(rendered.contains("GetSessionDiagnostics"));
     assert!(rendered.contains("GetTaskDiagnostics"));
+    assert!(rendered.contains("Skill Packages"));
+    assert!(rendered.contains("skill.safe-execution"));
+    assert!(rendered.contains("state=enabled"));
+    assert!(rendered.contains("skill.disabled"));
+    assert!(rendered.contains("state=disabled"));
+    assert!(rendered.contains("operator disabled"));
+    assert!(rendered.contains("skill.setup-needed"));
+    assert!(rendered.contains("setup_needed"));
+    assert!(rendered.contains("missing_env"));
 }
 
 #[test]

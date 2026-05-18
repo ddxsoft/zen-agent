@@ -4,7 +4,7 @@ use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
     channel_control_client::ChannelControlClient,
     diagnostics_control_client::DiagnosticsControlClient,
-    health_control_client::HealthControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
@@ -41,8 +41,9 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
     ListMemoryEvidenceRequest, ListProfileFactsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTasksRequest, ListWatchTriggersRequest,
+    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
@@ -66,6 +67,21 @@ pub struct ControlPlaneStatusSnapshot {
     pub phase: String,
     pub session_store_ready: bool,
     pub supported_rpcs: Vec<String>,
+    pub skill_packages: Vec<SkillPackageSummarySnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageSummarySnapshot {
+    pub name: String,
+    pub source: String,
+    pub runtime_state: String,
+    pub disabled_reason: String,
+    pub scan_verdict: String,
+    pub is_attachable: bool,
+    pub readiness_state: String,
+    pub latest_evidence_kind: String,
+    pub latest_evidence_reason_code: String,
+    pub latest_evidence_reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -791,7 +807,8 @@ pub struct ApprovalResponseSnapshot {
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
     let mut health = HealthControlClient::connect(endpoint.clone()).await?;
     let mut version = RuntimeControlClient::connect(endpoint.clone()).await?;
-    let mut session = SessionControlClient::connect(endpoint).await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
 
     let health = health.check(HealthCheckRequest {}).await?.into_inner();
     let version = version
@@ -802,6 +819,25 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         .get_session_shell(GetSessionShellRequest {})
         .await?
         .into_inner();
+    let skill_packages = extensions
+        .list_skill_packages(ListSkillPackagesRequest {})
+        .await?
+        .into_inner()
+        .packages
+        .into_iter()
+        .map(|package| SkillPackageSummarySnapshot {
+            name: package.name,
+            source: package.source,
+            runtime_state: package.runtime_state,
+            disabled_reason: package.disabled_reason,
+            scan_verdict: package.scan_verdict,
+            is_attachable: package.is_attachable,
+            readiness_state: package.readiness_state,
+            latest_evidence_kind: package.latest_evidence_kind,
+            latest_evidence_reason_code: package.latest_evidence_reason_code,
+            latest_evidence_reason: package.latest_evidence_reason,
+        })
+        .collect();
 
     Ok(ControlPlaneStatusSnapshot {
         service_name: health.service_name,
@@ -811,6 +847,7 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         phase: version.phase,
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
+        skill_packages,
     })
 }
 
