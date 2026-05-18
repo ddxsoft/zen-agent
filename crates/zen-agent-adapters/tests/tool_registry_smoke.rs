@@ -1,5 +1,7 @@
 use anyhow::Result;
-use zen_agent_adapters::StaticToolRegistry;
+use zen_agent_adapters::{
+    LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
+};
 use zen_agent_domain::{
     ToolAvailability, ToolCategory, ToolPermissionLevel, ToolScope, ToolSource,
 };
@@ -160,5 +162,39 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.shell.run",
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn static_native_and_legacy_sources_are_separate_queryable_registries() -> Result<()> {
+    let native = StaticNativeToolRegistry::for_v0_5_5_m2();
+    let legacy = LegacyCompatToolRegistry::for_v0_5_5_m2();
+
+    let native_names = native
+        .list_tools(ToolSpecQuery::all())
+        .await?
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        native_names,
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
+
+    let legacy_names = legacy
+        .list_tools(ToolSpecQuery::all())
+        .await?
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert_eq!(legacy_names, vec!["legacy.echo"]);
+
+    assert!(native.get_tool("legacy.echo").await?.is_none());
+    assert!(legacy.get_tool("native.echo").await?.is_none());
     Ok(())
 }
