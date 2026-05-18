@@ -109,8 +109,9 @@ pub use skill_candidate::{
     SkillCandidateState,
 };
 pub use skill_lifecycle::{
-    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
-    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+    SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
+    SkillVersionId, SkillVersionRolloutState,
 };
 pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,

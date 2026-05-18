@@ -22,12 +22,38 @@ pub(crate) fn build_skill_registry_entry_snapshot(
 }
 
 pub(crate) fn build_skill_version_snapshot(version: SkillVersion) -> SkillVersionSnapshot {
+    let filesystem_provenance = version.filesystem_provenance;
+    let (
+        filesystem_provenance_kind,
+        filesystem_package_name,
+        filesystem_package_version,
+        filesystem_package_path,
+        filesystem_operator_note,
+    ) = filesystem_provenance
+        .map(|provenance| {
+            (
+                Some(provenance.kind.as_str().to_owned()),
+                Some(provenance.package_name),
+                Some(provenance.package_version),
+                provenance
+                    .source_package_path
+                    .or(provenance.exported_package_path),
+                Some(provenance.operator_note),
+            )
+        })
+        .unwrap_or((None, None, None, None, None));
+
     SkillVersionSnapshot {
         skill_version_id: version.skill_version_id.0.to_string(),
         version: version.version,
         rollout_state: version.rollout_state.as_str().to_owned(),
         source_candidate_id: version.source_candidate_id.map(|id| id.0.to_string()),
         content_hash: version.content_hash,
+        filesystem_provenance_kind,
+        filesystem_package_name,
+        filesystem_package_version,
+        filesystem_package_path,
+        filesystem_operator_note,
         context_titles: version
             .context_blocks
             .into_iter()

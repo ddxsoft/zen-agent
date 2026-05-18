@@ -54,6 +54,76 @@ pub struct SkillVersionEffectiveness {
     pub latest_outcome: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillFilesystemProvenanceKind {
+    ImportedPackage,
+    ExportedPackage,
+}
+
+impl SkillFilesystemProvenanceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ImportedPackage => "IMPORTED_PACKAGE",
+            Self::ExportedPackage => "EXPORTED_PACKAGE",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillFilesystemProvenance {
+    pub kind: SkillFilesystemProvenanceKind,
+    pub package_name: String,
+    pub package_version: String,
+    pub source_package_path: Option<String>,
+    pub exported_package_path: Option<String>,
+    pub content_hash: String,
+    pub operator_note: String,
+    pub recorded_at: OffsetDateTime,
+}
+
+impl SkillFilesystemProvenance {
+    pub fn validate(&self) -> Result<()> {
+        if self.package_name.trim().is_empty() {
+            return Err(anyhow!(
+                "skill filesystem provenance package_name must not be empty"
+            ));
+        }
+        if self.content_hash.trim().is_empty() {
+            return Err(anyhow!(
+                "skill filesystem provenance content_hash must not be empty"
+            ));
+        }
+        if self.operator_note.trim().is_empty() {
+            return Err(anyhow!(
+                "skill filesystem provenance operator_note must not be empty"
+            ));
+        }
+        match self.kind {
+            SkillFilesystemProvenanceKind::ImportedPackage => {
+                if self.source_package_path.as_deref().unwrap_or("").trim().is_empty() {
+                    return Err(anyhow!(
+                        "imported skill filesystem provenance requires source_package_path"
+                    ));
+                }
+            }
+            SkillFilesystemProvenanceKind::ExportedPackage => {
+                if self
+                    .exported_package_path
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+                {
+                    return Err(anyhow!(
+                        "exported skill filesystem provenance requires exported_package_path"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillRegistryEntry {
     pub skill_registry_entry_id: SkillRegistryEntryId,
@@ -99,6 +169,7 @@ pub struct SkillVersion {
     pub rollout_state: SkillVersionRolloutState,
     pub rollback_target_version_id: Option<SkillVersionId>,
     pub operator_note: String,
+    pub filesystem_provenance: Option<SkillFilesystemProvenance>,
     pub effectiveness: SkillVersionEffectiveness,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -126,6 +197,9 @@ impl SkillVersion {
         }
         if self.operator_note.trim().is_empty() {
             return Err(anyhow!("skill version operator_note must not be empty"));
+        }
+        if let Some(provenance) = &self.filesystem_provenance {
+            provenance.validate()?;
         }
         Ok(())
     }
