@@ -2,6 +2,7 @@
 
 | Version | Capability leaf | Milestone | Test layer | Test path | Status | Gap / follow-up |
 |------|------|------|------|------|------|------|
+| `v0.5.5` | tool metadata vocabulary and static registry compatibility | `V0.5.5-M1` | domain + ports + adapters + app | `crates/zen-agent-domain/tests/tool_registry_domain_smoke.rs`; `crates/zen-agent-ports/tests/tool_registry_ports_smoke.rs`; `crates/zen-agent-adapters/tests/tool_registry_smoke.rs`; `crates/zen-agent-app/tests/tool_registry_runtime_smoke.rs`; `docs/operations/2026-05-19-zen-agent-v0.5.5-m1-tool-metadata-notes.md` | covered | visible filtering, diagnostics, and policy/sandbox metadata evidence are deferred to M3/M4 |
 | `v0.5.3` | prompt guard verdict | `V0.5.3-M1` | domain + app | `crates/zen-agent-domain/tests/policy_budget_sandbox_domain_smoke.rs`; `crates/zen-agent-app/tests/submit_prompt_smoke.rs`; `crates/zen-agent-app/tests/channel_ingress_smoke.rs`; `crates/zen-agent-app/tests/follow_up_scheduler_smoke.rs` | covered | verified by focused M1 evidence on 2026-05-17 |
 | `v0.5.3` | tool output compaction | `V0.5.3-M1` | app + adapters | `crates/zen-agent-app/tests/tool_turn_loop_smoke.rs`; `crates/zen-agent-adapters/tests/sqlite_context_projection_smoke.rs`; `crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs` | covered | verified by focused M1 evidence on 2026-05-17 |
 | `v0.5.3` | feature-to-test coverage matrix | `V0.5.3-M1` | service docs smoke | `bins/zen-agent-service/tests/phase5_release_contract_smoke.rs` | covered | verified by focused M1 evidence on 2026-05-17 |
