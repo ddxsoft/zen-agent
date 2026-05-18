@@ -61,7 +61,8 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
+    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExplainSkillPackageReply,
+    ExplainSkillPackageRequest,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
@@ -79,6 +80,7 @@ use zen_agent_proto::control::{
     ImportSkillCandidateRequest, InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
+    InspectSkillPackageReply, InspectSkillPackageRequest,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsReply,
     ListChannelBindingDecisionsRequest, ListChannelBindingsReply, ListChannelBindingsRequest,
@@ -93,7 +95,8 @@ use zen_agent_proto::control::{
     ListProfileFactsReply, ListProfileFactsRequest, ListRememberedApprovalsReply,
     ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
     ListStewardshipGoalsReply, ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest,
     ListWatchTriggersReply, ListWatchTriggersRequest, ManualResumeFollowUpReply,
     ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
@@ -112,8 +115,10 @@ use zen_agent_proto::control::{
     RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
-    SkillCandidateSource as ProtoSkillCandidateSource, SkillRegistryEntryReply,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateContentBlock,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillCandidateSource as ProtoSkillCandidateSource, SkillPackageInspectSnapshot,
+    SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionReply, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
@@ -122,7 +127,8 @@ use zen_agent_proto::control::{
     TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
     TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
     TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
-    TickChannelTransportDeliveryRequest, ToolCallSnapshot, TranscriptItem, WatchSessionEventsReply,
+    TickChannelTransportDeliveryRequest, ToolCallSnapshot, TranscriptItem,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
@@ -345,6 +351,173 @@ impl ExtensionControl for ControlPlaneGrpc {
                     required_config_keys: skill.required_config_keys,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn list_skill_packages(
+        &self,
+        _request: tonic::Request<ListSkillPackagesRequest>,
+    ) -> Result<tonic::Response<ListSkillPackagesReply>, tonic::Status> {
+        let packages = self
+            .session_runtime
+            .extensions()
+            .list_skill_packages()
+            .await
+            .map_err(map_skill_package_error)?;
+        Ok(tonic::Response::new(ListSkillPackagesReply {
+            packages: packages
+                .into_iter()
+                .map(|package| SkillPackageSummary {
+                    name: package.name,
+                    description: package.description,
+                    version: package.version,
+                    category: package.category,
+                    tags: package.tags,
+                    source: package.source,
+                    format: package.format,
+                    runtime_state: package.runtime_state,
+                    disabled_reason: package.disabled_reason.unwrap_or_default(),
+                    scan_verdict: package.scan_verdict,
+                    is_attachable: package.is_attachable,
+                    readiness_state: package.readiness_state,
+                    linked_file_count: package.linked_file_count,
+                    latest_evidence_kind: package.latest_evidence_kind.unwrap_or_default(),
+                    latest_evidence_reason_code: package
+                        .latest_evidence_reason_code
+                        .unwrap_or_default(),
+                    latest_evidence_reason: package.latest_evidence_reason.unwrap_or_default(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn inspect_skill_package(
+        &self,
+        request: tonic::Request<InspectSkillPackageRequest>,
+    ) -> Result<tonic::Response<InspectSkillPackageReply>, tonic::Status> {
+        let package = self
+            .session_runtime
+            .extensions()
+            .inspect_skill_package(request.into_inner().skill_name)
+            .await
+            .map_err(map_skill_package_error)?;
+        Ok(tonic::Response::new(InspectSkillPackageReply {
+            package: Some(SkillPackageInspectSnapshot {
+                name: package.name,
+                description: package.description,
+                version: package.version,
+                category: package.category,
+                tags: package.tags,
+                source: package.source,
+                format: package.format,
+                runtime_state: package.runtime_state,
+                disabled_reason: package.disabled_reason.unwrap_or_default(),
+                platforms: package.platforms,
+                requires_toolsets: package.requires_toolsets,
+                fallback_for_toolsets: package.fallback_for_toolsets,
+                requires_tools: package.requires_tools,
+                fallback_for_tools: package.fallback_for_tools,
+                required_environment_variables: package.required_environment_variables,
+                required_config_keys: package.required_config_keys,
+                scan_verdict: package.scan_verdict,
+                scan_reasons: package.scan_reasons,
+                is_attachable: package.is_attachable,
+                linked_files: package
+                    .linked_files
+                    .into_iter()
+                    .map(|file| SkillPackageLinkedFile {
+                        relative_path: file.relative_path,
+                        kind: file.kind,
+                        size_bytes: file.size_bytes,
+                        scan_state: file.scan_state,
+                        reasons: file.reasons,
+                    })
+                    .collect(),
+                latest_evidence_kind: package.latest_evidence_kind.unwrap_or_default(),
+                latest_evidence_reason_code: package
+                    .latest_evidence_reason_code
+                    .unwrap_or_default(),
+                latest_evidence_reason: package.latest_evidence_reason.unwrap_or_default(),
+            }),
+        }))
+    }
+
+    async fn view_skill_package_file(
+        &self,
+        request: tonic::Request<ViewSkillPackageFileRequest>,
+    ) -> Result<tonic::Response<ViewSkillPackageFileReply>, tonic::Status> {
+        let request = request.into_inner();
+        let view = self
+            .session_runtime
+            .extensions()
+            .view_skill_package_file(request.skill_name, request.relative_path)
+            .await
+            .map_err(map_skill_package_error)?;
+        Ok(tonic::Response::new(ViewSkillPackageFileReply {
+            skill_name: view.skill_name,
+            relative_path: view.relative_path,
+            content: view.content,
+            size_bytes: view.size_bytes,
+            truncated: view.truncated,
+        }))
+    }
+
+    async fn set_skill_package_state(
+        &self,
+        request: tonic::Request<SetSkillPackageStateRequest>,
+    ) -> Result<tonic::Response<SetSkillPackageStateReply>, tonic::Status> {
+        let request = request.into_inner();
+        let state = match request.runtime_state.as_str() {
+            "enabled" | "ENABLED" => {
+                self.session_runtime
+                    .extensions()
+                    .enable_skill_package(request.skill_name)
+                    .await
+            }
+            "disabled" | "DISABLED" => {
+                self.session_runtime
+                    .extensions()
+                    .disable_skill_package(
+                        request.skill_name,
+                        (!request.disabled_reason.is_empty()).then_some(request.disabled_reason),
+                    )
+                    .await
+            }
+            _ => return Err(tonic::Status::invalid_argument("unknown skill package state")),
+        }
+        .map_err(map_skill_package_error)?;
+
+        Ok(tonic::Response::new(SetSkillPackageStateReply {
+            skill_name: state.skill_name,
+            runtime_state: state.runtime_state,
+            disabled_reason: state.disabled_reason.unwrap_or_default(),
+            updated_at: state.updated_at.unwrap_or_default(),
+        }))
+    }
+
+    async fn explain_skill_package(
+        &self,
+        request: tonic::Request<ExplainSkillPackageRequest>,
+    ) -> Result<tonic::Response<ExplainSkillPackageReply>, tonic::Status> {
+        let explanation = self
+            .session_runtime
+            .extensions()
+            .explain_skill_package(request.into_inner().skill_name)
+            .await
+            .map_err(map_skill_package_error)?;
+        Ok(tonic::Response::new(ExplainSkillPackageReply {
+            skill_name: explanation.skill_name,
+            runtime_state: explanation.runtime_state,
+            attach_decision: explanation.attach_decision,
+            reason_code: explanation.reason_code,
+            reason: explanation.reason,
+            scan_verdict: explanation.scan_verdict,
+            disabled_reason: explanation.disabled_reason.unwrap_or_default(),
+            latest_evidence_kind: explanation.latest_evidence_kind.unwrap_or_default(),
+            latest_evidence_reason_code: explanation
+                .latest_evidence_reason_code
+                .unwrap_or_default(),
+            latest_evidence_reason: explanation.latest_evidence_reason.unwrap_or_default(),
         }))
     }
 
@@ -2818,6 +2991,20 @@ fn map_session_runtime_error(error: anyhow::Error) -> tonic::Status {
         return tonic::Status::not_found("session not found");
     }
 
+    internal_error(error)
+}
+
+fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.starts_with("skill package not found") || message == "skill package file not found" {
+        return tonic::Status::not_found(message);
+    }
+    if message.contains("skill package file path")
+        || message.contains("escapes package root")
+        || message.contains("not a file")
+    {
+        return tonic::Status::invalid_argument(message);
+    }
     internal_error(error)
 }
 

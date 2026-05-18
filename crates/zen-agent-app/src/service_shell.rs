@@ -60,6 +60,11 @@ impl ServiceShellAppService {
             supported_rpcs: vec![
                 "GetSessionShell".to_owned(),
                 "ListExtensions".to_owned(),
+                "ListSkillPackages".to_owned(),
+                "InspectSkillPackage".to_owned(),
+                "ViewSkillPackageFile".to_owned(),
+                "SetSkillPackageState".to_owned(),
+                "ExplainSkillPackage".to_owned(),
                 "SubmitGatewayPrompt".to_owned(),
                 "ListChannels".to_owned(),
                 "SetChannelEnabled".to_owned(),

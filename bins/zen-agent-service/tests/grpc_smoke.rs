@@ -22,15 +22,16 @@ use zen_agent_proto::control::{
     DisableProfileFactRequest, ExplainProfileFactRequest, GetAggregatedDiagnosticsRequest,
     GetProfileFactRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
-    ListExtensionsRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, InspectSkillPackageRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, StartSessionRequest,
-    SubmitChannelIngressRequest, SubmitGatewayPromptRequest, SubmitPromptRequest,
-    TestChannelTransportRequest, TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    SetSkillPackageStateRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
+    SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
+    ViewSkillPackageFileRequest, ExplainSkillPackageRequest,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
 };
 
@@ -121,6 +122,101 @@ async fn list_extensions_includes_filesystem_skill_titles_from_profile() -> Resu
     assert_eq!(skill.format, "LegacyJsonDescriptor");
     assert_eq!(skill.scan_verdict, "Allow");
     assert!(skill.is_attachable);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_skill_package_management_round_trips_state_and_safe_file_view() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(temp.path())?;
+    seed_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("viewable");
+    std::fs::create_dir_all(package_dir.join("references"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+Use workspace evidence before guessing.
+"#,
+    )?;
+    std::fs::write(package_dir.join("references").join("guide.md"), "reference guide")?;
+
+    let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let listed = client
+        .list_skill_packages(ListSkillPackagesRequest {})
+        .await?
+        .into_inner();
+    let viewable = listed
+        .packages
+        .iter()
+        .find(|package| package.name == "skill.viewable")
+        .expect("viewable package");
+    assert_eq!(viewable.runtime_state, "enabled");
+    assert_eq!(viewable.scan_verdict, "Allow");
+
+    let inspected = client
+        .inspect_skill_package(InspectSkillPackageRequest {
+            skill_name: "skill.viewable".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .package
+        .expect("inspect package");
+    assert_eq!(inspected.source, "Profile");
+    assert_eq!(inspected.linked_files[0].relative_path, "references/guide.md");
+
+    let viewed = client
+        .view_skill_package_file(ViewSkillPackageFileRequest {
+            skill_name: "skill.viewable".to_owned(),
+            relative_path: "SKILL.md".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert!(viewed.content.contains("Use workspace evidence"));
+    let traversal = client
+        .view_skill_package_file(ViewSkillPackageFileRequest {
+            skill_name: "skill.viewable".to_owned(),
+            relative_path: "../secret.txt".to_owned(),
+        })
+        .await
+        .expect_err("traversal should be rejected");
+    assert_eq!(traversal.code(), tonic::Code::InvalidArgument);
+
+    let disabled = client
+        .set_skill_package_state(SetSkillPackageStateRequest {
+            skill_name: "skill.viewable".to_owned(),
+            runtime_state: "disabled".to_owned(),
+            disabled_reason: "operator test".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(disabled.runtime_state, "disabled");
+    let explained = client
+        .explain_skill_package(ExplainSkillPackageRequest {
+            skill_name: "skill.viewable".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(explained.reason_code, "disabled");
+
+    let enabled = client
+        .set_skill_package_state(SetSkillPackageStateRequest {
+            skill_name: "skill.viewable".to_owned(),
+            runtime_state: "enabled".to_owned(),
+            disabled_reason: String::new(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(enabled.runtime_state, "enabled");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -875,6 +971,11 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
         vec![
             "GetSessionShell".to_owned(),
             "ListExtensions".to_owned(),
+            "ListSkillPackages".to_owned(),
+            "InspectSkillPackage".to_owned(),
+            "ViewSkillPackageFile".to_owned(),
+            "SetSkillPackageState".to_owned(),
+            "ExplainSkillPackage".to_owned(),
             "SubmitGatewayPrompt".to_owned(),
             "ListChannels".to_owned(),
             "SetChannelEnabled".to_owned(),
