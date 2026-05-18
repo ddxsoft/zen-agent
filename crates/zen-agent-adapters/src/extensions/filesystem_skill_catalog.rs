@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
@@ -11,7 +11,9 @@ use zen_agent_domain::{
     SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
-use zen_agent_ports::ExtensionCatalogPort;
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+};
 
 use crate::StaticExtensionCatalog;
 
@@ -546,6 +548,59 @@ impl FilesystemSkillCatalog {
         Ok(path.to_path_buf())
     }
 
+    fn validate_export_package_dir(package_dir: &str) -> Result<PathBuf> {
+        if package_dir.trim().is_empty() {
+            return Err(anyhow!("skill package export directory cannot be empty"));
+        }
+        if package_dir.contains('\\') || package_dir.contains(':') {
+            return Err(anyhow!(
+                "skill package export directory must be a relative slash path"
+            ));
+        }
+        let path = Path::new(package_dir);
+        if path.is_absolute() {
+            return Err(anyhow!("skill package export directory must be relative"));
+        }
+        let mut safe = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(value) => safe.push(value),
+                _ => return Err(anyhow!("unsafe skill package export directory")),
+            }
+        }
+        if safe.as_os_str().is_empty() {
+            return Err(anyhow!("skill package export directory cannot be empty"));
+        }
+        Ok(safe)
+    }
+
+    fn ensure_existing_ancestors_stay_under_root(root: &Path, relative: &Path) -> Result<()> {
+        let root_canonical = root.canonicalize()?;
+        let mut current = root.to_path_buf();
+        for component in relative.components() {
+            let Component::Normal(value) = component else {
+                return Err(anyhow!("unsafe skill package export directory"));
+            };
+            current.push(value);
+            if std::fs::symlink_metadata(&current).is_ok() {
+                let canonical = current.canonicalize()?;
+                if !canonical.starts_with(&root_canonical) {
+                    return Err(anyhow!("skill package export directory escapes skills root"));
+                }
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn slash_path(path: &Path) -> String {
+        path.components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     fn read_bounded_file(
         skill_name: &str,
         relative_path: &str,
@@ -636,5 +691,42 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         }
         Self::read_bounded_file(skill_name, relative_path, &requested_canonical, max_bytes)
             .map(Some)
+    }
+
+    async fn export_skill_package(
+        &self,
+        request: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        let relative_dir = Self::validate_export_package_dir(&request.package_dir)?;
+        std::fs::create_dir_all(&self.workspace_skills_dir)?;
+        Self::ensure_existing_ancestors_stay_under_root(
+            &self.workspace_skills_dir,
+            &relative_dir,
+        )?;
+
+        let target_dir = self.workspace_skills_dir.join(&relative_dir);
+        let overwritten = target_dir.exists();
+        if overwritten && !request.overwrite {
+            return Err(anyhow!("skill package export target already exists"));
+        }
+        if overwritten && !target_dir.is_dir() {
+            return Err(anyhow!("skill package export target is not a directory"));
+        }
+
+        std::fs::create_dir_all(&target_dir)?;
+        let root_canonical = self.workspace_skills_dir.canonicalize()?;
+        let target_canonical = target_dir.canonicalize()?;
+        if !target_canonical.starts_with(&root_canonical) {
+            return Err(anyhow!("skill package export directory escapes skills root"));
+        }
+        let skill_md_path = target_dir.join("SKILL.md");
+        std::fs::write(&skill_md_path, request.skill_md)?;
+        let package_dir = Self::slash_path(&relative_dir);
+
+        Ok(SkillPackageExportDescriptor {
+            skill_md_relative_path: format!("{package_dir}/SKILL.md"),
+            package_dir,
+            overwritten,
+        })
     }
 }

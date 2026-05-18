@@ -40,7 +40,9 @@ pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
-pub use extension_catalog::ExtensionCatalogPort;
+pub use extension_catalog::{
+    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+};
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
 pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};

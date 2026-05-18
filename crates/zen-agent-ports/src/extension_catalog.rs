@@ -5,6 +5,20 @@ use zen_agent_domain::{
     SkillPackageFileViewDescriptor,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageExportRequest {
+    pub package_dir: String,
+    pub skill_md: String,
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageExportDescriptor {
+    pub package_dir: String,
+    pub skill_md_relative_path: String,
+    pub overwritten: bool,
+}
+
 #[async_trait]
 pub trait ExtensionCatalogPort: Send + Sync {
     async fn list_gateways(&self) -> Result<Vec<GatewayDescriptor>>;
@@ -27,4 +41,9 @@ pub trait ExtensionCatalogPort: Send + Sync {
         relative_path: &str,
         max_bytes: u64,
     ) -> Result<Option<SkillPackageFileViewDescriptor>>;
+
+    async fn export_skill_package(
+        &self,
+        request: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor>;
 }

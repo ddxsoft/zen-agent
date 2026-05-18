@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_domain::{SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageScanVerdict};
-use zen_agent_ports::ExtensionCatalogPort;
+use zen_agent_ports::{ExtensionCatalogPort, SkillPackageExportRequest};
 
 #[tokio::test]
 async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Result<()> {
@@ -635,12 +635,179 @@ Main body.
     Ok(())
 }
 
+#[tokio::test]
+async fn filesystem_skill_catalog_exports_generated_skill_md_under_workspace_skills() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir.clone());
+    let export = catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "exported/skill.package.planner".to_owned(),
+            skill_md: "# Planner\n\nUse concise plans.\n".to_owned(),
+            overwrite: false,
+        })
+        .await?;
+
+    assert_eq!(export.package_dir, "exported/skill.package.planner");
+    assert_eq!(export.skill_md_relative_path, "exported/skill.package.planner/SKILL.md");
+    assert!(!export.overwritten);
+    assert_eq!(
+        std::fs::read_to_string(
+            workspace_dir
+                .join("exported")
+                .join("skill.package.planner")
+                .join("SKILL.md")
+        )?,
+        "# Planner\n\nUse concise plans.\n"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_export_rejects_escape_paths() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "../escape".to_owned(),
+            skill_md: "escape".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: r"exported\..\escape".to_owned(),
+            skill_md: "escape".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_export_rejects_absolute_paths() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: temp.path().join("outside").to_string_lossy().to_string(),
+            skill_md: "absolute".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "C:/outside".to_owned(),
+            skill_md: "drive".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_export_rejects_symlink_escape_when_available() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let outside_dir = temp.path().join("outside");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    std::fs::create_dir_all(&outside_dir)?;
+    let link = workspace_dir.join("linked-outside");
+    if create_dir_symlink(&outside_dir, &link).is_err() {
+        return Ok(());
+    }
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "linked-outside/package".to_owned(),
+            skill_md: "escape".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_export_conflict_requires_overwrite() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("exported").join("planner");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(package_dir.join("SKILL.md"), "old")?;
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir.clone());
+
+    assert!(catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "exported/planner".to_owned(),
+            skill_md: "new".to_owned(),
+            overwrite: false,
+        })
+        .await
+        .is_err());
+
+    let export = catalog
+        .export_skill_package(SkillPackageExportRequest {
+            package_dir: "exported/planner".to_owned(),
+            skill_md: "new".to_owned(),
+            overwrite: true,
+        })
+        .await?;
+    assert!(export.overwritten);
+    assert_eq!(
+        std::fs::read_to_string(workspace_dir.join("exported").join("planner").join("SKILL.md"))?,
+        "new"
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 fn create_file_symlink(
     original: impl AsRef<std::path::Path>,
     link: impl AsRef<std::path::Path>,
 ) -> std::io::Result<()> {
     std::os::unix::fs::symlink(original, link)
+}
+
+#[cfg(unix)]
+fn create_dir_symlink(
+    original: impl AsRef<std::path::Path>,
+    link: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+#[cfg(windows)]
+fn create_dir_symlink(
+    original: impl AsRef<std::path::Path>,
+    link: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(original, link)
 }
 
 #[cfg(windows)]

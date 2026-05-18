@@ -6,7 +6,9 @@ use zen_agent_domain::{
     SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
-use zen_agent_ports::ExtensionCatalogPort;
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+};
 
 #[derive(Debug, Clone)]
 pub struct StaticExtensionCatalog {
@@ -145,5 +147,14 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
         _max_bytes: u64,
     ) -> Result<Option<SkillPackageFileViewDescriptor>> {
         Ok(None)
+    }
+
+    async fn export_skill_package(
+        &self,
+        _request: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        Err(anyhow::anyhow!(
+            "static extension catalog does not support skill package export"
+        ))
     }
 }

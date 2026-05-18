@@ -9,7 +9,10 @@ use zen_agent_domain::{
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
     WorkspaceId,
 };
-use zen_agent_ports::{ExtensionCatalogPort, SkillPackageStateStorePort};
+use zen_agent_ports::{
+    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+    SkillPackageStateStorePort,
+};
 
 #[tokio::test]
 async fn extension_catalog_lists_gateways_plugins_and_skills() -> Result<()> {
@@ -274,5 +277,16 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
         _max_bytes: u64,
     ) -> Result<Option<zen_agent_domain::SkillPackageFileViewDescriptor>> {
         Ok(None)
+    }
+
+    async fn export_skill_package(
+        &self,
+        request: SkillPackageExportRequest,
+    ) -> Result<SkillPackageExportDescriptor> {
+        Ok(SkillPackageExportDescriptor {
+            skill_md_relative_path: format!("{}/SKILL.md", request.package_dir),
+            package_dir: request.package_dir,
+            overwritten: request.overwrite,
+        })
     }
 }
