@@ -55,9 +55,10 @@ pub use context_projection::{
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
-    SkillPackageSourceKind,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageRuntimeState,
+    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageStateRecord,
 };
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
 pub use learning::{
@@ -131,5 +132,5 @@ pub use tool_call::{
 pub use tool_registry::{ToolExecutionMode, ToolInputField, ToolInputSchema, ToolSpec};
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorkspaceId(pub String);

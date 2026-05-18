@@ -1,4 +1,7 @@
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::WorkspaceId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionAccessMode {
@@ -168,6 +171,30 @@ pub struct SkillLinkedFileDescriptor {
 pub struct SkillPackageScanReport {
     pub verdict: SkillPackageScanVerdict,
     pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillPackageRuntimeState {
+    Enabled,
+    Disabled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageStateRecord {
+    pub workspace_id: WorkspaceId,
+    pub skill_name: String,
+    pub runtime_state: SkillPackageRuntimeState,
+    pub disabled_reason: Option<String>,
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageFileViewDescriptor {
+    pub skill_name: String,
+    pub relative_path: String,
+    pub content: String,
+    pub size_bytes: u64,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

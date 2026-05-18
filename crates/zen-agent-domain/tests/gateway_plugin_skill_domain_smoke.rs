@@ -4,8 +4,10 @@ use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, GatewaySessionBindingRecord, PluginDescriptor,
     SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
-    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
+    WorkspaceId,
 };
 
 #[test]
@@ -203,4 +205,36 @@ fn gateway_session_binding_tracks_external_thread_to_session_contract() {
     assert_eq!(binding.external_thread_id, "thread-1");
     assert_eq!(binding.session_id, "session-1");
     assert_eq!(binding.workspace_id, "default");
+}
+
+#[test]
+fn skill_package_management_contract_tracks_state_and_bounded_file_view() {
+    let now = OffsetDateTime::now_utc();
+    let enabled = SkillPackageStateRecord {
+        workspace_id: WorkspaceId("workspace-a".to_owned()),
+        skill_name: "skill.workspace-research".to_owned(),
+        runtime_state: SkillPackageRuntimeState::Enabled,
+        disabled_reason: None,
+        updated_at: now,
+    };
+    let disabled = SkillPackageStateRecord {
+        workspace_id: WorkspaceId("workspace-a".to_owned()),
+        skill_name: "skill.workspace-research".to_owned(),
+        runtime_state: SkillPackageRuntimeState::Disabled,
+        disabled_reason: Some("operator disabled".to_owned()),
+        updated_at: now,
+    };
+    let view = SkillPackageFileViewDescriptor {
+        skill_name: "skill.workspace-research".to_owned(),
+        relative_path: "SKILL.md".to_owned(),
+        content: "# Skill".to_owned(),
+        size_bytes: 7,
+        truncated: false,
+    };
+
+    assert_eq!(enabled.runtime_state, SkillPackageRuntimeState::Enabled);
+    assert_eq!(disabled.runtime_state, SkillPackageRuntimeState::Disabled);
+    assert_eq!(disabled.disabled_reason.as_deref(), Some("operator disabled"));
+    assert_eq!(view.relative_path, "SKILL.md");
+    assert!(!view.truncated);
 }
