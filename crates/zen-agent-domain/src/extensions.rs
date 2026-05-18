@@ -86,3 +86,100 @@ impl SkillDescriptor {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillPackageSourceKind {
+    Workspace,
+    Profile,
+    Static,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillPackageFormat {
+    DirectorySkillPackage,
+    LegacyJsonDescriptor,
+    StaticCompatibility,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillPackageScanVerdict {
+    Allow,
+    Warn,
+    Block,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillLinkedFileKind {
+    Reference,
+    Template,
+    Script,
+    Asset,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillLinkedFileScanState {
+    Allow,
+    Warn,
+    Block,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageSource {
+    pub kind: SkillPackageSourceKind,
+    pub root_label: String,
+    pub relative_package_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageMetadata {
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub category: String,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageConditionSummary {
+    pub platforms: Vec<String>,
+    pub requires_toolsets: Vec<String>,
+    pub fallback_for_toolsets: Vec<String>,
+    pub requires_tools: Vec<String>,
+    pub fallback_for_tools: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageReadiness {
+    pub required_environment_variables: Vec<String>,
+    pub required_config_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillLinkedFileDescriptor {
+    pub relative_path: String,
+    pub kind: SkillLinkedFileKind,
+    pub size_bytes: u64,
+    pub scan_state: SkillLinkedFileScanState,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageScanReport {
+    pub verdict: SkillPackageScanVerdict,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPackageDescriptor {
+    pub metadata: SkillPackageMetadata,
+    pub source: SkillPackageSource,
+    pub format: SkillPackageFormat,
+    pub conditions: SkillPackageConditionSummary,
+    pub readiness: SkillPackageReadiness,
+    pub context_blocks: Vec<SkillContextBlock>,
+    pub linked_files: Vec<SkillLinkedFileDescriptor>,
+    pub scan: SkillPackageScanReport,
+    pub is_attachable: bool,
+    pub may_be_runtime_owner: bool,
+}

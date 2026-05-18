@@ -54,6 +54,10 @@ pub use context_projection::{
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind,
 };
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
 pub use learning::{

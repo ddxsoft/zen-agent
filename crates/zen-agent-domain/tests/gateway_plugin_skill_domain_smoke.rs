@@ -2,7 +2,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, GatewaySessionBindingRecord, PluginDescriptor,
-    SkillContextBlock, SkillDescriptor,
+    SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 
 #[test]
@@ -30,6 +33,158 @@ fn gateway_plugin_skill_descriptors_freeze_service_owned_contract() {
     assert!(!gateway.may_be_runtime_owner);
     assert!(!plugin.may_be_runtime_owner);
     assert!(!skill.may_be_runtime_owner);
+}
+
+#[test]
+fn skill_package_descriptor_freezes_v054_m1_package_contract() {
+    let package = SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: "skill.workspace-research".to_owned(),
+            description: "Bias the assistant toward workspace-grounded reasoning.".to_owned(),
+            version: "1.0.0".to_owned(),
+            category: "software-development".to_owned(),
+            tags: vec!["workspace".to_owned(), "research".to_owned()],
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some("skills/workspace-research".to_owned()),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary {
+            platforms: vec!["windows".to_owned()],
+            requires_toolsets: vec!["file".to_owned()],
+            fallback_for_toolsets: vec![],
+            requires_tools: vec![],
+            fallback_for_tools: vec![],
+        },
+        readiness: SkillPackageReadiness {
+            required_environment_variables: vec!["OPENAI_API_KEY".to_owned()],
+            required_config_keys: vec!["model.default".to_owned()],
+        },
+        context_blocks: vec![SkillContextBlock::new(
+            "Workspace Research",
+            "Use workspace evidence before guessing.",
+        )],
+        linked_files: vec![SkillLinkedFileDescriptor {
+            relative_path: "references/checklist.md".to_owned(),
+            kind: SkillLinkedFileKind::Reference,
+            size_bytes: 42,
+            scan_state: SkillLinkedFileScanState::Allow,
+            reasons: vec![],
+        }],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Allow,
+            reasons: vec![],
+        },
+        is_attachable: true,
+        may_be_runtime_owner: false,
+    };
+
+    assert_eq!(package.metadata.name, "skill.workspace-research");
+    assert_eq!(package.scan.verdict, SkillPackageScanVerdict::Allow);
+    assert!(package.is_attachable);
+    assert!(!package.may_be_runtime_owner);
+    assert_eq!(
+        package.readiness.required_environment_variables,
+        vec!["OPENAI_API_KEY"]
+    );
+    assert_eq!(
+        package.linked_files[0].relative_path,
+        "references/checklist.md"
+    );
+}
+
+#[test]
+fn skill_package_descriptor_represents_warn_block_and_legacy_json_states() {
+    let warned = SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: "skill.scripted".to_owned(),
+            description: "Contains script support files.".to_owned(),
+            version: "1.0.0".to_owned(),
+            category: "automation".to_owned(),
+            tags: vec![],
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Profile,
+            root_label: "profile".to_owned(),
+            relative_package_path: Some("skills/scripted".to_owned()),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness::default(),
+        context_blocks: vec![],
+        linked_files: vec![SkillLinkedFileDescriptor {
+            relative_path: "scripts/setup.ps1".to_owned(),
+            kind: SkillLinkedFileKind::Script,
+            size_bytes: 12,
+            scan_state: SkillLinkedFileScanState::Warn,
+            reasons: vec!["script file present".to_owned()],
+        }],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Warn,
+            reasons: vec!["script file present".to_owned()],
+        },
+        is_attachable: true,
+        may_be_runtime_owner: false,
+    };
+    let blocked = SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: "invalid:skills/malformed".to_owned(),
+            description: "Invalid skill package metadata.".to_owned(),
+            version: "0.0.0".to_owned(),
+            category: "invalid".to_owned(),
+            tags: vec![],
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Workspace,
+            root_label: "workspace".to_owned(),
+            relative_package_path: Some("skills/malformed".to_owned()),
+        },
+        format: SkillPackageFormat::DirectorySkillPackage,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness::default(),
+        context_blocks: vec![],
+        linked_files: vec![],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Block,
+            reasons: vec!["missing required field: name".to_owned()],
+        },
+        is_attachable: false,
+        may_be_runtime_owner: false,
+    };
+    let legacy = SkillPackageDescriptor {
+        metadata: SkillPackageMetadata {
+            name: "skill.safe-execution".to_owned(),
+            description: "Legacy JSON skill.".to_owned(),
+            version: "legacy-json".to_owned(),
+            category: "legacy".to_owned(),
+            tags: vec![],
+        },
+        source: SkillPackageSource {
+            kind: SkillPackageSourceKind::Profile,
+            root_label: "profile".to_owned(),
+            relative_package_path: Some("safe.json".to_owned()),
+        },
+        format: SkillPackageFormat::LegacyJsonDescriptor,
+        conditions: SkillPackageConditionSummary::default(),
+        readiness: SkillPackageReadiness::default(),
+        context_blocks: vec![SkillContextBlock::new("safe", "Respect policy.")],
+        linked_files: vec![],
+        scan: SkillPackageScanReport {
+            verdict: SkillPackageScanVerdict::Allow,
+            reasons: vec![],
+        },
+        is_attachable: true,
+        may_be_runtime_owner: false,
+    };
+
+    assert_eq!(warned.scan.verdict, SkillPackageScanVerdict::Warn);
+    assert!(warned.is_attachable);
+    assert_eq!(blocked.scan.verdict, SkillPackageScanVerdict::Block);
+    assert!(!blocked.is_attachable);
+    assert_eq!(legacy.format, SkillPackageFormat::LegacyJsonDescriptor);
+    assert!(!legacy.may_be_runtime_owner);
 }
 
 #[test]
