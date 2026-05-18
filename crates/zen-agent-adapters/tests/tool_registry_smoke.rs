@@ -320,3 +320,19 @@ async fn composite_registry_records_duplicate_names_within_one_source() -> Resul
     assert_eq!(registry.list_conflicts().await?.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn static_registry_compatibility_wrapper_uses_composite_sources() -> Result<()> {
+    let registry = StaticToolRegistry::for_p4_m3();
+
+    assert!(registry.list_conflicts().await?.is_empty());
+    assert!(registry.get_tool("native.echo").await?.is_some());
+    assert!(registry.get_tool("legacy.echo").await?.is_some());
+
+    let legacy = registry
+        .list_tools(ToolSpecQuery::all().with_toolset("legacy"))
+        .await?;
+    assert_eq!(legacy.len(), 1);
+    assert_eq!(legacy[0].name, "legacy.echo");
+    Ok(())
+}
