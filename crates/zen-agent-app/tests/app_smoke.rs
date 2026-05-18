@@ -5,7 +5,8 @@ fn app_bootstrap_stays_above_core() {
 }
 
 #[tokio::test]
-async fn zen_agent_app_exposes_bounded_context_facades_from_composition_root() -> anyhow::Result<()> {
+async fn zen_agent_app_exposes_bounded_context_facades_from_composition_root() -> anyhow::Result<()>
+{
     let app = zen_agent_app::build_sqlite_zen_agent_app().await?;
 
     let started = app.runtime().start_session().await?;

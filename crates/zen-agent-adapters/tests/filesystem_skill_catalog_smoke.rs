@@ -1,7 +1,5 @@
 use anyhow::Result;
-use zen_agent_domain::{
-    SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageScanVerdict,
-};
+use zen_agent_domain::{SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageScanVerdict};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[tokio::test]
@@ -68,7 +66,10 @@ async fn filesystem_skill_catalog_projects_legacy_json_as_package() -> Result<()
         .await?
         .expect("legacy package");
 
-    assert_eq!(package.format, zen_agent_domain::SkillPackageFormat::LegacyJsonDescriptor);
+    assert_eq!(
+        package.format,
+        zen_agent_domain::SkillPackageFormat::LegacyJsonDescriptor
+    );
     assert!(package.is_attachable);
     assert!(!package.may_be_runtime_owner);
     assert_eq!(package.context_blocks[0].content, "profile");
@@ -123,8 +124,8 @@ Workspace body.
 }
 
 #[tokio::test]
-async fn filesystem_skill_catalog_workspace_directory_overrides_profile_json_by_name(
-) -> Result<()> {
+async fn filesystem_skill_catalog_workspace_directory_overrides_profile_json_by_name() -> Result<()>
+{
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     let workspace_dir = temp.path().join("skills");
@@ -165,7 +166,10 @@ workspace package
         .expect("legacy projection");
 
     assert_eq!(package.metadata.description, "workspace package");
-    assert_eq!(package.format, zen_agent_domain::SkillPackageFormat::DirectorySkillPackage);
+    assert_eq!(
+        package.format,
+        zen_agent_domain::SkillPackageFormat::DirectorySkillPackage
+    );
     assert_eq!(skill.description, "workspace package");
     assert_eq!(skill.context_blocks[0].content.trim(), "workspace package");
     Ok(())
@@ -216,7 +220,10 @@ Use workspace evidence before guessing.
         package.readiness.required_environment_variables,
         vec!["OPENAI_API_KEY"]
     );
-    assert_eq!(package.readiness.required_config_keys, vec!["model.default"]);
+    assert_eq!(
+        package.readiness.required_config_keys,
+        vec!["model.default"]
+    );
     assert_eq!(package.context_blocks[0].title, "skill.workspace-research");
     assert!(package.context_blocks[0]
         .content
@@ -257,7 +264,10 @@ Body.
         .scan
         .reasons
         .contains(&"missing required field: name".to_owned()));
-    assert!(catalog.get_skill("invalid:skills/malformed").await?.is_none());
+    assert!(catalog
+        .get_skill("invalid:skills/malformed")
+        .await?
+        .is_none());
     Ok(())
 }
 
@@ -317,8 +327,14 @@ category: research
 Main body.
 "#,
     )?;
-    std::fs::write(package_dir.join("references").join("guide.md"), "reference guide")?;
-    std::fs::write(package_dir.join("templates").join("draft.txt"), "template body")?;
+    std::fs::write(
+        package_dir.join("references").join("guide.md"),
+        "reference guide",
+    )?;
+    std::fs::write(
+        package_dir.join("templates").join("draft.txt"),
+        "template body",
+    )?;
     std::fs::write(package_dir.join("assets").join("logo.txt"), "asset bytes")?;
 
     let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
@@ -346,7 +362,9 @@ Main body.
         .iter()
         .any(|file| file.relative_path == "assets/logo.txt"
             && file.kind == SkillLinkedFileKind::Asset));
-    assert!(!package.context_blocks[0].content.contains("reference guide"));
+    assert!(!package.context_blocks[0]
+        .content
+        .contains("reference guide"));
     assert!(!package.context_blocks[0].content.contains("template body"));
     Ok(())
 }
@@ -370,7 +388,10 @@ category: automation
 Main body.
 "#,
     )?;
-    std::fs::write(package_dir.join("scripts").join("setup.ps1"), "Write-Host setup")?;
+    std::fs::write(
+        package_dir.join("scripts").join("setup.ps1"),
+        "Write-Host setup",
+    )?;
 
     let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
     let package = catalog
@@ -384,7 +405,10 @@ Main body.
         .scan
         .reasons
         .contains(&"script file present: scripts/setup.ps1".to_owned()));
-    assert_eq!(package.linked_files[0].scan_state, SkillLinkedFileScanState::Warn);
+    assert_eq!(
+        package.linked_files[0].scan_state,
+        SkillLinkedFileScanState::Warn
+    );
     Ok(())
 }
 
@@ -446,7 +470,10 @@ category: research
 Main body.
 "#,
     )?;
-    std::fs::write(package_dir.join("references").join("huge.md"), "x".repeat(65_537))?;
+    std::fs::write(
+        package_dir.join("references").join("huge.md"),
+        "x".repeat(65_537),
+    )?;
 
     let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
     let package = catalog

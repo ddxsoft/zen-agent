@@ -1,8 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::StaticExtensionCatalog;
-use zen_agent_domain::{
-    SkillPackageFormat, SkillPackageScanVerdict, SkillPackageSourceKind,
-};
+use zen_agent_domain::{SkillPackageFormat, SkillPackageScanVerdict, SkillPackageSourceKind};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[tokio::test]

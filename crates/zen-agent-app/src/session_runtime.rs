@@ -32,15 +32,15 @@ use zen_agent_domain::{
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
     MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
     ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
+    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentState, ScheduleIntentTargetAction, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
     SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
@@ -64,6 +64,26 @@ use zen_agent_ports::{
     ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
+pub use crate::channel::api::GatewaySubmitPromptResult;
+pub use crate::extensions::snapshot::{
+    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
+};
+pub use crate::learning::snapshot::{
+    ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
+    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot,
+};
+pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
+pub use crate::session::snapshot::{
+    BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
+    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+};
+pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
+pub use crate::task::snapshot::{
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
+    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+};
 use crate::{
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -74,30 +94,11 @@ use crate::{
     build_bootstrap_workspace,
     channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
     channel::snapshot::{
-        ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
-        ChannelBindingDecisionSnapshot, ChannelIdentityBindingSnapshot,
-        ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
-        ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+        ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
+        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+        ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
+        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
-    session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
-    session::workflow::submit_prompt::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
-        PromptAssemblyTrace,
-    },
-    stewardship::api::{
-        ActivateScheduleIntentRequest, ActivateScheduleIntentResult,
-        AggregatedDiagnosticsRequest, CancelRecurringTriggerRequest, CreateFollowUpRequest,
-        CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
-        DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
-        NonTimeTriggerFireResult, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
-    },
-    stewardship::snapshot::{
-        AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot,
-        FollowUpSchedulerTickResult, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
-        ScheduleIntentSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
-        StewardshipGoalSnapshot, WatchTriggerSnapshot,
-    },
-    stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
     learning::workflow::experience::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
     },
@@ -113,6 +114,38 @@ use crate::{
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
+    session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
+    session::workflow::submit_prompt::{
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+    },
+    shared::{
+        hashes::{compute_channel_payload_hash, compute_payload_hash},
+        parsing::{
+            parse_learning_intent_review_state_value, parse_profile_fact_state_value,
+            parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
+            parse_watch_trigger_kind_value,
+        },
+        time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
+    },
+    stewardship::api::{
+        ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
+        CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+        CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+        ExecuteScheduledAutomationRunsRequest, NonTimeTriggerFireResult,
+        PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+    },
+    stewardship::snapshot::{
+        build_follow_up_snapshot, build_goal_memory_link_snapshot,
+        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot,
+    },
+    stewardship::snapshot::{
+        AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
+        FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
+        ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
+        WatchTriggerSnapshot,
+    },
+    stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
     task::workflow::{
         approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
@@ -129,44 +162,6 @@ use crate::{
             LatestToolOutcomeProjection, ParsedToolPrompt,
         },
     },
-    stewardship::snapshot::{
-        build_follow_up_snapshot, build_goal_memory_link_snapshot,
-        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
-    },
-    shared::{
-        hashes::{compute_channel_payload_hash, compute_payload_hash},
-        parsing::{
-            parse_learning_intent_review_state_value, parse_profile_fact_state_value,
-            parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
-            parse_watch_trigger_kind_value,
-        },
-        time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
-    },
-};
-pub use crate::channel::api::GatewaySubmitPromptResult;
-pub use crate::extensions::snapshot::{
-    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
-};
-pub use crate::learning::snapshot::{
-    ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
-    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot,
-};
-pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
-pub use crate::session::api::{
-    InterruptSessionResult, ResumeSessionResult, SubmitPromptResult,
-};
-pub use crate::session::snapshot::{
-    BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
-    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
-};
-pub use crate::task::api::{
-    ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult,
-};
-pub use crate::task::snapshot::{
-    ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3331,9 +3326,7 @@ where
                     scan_verdict: format!("{:?}", skill.scan.verdict),
                     is_attachable: skill.is_attachable,
                     linked_file_count: skill.linked_files.len() as u32,
-                    required_environment_variables: skill
-                        .readiness
-                        .required_environment_variables,
+                    required_environment_variables: skill.readiness.required_environment_variables,
                     required_config_keys: skill.readiness.required_config_keys,
                 })
                 .collect(),

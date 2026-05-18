@@ -467,8 +467,12 @@ impl FilesystemSkillCatalog {
             }
 
             let relative_package_path = Self::relative_package_path(root_label, &entry_name);
-            let package =
-                Self::legacy_json_package(skill, source_kind.clone(), root_label, relative_package_path);
+            let package = Self::legacy_json_package(
+                skill,
+                source_kind.clone(),
+                root_label,
+                relative_package_path,
+            );
             merged.insert(package.metadata.name.clone(), package);
         }
 
