@@ -1,4 +1,11 @@
-use zen_agent_domain::{SkillCandidate, SkillRegistryEntry, SkillVersion};
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    SkillCandidate, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
+    SkillPackageDescriptor, SkillRegistryEntry, SkillRegistryEntryId, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+};
 
 use crate::learning::snapshot::{SkillRegistryEntrySnapshot, SkillVersionSnapshot};
 
@@ -82,4 +89,101 @@ pub(crate) fn derive_skill_version_content_hash(candidate: &SkillCandidate, vers
         version,
         candidate.proposed_blocks.len()
     )
+}
+
+pub(crate) fn stable_name_for_filesystem_package(package_name: &str) -> String {
+    let mut normalized = String::new();
+    let mut last_was_separator = false;
+    for ch in package_name.chars().flat_map(char::to_lowercase) {
+        if ch.is_ascii_alphanumeric() {
+            normalized.push(ch);
+            last_was_separator = false;
+        } else if !last_was_separator {
+            normalized.push('.');
+            last_was_separator = true;
+        }
+    }
+    let normalized = normalized.trim_matches('.');
+    if normalized.is_empty() {
+        "skill.package.unnamed".to_owned()
+    } else {
+        format!("skill.package.{normalized}")
+    }
+}
+
+pub(crate) fn content_hash_for_filesystem_package(
+    package_name: &str,
+    package_version: &str,
+    skill_md_body: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(package_name.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(package_version.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(skill_md_body.as_bytes());
+    format!("sha256:{:x}", hasher.finalize())
+}
+
+pub(crate) fn context_blocks_for_filesystem_package(
+    package: &SkillPackageDescriptor,
+    body: String,
+) -> Vec<SkillContextBlock> {
+    vec![SkillContextBlock::new(
+        package.metadata.name.clone(),
+        body.trim().to_owned(),
+    )]
+}
+
+pub(crate) fn build_imported_skill_version(
+    entry_id: SkillRegistryEntryId,
+    package: &SkillPackageDescriptor,
+    skill_md_body: String,
+    version: u32,
+    operator_note: String,
+    recorded_at: OffsetDateTime,
+) -> SkillVersion {
+    let content_hash = content_hash_for_filesystem_package(
+        &package.metadata.name,
+        &package.metadata.version,
+        &skill_md_body,
+    );
+    SkillVersion {
+        skill_version_id: SkillVersionId(Uuid::new_v4()),
+        skill_registry_entry_id: entry_id,
+        version,
+        source_candidate_id: None,
+        content_hash: content_hash.clone(),
+        context_blocks: context_blocks_for_filesystem_package(package, skill_md_body),
+        rollout_state: SkillVersionRolloutState::Inactive,
+        rollback_target_version_id: None,
+        operator_note: operator_note.clone(),
+        filesystem_provenance: Some(SkillFilesystemProvenance {
+            kind: SkillFilesystemProvenanceKind::ImportedPackage,
+            package_name: package.metadata.name.clone(),
+            package_version: package.metadata.version.clone(),
+            source_package_path: package.source.relative_package_path.clone(),
+            exported_package_path: None,
+            content_hash,
+            operator_note,
+            recorded_at,
+        }),
+        effectiveness: SkillVersionEffectiveness::default(),
+        created_at: recorded_at,
+        updated_at: recorded_at,
+    }
+}
+
+pub(crate) fn skill_md_body_from_package_file(content: &str) -> String {
+    let normalized = content.replace("\r\n", "\n");
+    let mut lines = normalized.lines();
+    if lines.next() != Some("---") {
+        return normalized;
+    }
+    for line in lines.by_ref() {
+        if line == "---" {
+            return lines.collect::<Vec<_>>().join("\n");
+        }
+    }
+    normalized
 }

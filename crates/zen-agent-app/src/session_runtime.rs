@@ -42,15 +42,15 @@ use zen_agent_domain::{
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
     SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
-    TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, ToolPolicyRequest, ToolRuntimeContractKind,
-    ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
-    WatchTriggerState,
+    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
+    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -108,8 +108,10 @@ use crate::{
         derive_skill_candidate_update,
     },
     learning::workflow::skill_registry::{
-        build_skill_registry_entry_snapshot, derive_skill_registry_stable_name,
-        derive_skill_version_content_hash,
+        build_imported_skill_version, build_skill_registry_entry_snapshot,
+        content_hash_for_filesystem_package, derive_skill_registry_stable_name,
+        derive_skill_version_content_hash, skill_md_body_from_package_file,
+        stable_name_for_filesystem_package,
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
@@ -7890,11 +7892,93 @@ where
                 rollout_state: SkillVersionRolloutState::Inactive,
                 rollback_target_version_id: None,
                 operator_note,
+                filesystem_provenance: None,
                 effectiveness: Default::default(),
                 created_at: now,
                 updated_at: now,
             })
             .await?;
+
+        self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
+            .await
+    }
+
+    pub async fn import_filesystem_skill_package(
+        &self,
+        skill_name: String,
+        operator_note: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        let Some(package) = self.extension_catalog.get_skill_package(&skill_name).await? else {
+            return Ok(None);
+        };
+        if package.scan.verdict == SkillPackageScanVerdict::Block || !package.is_attachable {
+            return Err(anyhow!("blocked filesystem skill package cannot be imported"));
+        }
+        let skill_md = self
+            .extension_catalog
+            .view_skill_package_file(&skill_name, "SKILL.md", 65_536)
+            .await?
+            .ok_or_else(|| anyhow!("filesystem skill package SKILL.md is not viewable"))?;
+        let body = skill_md_body_from_package_file(&skill_md.content);
+        let now = OffsetDateTime::now_utc();
+        let stable_name = stable_name_for_filesystem_package(&package.metadata.name);
+        let existing_entry = self
+            .skill_registry_store
+            .get_skill_registry_entry_by_stable_name(&stable_name)
+            .await?;
+        let entry = if let Some(mut existing_entry) = existing_entry {
+            existing_entry.display_name = package.metadata.name.clone();
+            existing_entry.description = package.metadata.description.clone();
+            existing_entry.updated_at = now;
+            self.skill_registry_store
+                .upsert_skill_registry_entry(existing_entry)
+                .await?
+        } else {
+            self.skill_registry_store
+                .upsert_skill_registry_entry(SkillRegistryEntry {
+                    skill_registry_entry_id: SkillRegistryEntryId(Uuid::new_v4()),
+                    stable_name,
+                    display_name: package.metadata.name.clone(),
+                    description: package.metadata.description.clone(),
+                    state: SkillRegistryEntryState::Active,
+                    active_version_id: None,
+                    source_candidate_id: None,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .await?
+        };
+
+        let existing_versions = self
+            .skill_registry_store
+            .list_skill_versions(&entry.skill_registry_entry_id)
+            .await?;
+        let content_hash = content_hash_for_filesystem_package(
+            &package.metadata.name,
+            &package.metadata.version,
+            &body,
+        );
+        if existing_versions
+            .iter()
+            .any(|version| version.content_hash == content_hash)
+        {
+            return self
+                .get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
+                .await;
+        }
+        let next_version = existing_versions
+            .last()
+            .map(|version| version.version + 1)
+            .unwrap_or(1);
+        let version = build_imported_skill_version(
+            entry.skill_registry_entry_id.clone(),
+            &package,
+            body,
+            next_version,
+            operator_note,
+            now,
+        );
+        self.skill_registry_store.create_skill_version(version).await?;
 
         self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
             .await

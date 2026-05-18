@@ -136,6 +136,93 @@ DISABLED_BODY_SHOULD_NOT_LOAD
     Ok(())
 }
 
+#[tokio::test]
+async fn filesystem_skill_package_imports_inactive_lifecycle_version_and_dedupes() -> Result<()> {
+    let fixture = SkillPackageFixture::new("lifecycle-import")?;
+    fixture.write_skill(
+        "planner",
+        r#"---
+name: skill.planner
+description: Planning package.
+version: 1.0.0
+category: planning
+---
+Prefer concise implementation plans.
+"#,
+    )?;
+    let service = fixture.build_service().await?;
+
+    let imported = service
+        .learning()
+        .import_filesystem_skill_package(
+            "skill.planner".to_owned(),
+            "import package for lifecycle review".to_owned(),
+        )
+        .await?
+        .expect("imported entry");
+
+    assert_eq!(imported.state, "ACTIVE");
+    assert_eq!(imported.stable_name, "skill.package.skill.planner");
+    assert!(imported.active_version_id.is_none());
+    assert_eq!(imported.versions.len(), 1);
+    assert_eq!(imported.versions[0].rollout_state, "INACTIVE");
+    assert!(imported.versions[0].source_candidate_id.is_none());
+    assert_eq!(
+        imported.versions[0].filesystem_provenance_kind.as_deref(),
+        Some("IMPORTED_PACKAGE")
+    );
+    assert_eq!(
+        imported.versions[0].filesystem_package_name.as_deref(),
+        Some("skill.planner")
+    );
+    assert_eq!(
+        imported.versions[0].filesystem_package_path.as_deref(),
+        Some("skills/planner")
+    );
+
+    let duplicate = service
+        .learning()
+        .import_filesystem_skill_package(
+            "skill.planner".to_owned(),
+            "import duplicate package".to_owned(),
+        )
+        .await?
+        .expect("duplicate import returns entry");
+    assert_eq!(duplicate.versions.len(), 1);
+    assert_eq!(
+        duplicate.versions[0].skill_version_id,
+        imported.versions[0].skill_version_id
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn blocked_filesystem_skill_package_import_is_rejected() -> Result<()> {
+    let fixture = SkillPackageFixture::new("lifecycle-import-blocked")?;
+    fixture.write_skill(
+        "blocked",
+        r#"---
+description: Missing required name.
+version: 1.0.0
+category: planning
+---
+Blocked body.
+"#,
+    )?;
+    let service = fixture.build_service().await?;
+
+    let err = service
+        .learning()
+        .import_filesystem_skill_package(
+            "invalid:skills/blocked".to_owned(),
+            "blocked import".to_owned(),
+        )
+        .await
+        .expect_err("blocked package import should fail");
+    assert!(err.to_string().contains("blocked"));
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

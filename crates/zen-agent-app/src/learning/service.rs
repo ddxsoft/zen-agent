@@ -203,6 +203,16 @@ where
             .await
     }
 
+    pub async fn import_filesystem_skill_package(
+        &self,
+        skill_name: String,
+        operator_note: String,
+    ) -> Result<Option<SkillRegistryEntrySnapshot>> {
+        self.runtime
+            .import_filesystem_skill_package(skill_name, operator_note)
+            .await
+    }
+
     pub async fn list_skill_registry_entries(
         &self,
         state: Option<String>,
