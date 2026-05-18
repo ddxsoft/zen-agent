@@ -1,6 +1,11 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor};
+use zen_agent_domain::{
+    GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind,
+};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[tokio::test]
@@ -10,10 +15,31 @@ async fn extension_catalog_lists_gateways_plugins_and_skills() -> Result<()> {
     let gateways = catalog.list_gateways().await?;
     let plugins = catalog.list_plugins().await?;
     let skills = catalog.list_skills().await?;
+    let packages = catalog.list_skill_packages().await?;
 
     assert_eq!(gateways[0].name, "gateway.loopback");
     assert_eq!(plugins[0].name, "plugin.control-plane-observer");
     assert_eq!(skills[0].name, "skill.safe-execution");
+    assert_eq!(packages[0].metadata.name, "skill.safe-execution");
+    assert_eq!(packages[0].format, SkillPackageFormat::StaticCompatibility);
+    assert_eq!(packages[0].scan.verdict, SkillPackageScanVerdict::Allow);
+    assert!(packages[0].is_attachable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn extension_catalog_package_lookup_keeps_blocked_packages_explainable() -> Result<()> {
+    let catalog = FakeExtensionCatalog;
+
+    let blocked = catalog
+        .get_skill_package("skill.blocked")
+        .await?
+        .expect("blocked package");
+    let legacy = catalog.get_skill("skill.blocked").await?;
+
+    assert_eq!(blocked.scan.verdict, SkillPackageScanVerdict::Block);
+    assert!(!blocked.is_attachable);
+    assert!(legacy.is_none());
     Ok(())
 }
 
@@ -44,14 +70,19 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
     }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
-        Ok(vec![SkillDescriptor::static_context(
-            "skill.safe-execution",
-            "Keep tool usage aligned with personal runtime policy.",
-            vec![SkillContextBlock::new(
-                "policy",
-                "Respect approval and budget boundaries.",
-            )],
-        )])
+        Ok(self
+            .list_skill_packages()
+            .await?
+            .into_iter()
+            .filter(|package| package.is_attachable)
+            .map(|package| {
+                SkillDescriptor::static_context(
+                    package.metadata.name,
+                    package.metadata.description,
+                    package.context_blocks,
+                )
+            })
+            .collect())
     }
 
     async fn get_skill(&self, skill_name: &str) -> Result<Option<SkillDescriptor>> {
@@ -60,5 +91,71 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
             .await?
             .into_iter()
             .find(|skill| skill.name == skill_name))
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        Ok(vec![
+            SkillPackageDescriptor {
+                metadata: SkillPackageMetadata {
+                    name: "skill.safe-execution".to_owned(),
+                    description: "Keep tool usage aligned with personal runtime policy.".to_owned(),
+                    version: "static".to_owned(),
+                    category: "compatibility".to_owned(),
+                    tags: vec![],
+                },
+                source: SkillPackageSource {
+                    kind: SkillPackageSourceKind::Static,
+                    root_label: "static".to_owned(),
+                    relative_package_path: None,
+                },
+                format: SkillPackageFormat::StaticCompatibility,
+                conditions: SkillPackageConditionSummary::default(),
+                readiness: SkillPackageReadiness::default(),
+                context_blocks: vec![SkillContextBlock::new(
+                    "policy",
+                    "Respect approval and budget boundaries.",
+                )],
+                linked_files: vec![],
+                scan: SkillPackageScanReport {
+                    verdict: SkillPackageScanVerdict::Allow,
+                    reasons: vec![],
+                },
+                is_attachable: true,
+                may_be_runtime_owner: false,
+            },
+            SkillPackageDescriptor {
+                metadata: SkillPackageMetadata {
+                    name: "skill.blocked".to_owned(),
+                    description: "Blocked package remains explainable.".to_owned(),
+                    version: "0.0.0".to_owned(),
+                    category: "invalid".to_owned(),
+                    tags: vec![],
+                },
+                source: SkillPackageSource {
+                    kind: SkillPackageSourceKind::Profile,
+                    root_label: "profile".to_owned(),
+                    relative_package_path: Some("skills/blocked".to_owned()),
+                },
+                format: SkillPackageFormat::DirectorySkillPackage,
+                conditions: SkillPackageConditionSummary::default(),
+                readiness: SkillPackageReadiness::default(),
+                context_blocks: vec![],
+                linked_files: vec![],
+                scan: SkillPackageScanReport {
+                    verdict: SkillPackageScanVerdict::Block,
+                    reasons: vec!["missing required field: name".to_owned()],
+                },
+                is_attachable: false,
+                may_be_runtime_owner: false,
+            },
+        ])
+    }
+
+    async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok(self
+            .list_skill_packages()
+            .await?
+            .into_iter()
+            .find(|package| package.metadata.name == skill_name))
     }
 }
