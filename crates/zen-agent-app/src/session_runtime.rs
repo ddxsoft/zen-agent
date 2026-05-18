@@ -479,6 +479,12 @@ where
         self.tool_registry.list_tools(query).await
     }
 
+    pub async fn list_tool_registry_conflicts(
+        &self,
+    ) -> Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
+        self.tool_registry.list_conflicts().await
+    }
+
     async fn emit_context_signal(
         &self,
         session_id: &SessionId,

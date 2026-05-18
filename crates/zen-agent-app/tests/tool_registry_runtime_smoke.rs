@@ -162,3 +162,17 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
     assert!(shell[0].requires_approval_hint);
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let conflicts = service.list_tool_registry_conflicts().await?;
+    assert!(conflicts.is_empty());
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    assert_eq!(tools.len(), 5);
+    assert!(tools.iter().any(|tool| tool.source.as_str() == "static_builtin"));
+    assert!(tools.iter().any(|tool| tool.source.as_str() == "legacy_compat"));
+    Ok(())
+}
