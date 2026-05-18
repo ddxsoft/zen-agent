@@ -1,6 +1,11 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor};
+use zen_agent_domain::{
+    GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind,
+};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[derive(Debug, Clone)]
@@ -47,6 +52,34 @@ impl StaticExtensionCatalog {
             ],
         }
     }
+
+    fn skill_package_from_static_skill(skill: SkillDescriptor) -> SkillPackageDescriptor {
+        SkillPackageDescriptor {
+            metadata: SkillPackageMetadata {
+                name: skill.name,
+                description: skill.description,
+                version: "static".to_owned(),
+                category: "compatibility".to_owned(),
+                tags: vec![],
+            },
+            source: SkillPackageSource {
+                kind: SkillPackageSourceKind::Static,
+                root_label: "static".to_owned(),
+                relative_package_path: None,
+            },
+            format: SkillPackageFormat::StaticCompatibility,
+            conditions: SkillPackageConditionSummary::default(),
+            readiness: SkillPackageReadiness::default(),
+            context_blocks: skill.context_blocks,
+            linked_files: vec![],
+            scan: SkillPackageScanReport {
+                verdict: SkillPackageScanVerdict::Allow,
+                reasons: vec![],
+            },
+            is_attachable: true,
+            may_be_runtime_owner: false,
+        }
+    }
 }
 
 impl Default for StaticExtensionCatalog {
@@ -83,5 +116,22 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
             .iter()
             .find(|skill| skill.name == skill_name)
             .cloned())
+    }
+
+    async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
+        Ok(self
+            .skills
+            .clone()
+            .into_iter()
+            .map(Self::skill_package_from_static_skill)
+            .collect())
+    }
+
+    async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {
+        Ok(self
+            .list_skill_packages()
+            .await?
+            .into_iter()
+            .find(|package| package.metadata.name == skill_name))
     }
 }
