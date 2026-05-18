@@ -1,17 +1,50 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::ToolSpec;
+use zen_agent_domain::{ToolAvailability, ToolCategory, ToolScope, ToolSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolSpecQuery {
     pub high_frequency_only: bool,
+    pub toolset: Option<String>,
+    pub category: Option<ToolCategory>,
+    pub scope: Option<ToolScope>,
+    pub availability: Option<ToolAvailability>,
 }
 
 impl ToolSpecQuery {
     pub fn all() -> Self {
         Self {
             high_frequency_only: false,
+            toolset: None,
+            category: None,
+            scope: None,
+            availability: None,
         }
+    }
+
+    pub fn high_frequency_only(mut self) -> Self {
+        self.high_frequency_only = true;
+        self
+    }
+
+    pub fn with_toolset(mut self, toolset: impl Into<String>) -> Self {
+        self.toolset = Some(toolset.into());
+        self
+    }
+
+    pub fn with_category(mut self, category: ToolCategory) -> Self {
+        self.category = Some(category);
+        self
+    }
+
+    pub fn with_scope(mut self, scope: ToolScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    pub fn with_availability(mut self, availability: ToolAvailability) -> Self {
+        self.availability = Some(availability);
+        self
     }
 }
 

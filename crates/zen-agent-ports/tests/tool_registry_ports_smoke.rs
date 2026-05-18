@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolInputSchema, ToolSpec};
+use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolScope, ToolSpec};
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
 #[derive(Debug, Default)]
@@ -41,4 +41,25 @@ async fn registry_lists_native_tools_before_legacy_fallbacks() -> Result<()> {
     assert_eq!(tools[0].execution_mode.as_str(), "NATIVE");
     assert_eq!(tools[1].execution_mode.as_str(), "LEGACY_COMPAT");
     Ok(())
+}
+
+#[test]
+fn tool_spec_query_supports_metadata_filters_without_forcing_callers() {
+    let all = ToolSpecQuery::all();
+    assert!(!all.high_frequency_only);
+    assert!(all.toolset.is_none());
+    assert!(all.category.is_none());
+    assert!(all.scope.is_none());
+    assert!(all.availability.is_none());
+
+    let query = ToolSpecQuery::all()
+        .high_frequency_only()
+        .with_toolset("filesystem")
+        .with_category(ToolCategory::Filesystem)
+        .with_scope(ToolScope::ModelVisible);
+
+    assert!(query.high_frequency_only);
+    assert_eq!(query.toolset.as_deref(), Some("filesystem"));
+    assert_eq!(query.category, Some(ToolCategory::Filesystem));
+    assert_eq!(query.scope, Some(ToolScope::ModelVisible));
 }
