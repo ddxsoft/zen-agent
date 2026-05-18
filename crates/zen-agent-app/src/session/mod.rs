@@ -6,6 +6,7 @@ pub mod snapshot;
 pub mod workflow {
     pub mod replay;
     pub mod resume_interrupt;
+    pub mod skill_context;
     pub mod submit_prompt;
     pub mod turn_loop;
 }

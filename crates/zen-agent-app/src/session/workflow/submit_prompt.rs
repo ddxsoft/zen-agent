@@ -8,7 +8,7 @@ use zen_agent_domain::{
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
-    skill_context::render_skill_context,
+    session::workflow::skill_context::render_skill_context,
 };
 
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;

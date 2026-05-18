@@ -19,10 +19,11 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
         )
         .await?;
     let task = service
+        .task()
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
 
     assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");
@@ -65,10 +66,12 @@ async fn approval_prompt_persists_pending_request_and_waits_for_response() -> Re
         .await?
         .expect("session should exist");
     let task = service
+        .task()
         .get_task(waiting.task_id.clone())
         .await?
         .expect("task should exist");
     let approval = service
+        .task()
         .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
         .await?
         .expect("approval should exist");
@@ -103,9 +106,11 @@ async fn cancel_task_turns_waiting_approval_task_into_canceled() -> Result<()> {
         .await?;
 
     let canceled = service
+        .task()
         .cancel_task(waiting.task_id.clone(), "operator canceled".to_owned())
         .await?;
     let approval = service
+        .task()
         .get_approval_request(waiting.approval_request_id.expect("approval id"))
         .await?
         .expect("approval should exist");
@@ -128,6 +133,7 @@ async fn denied_approval_records_assistant_visible_outcome() -> Result<()> {
         .await?;
 
     let denied = service
+        .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "deny".to_owned(),
@@ -161,6 +167,7 @@ async fn denied_policy_tool_approval_does_not_execute_tool_and_records_outcome()
         .await?;
 
     let denied = service
+        .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "deny".to_owned(),
@@ -217,6 +224,7 @@ async fn native_shell_approval_contains_safety_context() -> Result<()> {
         .await?;
 
     let approval = service
+        .task()
         .get_approval_request(waiting.approval_request_id.expect("approval id"))
         .await?
         .expect("approval");
@@ -284,6 +292,7 @@ async fn executor_failed_tool_records_failed_outcome_contract() -> Result<()> {
         )
         .await?;
     let err = service
+        .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "approve".to_owned(),

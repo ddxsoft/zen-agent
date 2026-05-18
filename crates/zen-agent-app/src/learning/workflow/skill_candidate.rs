@@ -7,6 +7,10 @@ use zen_agent_domain::{
     SkillCandidateState,
 };
 
+use crate::learning::snapshot::{
+    SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot, SkillCandidateSourceSnapshot,
+};
+
 pub(crate) fn derive_skill_candidate_update(
     existing: Option<SkillCandidate>,
     experience: &ExperienceRecord,
@@ -96,6 +100,35 @@ pub(crate) fn derive_skill_candidate_dedupe_key(
         Some("skill-candidate:task_pattern:concise-plan-validation:LOW".to_owned())
     } else {
         None
+    }
+}
+
+pub(crate) fn build_skill_candidate_snapshot(candidate: SkillCandidate) -> SkillCandidateSnapshot {
+    SkillCandidateSnapshot {
+        skill_candidate_id: candidate.skill_candidate_id.0.to_string(),
+        dedupe_key: candidate.dedupe_key,
+        title: candidate.title,
+        rationale: candidate.rationale,
+        proposed_blocks: candidate
+            .proposed_blocks
+            .into_iter()
+            .map(|block| SkillCandidateContentBlockSnapshot {
+                title: block.title,
+                content: block.content,
+            })
+            .collect(),
+        source_links: candidate
+            .source_links
+            .into_iter()
+            .map(|source| SkillCandidateSourceSnapshot {
+                source_kind: source.source_kind.as_str().to_owned(),
+                source_id: source.source_id,
+            })
+            .collect(),
+        risk_label: candidate.risk_label.as_str().to_owned(),
+        state: candidate.state.as_str().to_owned(),
+        confidence: candidate.confidence,
+        review_decision: candidate.review_decision.map(|decision| decision.decision),
     }
 }
 

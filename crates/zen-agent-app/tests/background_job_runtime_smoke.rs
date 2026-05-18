@@ -13,10 +13,12 @@ async fn background_prompt_registers_pending_job_without_inline_completion() -> 
         )
         .await?;
     let task = service
+        .task()
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
     let jobs = service
+        .task()
         .list_task_background_jobs(reply.task_id.clone())
         .await?;
 
@@ -41,9 +43,11 @@ async fn scheduler_tick_completes_due_background_job() -> Result<()> {
         .await?;
 
     let ran = service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
     let task = service
+        .task()
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
@@ -74,12 +78,15 @@ async fn cancel_task_cancels_pending_background_job_before_scheduler_tick() -> R
         .await?;
 
     let canceled = service
+        .task()
         .cancel_task(submitted.task_id.clone(), "operator canceled".to_owned())
         .await?;
     let jobs = service
+        .task()
         .list_task_background_jobs(submitted.task_id.clone())
         .await?;
     let ran = service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
 
@@ -109,13 +116,16 @@ async fn scheduler_tick_continues_after_failed_background_job() -> Result<()> {
         .await?;
 
     let ran = service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
     let failed_task = service
+        .task()
         .get_task(first.task_id)
         .await?
         .expect("failed task should exist");
     let completed_task = service
+        .task()
         .get_task(second.task_id)
         .await?
         .expect("completed task should exist");
@@ -139,6 +149,7 @@ async fn background_job_task_transitions_are_visible_on_session_runtime_cursor()
         .await?;
 
     service
+        .task()
         .run_due_background_jobs_once(OffsetDateTime::now_utc())
         .await?;
     let events = service
@@ -173,6 +184,7 @@ async fn memory_evidence_ingest_queues_summary_job_with_chunk_ids() -> Result<()
         .await?;
 
     let jobs = service
+        .task()
         .list_task_background_jobs(submitted.task_id.clone())
         .await?;
     let summary_job = jobs
@@ -199,6 +211,7 @@ async fn background_job_rescore_payload_references_chunk_ids_not_raw_transcript(
         .await?;
 
     let jobs = service
+        .task()
         .list_task_background_jobs(submitted.task_id.clone())
         .await?;
     let rescore_job = jobs

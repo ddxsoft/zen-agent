@@ -9,7 +9,6 @@ mod session;
 mod service_shell;
 mod shared;
 mod session_runtime;
-mod skill_context;
 mod stewardship;
 mod task;
 

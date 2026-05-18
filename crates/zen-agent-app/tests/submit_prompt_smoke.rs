@@ -133,6 +133,27 @@ async fn blocked_prompt_guard_does_not_call_model() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_model_call(
+) -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let _ = service
+        .session()
+        .submit_prompt_with_skills(
+            started.session_id.clone(),
+            "summarize this".to_owned(),
+            vec!["skill.safe-execution".to_owned()],
+        )
+        .await?;
+
+    let captured = service.session().captured_messages_for_test();
+    assert!(captured[0].content.contains("Loaded skill blocks:"));
+    assert!(captured[0].content.contains("skill.safe-execution"));
+    Ok(())
+}
+
 #[test]
 fn channel_prompt_evidence_block_renders_source_without_changing_plain_prompts() {
     let evidence = zen_agent_app::ChannelPromptEvidenceSnapshot {

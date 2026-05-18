@@ -11,7 +11,7 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
             "please use a tool to echo hello".to_owned(),
         )
         .await?;
-    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
     let events = service
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
@@ -55,6 +55,7 @@ async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
     assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(reply.approval_request_state.as_deref(), Some("PENDING"));
     assert!(service
+        .task()
         .list_task_tool_calls(reply.task_id.clone())
         .await?
         .is_empty());
@@ -78,9 +79,11 @@ async fn approved_model_requested_tool_resumes_model_and_completes_answer() -> R
         .expect("approval id should exist");
 
     let approved = service
+        .task()
         .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
         .await?;
     let task = service
+        .task()
         .get_task(approved.task_id.clone())
         .await?
         .expect("task should exist");
@@ -116,10 +119,11 @@ async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Re
         .await?
         .expect("session should exist");
     let task = service
+        .task()
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 1);
@@ -151,10 +155,11 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .await?
         .expect("session should exist");
     let task = service
+        .task()
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
     let events = service
         .list_runtime_events_after(started.session_id, 0)
         .await?;
@@ -201,10 +206,11 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
         .await?
         .expect("session should exist");
     let task = service
+        .task()
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 4);

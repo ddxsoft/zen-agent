@@ -1,1 +1,154 @@
-// Task approval workflow will move here.
+use anyhow::{anyhow, Result};
+use zen_agent_domain::{ApprovalRequestRecord, ApprovalSafetyContext, PolicyDecision};
+
+use crate::task::snapshot::ApprovalRequestSnapshot;
+
+#[derive(Debug, Clone)]
+pub(crate) struct PolicyToolApprovalAction {
+    pub(crate) tool_name: String,
+    pub(crate) input_json: String,
+    pub(crate) estimated_tool_units: u32,
+    pub(crate) sandbox_profile_name: String,
+    pub(crate) completion_mode: String,
+    pub(crate) provider_tool_call_id: Option<String>,
+}
+
+pub(crate) fn build_approval_request_snapshot(
+    approval: &ApprovalRequestRecord,
+) -> ApprovalRequestSnapshot {
+    ApprovalRequestSnapshot {
+        approval_request_id: approval.approval_request_id.0.to_string(),
+        task_id: approval.task_id.0.to_string(),
+        approval_state: approval.approval_state.as_str().to_owned(),
+        requested_action: approval.requested_action.clone(),
+        reason: approval.reason.clone(),
+        resolution_note: approval.resolution_note.clone(),
+        safety_context: approval.safety_context.clone(),
+        approval_pattern_key: approval.approval_pattern_key.clone(),
+        operator_explanation: approval.operator_explanation.clone(),
+        remembered_decision_state: "NONE".to_owned(),
+    }
+}
+
+pub(crate) fn parse_policy_tool_approval_action(
+    requested_action: &str,
+) -> Result<Option<PolicyToolApprovalAction>> {
+    let value: serde_json::Value = match serde_json::from_str(requested_action) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    if value.get("kind").and_then(|kind| kind.as_str()) != Some("policy_tool_approval") {
+        return Ok(None);
+    }
+    let tool_name = value
+        .get("tool_name")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing tool_name"))?;
+    let input_json = value
+        .get("input_json")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing input_json"))?;
+    let estimated_tool_units = value
+        .get("estimated_tool_units")
+        .and_then(|item| item.as_u64())
+        .ok_or_else(|| anyhow!("policy tool approval missing estimated_tool_units"))?;
+    let sandbox_profile_name = value
+        .get("sandbox_profile_name")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| anyhow!("policy tool approval missing sandbox_profile_name"))?;
+    let completion_mode = value
+        .get("completion_mode")
+        .and_then(|item| item.as_str())
+        .unwrap_or("tool_prompt");
+    let provider_tool_call_id = value
+        .get("provider_tool_call_id")
+        .and_then(|item| item.as_str())
+        .map(ToOwned::to_owned);
+
+    Ok(Some(PolicyToolApprovalAction {
+        tool_name: tool_name.to_owned(),
+        input_json: input_json.to_owned(),
+        estimated_tool_units: estimated_tool_units as u32,
+        sandbox_profile_name: sandbox_profile_name.to_owned(),
+        completion_mode: completion_mode.to_owned(),
+        provider_tool_call_id,
+    }))
+}
+
+pub(crate) fn build_approval_pattern_key(
+    profile_id: &str,
+    tool_name: &str,
+    sandbox_profile_name: &str,
+    input_json: &str,
+) -> String {
+    let value =
+        serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
+    let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    format!(
+        "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}"
+    )
+}
+
+pub(crate) fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(input_json)
+        .ok()
+        .and_then(|value| {
+            value
+                .get(field_name)
+                .and_then(|item| item.as_str())
+                .map(ToOwned::to_owned)
+        })
+}
+
+pub(crate) fn build_operator_explanation(
+    tool_name: &str,
+    sandbox_profile_name: &str,
+) -> String {
+    match tool_name {
+        "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
+        "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),
+        "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
+        _ => format!("Runs {tool_name} inside sandbox profile {sandbox_profile_name}."),
+    }
+}
+
+pub(crate) fn build_policy_approval_safety_context(
+    local_approval_profile_id: &str,
+    workspace_root: &std::path::Path,
+    tool_name: &str,
+    input_json: &str,
+    policy_decision: &PolicyDecision,
+) -> ApprovalSafetyContext {
+    let command = parse_approval_input_field(input_json, "command");
+    let path = parse_approval_input_field(input_json, "path");
+    let operator_explanation =
+        build_operator_explanation(tool_name, &policy_decision.sandbox_profile_name);
+    let pattern_key = build_approval_pattern_key(
+        local_approval_profile_id,
+        tool_name,
+        &policy_decision.sandbox_profile_name,
+        input_json,
+    );
+    ApprovalSafetyContext {
+        command,
+        path,
+        workspace_root: Some(workspace_root.to_string_lossy().to_string()),
+        sandbox_profile_name: policy_decision.sandbox_profile_name.clone(),
+        estimated_tool_units: policy_decision.estimated_tool_units,
+        risk_reason: policy_decision
+            .risk_reason
+            .clone()
+            .unwrap_or_else(|| policy_decision.reason.clone()),
+        pattern_key,
+        operator_explanation,
+    }
+}
+
+pub(crate) fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
+    prompt_text
+        .strip_prefix("approval:")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}

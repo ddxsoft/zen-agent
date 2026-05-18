@@ -1,1 +1,137 @@
-// Task tool-call workflow will move here.
+use serde_json::json;
+use zen_agent_domain::{
+    RuntimeEventKind, RuntimeEventRecord, ToolCallCompletedPayload, ToolCallRecord,
+    ToolRuntimeContractKind,
+};
+
+use crate::task::snapshot::ToolCallSnapshot;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedToolPrompt {
+    pub(crate) requested_tool_name: String,
+    pub(crate) input_json: String,
+    pub(crate) provider_tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LatestToolOutcomeProjection {
+    pub(crate) tool_call_id: String,
+    pub(crate) tool_name: String,
+    pub(crate) outcome: String,
+    pub(crate) contract_kind: Option<String>,
+    pub(crate) not_executed: Option<bool>,
+    pub(crate) message: Option<String>,
+}
+
+pub(crate) fn build_tool_call_snapshot(tool_call: ToolCallRecord) -> ToolCallSnapshot {
+    ToolCallSnapshot {
+        tool_call_id: tool_call.tool_call_id.0.to_string(),
+        task_id: tool_call.task_id.0.to_string(),
+        tool_name: tool_call.tool_name,
+        lifecycle_state: tool_call.lifecycle_state.as_str().to_owned(),
+        output_json: tool_call.output_json,
+    }
+}
+
+pub(crate) fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
+    let rest = prompt_text.strip_prefix("tool:")?.trim();
+    let (tool_name, raw_input) = rest.split_once(' ').unwrap_or((rest, ""));
+    let tool_name = tool_name.trim();
+    if tool_name.is_empty() {
+        return None;
+    }
+    let input = raw_input.trim();
+
+    let input_json = match tool_name {
+        "legacy.echo" => {
+            if input.is_empty() {
+                return None;
+            }
+            if input.starts_with('{') {
+                input.to_owned()
+            } else {
+                json!({ "text": input }).to_string()
+            }
+        }
+        _ => {
+            if input.is_empty() {
+                "{}".to_owned()
+            } else if input.starts_with('{') {
+                input.to_owned()
+            } else {
+                return None;
+            }
+        }
+    };
+
+    Some(ParsedToolPrompt {
+        requested_tool_name: tool_name.to_owned(),
+        input_json,
+        provider_tool_call_id: None,
+    })
+}
+
+pub(crate) fn tool_runtime_contract_output_json(
+    contract_kind: ToolRuntimeContractKind,
+    error: impl Into<String>,
+    message: impl Into<String>,
+    reason: impl Into<String>,
+    not_executed: bool,
+) -> String {
+    json!({
+        "contract_kind": contract_kind.as_str(),
+        "error": error.into(),
+        "message": message.into(),
+        "reason": reason.into(),
+        "not_executed": not_executed,
+        "tool_visible": true,
+        "transcript_visible": true,
+        "assistant_visible": true,
+    })
+    .to_string()
+}
+
+pub(crate) fn tool_failed_output_json(error: impl Into<String>) -> String {
+    let error = error.into();
+    tool_runtime_contract_output_json(
+        ToolRuntimeContractKind::ToolFailed,
+        error.clone(),
+        "tool execution failed",
+        error,
+        false,
+    )
+}
+
+pub(crate) fn latest_tool_outcome_projection(
+    events: &[RuntimeEventRecord],
+) -> Option<LatestToolOutcomeProjection> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
+        .and_then(|event| {
+            serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
+        })
+        .map(|payload| {
+            let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok();
+            LatestToolOutcomeProjection {
+                tool_call_id: payload.tool_call_id,
+                tool_name: payload.tool_name,
+                outcome: payload.outcome,
+                contract_kind: output
+                    .as_ref()
+                    .and_then(|value| value.get("contract_kind"))
+                    .and_then(|value| value.as_str())
+                    .map(ToOwned::to_owned),
+                not_executed: output
+                    .as_ref()
+                    .and_then(|value| value.get("not_executed"))
+                    .and_then(|value| value.as_bool()),
+                message: output
+                    .as_ref()
+                    .and_then(|value| value.get("message").or_else(|| value.get("error")))
+                    .and_then(|value| value.as_str())
+                    .map(ToOwned::to_owned),
+            }
+        })
+}

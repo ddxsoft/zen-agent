@@ -103,10 +103,32 @@ use crate::{
     },
     learning::workflow::profile_projection::derive_profile_fact_update,
     learning::workflow::skill_candidate::{
-        derive_skill_candidate_dedupe_key, derive_skill_candidate_update,
+        build_skill_candidate_snapshot, derive_skill_candidate_dedupe_key,
+        derive_skill_candidate_update,
     },
+    learning::workflow::skill_registry::{
+        build_skill_registry_entry_snapshot, derive_skill_registry_stable_name,
+        derive_skill_version_content_hash,
+    },
+    learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
+    task::workflow::{
+        approvals::{
+            build_approval_pattern_key, build_approval_request_snapshot,
+            build_operator_explanation, build_policy_approval_safety_context,
+            parse_approval_prompt, parse_policy_tool_approval_action,
+        },
+        background_jobs::{
+            build_background_job_snapshot, execute_deterministic_background_job,
+            parse_background_echo_prompt, parse_background_unsupported_prompt,
+        },
+        tool_calls::{
+            build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
+            tool_failed_output_json, tool_runtime_contract_output_json,
+            LatestToolOutcomeProjection, ParsedToolPrompt,
+        },
+    },
     stewardship::snapshot::{
         build_follow_up_snapshot, build_goal_memory_link_snapshot,
         build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
@@ -128,9 +150,8 @@ pub use crate::extensions::snapshot::{
 };
 pub use crate::learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
-    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
-    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot,
-    SkillVersionSnapshot,
+    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot,
 };
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use crate::session::api::{
@@ -148,27 +169,7 @@ pub use crate::task::snapshot::{
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 
-#[derive(Debug, Clone)]
-struct PolicyToolApprovalAction {
-    tool_name: String,
-    input_json: String,
-    estimated_tool_units: u32,
-    sandbox_profile_name: String,
-    completion_mode: String,
-    provider_tool_call_id: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LatestToolOutcomeProjection {
-    tool_call_id: String,
-    tool_name: String,
-    outcome: String,
-    contract_kind: Option<String>,
-    not_executed: Option<bool>,
-    message: Option<String>,
-}
-
-#[derive(Debug, Clone, Default)]
 struct MemoryEvidenceDiagnosticsProjection {
     chunk_count: u32,
     pending_review_count: u32,
@@ -7893,11 +7894,7 @@ where
         else {
             return Ok(None);
         };
-        if entry.state == SkillRegistryEntryState::Retired {
-            return Err(anyhow!(
-                "retired skill registry entry cannot activate new versions"
-            ));
-        }
+        ensure_skill_entry_can_activate(&entry)?;
         self.skill_registry_store
             .set_active_skill_version(&entry_id, &version_id)
             .await?;
@@ -9022,6 +9019,7 @@ where
                 .to_string(),
                 reason: policy_decision.reason.clone(),
                 safety_context: Some(build_policy_approval_safety_context(
+                    LOCAL_APPROVAL_PROFILE_ID,
                     &self.workspace_root,
                     &tool_prompt.requested_tool_name,
                     &tool_prompt.input_json,
@@ -10371,74 +10369,6 @@ fn build_profile_fact_snapshot(fact: ProfileFact) -> ProfileFactSnapshot {
     }
 }
 
-fn build_skill_candidate_snapshot(candidate: SkillCandidate) -> SkillCandidateSnapshot {
-    SkillCandidateSnapshot {
-        skill_candidate_id: candidate.skill_candidate_id.0.to_string(),
-        dedupe_key: candidate.dedupe_key,
-        title: candidate.title,
-        rationale: candidate.rationale,
-        proposed_blocks: candidate
-            .proposed_blocks
-            .into_iter()
-            .map(|block| SkillCandidateContentBlockSnapshot {
-                title: block.title,
-                content: block.content,
-            })
-            .collect(),
-        source_links: candidate
-            .source_links
-            .into_iter()
-            .map(|source| SkillCandidateSourceSnapshot {
-                source_kind: source.source_kind.as_str().to_owned(),
-                source_id: source.source_id,
-            })
-            .collect(),
-        risk_label: candidate.risk_label.as_str().to_owned(),
-        state: candidate.state.as_str().to_owned(),
-        confidence: candidate.confidence,
-        review_decision: candidate.review_decision.map(|decision| decision.decision),
-    }
-}
-
-fn build_skill_registry_entry_snapshot(
-    entry: SkillRegistryEntry,
-    versions: Vec<SkillVersion>,
-) -> SkillRegistryEntrySnapshot {
-    SkillRegistryEntrySnapshot {
-        skill_registry_entry_id: entry.skill_registry_entry_id.0.to_string(),
-        stable_name: entry.stable_name,
-        display_name: entry.display_name,
-        description: entry.description,
-        state: entry.state.as_str().to_owned(),
-        active_version_id: entry.active_version_id.map(|id| id.0.to_string()),
-        source_candidate_id: entry.source_candidate_id.map(|id| id.0.to_string()),
-        versions: versions
-            .into_iter()
-            .map(build_skill_version_snapshot)
-            .collect(),
-    }
-}
-
-fn build_skill_version_snapshot(version: SkillVersion) -> SkillVersionSnapshot {
-    SkillVersionSnapshot {
-        skill_version_id: version.skill_version_id.0.to_string(),
-        version: version.version,
-        rollout_state: version.rollout_state.as_str().to_owned(),
-        source_candidate_id: version.source_candidate_id.map(|id| id.0.to_string()),
-        content_hash: version.content_hash,
-        context_titles: version
-            .context_blocks
-            .into_iter()
-            .map(|block| block.title)
-            .collect(),
-        usage_count: version.effectiveness.usage_count,
-        successful_usage_count: version.effectiveness.successful_usage_count,
-        failed_usage_count: version.effectiveness.failed_usage_count,
-        operator_correction_count: version.effectiveness.operator_correction_count,
-        latest_outcome: version.effectiveness.latest_outcome,
-    }
-}
-
 fn derive_profile_key(experience: &ExperienceRecord, task_input_text: &str) -> Option<String> {
     let lower = task_input_text.to_ascii_lowercase();
     if lower.contains("concise") && lower.contains("plan") {
@@ -10491,23 +10421,6 @@ fn degraded_learning_route(
     }
 }
 
-fn derive_skill_registry_stable_name(candidate: &SkillCandidate) -> String {
-    let source = candidate
-        .dedupe_key
-        .strip_prefix("skill-candidate:")
-        .unwrap_or(candidate.dedupe_key.as_str());
-    format!("skill.lifecycle.{}", source.replace(':', "."))
-}
-
-fn derive_skill_version_content_hash(candidate: &SkillCandidate, version: u32) -> String {
-    format!(
-        "candidate:{}:v{}:{}",
-        candidate.skill_candidate_id.0,
-        version,
-        candidate.proposed_blocks.len()
-    )
-}
-
 fn build_interrupt_snapshot(
     session: &SessionRecord,
     events: &[RuntimeEventRecord],
@@ -10548,43 +10461,6 @@ fn build_task_snapshot(
         latest_background_job_state: latest_background_job
             .map(|job| job.lifecycle_state.as_str().to_owned()),
     }
-}
-
-fn build_tool_call_snapshot(tool_call: ToolCallRecord) -> ToolCallSnapshot {
-    ToolCallSnapshot {
-        tool_call_id: tool_call.tool_call_id.0.to_string(),
-        task_id: tool_call.task_id.0.to_string(),
-        tool_name: tool_call.tool_name,
-        lifecycle_state: tool_call.lifecycle_state.as_str().to_owned(),
-        output_json: tool_call.output_json,
-    }
-}
-
-fn build_approval_request_snapshot(approval: &ApprovalRequestRecord) -> ApprovalRequestSnapshot {
-    ApprovalRequestSnapshot {
-        approval_request_id: approval.approval_request_id.0.to_string(),
-        task_id: approval.task_id.0.to_string(),
-        approval_state: approval.approval_state.as_str().to_owned(),
-        requested_action: approval.requested_action.clone(),
-        reason: approval.reason.clone(),
-        resolution_note: approval.resolution_note.clone(),
-        safety_context: approval.safety_context.clone(),
-        approval_pattern_key: approval.approval_pattern_key.clone(),
-        operator_explanation: approval.operator_explanation.clone(),
-        remembered_decision_state: "NONE".to_owned(),
-    }
-}
-
-fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<BackgroundJobSnapshot> {
-    Ok(BackgroundJobSnapshot {
-        background_job_id: job.background_job_id.0.to_string(),
-        task_id: job.task_id.0.to_string(),
-        lifecycle_state: job.lifecycle_state.as_str().to_owned(),
-        job_type: job.job_type.clone(),
-        payload_json: job.payload_json.clone(),
-        due_at: format_rfc3339(job.due_at)?,
-        output_json: job.output_json.clone(),
-    })
 }
 
 fn autonomy_rank(level: &AutonomyLevel) -> u8 {
@@ -10640,218 +10516,6 @@ fn derive_binding_state(
         return "REVIEW_NEEDED".to_owned();
     }
     "UNBOUND".to_owned()
-}
-
-fn execute_deterministic_background_job(job: &BackgroundJobRecord) -> Result<(String, String)> {
-    match job.job_type.as_str() {
-        "background:echo" => {
-            let text = parse_background_echo_payload(&job.payload_json)?;
-            Ok((
-                format!("stub-background: echoed {text}"),
-                json!({ "text": text }).to_string(),
-            ))
-        }
-        "memory_evidence.rescore" | "memory_evidence.summary" => Ok((
-            String::new(),
-            json!({
-                "status": "queued_reference_processed",
-                "job_type": job.job_type,
-            })
-            .to_string(),
-        )),
-        other => Err(anyhow!("unsupported background job type: {other}")),
-    }
-}
-
-fn parse_background_echo_payload(payload_json: &str) -> Result<String> {
-    let payload: serde_json::Value = serde_json::from_str(payload_json)?;
-    let text = payload
-        .get("text")
-        .and_then(|value| value.as_str())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("background echo payload missing text"))?;
-    Ok(text.to_owned())
-}
-
-fn parse_background_echo_prompt(prompt_text: &str) -> Option<String> {
-    prompt_text
-        .strip_prefix("background:echo ")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-fn parse_background_unsupported_prompt(prompt_text: &str) -> Option<String> {
-    prompt_text
-        .strip_prefix("background:unsupported ")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedToolPrompt {
-    requested_tool_name: String,
-    input_json: String,
-    provider_tool_call_id: Option<String>,
-}
-
-fn parse_tool_prompt(prompt_text: &str) -> Option<ParsedToolPrompt> {
-    let rest = prompt_text.strip_prefix("tool:")?.trim();
-    let (tool_name, raw_input) = rest.split_once(' ').unwrap_or((rest, ""));
-    let tool_name = tool_name.trim();
-    if tool_name.is_empty() {
-        return None;
-    }
-    let input = raw_input.trim();
-
-    let input_json = match tool_name {
-        "legacy.echo" => {
-            if input.is_empty() {
-                return None;
-            }
-            if input.starts_with('{') {
-                input.to_owned()
-            } else {
-                serde_json::json!({ "text": input }).to_string()
-            }
-        }
-        _ => {
-            if input.is_empty() {
-                "{}".to_owned()
-            } else if input.starts_with('{') {
-                input.to_owned()
-            } else {
-                return None;
-            }
-        }
-    };
-
-    Some(ParsedToolPrompt {
-        requested_tool_name: tool_name.to_owned(),
-        input_json,
-        provider_tool_call_id: None,
-    })
-}
-
-fn parse_policy_tool_approval_action(
-    requested_action: &str,
-) -> Result<Option<PolicyToolApprovalAction>> {
-    let value: serde_json::Value = match serde_json::from_str(requested_action) {
-        Ok(value) => value,
-        Err(_) => return Ok(None),
-    };
-    if value.get("kind").and_then(|kind| kind.as_str()) != Some("policy_tool_approval") {
-        return Ok(None);
-    }
-    let tool_name = value
-        .get("tool_name")
-        .and_then(|item| item.as_str())
-        .ok_or_else(|| anyhow!("policy tool approval missing tool_name"))?;
-    let input_json = value
-        .get("input_json")
-        .and_then(|item| item.as_str())
-        .ok_or_else(|| anyhow!("policy tool approval missing input_json"))?;
-    let estimated_tool_units = value
-        .get("estimated_tool_units")
-        .and_then(|item| item.as_u64())
-        .ok_or_else(|| anyhow!("policy tool approval missing estimated_tool_units"))?;
-    let sandbox_profile_name = value
-        .get("sandbox_profile_name")
-        .and_then(|item| item.as_str())
-        .ok_or_else(|| anyhow!("policy tool approval missing sandbox_profile_name"))?;
-    let completion_mode = value
-        .get("completion_mode")
-        .and_then(|item| item.as_str())
-        .unwrap_or("tool_prompt");
-    let provider_tool_call_id = value
-        .get("provider_tool_call_id")
-        .and_then(|item| item.as_str())
-        .map(ToOwned::to_owned);
-
-    Ok(Some(PolicyToolApprovalAction {
-        tool_name: tool_name.to_owned(),
-        input_json: input_json.to_owned(),
-        estimated_tool_units: estimated_tool_units as u32,
-        sandbox_profile_name: sandbox_profile_name.to_owned(),
-        completion_mode: completion_mode.to_owned(),
-        provider_tool_call_id,
-    }))
-}
-
-fn build_approval_pattern_key(
-    profile_id: &str,
-    tool_name: &str,
-    sandbox_profile_name: &str,
-    input_json: &str,
-) -> String {
-    let value =
-        serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
-    let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
-    let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    format!(
-        "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}"
-    )
-}
-
-fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(input_json)
-        .ok()
-        .and_then(|value| {
-            value
-                .get(field_name)
-                .and_then(|item| item.as_str())
-                .map(ToOwned::to_owned)
-        })
-}
-
-fn build_operator_explanation(tool_name: &str, sandbox_profile_name: &str) -> String {
-    match tool_name {
-        "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
-        "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),
-        "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
-        _ => format!("Runs {tool_name} inside sandbox profile {sandbox_profile_name}."),
-    }
-}
-
-fn build_policy_approval_safety_context(
-    workspace_root: &std::path::Path,
-    tool_name: &str,
-    input_json: &str,
-    policy_decision: &PolicyDecision,
-) -> ApprovalSafetyContext {
-    let command = parse_approval_input_field(input_json, "command");
-    let path = parse_approval_input_field(input_json, "path");
-    let operator_explanation =
-        build_operator_explanation(tool_name, &policy_decision.sandbox_profile_name);
-    let pattern_key = build_approval_pattern_key(
-        LOCAL_APPROVAL_PROFILE_ID,
-        tool_name,
-        &policy_decision.sandbox_profile_name,
-        input_json,
-    );
-    ApprovalSafetyContext {
-        command,
-        path,
-        workspace_root: Some(workspace_root.to_string_lossy().to_string()),
-        sandbox_profile_name: policy_decision.sandbox_profile_name.clone(),
-        estimated_tool_units: policy_decision.estimated_tool_units,
-        risk_reason: policy_decision
-            .risk_reason
-            .clone()
-            .unwrap_or_else(|| policy_decision.reason.clone()),
-        pattern_key,
-        operator_explanation,
-    }
-}
-
-fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
-    prompt_text
-        .strip_prefix("approval:")
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
 }
 
 fn build_recovery_note(
@@ -10918,37 +10582,6 @@ fn normalize_provider_error(error: &anyhow::Error) -> zen_agent_domain::Normaliz
     } else {
         zen_agent_domain::NormalizedProviderError::unknown(message)
     }
-}
-
-fn tool_runtime_contract_output_json(
-    contract_kind: ToolRuntimeContractKind,
-    error: impl Into<String>,
-    message: impl Into<String>,
-    reason: impl Into<String>,
-    not_executed: bool,
-) -> String {
-    json!({
-        "contract_kind": contract_kind.as_str(),
-        "error": error.into(),
-        "message": message.into(),
-        "reason": reason.into(),
-        "not_executed": not_executed,
-        "tool_visible": true,
-        "transcript_visible": true,
-        "assistant_visible": true,
-    })
-    .to_string()
-}
-
-fn tool_failed_output_json(error: impl Into<String>) -> String {
-    let error = error.into();
-    tool_runtime_contract_output_json(
-        ToolRuntimeContractKind::ToolFailed,
-        error.clone(),
-        "tool execution failed",
-        error,
-        false,
-    )
 }
 
 fn latest_context_payload(events: &[RuntimeEventRecord]) -> Option<ContextSignalEmittedPayload> {
@@ -11140,40 +10773,6 @@ fn scheduled_tool_prompt(tool_name: &str) -> String {
         _ => serde_json::json!({}),
     };
     format!("tool:{tool_name} {input}")
-}
-
-fn latest_tool_outcome_projection(
-    events: &[RuntimeEventRecord],
-) -> Option<LatestToolOutcomeProjection> {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::ToolCallCompleted)
-        .and_then(|event| {
-            serde_json::from_str::<ToolCallCompletedPayload>(&event.payload_json).ok()
-        })
-        .map(|payload| {
-            let output = serde_json::from_str::<serde_json::Value>(&payload.output_json).ok();
-            LatestToolOutcomeProjection {
-                tool_call_id: payload.tool_call_id,
-                tool_name: payload.tool_name,
-                outcome: payload.outcome,
-                contract_kind: output
-                    .as_ref()
-                    .and_then(|value| value.get("contract_kind"))
-                    .and_then(|value| value.as_str())
-                    .map(ToOwned::to_owned),
-                not_executed: output
-                    .as_ref()
-                    .and_then(|value| value.get("not_executed"))
-                    .and_then(|value| value.as_bool()),
-                message: output
-                    .as_ref()
-                    .and_then(|value| value.get("message").or_else(|| value.get("error")))
-                    .and_then(|value| value.as_str())
-                    .map(ToOwned::to_owned),
-            }
-        })
 }
 
 fn build_latest_failure_chain(

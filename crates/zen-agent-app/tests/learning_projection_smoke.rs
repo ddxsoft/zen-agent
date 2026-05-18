@@ -9,6 +9,7 @@ async fn terminal_success_creates_extracted_experience_record() -> Result<()> {
         .await?;
 
     let experience = service
+        .learning()
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?
         .expect("experience record");
@@ -47,6 +48,7 @@ async fn terminal_tool_failure_creates_failed_experience_record_without_hiding_r
         .expect("session");
     let task_id = session.latest_task_id.expect("latest task");
     let experience = service
+        .learning()
         .get_experience_record_for_task(task_id.clone())
         .await?
         .expect("experience record");
@@ -80,17 +82,20 @@ async fn repeated_inspection_does_not_duplicate_experience_record_for_task() -> 
         .await?;
 
     let first = service
+        .learning()
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;
     service
         .inspect_session(started.session_id.clone(), 0, 16)
         .await?;
     let second = service
+        .learning()
         .get_experience_record_for_task(submitted.task_id.clone())
         .await?;
 
     assert_eq!(first, second);
     let records = service
+        .learning()
         .list_experience_records_for_session(started.session_id, 8)
         .await?;
     assert_eq!(records.len(), 1);
@@ -109,6 +114,7 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
         .await?;
 
     service
+        .task()
         .respond_approval(
             waiting.approval_request_id.expect("approval id"),
             "deny".to_owned(),
@@ -117,6 +123,7 @@ async fn canceled_task_creates_abandoned_experience_record() -> Result<()> {
         .await?;
 
     let experience = service
+        .learning()
         .get_experience_record_for_task(waiting.task_id)
         .await?
         .expect("experience record");
@@ -141,6 +148,7 @@ async fn terminal_task_creates_learning_intent_from_self_improvement_proposal() 
         .await?;
 
     let intents = service
+        .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?;
 
@@ -165,6 +173,7 @@ async fn operator_can_approve_pending_learning_intent() -> Result<()> {
         )
         .await?;
     let intent = service
+        .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?
         .into_iter()
@@ -172,6 +181,7 @@ async fn operator_can_approve_pending_learning_intent() -> Result<()> {
         .expect("pending intent");
 
     let reviewed = service
+        .learning()
         .review_learning_intent(
             intent.learning_intent_id,
             "APPROVED".to_owned(),
@@ -196,6 +206,7 @@ async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
         )
         .await?;
     let intent = service
+        .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?
         .into_iter()
@@ -203,6 +214,7 @@ async fn operator_can_reject_learning_intent_without_routing() -> Result<()> {
         .expect("pending intent");
 
     let rejected = service
+        .learning()
         .review_learning_intent(
             intent.learning_intent_id,
             "REJECTED".to_owned(),
@@ -228,6 +240,7 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
         )
         .await?;
     let intent = service
+        .learning()
         .list_learning_intents("default".to_owned(), Some("PENDING_REVIEW".to_owned()), 20)
         .await?
         .into_iter()
@@ -235,6 +248,7 @@ async fn high_risk_learning_intent_cannot_route_without_review() -> Result<()> {
         .expect("high risk pending intent");
 
     let err = service
+        .learning()
         .route_learning_intent(
             intent.learning_intent_id,
             "operator".to_owned(),

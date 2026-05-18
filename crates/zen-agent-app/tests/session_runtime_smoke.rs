@@ -60,3 +60,23 @@ async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_excl
 
     Ok(())
 }
+
+#[tokio::test]
+async fn compatibility_runtime_and_session_facade_observe_same_session_state() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let runtime_view = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("runtime view");
+    let facade_view = service
+        .session()
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("facade view");
+
+    assert_eq!(runtime_view.session_id, facade_view.session_id);
+    assert_eq!(runtime_view.lifecycle_state, facade_view.lifecycle_state);
+    Ok(())
+}
