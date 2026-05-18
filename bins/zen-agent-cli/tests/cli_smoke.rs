@@ -60,6 +60,11 @@ async fn extensions_command_lists_gateway_plugin_skill_catalog() -> Result<()> {
     assert!(output.contains("gateway.loopback"));
     assert!(output.contains("plugin.control-plane-observer"));
     assert!(output.contains("skill.safe-execution"));
+    assert!(output.contains("source: Static"));
+    assert!(output.contains("format: StaticCompatibility"));
+    assert!(output.contains("scan_verdict: Allow"));
+    assert!(output.contains("is_attachable: true"));
+    assert!(output.contains("linked_file_count: 0"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

@@ -204,6 +204,13 @@ fn proto_exposes_phase5_extension_ingress_contract() {
             name: "skill.safe-execution".to_owned(),
             description: "Policy-aware context".to_owned(),
             context_titles: vec!["skill.safe-execution".to_owned()],
+            source: "Static".to_owned(),
+            format: "StaticCompatibility".to_owned(),
+            scan_verdict: "Allow".to_owned(),
+            is_attachable: true,
+            linked_file_count: 0,
+            required_environment_variables: vec![],
+            required_config_keys: vec![],
         }],
     };
     let submitted = SubmitGatewayPromptReply {
@@ -215,6 +222,10 @@ fn proto_exposes_phase5_extension_ingress_contract() {
     };
 
     assert_eq!(catalog.gateways[0].name, "gateway.loopback");
+    assert_eq!(catalog.skills[0].source, "Static");
+    assert_eq!(catalog.skills[0].format, "StaticCompatibility");
+    assert_eq!(catalog.skills[0].scan_verdict, "Allow");
+    assert!(catalog.skills[0].is_attachable);
     assert_eq!(submitted.task_lifecycle_state, "COMPLETED");
     assert_eq!(
         zen_agent_proto::PROTO_BOUNDARY_PHASE,

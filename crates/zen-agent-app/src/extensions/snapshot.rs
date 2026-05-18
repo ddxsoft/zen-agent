@@ -16,6 +16,13 @@ pub struct SkillSnapshot {
     pub name: String,
     pub description: String,
     pub context_titles: Vec<String>,
+    pub source: String,
+    pub format: String,
+    pub scan_verdict: String,
+    pub is_attachable: bool,
+    pub linked_file_count: u32,
+    pub required_environment_variables: Vec<String>,
+    pub required_config_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

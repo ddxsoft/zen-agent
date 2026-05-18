@@ -80,6 +80,14 @@ impl StaticExtensionCatalog {
             may_be_runtime_owner: false,
         }
     }
+
+    pub(crate) fn skill_packages(&self) -> Vec<SkillPackageDescriptor> {
+        self.skills
+            .clone()
+            .into_iter()
+            .map(Self::skill_package_from_static_skill)
+            .collect()
+    }
 }
 
 impl Default for StaticExtensionCatalog {
@@ -119,12 +127,7 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
     }
 
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
-        Ok(self
-            .skills
-            .clone()
-            .into_iter()
-            .map(Self::skill_package_from_static_skill)
-            .collect())
+        Ok(self.skill_packages())
     }
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>> {

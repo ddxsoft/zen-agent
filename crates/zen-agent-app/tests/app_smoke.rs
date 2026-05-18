@@ -15,9 +15,21 @@ async fn zen_agent_app_exposes_bounded_context_facades_from_composition_root() -
         .await?
         .expect("session should exist");
     let extensions = app.extensions().list_extensions().await?;
+    let safe_skill = extensions
+        .skills
+        .iter()
+        .find(|skill| skill.name == "skill.safe-execution")
+        .expect("static skill package should be listed");
 
     assert_eq!(fetched.session_id, started.session_id);
     assert!(!extensions.gateways.is_empty());
+    assert_eq!(safe_skill.source, "Static");
+    assert_eq!(safe_skill.format, "StaticCompatibility");
+    assert_eq!(safe_skill.scan_verdict, "Allow");
+    assert!(safe_skill.is_attachable);
+    assert_eq!(safe_skill.linked_file_count, 0);
+    assert!(safe_skill.required_environment_variables.is_empty());
+    assert!(safe_skill.required_config_keys.is_empty());
     Ok(())
 }
 

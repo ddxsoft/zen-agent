@@ -3298,7 +3298,7 @@ where
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
         let gateways = self.extension_catalog.list_gateways().await?;
         let plugins = self.extension_catalog.list_plugins().await?;
-        let skills = self.extension_catalog.list_skills().await?;
+        let skills = self.extension_catalog.list_skill_packages().await?;
 
         Ok(ExtensionsCatalogSnapshot {
             gateways: gateways
@@ -3319,13 +3319,22 @@ where
             skills: skills
                 .into_iter()
                 .map(|skill| SkillSnapshot {
-                    name: skill.name,
-                    description: skill.description,
+                    name: skill.metadata.name,
+                    description: skill.metadata.description,
                     context_titles: skill
                         .context_blocks
                         .into_iter()
                         .map(|block| block.title)
                         .collect(),
+                    source: format!("{:?}", skill.source.kind),
+                    format: format!("{:?}", skill.format),
+                    scan_verdict: format!("{:?}", skill.scan.verdict),
+                    is_attachable: skill.is_attachable,
+                    linked_file_count: skill.linked_files.len() as u32,
+                    required_environment_variables: skill
+                        .readiness
+                        .required_environment_variables,
+                    required_config_keys: skill.readiness.required_config_keys,
                 })
                 .collect(),
         })

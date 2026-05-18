@@ -336,6 +336,13 @@ impl ExtensionControl for ControlPlaneGrpc {
                     name: skill.name,
                     description: skill.description,
                     context_titles: skill.context_titles,
+                    source: skill.source,
+                    format: skill.format,
+                    scan_verdict: skill.scan_verdict,
+                    is_attachable: skill.is_attachable,
+                    linked_file_count: skill.linked_file_count,
+                    required_environment_variables: skill.required_environment_variables,
+                    required_config_keys: skill.required_config_keys,
                 })
                 .collect(),
         }))

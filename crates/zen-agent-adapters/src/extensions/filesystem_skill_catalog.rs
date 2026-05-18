@@ -477,6 +477,9 @@ impl FilesystemSkillCatalog {
 
     fn merged_packages(&self) -> Result<Vec<SkillPackageDescriptor>> {
         let mut merged = BTreeMap::new();
+        for package in self.static_catalog.skill_packages() {
+            merged.insert(package.metadata.name.clone(), package);
+        }
         Self::load_packages_from_dir(
             &self.profile_skills_dir,
             SkillPackageSourceKind::Profile,

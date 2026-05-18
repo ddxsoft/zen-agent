@@ -167,6 +167,13 @@ message SkillDescriptor {
   string name = 1;
   string description = 2;
   repeated string context_titles = 3;
+  string source = 4;
+  string format = 5;
+  string scan_verdict = 6;
+  bool is_attachable = 7;
+  uint32 linked_file_count = 8;
+  repeated string required_environment_variables = 9;
+  repeated string required_config_keys = 10;
 }
 
 message ListExtensionsRequest {}

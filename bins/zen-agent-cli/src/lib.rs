@@ -1456,9 +1456,16 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
         .into_iter()
         .map(|skill| {
             format!(
-                "skill: {}\n  context_titles: {}",
+                "skill: {}\n  context_titles: {}\n  source: {}\n  format: {}\n  scan_verdict: {}\n  is_attachable: {}\n  linked_file_count: {}\n  required_environment_variables: {}\n  required_config_keys: {}",
                 skill.name,
-                skill.context_titles.join(",")
+                skill.context_titles.join(","),
+                skill.source,
+                skill.format,
+                skill.scan_verdict,
+                skill.is_attachable,
+                skill.linked_file_count,
+                skill.required_environment_variables.join(","),
+                skill.required_config_keys.join(",")
             )
         })
         .collect::<Vec<_>>();

@@ -57,7 +57,26 @@ async fn grpc_list_extensions_returns_gateway_plugin_and_skill_catalog() -> Resu
 
     assert_eq!(reply.gateways[0].name, "gateway.loopback");
     assert_eq!(reply.plugins[0].name, "plugin.control-plane-observer");
-    assert_eq!(reply.skills[0].name, "skill.safe-execution");
+    let safe = reply
+        .skills
+        .iter()
+        .find(|skill| skill.name == "skill.safe-execution")
+        .expect("safe execution skill");
+    assert_eq!(safe.source, "Profile");
+    assert_eq!(safe.format, "LegacyJsonDescriptor");
+    assert_eq!(safe.scan_verdict, "Allow");
+    assert!(safe.is_attachable);
+    assert_eq!(safe.linked_file_count, 0);
+    assert!(safe.required_environment_variables.is_empty());
+    assert!(safe.required_config_keys.is_empty());
+
+    let workspace = reply
+        .skills
+        .iter()
+        .find(|skill| skill.name == "skill.workspace-research")
+        .expect("workspace skill");
+    assert_eq!(workspace.source, "Profile");
+    assert_eq!(workspace.format, "LegacyJsonDescriptor");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -98,6 +117,10 @@ async fn list_extensions_includes_filesystem_skill_titles_from_profile() -> Resu
         skill.description,
         "Bias toward workspace-grounded reasoning."
     );
+    assert_eq!(skill.source, "Profile");
+    assert_eq!(skill.format, "LegacyJsonDescriptor");
+    assert_eq!(skill.scan_verdict, "Allow");
+    assert!(skill.is_attachable);
 
     let _ = shutdown_tx.send(());
     server_task.await??;

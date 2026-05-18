@@ -439,6 +439,13 @@ pub struct SkillSnapshot {
     pub name: String,
     pub description: String,
     pub context_titles: Vec<String>,
+    pub source: String,
+    pub format: String,
+    pub scan_verdict: String,
+    pub is_attachable: bool,
+    pub linked_file_count: u32,
+    pub required_environment_variables: Vec<String>,
+    pub required_config_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1150,6 +1157,13 @@ pub async fn list_extensions(endpoint: String) -> Result<ExtensionsCatalogSnapsh
                 name: skill.name,
                 description: skill.description,
                 context_titles: skill.context_titles,
+                source: skill.source,
+                format: skill.format,
+                scan_verdict: skill.scan_verdict,
+                is_attachable: skill.is_attachable,
+                linked_file_count: skill.linked_file_count,
+                required_environment_variables: skill.required_environment_variables,
+                required_config_keys: skill.required_config_keys,
             })
             .collect(),
     })
