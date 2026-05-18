@@ -258,6 +258,12 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             rollout_state TEXT NOT NULL,
             rollback_target_version_id TEXT,
             operator_note TEXT NOT NULL,
+            filesystem_provenance_kind TEXT,
+            filesystem_package_name TEXT,
+            filesystem_package_version TEXT,
+            filesystem_package_path TEXT,
+            filesystem_operator_note TEXT,
+            filesystem_recorded_at TEXT,
             usage_count INTEGER NOT NULL DEFAULT 0,
             successful_usage_count INTEGER NOT NULL DEFAULT 0,
             failed_usage_count INTEGER NOT NULL DEFAULT 0,
@@ -278,6 +284,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_column(
+        pool,
+        "skill_versions",
+        "filesystem_provenance_kind",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "skill_versions", "filesystem_package_name", "TEXT").await?;
+    ensure_column(
+        pool,
+        "skill_versions",
+        "filesystem_package_version",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(pool, "skill_versions", "filesystem_package_path", "TEXT").await?;
+    ensure_column(pool, "skill_versions", "filesystem_operator_note", "TEXT").await?;
+    ensure_column(pool, "skill_versions", "filesystem_recorded_at", "TEXT").await?;
 
     sqlx::query(
         r#"

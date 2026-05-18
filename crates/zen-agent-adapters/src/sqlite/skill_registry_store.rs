@@ -4,7 +4,8 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SkillCandidateId, SkillContextBlock, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance,
+    SkillFilesystemProvenanceKind, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
     SkillVersionRolloutState,
 };
@@ -68,6 +69,13 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
 
     async fn create_skill_version(&self, version: SkillVersion) -> Result<SkillVersion> {
         version.validate()?;
+        let filesystem_provenance = version.filesystem_provenance.as_ref();
+        let filesystem_package_path = filesystem_provenance.and_then(|provenance| {
+            provenance
+                .source_package_path
+                .as_ref()
+                .or(provenance.exported_package_path.as_ref())
+        });
 
         sqlx::query(
             r#"
@@ -81,6 +89,12 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
                 rollout_state,
                 rollback_target_version_id,
                 operator_note,
+                filesystem_provenance_kind,
+                filesystem_package_name,
+                filesystem_package_version,
+                filesystem_package_path,
+                filesystem_operator_note,
+                filesystem_recorded_at,
                 usage_count,
                 successful_usage_count,
                 failed_usage_count,
@@ -89,7 +103,7 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
             "#,
         )
         .bind(version.skill_version_id.0.to_string())
@@ -111,6 +125,16 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
                 .map(|id| id.0.to_string()),
         )
         .bind(version.operator_note.clone())
+        .bind(filesystem_provenance.map(|provenance| provenance.kind.as_str()))
+        .bind(filesystem_provenance.map(|provenance| provenance.package_name.clone()))
+        .bind(filesystem_provenance.map(|provenance| provenance.package_version.clone()))
+        .bind(filesystem_package_path.cloned())
+        .bind(filesystem_provenance.map(|provenance| provenance.operator_note.clone()))
+        .bind(
+            filesystem_provenance
+                .map(|provenance| format_timestamp(provenance.recorded_at))
+                .transpose()?,
+        )
         .bind(version.effectiveness.usage_count as i64)
         .bind(version.effectiveness.successful_usage_count as i64)
         .bind(version.effectiveness.failed_usage_count as i64)
@@ -169,7 +193,9 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT skill_version_id, skill_registry_entry_id, version, source_candidate_id,
                    content_hash, context_blocks_json, rollout_state, rollback_target_version_id,
-                   operator_note, usage_count, successful_usage_count, failed_usage_count,
+                   operator_note, filesystem_provenance_kind, filesystem_package_name,
+                   filesystem_package_version, filesystem_package_path, filesystem_operator_note,
+                   filesystem_recorded_at, usage_count, successful_usage_count, failed_usage_count,
                    operator_correction_count, latest_outcome, created_at, updated_at
             FROM skill_versions
             WHERE skill_version_id = ?1
@@ -228,7 +254,9 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT skill_version_id, skill_registry_entry_id, version, source_candidate_id,
                    content_hash, context_blocks_json, rollout_state, rollback_target_version_id,
-                   operator_note, usage_count, successful_usage_count, failed_usage_count,
+                   operator_note, filesystem_provenance_kind, filesystem_package_name,
+                   filesystem_package_version, filesystem_package_path, filesystem_operator_note,
+                   filesystem_recorded_at, usage_count, successful_usage_count, failed_usage_count,
                    operator_correction_count, latest_outcome, created_at, updated_at
             FROM skill_versions
             WHERE skill_registry_entry_id = ?1
@@ -247,7 +275,9 @@ impl SkillRegistryStorePort for SqliteRuntimeStateStore {
             r#"
             SELECT v.skill_version_id, v.skill_registry_entry_id, v.version, v.source_candidate_id,
                    v.content_hash, v.context_blocks_json, v.rollout_state, v.rollback_target_version_id,
-                   v.operator_note, v.usage_count, v.successful_usage_count, v.failed_usage_count,
+                   v.operator_note, v.filesystem_provenance_kind, v.filesystem_package_name,
+                   v.filesystem_package_version, v.filesystem_package_path, v.filesystem_operator_note,
+                   v.filesystem_recorded_at, v.usage_count, v.successful_usage_count, v.failed_usage_count,
                    v.operator_correction_count, v.latest_outcome, v.created_at, v.updated_at
             FROM skill_versions v
             INNER JOIN skill_registry_entries e
@@ -441,6 +471,8 @@ fn map_skill_registry_entry_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillReg
 }
 
 fn map_skill_version_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillVersion> {
+    let content_hash: String = row.get("content_hash");
+    let filesystem_provenance = map_skill_filesystem_provenance(&row, content_hash.clone())?;
     Ok(SkillVersion {
         skill_version_id: SkillVersionId(Uuid::parse_str(row.get::<&str, _>("skill_version_id"))?),
         skill_registry_entry_id: SkillRegistryEntryId(Uuid::parse_str(
@@ -451,7 +483,7 @@ fn map_skill_version_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillVersion> {
             .get::<Option<String>, _>("source_candidate_id")
             .map(|value| Uuid::parse_str(&value).map(SkillCandidateId))
             .transpose()?,
-        content_hash: row.get("content_hash"),
+        content_hash,
         context_blocks: serde_json::from_str::<Vec<SkillContextBlock>>(
             row.get::<&str, _>("context_blocks_json"),
         )?,
@@ -461,6 +493,7 @@ fn map_skill_version_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillVersion> {
             .map(|value| Uuid::parse_str(&value).map(SkillVersionId))
             .transpose()?,
         operator_note: row.get("operator_note"),
+        filesystem_provenance,
         effectiveness: SkillVersionEffectiveness {
             usage_count: row.get::<i64, _>("usage_count") as u64,
             successful_usage_count: row.get::<i64, _>("successful_usage_count") as u64,
@@ -473,12 +506,56 @@ fn map_skill_version_row(row: sqlx::sqlite::SqliteRow) -> Result<SkillVersion> {
     })
 }
 
+fn map_skill_filesystem_provenance(
+    row: &sqlx::sqlite::SqliteRow,
+    content_hash: String,
+) -> Result<Option<SkillFilesystemProvenance>> {
+    let Some(kind) = row.get::<Option<String>, _>("filesystem_provenance_kind") else {
+        return Ok(None);
+    };
+    let kind = parse_skill_filesystem_provenance_kind(&kind)?;
+    let package_path: Option<String> = row.get("filesystem_package_path");
+    let (source_package_path, exported_package_path) = match kind {
+        SkillFilesystemProvenanceKind::ImportedPackage => (package_path, None),
+        SkillFilesystemProvenanceKind::ExportedPackage => (None, package_path),
+    };
+    let recorded_at = row
+        .get::<Option<String>, _>("filesystem_recorded_at")
+        .ok_or_else(|| anyhow!("filesystem_recorded_at missing for skill provenance"))
+        .and_then(|value| parse_timestamp(&value))?;
+
+    Ok(Some(SkillFilesystemProvenance {
+        kind,
+        package_name: row
+            .get::<Option<String>, _>("filesystem_package_name")
+            .unwrap_or_default(),
+        package_version: row
+            .get::<Option<String>, _>("filesystem_package_version")
+            .unwrap_or_default(),
+        source_package_path,
+        exported_package_path,
+        content_hash,
+        operator_note: row
+            .get::<Option<String>, _>("filesystem_operator_note")
+            .unwrap_or_default(),
+        recorded_at,
+    }))
+}
+
 fn parse_skill_registry_entry_state(value: &str) -> Result<SkillRegistryEntryState> {
     match value {
         "ACTIVE" => Ok(SkillRegistryEntryState::Active),
         "DISABLED" => Ok(SkillRegistryEntryState::Disabled),
         "RETIRED" => Ok(SkillRegistryEntryState::Retired),
         _ => Err(anyhow!("unknown skill registry entry state: {value}")),
+    }
+}
+
+fn parse_skill_filesystem_provenance_kind(value: &str) -> Result<SkillFilesystemProvenanceKind> {
+    match value {
+        "IMPORTED_PACKAGE" => Ok(SkillFilesystemProvenanceKind::ImportedPackage),
+        "EXPORTED_PACKAGE" => Ok(SkillFilesystemProvenanceKind::ExportedPackage),
+        _ => Err(anyhow!("unknown filesystem_provenance_kind: {value}")),
     }
 }
 
