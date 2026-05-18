@@ -46,3 +46,41 @@ fn tool_metadata_enum_string_values_are_stable() {
     assert_eq!(ToolAvailability::Disabled.as_str(), "disabled");
     assert_eq!(ToolAvailability::Degraded.as_str(), "degraded");
 }
+
+#[test]
+fn native_tool_constructor_sets_metadata_defaults() {
+    let spec = ToolSpec::native(
+        "native.echo",
+        "Echo text for smoke testing",
+        ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+    );
+
+    assert_eq!(spec.category, ToolCategory::System);
+    assert_eq!(spec.scope, ToolScope::ModelVisible);
+    assert_eq!(spec.permission_level, ToolPermissionLevel::None);
+    assert_eq!(spec.toolset, "core");
+    assert!(spec.required_sandbox_capabilities.is_empty());
+    assert!(!spec.requires_approval_hint);
+    assert_eq!(spec.max_result_bytes, Some(16 * 1024));
+    assert_eq!(spec.default_compaction_rule, "builtin_default");
+    assert!(spec.concurrency_safe);
+    assert_eq!(spec.source, ToolSource::StaticBuiltin);
+    assert_eq!(spec.availability, ToolAvailability::Available);
+}
+
+#[test]
+fn legacy_compat_constructor_sets_legacy_metadata_defaults() {
+    let spec = ToolSpec::legacy_compat(
+        "legacy.echo",
+        "Echo text through legacy compatibility",
+        ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+    );
+
+    assert_eq!(spec.category, ToolCategory::Legacy);
+    assert_eq!(spec.scope, ToolScope::ModelVisible);
+    assert_eq!(spec.permission_level, ToolPermissionLevel::None);
+    assert_eq!(spec.toolset, "legacy");
+    assert_eq!(spec.source, ToolSource::LegacyCompat);
+    assert_eq!(spec.availability, ToolAvailability::Available);
+    assert!(!spec.is_high_frequency);
+}

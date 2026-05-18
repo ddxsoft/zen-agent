@@ -155,6 +155,17 @@ pub struct ToolSpec {
     pub execution_mode: ToolExecutionMode,
     pub input_schema: ToolInputSchema,
     pub is_high_frequency: bool,
+    pub category: ToolCategory,
+    pub scope: ToolScope,
+    pub permission_level: ToolPermissionLevel,
+    pub toolset: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_hint: bool,
+    pub max_result_bytes: Option<usize>,
+    pub default_compaction_rule: String,
+    pub concurrency_safe: bool,
+    pub source: ToolSource,
+    pub availability: ToolAvailability,
 }
 
 impl ToolSpec {
@@ -169,6 +180,17 @@ impl ToolSpec {
             execution_mode: ToolExecutionMode::Native,
             input_schema,
             is_high_frequency: true,
+            category: ToolCategory::System,
+            scope: ToolScope::ModelVisible,
+            permission_level: ToolPermissionLevel::None,
+            toolset: "core".to_owned(),
+            required_sandbox_capabilities: Vec::new(),
+            requires_approval_hint: false,
+            max_result_bytes: Some(16 * 1024),
+            default_compaction_rule: "builtin_default".to_owned(),
+            concurrency_safe: true,
+            source: ToolSource::StaticBuiltin,
+            availability: ToolAvailability::Available,
         }
     }
 
@@ -183,6 +205,17 @@ impl ToolSpec {
             execution_mode: ToolExecutionMode::LegacyCompat,
             input_schema,
             is_high_frequency: false,
+            category: ToolCategory::Legacy,
+            scope: ToolScope::ModelVisible,
+            permission_level: ToolPermissionLevel::None,
+            toolset: "legacy".to_owned(),
+            required_sandbox_capabilities: Vec::new(),
+            requires_approval_hint: false,
+            max_result_bytes: Some(16 * 1024),
+            default_compaction_rule: "builtin_default".to_owned(),
+            concurrency_safe: true,
+            source: ToolSource::LegacyCompat,
+            availability: ToolAvailability::Available,
         }
     }
 }
