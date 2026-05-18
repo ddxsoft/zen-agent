@@ -863,14 +863,26 @@ pub fn render_skill_lifecycle_to_string(
                             .versions
                             .iter()
                             .map(|version| {
-                                format!(
-                                    "v{} {} usage={} success={} failed={}",
-                                    version.version,
-                                    version.rollout_state,
-                                    version.usage_count,
-                                    version.successful_usage_count,
-                                    version.failed_usage_count
-                                )
+                                if version.filesystem_provenance_kind.is_some() {
+                                    format!(
+                                        "v{} {} {}",
+                                        version.version,
+                                        version.rollout_state,
+                                        format_skill_version_filesystem_provenance(
+                                            version,
+                                            entry.active_version_id.as_deref()
+                                        )
+                                    )
+                                } else {
+                                    format!(
+                                        "v{} {} usage={} success={} failed={}",
+                                        version.version,
+                                        version.rollout_state,
+                                        version.usage_count,
+                                        version.successful_usage_count,
+                                        version.failed_usage_count
+                                    )
+                                }
                             })
                             .collect::<Vec<_>>()
                             .join(" | ");
@@ -902,6 +914,39 @@ pub fn render_skill_lifecycle_to_string(
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+fn format_skill_version_filesystem_provenance(
+    version: &crate::client::SkillVersionSnapshot,
+    active_version_id: Option<&str>,
+) -> String {
+    let Some(kind) = version.filesystem_provenance_kind.as_deref() else {
+        return String::new();
+    };
+
+    let mut parts = Vec::new();
+    parts.push(format!("fs={kind}"));
+    if let Some(package_name) = version.filesystem_package_name.as_deref() {
+        parts.push(format!("package={package_name}"));
+    }
+    let short_hash = short_content_hash(&version.content_hash);
+    if !short_hash.is_empty() {
+        parts.push(format!("hash={short_hash}"));
+    }
+    if let Some(package_path) = version.filesystem_package_path.as_deref() {
+        parts.push(format!("path={package_path}"));
+    }
+    if active_version_id == Some(version.skill_version_id.as_str())
+        && version.rollout_state == "ACTIVE"
+    {
+        parts.push("export=ready".to_owned());
+    }
+
+    parts.join(" ")
+}
+
+fn short_content_hash(content_hash: &str) -> String {
+    content_hash.chars().take(13).collect()
 }
 
 pub fn draw_transcript_dashboard(frame: &mut Frame, snapshot: &SessionTranscriptSnapshot) {

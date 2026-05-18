@@ -909,6 +909,12 @@ fn tui_renders_skill_lifecycle_registry() {
                 successful_usage_count: 2,
                 failed_usage_count: 1,
                 latest_outcome: Some("COMPLETED".to_owned()),
+                filesystem_provenance_kind: None,
+                filesystem_package_name: None,
+                filesystem_package_version: None,
+                filesystem_package_path: None,
+                filesystem_operator_note: None,
+                content_hash: String::new(),
             }],
         }],
         120,
@@ -919,6 +925,43 @@ fn tui_renders_skill_lifecycle_registry() {
     assert!(rendered.contains("skill.lifecycle.concise-planning"));
     assert!(rendered.contains("ACTIVE"));
     assert!(rendered.contains("usage=3"));
+}
+
+#[test]
+fn tui_renders_skill_lifecycle_filesystem_provenance() {
+    let rendered = zen_agent_tui::ui::render_skill_lifecycle_to_string(
+        &[zen_agent_tui::client::SkillRegistryEntrySnapshot {
+            skill_registry_entry_id: "entry-1".to_owned(),
+            stable_name: "skill.lifecycle.planner".to_owned(),
+            state: "ACTIVE".to_owned(),
+            active_version_id: Some("version-1".to_owned()),
+            versions: vec![zen_agent_tui::client::SkillVersionSnapshot {
+                skill_version_id: "version-1".to_owned(),
+                version: 1,
+                rollout_state: "ACTIVE".to_owned(),
+                usage_count: 0,
+                successful_usage_count: 0,
+                failed_usage_count: 0,
+                latest_outcome: None,
+                filesystem_provenance_kind: Some("IMPORTED_PACKAGE".to_owned()),
+                filesystem_package_name: Some("skill.planner".to_owned()),
+                filesystem_package_version: Some("0.5.4".to_owned()),
+                filesystem_package_path: Some("skills/planner".to_owned()),
+                filesystem_operator_note: Some("imported by operator".to_owned()),
+                content_hash: "sha256:1234567890abcdef".to_owned(),
+            }],
+        }],
+        160,
+        20,
+    );
+
+    assert!(rendered.contains("skill.lifecycle.planner"));
+    assert!(rendered.contains("v1 ACTIVE"));
+    assert!(rendered.contains("fs=IMPORTED_PACKAGE"));
+    assert!(rendered.contains("package=skill.planner"));
+    assert!(rendered.contains("path=skills/planner"));
+    assert!(rendered.contains("hash=sha256:123456"));
+    assert!(rendered.contains("export=ready"));
 }
 
 #[test]

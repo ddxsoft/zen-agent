@@ -256,11 +256,17 @@ pub struct LearningIntentSnapshot {
 pub struct SkillVersionSnapshot {
     pub skill_version_id: String,
     pub version: u32,
+    pub content_hash: String,
     pub rollout_state: String,
     pub usage_count: u64,
     pub successful_usage_count: u64,
     pub failed_usage_count: u64,
     pub latest_outcome: Option<String>,
+    pub filesystem_provenance_kind: Option<String>,
+    pub filesystem_package_name: Option<String>,
+    pub filesystem_package_version: Option<String>,
+    pub filesystem_package_path: Option<String>,
+    pub filesystem_operator_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2323,11 +2329,17 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
     SkillVersionSnapshot {
         skill_version_id: version.skill_version_id,
         version: version.version,
+        content_hash: version.content_hash,
         rollout_state: version.rollout_state,
         usage_count: version.usage_count,
         successful_usage_count: version.successful_usage_count,
         failed_usage_count: version.failed_usage_count,
         latest_outcome: non_empty(version.latest_outcome),
+        filesystem_provenance_kind: non_empty(version.filesystem_provenance_kind),
+        filesystem_package_name: non_empty(version.filesystem_package_name),
+        filesystem_package_version: non_empty(version.filesystem_package_version),
+        filesystem_package_path: non_empty(version.filesystem_package_path),
+        filesystem_operator_note: non_empty(version.filesystem_operator_note),
     }
 }
 
