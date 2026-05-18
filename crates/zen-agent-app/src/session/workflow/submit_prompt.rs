@@ -8,7 +8,9 @@ use zen_agent_domain::{
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
-    session::workflow::skill_context::render_skill_context,
+    session::workflow::skill_context::{
+        render_available_skill_index, render_skill_context, SkillIndexEntry,
+    },
 };
 
 const M3_DEFAULT_MAX_CONTEXT_UNITS: u32 = 8_000;
@@ -82,6 +84,7 @@ pub fn assemble_turn_messages(
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -93,6 +96,7 @@ pub fn assemble_turn_messages(
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
+        skill_index,
         channel_evidence,
         compressed_context,
         replay_events,
@@ -116,6 +120,7 @@ pub fn assemble_turn_messages_with_trace(
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -133,6 +138,7 @@ pub fn assemble_turn_messages_with_trace(
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
+        skill_index,
         channel_evidence,
         compressed_context,
         replay_events,
@@ -160,6 +166,7 @@ pub fn assemble_replay_messages(
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -170,6 +177,7 @@ pub fn assemble_replay_messages(
         memory_evidence_chunks,
         profile_facts,
         skill_blocks,
+        skill_index,
         channel_evidence,
         compressed_context,
         replay_events,
@@ -193,6 +201,7 @@ pub fn assemble_replay_messages_with_trace(
     memory_evidence_chunks: &[MemoryEvidenceChunk],
     profile_facts: &[ProfileFact],
     skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
@@ -210,6 +219,7 @@ pub fn assemble_replay_messages_with_trace(
     system.push_str(&render_memory_context(memories));
     system.push_str(&render_profile_context(profile_facts));
     system.push_str(&render_skill_context(skill_blocks));
+    system.push_str(&render_available_skill_index(skill_index));
     system.push_str(&render_channel_prompt_evidence(channel_evidence));
     system.push_str(&render_memory_evidence_summary(memory_evidence_chunks));
     if let Some(block) = compressed_context {
@@ -246,7 +256,8 @@ pub fn assemble_replay_messages_with_trace(
             | RuntimeEventKind::DraftFollowUpResumeBlocked
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::PromptGuardVerdictRecorded
-            | RuntimeEventKind::SkillContextAttached => {}
+            | RuntimeEventKind::SkillContextAttached
+            | RuntimeEventKind::SkillContextSkipped => {}
             RuntimeEventKind::ToolCallCompleted => {
                 let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
                 messages.push(ModelMessage::tool(

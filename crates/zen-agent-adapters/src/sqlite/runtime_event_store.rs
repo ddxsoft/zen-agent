@@ -118,6 +118,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "SessionResumed" => Ok(RuntimeEventKind::SessionResumed),
         "GatewayIngressReceived" => Ok(RuntimeEventKind::GatewayIngressReceived),
         "SkillContextAttached" => Ok(RuntimeEventKind::SkillContextAttached),
+        "SkillContextSkipped" => Ok(RuntimeEventKind::SkillContextSkipped),
         "PolicyDecisionRecorded" => Ok(RuntimeEventKind::PolicyDecisionRecorded),
         "SandboxProfileSelected" => Ok(RuntimeEventKind::SandboxProfileSelected),
         "ToolCallRequested" => Ok(RuntimeEventKind::ToolCallRequested),

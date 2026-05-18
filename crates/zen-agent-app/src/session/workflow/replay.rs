@@ -35,7 +35,8 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::DraftFollowUpResumeBlocked
             | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
             | RuntimeEventKind::PromptGuardVerdictRecorded
-            | RuntimeEventKind::SkillContextAttached => {}
+            | RuntimeEventKind::SkillContextAttached
+            | RuntimeEventKind::SkillContextSkipped => {}
             RuntimeEventKind::PolicyDecisionRecorded
             | RuntimeEventKind::SandboxProfileSelected
             | RuntimeEventKind::ToolCallRequested
@@ -111,7 +112,10 @@ where
     E: RuntimeEventStorePort,
     P: ContextProjectionStorePort,
 {
-    match projection_store.get_latest_session_projection(session_id).await {
+    match projection_store
+        .get_latest_session_projection(session_id)
+        .await
+    {
         Ok(Some(projection)) => {
             let replay_events = event_store
                 .list_session_events_after(session_id, projection.through_sequence_no)
@@ -137,7 +141,10 @@ where
         Ok(None) => {}
         Err(_) => {
             let prior_events = event_store.list_session_events(session_id).await?;
-            let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+            let latest_sequence_no = prior_events
+                .last()
+                .map(|event| event.sequence_no)
+                .unwrap_or(0);
 
             return Ok(SessionPromptContext {
                 compressed_block: None,
@@ -157,7 +164,10 @@ where
     let prior_events = event_store.list_session_events(session_id).await?;
     let transcript_items = project_transcript(&prior_events)?;
     let decision = compress_transcript_for_context(&transcript_items, policy);
-    let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+    let latest_sequence_no = prior_events
+        .last()
+        .map(|event| event.sequence_no)
+        .unwrap_or(0);
 
     if let (Some(through_sequence_no), Some(compressed_transcript)) = (
         decision.through_sequence_no,

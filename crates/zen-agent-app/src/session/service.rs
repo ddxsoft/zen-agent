@@ -3,11 +3,11 @@ use zen_agent_domain::{ChatCompletionRequest, ModelMessage};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -23,10 +23,54 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct SessionAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct SessionAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -58,7 +102,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -146,6 +211,10 @@ where
         session_id: &str,
     ) -> Result<SessionDiagnosticsSnapshot> {
         self.runtime.inspect_session_diagnostics(session_id).await
+    }
+
+    pub fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
+        self.runtime.disable_skill_package_for_test(skill_name);
     }
 }
 

@@ -3,8 +3,9 @@ use zen_agent_domain::{
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
     ContextSignalEmittedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
     NormalizedProviderError, ProviderErrorClassifiedPayload, RuntimeEventKind,
-    SessionInterruptedPayload, SessionResumedPayload, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    SessionInterruptedPayload, SessionResumedPayload, SkillContextSkippedPayload,
+    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    ToolCallStartedPayload,
 };
 
 fn assert_runtime_event_domain_smoke() {
@@ -111,6 +112,32 @@ fn assert_runtime_event_domain_smoke() {
 #[test]
 fn runtime_event_domain_smoke() {
     assert_runtime_event_domain_smoke();
+}
+
+#[test]
+fn skill_context_skipped_payload_carries_bounded_reason() -> anyhow::Result<()> {
+    let payload = SkillContextSkippedPayload {
+        task_id: "task-1".to_owned(),
+        skill_name: "skill.requires-missing-toolset".to_owned(),
+        skill_version_id: None,
+        source: Some("filesystem".to_owned()),
+        reason_code: "missing_required_toolset".to_owned(),
+        reason: "missing required toolsets: browser".to_owned(),
+    };
+
+    assert_eq!(
+        RuntimeEventKind::SkillContextSkipped.as_str(),
+        "SkillContextSkipped"
+    );
+    let encoded = serde_json::to_string(&payload)?;
+    assert!(encoded.contains("\"reason_code\":\"missing_required_toolset\""));
+    assert!(!encoded.contains("SECRET_VALUE"));
+
+    let decoded: SkillContextSkippedPayload = serde_json::from_str(&encoded)?;
+    assert_eq!(decoded.reason_code, "missing_required_toolset");
+    assert_eq!(decoded.source.as_deref(), Some("filesystem"));
+    assert!(!decoded.reason.contains("SECRET_VALUE"));
+    Ok(())
 }
 
 #[test]

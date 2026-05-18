@@ -96,8 +96,9 @@ pub use runtime_event::{
     PolicyDecisionRecordedPayload, PromptGuardVerdictRecordedPayload,
     ProviderErrorClassifiedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
-    SkillContextAttachedPayload, TaskStateChangedPayload, ToolCallCompletedPayload,
-    ToolCallRequestedPayload, ToolCallStartedPayload, UserPromptSubmittedPayload,
+    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskStateChangedPayload,
+    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
+    UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};

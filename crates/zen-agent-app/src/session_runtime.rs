@@ -42,8 +42,8 @@ use zen_agent_domain::{
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
     SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
-    SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
+    SkillContextSkippedPayload, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId,
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
     TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload,
     ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
@@ -115,6 +115,11 @@ use crate::{
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
+    session::workflow::skill_attachment::{
+        resolve_skill_attachments as resolve_session_skill_attachments,
+        SkillAttachmentPolicySource, SkillAttachmentResolution,
+    },
+    session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
     },
@@ -199,14 +204,6 @@ enum RegisteredToolCallAppOutcome {
 }
 
 const MAX_MODEL_TOOL_TURNS: usize = 4;
-
-#[derive(Debug, Clone)]
-struct SkillAttachment {
-    skill_name: String,
-    blocks: Vec<SkillContextBlock>,
-    skill_version_id: Option<String>,
-    source: String,
-}
 
 #[derive(Debug, Clone)]
 struct GatewayIngressContext {
@@ -356,6 +353,7 @@ pub struct SessionRuntimeAppService<
     autonomy_store: U,
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
+    skill_attachment_policy_source: SkillAttachmentPolicySource,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -418,7 +416,13 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             autonomy_store,
             workspace_root,
             session_tool_budget_limit,
+            skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
         }
+    }
+
+    pub(crate) fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
+        self.skill_attachment_policy_source
+            .disable_for_test(skill_name);
     }
 }
 
@@ -2741,7 +2745,7 @@ where
                     .submit_prompt_for_session(
                         session,
                         prompt_text,
-                        Vec::new(),
+                        SkillAttachmentResolution::default(),
                         None,
                         None,
                         PromptExecutionMode::DraftOnlyNoTools,
@@ -3278,11 +3282,11 @@ where
         if session.lifecycle_state == SessionLifecycleState::Interrupted {
             return Err(anyhow!("session interrupted"));
         }
-        let attachments = self.resolve_skill_attachments(&skill_names).await?;
+        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
         self.submit_prompt_for_session(
             session,
             prompt_text,
-            attachments,
+            skill_resolution,
             None,
             None,
             PromptExecutionMode::Normal,
@@ -3344,7 +3348,13 @@ where
             return Err(anyhow!("gateway not found"));
         };
 
-        let attachments = self.resolve_skill_attachments(&skill_names).await?;
+        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
+        let applied_skills = skill_resolution
+            .attached
+            .iter()
+            .filter(|attachment| attachment.source != "lifecycle")
+            .map(|attachment| attachment.skill_name.clone())
+            .collect();
 
         let existing_binding = self
             .gateway_binding_store
@@ -3379,7 +3389,7 @@ where
             .submit_prompt_for_session(
                 session,
                 prompt_text,
-                attachments,
+                skill_resolution,
                 Some(GatewayIngressContext {
                     gateway_name,
                     external_thread_id,
@@ -3395,7 +3405,7 @@ where
             task_id: result.task_id,
             task_lifecycle_state: result.task_lifecycle_state,
             created_session,
-            applied_skills: skill_names,
+            applied_skills,
         })
     }
 
@@ -3841,12 +3851,12 @@ where
             .gateway_binding_store
             .record_ingress_diagnostic(diagnostic)
             .await?;
-        let attachments = self.resolve_skill_attachments(&skill_names).await?;
+        let skill_resolution = self.resolve_skill_attachments(&skill_names).await?;
         let result = self
             .submit_prompt_for_session(
                 session,
                 prompt_text,
-                attachments,
+                skill_resolution,
                 Some(GatewayIngressContext {
                     gateway_name: adapter_id.clone(),
                     external_thread_id: external_thread_id.clone(),
@@ -4583,46 +4593,22 @@ where
     async fn resolve_skill_attachments(
         &self,
         skill_names: &[String],
-    ) -> Result<Vec<SkillAttachment>> {
-        let mut attachments = Vec::new();
-        for skill_name in skill_names {
-            let Some(skill) = self.extension_catalog.get_skill(skill_name).await? else {
-                return Err(anyhow!("skill not found: {skill_name}"));
-            };
-            attachments.push(SkillAttachment {
-                skill_name: skill.name,
-                blocks: skill.context_blocks,
-                skill_version_id: None,
-                source: "filesystem".to_owned(),
-            });
-        }
-        let active_versions = self
-            .skill_registry_store
-            .list_active_skill_versions()
-            .await?;
-        for version in active_versions {
-            let Some(entry) = self
-                .skill_registry_store
-                .get_skill_registry_entry(&version.skill_registry_entry_id)
-                .await?
-            else {
-                continue;
-            };
-            attachments.push(SkillAttachment {
-                skill_name: entry.stable_name,
-                blocks: version.context_blocks,
-                skill_version_id: Some(version.skill_version_id.0.to_string()),
-                source: "lifecycle".to_owned(),
-            });
-        }
-        Ok(attachments)
+    ) -> Result<SkillAttachmentResolution> {
+        resolve_session_skill_attachments(
+            skill_names,
+            &self.tool_registry,
+            &self.extension_catalog,
+            &self.skill_registry_store,
+            self.skill_attachment_policy_source.snapshot(),
+        )
+        .await
     }
 
     async fn submit_prompt_for_session(
         &self,
         session: SessionRecord,
         prompt_text: String,
-        skill_attachments: Vec<SkillAttachment>,
+        skill_resolution: SkillAttachmentResolution,
         gateway_ingress: Option<GatewayIngressContext>,
         channel_evidence: Option<ChannelPromptEvidenceInput>,
         prompt_mode: PromptExecutionMode,
@@ -4860,7 +4846,28 @@ where
             return Err(anyhow!(reason));
         }
 
-        for attachment in &skill_attachments {
+        for skipped in &skill_resolution.skipped {
+            self.runtime_event_store
+                .append_event(RuntimeEventRecord {
+                    event_id: RuntimeEventId(Uuid::new_v4()),
+                    session_id: session.session_id.clone(),
+                    sequence_no: next_sequence_no,
+                    event_kind: RuntimeEventKind::SkillContextSkipped,
+                    payload_json: serde_json::to_string(&SkillContextSkippedPayload {
+                        task_id: planned_task.task_id.0.to_string(),
+                        skill_name: skipped.skill_name.clone(),
+                        skill_version_id: skipped.skill_version_id.clone(),
+                        source: Some(skipped.source.clone()),
+                        reason_code: skipped.reason_code.clone(),
+                        reason: skipped.reason.clone(),
+                    })?,
+                    recorded_at: OffsetDateTime::now_utc(),
+                })
+                .await?;
+            next_sequence_no += 1;
+        }
+
+        for attachment in &skill_resolution.attached {
             self.runtime_event_store
                 .append_event(RuntimeEventRecord {
                     event_id: RuntimeEventId(Uuid::new_v4()),
@@ -4974,10 +4981,12 @@ where
             }
         }
 
-        let skill_blocks: Vec<SkillContextBlock> = skill_attachments
+        let skill_blocks: Vec<SkillContextBlock> = skill_resolution
+            .attached
             .iter()
             .flat_map(|attachment| attachment.blocks.clone())
             .collect();
+        let skill_index = load_skill_index_entries(&self.extension_catalog).await;
         let mut recovery_note = build_recovery_note(
             &prompt_context,
             &memory_recall_state,
@@ -5004,6 +5013,7 @@ where
             &memory_evidence_chunks,
             &profile_facts,
             &skill_blocks,
+            &skill_index,
             channel_evidence_snapshot.as_ref(),
             prompt_context.compressed_block.as_deref(),
             &replay_events,
@@ -6468,8 +6478,17 @@ where
                 }
                 acc
             });
-        let skill_context_state = (!latest_active_skill_version_ids.is_empty())
+        let has_recent_skill_attachment = all_runtime_events
+            .iter()
+            .rev()
+            .any(|event| event.event_kind == RuntimeEventKind::SkillContextAttached);
+        let has_recent_skill_skip = all_runtime_events
+            .iter()
+            .rev()
+            .any(|event| event.event_kind == RuntimeEventKind::SkillContextSkipped);
+        let skill_context_state = has_recent_skill_attachment
             .then(|| "OK".to_owned())
+            .or_else(|| has_recent_skill_skip.then(|| "SKIPPED".to_owned()))
             .or_else(|| {
                 (!active_skill_versions.is_empty())
                     .then(|| "ACTIVE_WITHOUT_RECENT_ATTACH".to_owned())
@@ -8580,6 +8599,7 @@ where
                             &memories,
                             &[],
                             &profile_facts,
+                            &[],
                             &[],
                             None,
                             prompt_context.compressed_block.as_deref(),
