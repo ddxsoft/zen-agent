@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolInputSchema, ToolSpec};
+use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolSpec};
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
 #[derive(Debug, Clone)]
@@ -21,7 +21,13 @@ impl StaticToolRegistry {
                     "native.fs.read",
                     "Read a UTF-8 workspace file through the native Rust filesystem path.",
                     ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
-                ),
+                )
+                .with_category(ToolCategory::Filesystem)
+                .with_permission_level(ToolPermissionLevel::Read)
+                .with_toolset("filesystem")
+                .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+                .with_max_result_bytes(Some(64 * 1024))
+                .with_default_compaction_rule("text_file_preview"),
                 ToolSpec::native(
                     "native.fs.write",
                     "Write UTF-8 content to a workspace file through the native Rust filesystem path.",
@@ -29,12 +35,26 @@ impl StaticToolRegistry {
                         ("path".to_owned(), "string".to_owned()),
                         ("content".to_owned(), "string".to_owned()),
                     ]),
-                ),
+                )
+                .with_category(ToolCategory::Filesystem)
+                .with_permission_level(ToolPermissionLevel::Write)
+                .with_toolset("filesystem")
+                .with_required_sandbox_capabilities(vec!["workspace_write".to_owned()])
+                .with_requires_approval_hint(true)
+                .with_max_result_bytes(Some(64 * 1024))
+                .with_default_compaction_rule("write_confirmation"),
                 ToolSpec::native(
                     "native.shell.run",
                     "Run a bounded non-interactive shell command from the workspace root.",
                     ToolInputSchema::object(vec![("command".to_owned(), "string".to_owned())]),
-                ),
+                )
+                .with_category(ToolCategory::Shell)
+                .with_permission_level(ToolPermissionLevel::Execute)
+                .with_toolset("shell")
+                .with_required_sandbox_capabilities(vec!["shell_command".to_owned()])
+                .with_requires_approval_hint(true)
+                .with_max_result_bytes(Some(64 * 1024))
+                .with_default_compaction_rule("shell_output_summary"),
                 ToolSpec::legacy_compat(
                     "legacy.echo",
                     "Compatibility adapter for legacy echo-style tool calls.",

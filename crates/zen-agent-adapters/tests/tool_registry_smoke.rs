@@ -1,5 +1,8 @@
 use anyhow::Result;
 use zen_agent_adapters::StaticToolRegistry;
+use zen_agent_domain::{
+    ToolAvailability, ToolCategory, ToolPermissionLevel, ToolScope, ToolSource,
+};
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
 #[tokio::test]
@@ -48,5 +51,53 @@ async fn static_registry_no_longer_resolves_retired_echo_alias() -> Result<()> {
     let alias = registry.get_tool("echo").await?;
 
     assert!(alias.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<()> {
+    let registry = StaticToolRegistry::for_p4_m3();
+
+    let echo = registry.get_tool("native.echo").await?.expect("native echo");
+    assert_eq!(echo.category, ToolCategory::System);
+    assert_eq!(echo.scope, ToolScope::ModelVisible);
+    assert_eq!(echo.permission_level, ToolPermissionLevel::None);
+    assert_eq!(echo.toolset, "core");
+    assert_eq!(echo.source, ToolSource::StaticBuiltin);
+    assert_eq!(echo.availability, ToolAvailability::Available);
+
+    let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
+    assert_eq!(fs_read.category, ToolCategory::Filesystem);
+    assert_eq!(fs_read.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(fs_read.toolset, "filesystem");
+    assert_eq!(
+        fs_read.required_sandbox_capabilities,
+        vec!["workspace_read"]
+    );
+
+    let fs_write = registry
+        .get_tool("native.fs.write")
+        .await?
+        .expect("fs write");
+    assert_eq!(fs_write.category, ToolCategory::Filesystem);
+    assert_eq!(fs_write.permission_level, ToolPermissionLevel::Write);
+    assert_eq!(fs_write.toolset, "filesystem");
+    assert!(fs_write.requires_approval_hint);
+    assert_eq!(
+        fs_write.required_sandbox_capabilities,
+        vec!["workspace_write"]
+    );
+
+    let shell = registry.get_tool("native.shell.run").await?.expect("shell");
+    assert_eq!(shell.category, ToolCategory::Shell);
+    assert_eq!(shell.permission_level, ToolPermissionLevel::Execute);
+    assert_eq!(shell.toolset, "shell");
+    assert!(shell.requires_approval_hint);
+    assert_eq!(shell.required_sandbox_capabilities, vec!["shell_command"]);
+
+    let legacy = registry.get_tool("legacy.echo").await?.expect("legacy echo");
+    assert_eq!(legacy.category, ToolCategory::Legacy);
+    assert_eq!(legacy.toolset, "legacy");
+    assert_eq!(legacy.source, ToolSource::LegacyCompat);
     Ok(())
 }
