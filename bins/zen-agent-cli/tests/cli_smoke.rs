@@ -1279,6 +1279,11 @@ fn cli_renders_skill_lifecycle_registry_entries() {
                 operator_correction_count: 0,
                 latest_outcome: Some("COMPLETED".to_owned()),
                 source_candidate_id: Some("candidate-1".to_owned()),
+                filesystem_provenance_kind: Some("IMPORTED_PACKAGE".to_owned()),
+                filesystem_package_name: Some("skill.planner".to_owned()),
+                filesystem_package_version: Some("1.0.0".to_owned()),
+                filesystem_package_path: Some("skills/planner".to_owned()),
+                filesystem_operator_note: Some("import package".to_owned()),
             }],
         },
     ]);
@@ -1288,6 +1293,30 @@ fn cli_renders_skill_lifecycle_registry_entries() {
     assert!(rendered.contains("ACTIVE"));
     assert!(rendered.contains("version_count: 1"));
     assert!(rendered.contains("usage=3"));
+    assert!(rendered.contains("filesystem_provenance_kind: IMPORTED_PACKAGE"));
+    assert!(rendered.contains("filesystem_package_name: skill.planner"));
+}
+
+#[test]
+fn cli_renders_skill_package_export_snapshot() {
+    let rendered =
+        zen_agent_cli::format_skill_package_export(&zen_agent_cli::client::SkillPackageExportSnapshot {
+            skill_registry_entry_id: "entry-1".to_owned(),
+            skill_version_id: "version-1".to_owned(),
+            stable_name: "skill.package.skill.planner".to_owned(),
+            package_dir: "exported/planner".to_owned(),
+            skill_md_relative_path: "exported/planner/SKILL.md".to_owned(),
+            content_hash: "sha256:planner".to_owned(),
+            operator_note: "export package".to_owned(),
+            overwritten: true,
+        });
+
+    assert!(rendered.contains("skill_registry_entry_id: entry-1"));
+    assert!(rendered.contains("skill_version_id: version-1"));
+    assert!(rendered.contains("package_dir: exported/planner"));
+    assert!(rendered.contains("skill_md_relative_path: exported/planner/SKILL.md"));
+    assert!(rendered.contains("content_hash: sha256:planner"));
+    assert!(rendered.contains("overwritten: true"));
 }
 
 #[test]

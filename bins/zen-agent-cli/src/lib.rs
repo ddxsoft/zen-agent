@@ -395,7 +395,12 @@ pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapsh
                             "successful_usage_count: {}\n",
                             "failed_usage_count: {}\n",
                             "metrics: usage={} success={} failed={}\n",
-                            "latest_outcome: {}"
+                            "latest_outcome: {}\n",
+                            "filesystem_provenance_kind: {}\n",
+                            "filesystem_package_name: {}\n",
+                            "filesystem_package_version: {}\n",
+                            "filesystem_package_path: {}\n",
+                            "filesystem_operator_note: {}"
                         ),
                         version.skill_version_id,
                         version.version,
@@ -406,7 +411,12 @@ pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapsh
                         version.usage_count,
                         version.successful_usage_count,
                         version.failed_usage_count,
-                        version.latest_outcome.clone().unwrap_or_default()
+                        version.latest_outcome.clone().unwrap_or_default(),
+                        version.filesystem_provenance_kind.clone().unwrap_or_default(),
+                        version.filesystem_package_name.clone().unwrap_or_default(),
+                        version.filesystem_package_version.clone().unwrap_or_default(),
+                        version.filesystem_package_path.clone().unwrap_or_default(),
+                        version.filesystem_operator_note.clone().unwrap_or_default()
                     )
                 })
                 .collect::<Vec<_>>()
@@ -430,6 +440,29 @@ pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapsh
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn format_skill_package_export(export: &client::SkillPackageExportSnapshot) -> String {
+    format!(
+        concat!(
+            "skill_registry_entry_id: {skill_registry_entry_id}\n",
+            "skill_version_id: {skill_version_id}\n",
+            "stable_name: {stable_name}\n",
+            "package_dir: {package_dir}\n",
+            "skill_md_relative_path: {skill_md_relative_path}\n",
+            "content_hash: {content_hash}\n",
+            "operator_note: {operator_note}\n",
+            "overwritten: {overwritten}\n"
+        ),
+        skill_registry_entry_id = export.skill_registry_entry_id,
+        skill_version_id = export.skill_version_id,
+        stable_name = export.stable_name,
+        package_dir = export.package_dir,
+        skill_md_relative_path = export.skill_md_relative_path,
+        content_hash = export.content_hash,
+        operator_note = export.operator_note,
+        overwritten = export.overwritten,
+    )
 }
 
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
@@ -2796,6 +2829,36 @@ pub async fn run_skill_lifecycle_import_command(
         .await?
         .ok_or_else(|| anyhow::anyhow!("skill candidate not found"))?;
     Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_import_package_command(
+    endpoint: String,
+    skill_name: String,
+    note: String,
+) -> Result<String> {
+    let entry = client::import_skill_package(endpoint, skill_name, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("skill package not found"))?;
+    Ok(format_skill_registry_entries(&[entry]))
+}
+
+pub async fn run_skill_lifecycle_export_package_command(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    target_package_dir: Option<String>,
+    overwrite: bool,
+    note: String,
+) -> Result<String> {
+    let export = client::export_skill_package(
+        endpoint,
+        skill_registry_entry_id,
+        target_package_dir,
+        overwrite,
+        note,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("skill registry entry not found"))?;
+    Ok(format_skill_package_export(&export))
 }
 
 pub async fn run_skill_lifecycle_list_command(

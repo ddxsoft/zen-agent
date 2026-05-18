@@ -238,6 +238,20 @@ pub(crate) enum SkillLifecycleCommand {
         #[arg(long, default_value = "imported from cli")]
         note: String,
     },
+    ImportPackage {
+        skill_name: String,
+        #[arg(long)]
+        note: String,
+    },
+    ExportPackage {
+        skill_registry_entry_id: String,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long)]
+        note: String,
+    },
     List {
         #[arg(long)]
         state: Option<String>,
@@ -2128,6 +2142,33 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_skill_lifecycle_import_command(
                         endpoint,
                         skill_candidate_id,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::ImportPackage { skill_name, note } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_import_package_command(
+                        endpoint, skill_name, note,
+                    )
+                    .await?
+                );
+            }
+            SkillLifecycleCommand::ExportPackage {
+                skill_registry_entry_id,
+                target,
+                overwrite,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_lifecycle_export_package_command(
+                        endpoint,
+                        skill_registry_entry_id,
+                        target,
+                        overwrite,
                         note,
                     )
                     .await?

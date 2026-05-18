@@ -31,7 +31,7 @@ use zen_agent_proto::control::{
     CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
     DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest,
+    DisableSkillRegistryEntryRequest, ExportSkillPackageRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EvaluateFollowUpTriggersRequest, ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
     ExplainProfileFactRequest, ExplainSkillPackageRequest,
@@ -42,7 +42,8 @@ use zen_agent_proto::control::{
     GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
     GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, InterruptSessionRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -71,6 +72,7 @@ use zen_agent_proto::control::{
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SetSkillPackageStateRequest,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
@@ -1080,6 +1082,11 @@ pub struct SkillVersionSnapshot {
     pub operator_correction_count: u64,
     pub latest_outcome: Option<String>,
     pub source_candidate_id: Option<String>,
+    pub filesystem_provenance_kind: Option<String>,
+    pub filesystem_package_name: Option<String>,
+    pub filesystem_package_version: Option<String>,
+    pub filesystem_package_path: Option<String>,
+    pub filesystem_operator_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1092,6 +1099,18 @@ pub struct SkillRegistryEntrySnapshot {
     pub active_version_id: Option<String>,
     pub source_candidate_id: Option<String>,
     pub versions: Vec<SkillVersionSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageExportSnapshot {
+    pub skill_registry_entry_id: String,
+    pub skill_version_id: String,
+    pub stable_name: String,
+    pub package_dir: String,
+    pub skill_md_relative_path: String,
+    pub content_hash: String,
+    pub operator_note: String,
+    pub overwritten: bool,
 }
 
 pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatusSnapshot> {
@@ -2719,6 +2738,42 @@ pub async fn import_skill_candidate(
     Ok(reply.entry.map(map_skill_registry_entry_snapshot))
 }
 
+pub async fn import_skill_package(
+    endpoint: String,
+    skill_name: String,
+    operator_note: String,
+) -> Result<Option<SkillRegistryEntrySnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .import_skill_package(ImportSkillPackageRequest {
+            skill_name,
+            operator_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_skill_registry_entry_snapshot))
+}
+
+pub async fn export_skill_package(
+    endpoint: String,
+    skill_registry_entry_id: String,
+    target_package_dir: Option<String>,
+    overwrite: bool,
+    operator_note: String,
+) -> Result<Option<SkillPackageExportSnapshot>> {
+    let mut lifecycle = SkillLifecycleControlClient::connect(endpoint).await?;
+    let reply = lifecycle
+        .export_skill_package(ExportSkillPackageRequest {
+            skill_registry_entry_id,
+            target_package_dir: target_package_dir.unwrap_or_default(),
+            overwrite,
+            operator_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.export.map(map_skill_package_export_snapshot))
+}
+
 pub async fn list_skill_registry_entries(
     endpoint: String,
     state: Option<String>,
@@ -3708,6 +3763,26 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
         operator_correction_count: version.operator_correction_count,
         latest_outcome: non_empty(version.latest_outcome),
         source_candidate_id: non_empty(version.source_candidate_id),
+        filesystem_provenance_kind: non_empty(version.filesystem_provenance_kind),
+        filesystem_package_name: non_empty(version.filesystem_package_name),
+        filesystem_package_version: non_empty(version.filesystem_package_version),
+        filesystem_package_path: non_empty(version.filesystem_package_path),
+        filesystem_operator_note: non_empty(version.filesystem_operator_note),
+    }
+}
+
+fn map_skill_package_export_snapshot(
+    export: ProtoSkillPackageExportSnapshot,
+) -> SkillPackageExportSnapshot {
+    SkillPackageExportSnapshot {
+        skill_registry_entry_id: export.skill_registry_entry_id,
+        skill_version_id: export.skill_version_id,
+        stable_name: export.stable_name,
+        package_dir: export.package_dir,
+        skill_md_relative_path: export.skill_md_relative_path,
+        content_hash: export.content_hash,
+        operator_note: export.operator_note,
+        overwritten: export.overwritten,
     }
 }
 
