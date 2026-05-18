@@ -38,6 +38,10 @@ pub(crate) enum Command {
         note: String,
     },
     Extensions,
+    SkillPackages {
+        #[command(subcommand)]
+        command: SkillPackageCommand,
+    },
     Compatibility,
     Models,
     ProviderStatus,
@@ -253,6 +257,29 @@ pub(crate) enum SkillLifecycleCommand {
     Rollback {
         skill_registry_entry_id: String,
         target_skill_version_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SkillPackageCommand {
+    List,
+    Inspect {
+        skill_name: String,
+    },
+    View {
+        skill_name: String,
+        relative_path: String,
+    },
+    Disable {
+        skill_name: String,
+        #[arg(long, default_value = "operator disabled")]
+        reason: String,
+    },
+    Enable {
+        skill_name: String,
+    },
+    Explain {
+        skill_name: String,
     },
 }
 
@@ -591,7 +618,8 @@ mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
         DelegationCommand, LearningIntentCommand, ProfileCommand, ScheduledAutomationCommand,
-        SkillCandidateCommand, SkillLifecycleCommand, StewardshipCommand, StewardshipGoalCommand,
+        SkillCandidateCommand, SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand,
+        StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -602,6 +630,14 @@ mod tests {
 
         let cli = Cli::parse_from(["zen-agent-cli", "models"]);
         assert!(matches!(cli.command, Command::Models));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "skill-packages", "inspect", "skill.viewable"]);
+        match cli.command {
+            Command::SkillPackages {
+                command: SkillPackageCommand::Inspect { skill_name },
+            } => assert_eq!(skill_name, "skill.viewable"),
+            other => panic!("unexpected command: {other:?}"),
+        }
 
         let cli = Cli::parse_from(["zen-agent-cli", "switch-model", "stub-alt"]);
         match cli.command {
@@ -1179,6 +1215,53 @@ async fn run_cli(cli: Cli) -> Result<()> {
         Command::Extensions => {
             print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
         }
+        Command::SkillPackages { command } => match command {
+            SkillPackageCommand::List => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_list_command(endpoint).await?
+                );
+            }
+            SkillPackageCommand::Inspect { skill_name } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_inspect_command(endpoint, skill_name).await?
+                );
+            }
+            SkillPackageCommand::View {
+                skill_name,
+                relative_path,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_view_command(
+                        endpoint,
+                        skill_name,
+                        relative_path
+                    )
+                    .await?
+                );
+            }
+            SkillPackageCommand::Disable { skill_name, reason } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_disable_command(endpoint, skill_name, reason)
+                        .await?
+                );
+            }
+            SkillPackageCommand::Enable { skill_name } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_enable_command(endpoint, skill_name).await?
+                );
+            }
+            SkillPackageCommand::Explain { skill_name } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_skill_packages_explain_command(endpoint, skill_name).await?
+                );
+            }
+        },
         Command::Compatibility => {
             print!(
                 "{}",

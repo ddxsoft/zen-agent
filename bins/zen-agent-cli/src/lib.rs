@@ -1477,6 +1477,137 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
         .join("\n"))
 }
 
+pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
+    let packages = client::list_skill_packages(endpoint).await?;
+    Ok(packages
+        .into_iter()
+        .map(|package| {
+            format!(
+                "skill_package: {}\n  state: {}\n  source: {}\n  format: {}\n  scan_verdict: {}\n  readiness: {}\n  is_attachable: {}\n  linked_file_count: {}\n  disabled_reason: {}",
+                package.name,
+                package.runtime_state,
+                package.source,
+                package.format,
+                package.scan_verdict,
+                package.readiness_state,
+                package.is_attachable,
+                package.linked_file_count,
+                package.disabled_reason,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub async fn run_skill_packages_inspect_command(
+    endpoint: String,
+    skill_name: String,
+) -> Result<String> {
+    let package = client::inspect_skill_package(endpoint, skill_name).await?;
+    let linked_files = package
+        .linked_files
+        .iter()
+        .map(|file| format!("{}:{}:{} bytes", file.relative_path, file.kind, file.size_bytes))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(format!(
+        concat!(
+            "skill_package: {}\n",
+            "  description: {}\n",
+            "  version: {}\n",
+            "  category: {}\n",
+            "  state: {}\n",
+            "  source: {}\n",
+            "  format: {}\n",
+            "  scan_verdict: {}\n",
+            "  scan_reasons: {}\n",
+            "  requires_toolsets: {}\n",
+            "  required_environment_variables: {}\n",
+            "  required_config_keys: {}\n",
+            "  linked_files: {}\n",
+            "  disabled_reason: {}"
+        ),
+        package.name,
+        package.description,
+        package.version,
+        package.category,
+        package.runtime_state,
+        package.source,
+        package.format,
+        package.scan_verdict,
+        package.scan_reasons.join(","),
+        package.requires_toolsets.join(","),
+        package.required_environment_variables.join(","),
+        package.required_config_keys.join(","),
+        linked_files,
+        package.disabled_reason,
+    ))
+}
+
+pub async fn run_skill_packages_view_command(
+    endpoint: String,
+    skill_name: String,
+    relative_path: String,
+) -> Result<String> {
+    let view = client::view_skill_package_file(endpoint, skill_name, relative_path).await?;
+    Ok(format!(
+        "skill_package: {}\npath: {}\nsize_bytes: {}\ntruncated: {}\n{}",
+        view.skill_name, view.relative_path, view.size_bytes, view.truncated, view.content
+    ))
+}
+
+pub async fn run_skill_packages_disable_command(
+    endpoint: String,
+    skill_name: String,
+    reason: String,
+) -> Result<String> {
+    let state =
+        client::set_skill_package_state(endpoint, skill_name, "disabled".to_owned(), reason)
+            .await?;
+    Ok(format!(
+        "skill_package: {}\nstate: {}\ndisabled_reason: {}\nupdated_at: {}\n",
+        state.skill_name, state.runtime_state, state.disabled_reason, state.updated_at
+    ))
+}
+
+pub async fn run_skill_packages_enable_command(
+    endpoint: String,
+    skill_name: String,
+) -> Result<String> {
+    let state =
+        client::set_skill_package_state(endpoint, skill_name, "enabled".to_owned(), String::new())
+            .await?;
+    Ok(format!(
+        "skill_package: {}\nstate: {}\ndisabled_reason: {}\nupdated_at: {}\n",
+        state.skill_name, state.runtime_state, state.disabled_reason, state.updated_at
+    ))
+}
+
+pub async fn run_skill_packages_explain_command(
+    endpoint: String,
+    skill_name: String,
+) -> Result<String> {
+    let explanation = client::explain_skill_package(endpoint, skill_name).await?;
+    Ok(format!(
+        concat!(
+            "skill_package: {}\n",
+            "state: {}\n",
+            "attach_decision: {}\n",
+            "reason_code: {}\n",
+            "reason: {}\n",
+            "scan_verdict: {}\n",
+            "disabled_reason: {}\n"
+        ),
+        explanation.skill_name,
+        explanation.runtime_state,
+        explanation.attach_decision,
+        explanation.reason_code,
+        explanation.reason,
+        explanation.scan_verdict,
+        explanation.disabled_reason,
+    ))
+}
+
 pub async fn run_compatibility_command(endpoint: String) -> Result<String> {
     let entries = client::list_compatibility(endpoint).await?;
     Ok(entries

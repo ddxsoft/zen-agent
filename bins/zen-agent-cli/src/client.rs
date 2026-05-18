@@ -34,7 +34,8 @@ use zen_agent_proto::control::{
     DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EvaluateFollowUpTriggersRequest, ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
-    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
+    ExplainProfileFactRequest, ExplainSkillPackageRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelRequest, GetFollowUpRequest,
     GetProfileFactRequest, GetProviderStatusRequest, GetScheduleIntentRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
@@ -48,11 +49,11 @@ use zen_agent_proto::control::{
     ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
-    ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
+    InspectSkillPackageRequest, ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
     ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListModelsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
     ListWatchTriggersRequest, ManualResumeFollowUpRequest,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
@@ -68,7 +69,8 @@ use zen_agent_proto::control::{
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
-    SetChannelEnabledRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SetChannelEnabledRequest, SetSkillPackageStateRequest,
+    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressRequest,
@@ -76,7 +78,8 @@ use zen_agent_proto::control::{
     TaskEventSnapshot as ProtoTaskEventSnapshot, TestChannelRequest, TestChannelTransportReply,
     TestChannelTransportRequest, TickChannelDeliveryReply, TickChannelDeliveryRequest,
     TickChannelTransportDeliveryReply, TickChannelTransportDeliveryRequest,
-    ToolCallSnapshot as ProtoToolCallSnapshot, WatchSessionEventsRequest, WatchTaskEventsRequest,
+    ToolCallSnapshot as ProtoToolCallSnapshot, ViewSkillPackageFileRequest,
+    WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
@@ -453,6 +456,81 @@ pub struct ExtensionsCatalogSnapshot {
     pub gateways: Vec<GatewaySnapshot>,
     pub plugins: Vec<PluginSnapshot>,
     pub skills: Vec<SkillSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageSummarySnapshot {
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub source: String,
+    pub format: String,
+    pub runtime_state: String,
+    pub disabled_reason: String,
+    pub scan_verdict: String,
+    pub is_attachable: bool,
+    pub readiness_state: String,
+    pub linked_file_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageLinkedFileSnapshot {
+    pub relative_path: String,
+    pub kind: String,
+    pub size_bytes: u64,
+    pub scan_state: String,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageInspectSnapshot {
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub source: String,
+    pub format: String,
+    pub runtime_state: String,
+    pub disabled_reason: String,
+    pub platforms: Vec<String>,
+    pub requires_toolsets: Vec<String>,
+    pub required_environment_variables: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub scan_verdict: String,
+    pub scan_reasons: Vec<String>,
+    pub is_attachable: bool,
+    pub linked_files: Vec<SkillPackageLinkedFileSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageStateSnapshot {
+    pub skill_name: String,
+    pub runtime_state: String,
+    pub disabled_reason: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageFileViewSnapshot {
+    pub skill_name: String,
+    pub relative_path: String,
+    pub content: String,
+    pub size_bytes: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageExplanationSnapshot {
+    pub skill_name: String,
+    pub runtime_state: String,
+    pub attach_decision: String,
+    pub reason_code: String,
+    pub reason: String,
+    pub scan_verdict: String,
+    pub disabled_reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1193,6 +1271,140 @@ pub async fn submit_gateway_prompt(
         task_lifecycle_state: reply.task_lifecycle_state,
         created_session: reply.created_session,
         applied_skills: reply.applied_skills,
+    })
+}
+
+pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSummarySnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_skill_packages(ListSkillPackagesRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .packages
+        .into_iter()
+        .map(|package| SkillPackageSummarySnapshot {
+            name: package.name,
+            description: package.description,
+            version: package.version,
+            category: package.category,
+            tags: package.tags,
+            source: package.source,
+            format: package.format,
+            runtime_state: package.runtime_state,
+            disabled_reason: package.disabled_reason,
+            scan_verdict: package.scan_verdict,
+            is_attachable: package.is_attachable,
+            readiness_state: package.readiness_state,
+            linked_file_count: package.linked_file_count,
+        })
+        .collect())
+}
+
+pub async fn inspect_skill_package(
+    endpoint: String,
+    skill_name: String,
+) -> Result<SkillPackageInspectSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let package = extensions
+        .inspect_skill_package(InspectSkillPackageRequest { skill_name })
+        .await?
+        .into_inner()
+        .package
+        .ok_or_else(|| anyhow::anyhow!("skill package not found"))?;
+    Ok(SkillPackageInspectSnapshot {
+        name: package.name,
+        description: package.description,
+        version: package.version,
+        category: package.category,
+        tags: package.tags,
+        source: package.source,
+        format: package.format,
+        runtime_state: package.runtime_state,
+        disabled_reason: package.disabled_reason,
+        platforms: package.platforms,
+        requires_toolsets: package.requires_toolsets,
+        required_environment_variables: package.required_environment_variables,
+        required_config_keys: package.required_config_keys,
+        scan_verdict: package.scan_verdict,
+        scan_reasons: package.scan_reasons,
+        is_attachable: package.is_attachable,
+        linked_files: package
+            .linked_files
+            .into_iter()
+            .map(|file| SkillPackageLinkedFileSnapshot {
+                relative_path: file.relative_path,
+                kind: file.kind,
+                size_bytes: file.size_bytes,
+                scan_state: file.scan_state,
+                reasons: file.reasons,
+            })
+            .collect(),
+    })
+}
+
+pub async fn view_skill_package_file(
+    endpoint: String,
+    skill_name: String,
+    relative_path: String,
+) -> Result<SkillPackageFileViewSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let view = extensions
+        .view_skill_package_file(ViewSkillPackageFileRequest {
+            skill_name,
+            relative_path,
+        })
+        .await?
+        .into_inner();
+    Ok(SkillPackageFileViewSnapshot {
+        skill_name: view.skill_name,
+        relative_path: view.relative_path,
+        content: view.content,
+        size_bytes: view.size_bytes,
+        truncated: view.truncated,
+    })
+}
+
+pub async fn set_skill_package_state(
+    endpoint: String,
+    skill_name: String,
+    runtime_state: String,
+    disabled_reason: String,
+) -> Result<SkillPackageStateSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let state = extensions
+        .set_skill_package_state(SetSkillPackageStateRequest {
+            skill_name,
+            runtime_state,
+            disabled_reason,
+        })
+        .await?
+        .into_inner();
+    Ok(SkillPackageStateSnapshot {
+        skill_name: state.skill_name,
+        runtime_state: state.runtime_state,
+        disabled_reason: state.disabled_reason,
+        updated_at: state.updated_at,
+    })
+}
+
+pub async fn explain_skill_package(
+    endpoint: String,
+    skill_name: String,
+) -> Result<SkillPackageExplanationSnapshot> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let explanation = extensions
+        .explain_skill_package(ExplainSkillPackageRequest { skill_name })
+        .await?
+        .into_inner();
+    Ok(SkillPackageExplanationSnapshot {
+        skill_name: explanation.skill_name,
+        runtime_state: explanation.runtime_state,
+        attach_decision: explanation.attach_decision,
+        reason_code: explanation.reason_code,
+        reason: explanation.reason,
+        scan_verdict: explanation.scan_verdict,
+        disabled_reason: explanation.disabled_reason,
     })
 }
 

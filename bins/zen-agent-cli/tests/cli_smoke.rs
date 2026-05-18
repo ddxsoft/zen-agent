@@ -72,6 +72,81 @@ async fn extensions_command_lists_gateway_plugin_skill_catalog() -> Result<()> {
 }
 
 #[tokio::test]
+async fn skill_packages_commands_manage_local_package_state() -> Result<()> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-cli-skill-packages-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    let addr = reserve_local_addr().await?;
+    write_profile_endpoints(&layout, addr)?;
+    write_default_skill_descriptors(&layout)?;
+    let package_dir = layout.profile_dir.join("skills").join("viewable");
+    std::fs::create_dir_all(package_dir.join("references"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.viewable
+description: Viewable skill.
+version: 1.0.0
+category: research
+---
+Use workspace evidence before guessing.
+"#,
+    )?;
+    std::fs::write(package_dir.join("references").join("guide.md"), "reference guide")?;
+    let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
+    let endpoint = profile_endpoint(&layout)?;
+
+    let listed = zen_agent_cli::run_skill_packages_list_command(endpoint.clone()).await?;
+    assert!(listed.contains("skill_package: skill.viewable"));
+    assert!(listed.contains("state: enabled"));
+    assert!(listed.contains("scan_verdict: Allow"));
+
+    let inspected = zen_agent_cli::run_skill_packages_inspect_command(
+        endpoint.clone(),
+        "skill.viewable".to_owned(),
+    )
+    .await?;
+    assert!(inspected.contains("source: Profile"));
+    assert!(inspected.contains("linked_files: references/guide.md"));
+
+    let viewed = zen_agent_cli::run_skill_packages_view_command(
+        endpoint.clone(),
+        "skill.viewable".to_owned(),
+        "SKILL.md".to_owned(),
+    )
+    .await?;
+    assert!(viewed.contains("Use workspace evidence"));
+
+    let disabled = zen_agent_cli::run_skill_packages_disable_command(
+        endpoint.clone(),
+        "skill.viewable".to_owned(),
+        "operator test".to_owned(),
+    )
+    .await?;
+    assert!(disabled.contains("state: disabled"));
+    assert!(disabled.contains("operator test"));
+
+    let explained = zen_agent_cli::run_skill_packages_explain_command(
+        endpoint.clone(),
+        "skill.viewable".to_owned(),
+    )
+    .await?;
+    assert!(explained.contains("reason_code: disabled"));
+
+    let enabled = zen_agent_cli::run_skill_packages_enable_command(
+        endpoint,
+        "skill.viewable".to_owned(),
+    )
+    .await?;
+    assert!(enabled.contains("state: enabled"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn compatibility_command_renders_retirement_guidance() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
 
