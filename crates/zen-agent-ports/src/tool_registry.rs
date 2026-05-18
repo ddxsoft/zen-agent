@@ -48,9 +48,20 @@ impl ToolSpecQuery {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRegistryConflict {
+    pub tool_name: String,
+    pub source_names: Vec<String>,
+    pub reason: String,
+}
+
 #[async_trait]
 pub trait ToolRegistryPort: Send + Sync {
     async fn list_tools(&self, query: ToolSpecQuery) -> Result<Vec<ToolSpec>>;
 
     async fn get_tool(&self, tool_name: &str) -> Result<Option<ToolSpec>>;
+
+    async fn list_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
+        Ok(Vec::new())
+    }
 }

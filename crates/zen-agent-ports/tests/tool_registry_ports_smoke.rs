@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolScope, ToolSpec};
-use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
+use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
 #[derive(Debug, Default)]
 struct FakeToolRegistry;
@@ -62,4 +62,32 @@ fn tool_spec_query_supports_metadata_filters_without_forcing_callers() {
     assert_eq!(query.toolset.as_deref(), Some("filesystem"));
     assert_eq!(query.category, Some(ToolCategory::Filesystem));
     assert_eq!(query.scope, Some(ToolScope::ModelVisible));
+}
+
+#[test]
+fn tool_registry_conflict_contract_is_stable() {
+    let conflict = ToolRegistryConflict {
+        tool_name: "native.echo".to_owned(),
+        source_names: vec!["static_builtin".to_owned(), "legacy_compat".to_owned()],
+        reason: "duplicate tool name across registry sources".to_owned(),
+    };
+
+    assert_eq!(conflict.tool_name, "native.echo");
+    assert_eq!(
+        conflict.source_names,
+        vec!["static_builtin".to_owned(), "legacy_compat".to_owned()]
+    );
+    assert_eq!(
+        conflict.reason,
+        "duplicate tool name across registry sources"
+    );
+}
+
+#[tokio::test]
+async fn registry_default_conflicts_are_empty_for_simple_ports() -> Result<()> {
+    let registry = FakeToolRegistry;
+    let conflicts = registry.list_conflicts().await?;
+
+    assert!(conflicts.is_empty());
+    Ok(())
 }

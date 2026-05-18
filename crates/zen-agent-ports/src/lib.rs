@@ -62,7 +62,7 @@ pub use tool_executor::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
     ToolOutputCompactionRequest, ToolOutputCompactionResult, ToolOutputCompactorPort,
 };
-pub use tool_registry::{ToolRegistryPort, ToolSpecQuery};
+pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
 pub trait WorkspacePort {
     fn current_workspace(&self) -> WorkspaceId;
