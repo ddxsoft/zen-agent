@@ -30,10 +30,10 @@ use zen_agent_proto::control::{
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
     RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SkillCandidateContentBlock,
     SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateSnapshot,
-    SkillCandidateSource, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, TaskSnapshot, ViewSkillPackageFileReply, ViewSkillPackageFileRequest,
+    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -1158,6 +1158,11 @@ fn proto_exposes_skill_lifecycle_registry_messages() {
         operator_correction_count: 0,
         latest_outcome: String::new(),
         source_candidate_id: "candidate-1".to_owned(),
+        filesystem_provenance_kind: "IMPORTED_PACKAGE".to_owned(),
+        filesystem_package_name: "skill.planner".to_owned(),
+        filesystem_package_version: "1.0.0".to_owned(),
+        filesystem_package_path: "skills/planner".to_owned(),
+        filesystem_operator_note: "import".to_owned(),
     };
     let entry = zen_agent_proto::control::SkillRegistryEntrySnapshot {
         skill_registry_entry_id: "entry-1".to_owned(),
@@ -1175,4 +1180,67 @@ fn proto_exposes_skill_lifecycle_registry_messages() {
     };
     assert_eq!(request.skill_candidate_id, "candidate-1");
     assert_eq!(entry.versions.len(), 1);
+}
+
+#[test]
+fn proto_exposes_v054_m4_lifecycle_filesystem_interop_messages() {
+    let version = zen_agent_proto::control::SkillVersionSnapshot {
+        skill_version_id: "version-1".to_owned(),
+        version: 1,
+        rollout_state: "INACTIVE".to_owned(),
+        content_hash: "sha256:planner".to_owned(),
+        filesystem_provenance_kind: "IMPORTED_PACKAGE".to_owned(),
+        filesystem_package_name: "skill.planner".to_owned(),
+        filesystem_package_version: "1.0.0".to_owned(),
+        filesystem_package_path: "skills/planner".to_owned(),
+        filesystem_operator_note: "import package".to_owned(),
+        ..Default::default()
+    };
+    let entry = zen_agent_proto::control::SkillRegistryEntrySnapshot {
+        skill_registry_entry_id: "entry-1".to_owned(),
+        versions: vec![version],
+        ..Default::default()
+    };
+    let import_request = zen_agent_proto::control::ImportSkillPackageRequest {
+        skill_name: "skill.planner".to_owned(),
+        operator_note: "import package".to_owned(),
+    };
+    let import_reply = zen_agent_proto::control::ImportSkillPackageReply {
+        entry: Some(entry),
+    };
+    let export_snapshot = SkillPackageExportSnapshot {
+        skill_registry_entry_id: "entry-1".to_owned(),
+        skill_version_id: "version-1".to_owned(),
+        stable_name: "skill.package.skill.planner".to_owned(),
+        package_dir: "exported/skill.package.skill.planner".to_owned(),
+        skill_md_relative_path: "exported/skill.package.skill.planner/SKILL.md".to_owned(),
+        content_hash: "sha256:planner".to_owned(),
+        operator_note: "export package".to_owned(),
+        overwritten: true,
+    };
+    let export_request = zen_agent_proto::control::ExportSkillPackageRequest {
+        skill_registry_entry_id: "entry-1".to_owned(),
+        target_package_dir: "exported/planner".to_owned(),
+        overwrite: true,
+        operator_note: "export package".to_owned(),
+    };
+    let export_reply = zen_agent_proto::control::ExportSkillPackageReply {
+        export: Some(export_snapshot),
+    };
+
+    assert_eq!(import_request.skill_name, "skill.planner");
+    assert_eq!(
+        import_reply
+            .entry
+            .as_ref()
+            .expect("entry")
+            .versions[0]
+            .filesystem_package_path,
+        "skills/planner"
+    );
+    assert!(export_request.overwrite);
+    assert_eq!(
+        export_reply.export.as_ref().expect("export").skill_md_relative_path,
+        "exported/skill.package.skill.planner/SKILL.md"
+    );
 }

@@ -881,6 +881,11 @@ message SkillVersionSnapshot {
   uint64 operator_correction_count = 9;
   string latest_outcome = 10;
   string source_candidate_id = 11;
+  string filesystem_provenance_kind = 12;
+  string filesystem_package_name = 13;
+  string filesystem_package_version = 14;
+  string filesystem_package_path = 15;
+  string filesystem_operator_note = 16;
 }
 
 message SkillRegistryEntrySnapshot {
@@ -901,6 +906,37 @@ message ImportSkillCandidateRequest {
 
 message ImportSkillCandidateReply {
   optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message ImportSkillPackageRequest {
+  string skill_name = 1;
+  string operator_note = 2;
+}
+
+message ImportSkillPackageReply {
+  optional SkillRegistryEntrySnapshot entry = 1;
+}
+
+message SkillPackageExportSnapshot {
+  string skill_registry_entry_id = 1;
+  string skill_version_id = 2;
+  string stable_name = 3;
+  string package_dir = 4;
+  string skill_md_relative_path = 5;
+  string content_hash = 6;
+  string operator_note = 7;
+  bool overwritten = 8;
+}
+
+message ExportSkillPackageRequest {
+  string skill_registry_entry_id = 1;
+  string target_package_dir = 2;
+  bool overwrite = 3;
+  string operator_note = 4;
+}
+
+message ExportSkillPackageReply {
+  optional SkillPackageExportSnapshot export = 1;
 }
 
 message ListSkillRegistryEntriesRequest {
@@ -1821,6 +1857,8 @@ service LearningIntentControl {
 
 service SkillLifecycleControl {
   rpc ImportSkillCandidate(ImportSkillCandidateRequest) returns (ImportSkillCandidateReply);
+  rpc ImportSkillPackage(ImportSkillPackageRequest) returns (ImportSkillPackageReply);
+  rpc ExportSkillPackage(ExportSkillPackageRequest) returns (ExportSkillPackageReply);
   rpc ListSkillRegistryEntries(ListSkillRegistryEntriesRequest) returns (ListSkillRegistryEntriesReply);
   rpc ActivateSkillVersion(ActivateSkillVersionRequest) returns (SkillRegistryEntryReply);
   rpc DisableSkillRegistryEntry(DisableSkillRegistryEntryRequest) returns (SkillRegistryEntryReply);
