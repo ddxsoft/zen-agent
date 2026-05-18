@@ -1,3 +1,1 @@
-#![allow(unused_imports)]
-
-pub(crate) use crate::prompt_assembly::PromptAssemblyTrace;
+// Session turn-loop helpers live in the runtime service and submit-prompt workflow.

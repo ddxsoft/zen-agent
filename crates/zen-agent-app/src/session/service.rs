@@ -11,7 +11,7 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    memory_context::CapturedMessagesPort,
+    memory::workflow::retrieval::CapturedMessagesPort,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{

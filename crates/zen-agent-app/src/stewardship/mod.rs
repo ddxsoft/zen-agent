@@ -1,8 +1,3 @@
-#[path = "../stewardship.rs"]
-mod legacy;
-
-pub use legacy::*;
-
 pub mod api;
 pub mod diagnostics;
 pub mod service;

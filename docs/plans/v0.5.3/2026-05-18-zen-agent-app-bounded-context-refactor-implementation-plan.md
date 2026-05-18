@@ -836,6 +836,195 @@ git add crates/zen-agent-app/src crates/zen-agent-app/tests
 git commit -m "refactor: collapse legacy session runtime facade"
 ```
 
+## Phase 7: Legacy Support File Elimination
+
+Phase 1 through Phase 6 established the bounded-context structure and moved the public app surface onto context facades and a composition root. What remains is a second-stage cleanup: delete the old support files that are still being used indirectly through bridge re-exports or compatibility wrappers.
+
+This phase is intentionally split from the earlier structural refactor because the remaining files are not equal-risk:
+
+- some are pure helper/workflow files and can be inlined directly into the new context modules
+- some still own DTO or snapshot definitions and must be migrated before the old file can disappear
+- some are still referenced by `lib.rs` or `session_runtime.rs` compatibility exports and must be replaced carefully
+
+### Legacy File Inventory
+
+The following old support files must be fully rehomed or explicitly retained with a documented reason:
+
+- `crates/zen-agent-app/src/transcript_projection.rs`
+- `crates/zen-agent-app/src/context_recovery.rs`
+- `crates/zen-agent-app/src/prompt_assembly.rs`
+- `crates/zen-agent-app/src/memory_context.rs`
+- `crates/zen-agent-app/src/learning_projection.rs`
+- `crates/zen-agent-app/src/profile_projection.rs`
+- `crates/zen-agent-app/src/skill_candidate_pipeline.rs`
+- `crates/zen-agent-app/src/channel_ingress.rs`
+- `crates/zen-agent-app/src/channel_delivery.rs`
+- `crates/zen-agent-app/src/autonomy_policy.rs`
+- `crates/zen-agent-app/src/follow_up_scheduler.rs`
+- `crates/zen-agent-app/src/stewardship.rs`
+
+The following files are not part of this elimination pass unless a concrete dependency requires touching them:
+
+- `crates/zen-agent-app/src/service_shell.rs`
+- `crates/zen-agent-app/src/skill_context.rs`
+- `crates/zen-agent-app/src/session_runtime.rs`
+
+## Task 7: Eliminate Session/Memory/Learning Helper Bridge Files
+
+**Files:**
+
+- Delete after migration: `crates/zen-agent-app/src/transcript_projection.rs`
+- Delete after migration: `crates/zen-agent-app/src/context_recovery.rs`
+- Delete after migration: `crates/zen-agent-app/src/prompt_assembly.rs`
+- Delete after migration: `crates/zen-agent-app/src/memory_context.rs`
+- Delete after migration: `crates/zen-agent-app/src/learning_projection.rs`
+- Delete after migration: `crates/zen-agent-app/src/profile_projection.rs`
+- Delete after migration: `crates/zen-agent-app/src/skill_candidate_pipeline.rs`
+- Modify: `crates/zen-agent-app/src/session/workflow/replay.rs`
+- Modify: `crates/zen-agent-app/src/session/workflow/submit_prompt.rs`
+- Modify: `crates/zen-agent-app/src/session/workflow/turn_loop.rs`
+- Modify: `crates/zen-agent-app/src/session/diagnostics.rs`
+- Modify: `crates/zen-agent-app/src/task/diagnostics.rs`
+- Modify: `crates/zen-agent-app/src/memory/workflow/retrieval.rs`
+- Modify: `crates/zen-agent-app/src/memory/workflow/evidence_ingestion.rs`
+- Modify: `crates/zen-agent-app/src/learning/workflow/experience.rs`
+- Modify: `crates/zen-agent-app/src/learning/workflow/profile_projection.rs`
+- Modify: `crates/zen-agent-app/src/learning/workflow/skill_candidate.rs`
+- Modify: `crates/zen-agent-app/src/lib.rs`
+- Tests: `crates/zen-agent-app/tests/transcript_smoke.rs`, `crates/zen-agent-app/tests/compression_recovery_smoke.rs`, `crates/zen-agent-app/tests/memory_context_smoke.rs`, `crates/zen-agent-app/tests/learning_projection_smoke.rs`, `crates/zen-agent-app/tests/profile_projection_smoke.rs`, `crates/zen-agent-app/tests/skill_candidate_pipeline_smoke.rs`, `crates/zen-agent-app/tests/submit_prompt_smoke.rs`
+
+**Step 1: Inline transcript projection into `session/workflow/replay.rs`**
+
+Move `project_transcript` and its private helper into `session/workflow/replay.rs`. Remove bridge re-exports from `session/diagnostics.rs` and `task/diagnostics.rs`.
+
+**Step 2: Inline context recovery into `session/workflow/replay.rs`**
+
+Move `SessionPromptContext` and `load_or_rebuild_session_prompt_context` into the same file so replay and prompt recovery are colocated.
+
+**Step 3: Inline prompt assembly into `session/workflow/submit_prompt.rs`**
+
+Move `PromptAssemblyTrace`, `RecoveryPromptInputs`, `render_channel_prompt_evidence`, and all assembly helpers into the session workflow file. Keep imports from `channel::snapshot`, `memory::workflow`, and `skill_context` explicit.
+
+**Step 4: Split memory context helpers into `memory/workflow/*`**
+
+Move rendering and evidence-ingest helpers into `memory/workflow/retrieval.rs` and `memory/workflow/evidence_ingestion.rs`. Keep `RecordingChatModel` and `CapturedMessagesPort` in the bounded context that actually owns that test-only behavior.
+
+**Step 5: Inline learning/profile/skill-candidate projections**
+
+Move `build_experience_record_from_terminal_task`, `extract_learning_intents_from_terminal_task`, `derive_profile_fact_update`, `derive_skill_candidate_update`, and `derive_skill_candidate_dedupe_key` into the `learning/workflow/*` files that now own them.
+
+**Step 6: Delete the bridge files**
+
+Remove the seven legacy helper files only after all crate imports point at the bounded-context modules.
+
+**Step 7: Run focused regression**
+
+Run:
+
+```bash
+cargo test -p zen-agent-app --test transcript_smoke -q
+cargo test -p zen-agent-app --test compression_recovery_smoke -q
+cargo test -p zen-agent-app --test memory_context_smoke -q
+cargo test -p zen-agent-app --test learning_projection_smoke -q
+cargo test -p zen-agent-app --test profile_projection_smoke -q
+cargo test -p zen-agent-app --test skill_candidate_pipeline_smoke -q
+cargo test -p zen-agent-app --test submit_prompt_smoke -q
+```
+
+Expected: PASS, with no remaining imports from those deleted support files.
+
+## Task 8: Eliminate Channel/Autonomy/Stewardship Legacy Snapshot And API Owners
+
+**Files:**
+
+- Delete after migration: `crates/zen-agent-app/src/channel_ingress.rs`
+- Delete after migration: `crates/zen-agent-app/src/channel_delivery.rs`
+- Delete after migration: `crates/zen-agent-app/src/autonomy_policy.rs`
+- Delete after migration: `crates/zen-agent-app/src/follow_up_scheduler.rs`
+- Delete after migration: `crates/zen-agent-app/src/stewardship.rs`
+- Modify: `crates/zen-agent-app/src/channel/api.rs`
+- Modify: `crates/zen-agent-app/src/channel/snapshot.rs`
+- Modify: `crates/zen-agent-app/src/channel/service.rs`
+- Modify: `crates/zen-agent-app/src/autonomy/api.rs`
+- Modify: `crates/zen-agent-app/src/autonomy/snapshot.rs`
+- Modify: `crates/zen-agent-app/src/autonomy/service.rs`
+- Modify: `crates/zen-agent-app/src/stewardship/api.rs`
+- Modify: `crates/zen-agent-app/src/stewardship/snapshot.rs`
+- Modify: `crates/zen-agent-app/src/stewardship/service.rs`
+- Modify: `crates/zen-agent-app/src/stewardship/mod.rs`
+- Modify: `crates/zen-agent-app/src/lib.rs`
+- Tests: `crates/zen-agent-app/tests/autonomy_policy_smoke.rs`, `crates/zen-agent-app/tests/channel_ingress_smoke.rs`, `crates/zen-agent-app/tests/channel_delivery_smoke.rs`, `crates/zen-agent-app/tests/stewardship_smoke.rs`, `crates/zen-agent-app/tests/follow_up_scheduler_smoke.rs`, `crates/zen-agent-app/tests/phase3_closure_runtime_smoke.rs`
+
+**Step 1: Move channel DTOs and snapshots into `channel/api.rs` and `channel/snapshot.rs`**
+
+Eliminate `pub use crate::channel_ingress::*` and `pub use crate::channel_delivery::*` by moving the actual types into the bounded-context files.
+
+**Step 2: Move autonomy request/snapshot types into `autonomy/*`**
+
+Eliminate `pub use crate::autonomy_policy::*` by moving the actual request and snapshot definitions into the bounded-context files.
+
+**Step 3: Move stewardship request/snapshot types into `stewardship/*`**
+
+Eliminate `pub use crate::follow_up_scheduler::*` and `pub use crate::stewardship::*` by moving those types into bounded-context files and keeping the old file only until imports are removed.
+
+**Step 4: Delete the legacy files**
+
+Remove the old channel/autonomy/stewardship support files only after their exports are no longer referenced by the bounded-context modules or by `lib.rs`.
+
+**Step 5: Run focused regression**
+
+Run:
+
+```bash
+cargo test -p zen-agent-app --test autonomy_policy_smoke -q
+cargo test -p zen-agent-app --test channel_ingress_smoke -q
+cargo test -p zen-agent-app --test channel_delivery_smoke -q
+cargo test -p zen-agent-app --test stewardship_smoke -q
+cargo test -p zen-agent-app --test follow_up_scheduler_smoke -q
+```
+
+Expected: PASS, with no remaining bounded-context re-exports from deleted legacy files.
+
+## Task 9: Final Legacy Surface Trim
+
+**Files:**
+
+- Modify: `crates/zen-agent-app/src/lib.rs`
+- Modify: `crates/zen-agent-app/src/session_runtime.rs`
+- Modify: `crates/zen-agent-app/src/stewardship/mod.rs`
+- Delete if unused: any remaining legacy support file removed by Task 7 and Task 8
+- Tests: `cargo test -p zen-agent-app --lib -q`, `cargo test -p zen-agent-app -q`
+
+**Step 1: Remove obsolete module declarations**
+
+Delete `mod` declarations in `lib.rs` for files that no longer exist. Replace old top-level exports with exports from the bounded-context modules.
+
+**Step 2: Trim compatibility shims**
+
+Reduce any leftover forwarding `pub use` inside `session_runtime.rs` or context `mod.rs` files that were only needed during the bridge phase.
+
+**Step 3: Run crate-wide grep verification**
+
+Run a code search to verify there are no remaining imports from deleted legacy files.
+
+**Step 4: Run full regression**
+
+Run:
+
+```bash
+cargo test -p zen-agent-app --lib -q
+cargo test -p zen-agent-app -q
+```
+
+Expected: PASS.
+
+**Step 5: Commit**
+
+```bash
+git add crates/zen-agent-app/src crates/zen-agent-app/tests docs/plans
+git commit -m "refactor: eliminate legacy app support files"
+```
+
 ## Verification Matrix
 
 - Library compile safety: `cargo test -p zen-agent-app --lib -q`
@@ -861,6 +1050,8 @@ git commit -m "refactor: collapse legacy session runtime facade"
 - `lib.rs` becomes a composition/export surface instead of a runtime and test-fixture dumping ground.
 - Existing `zen-agent-app` smoke tests still pass after each phase.
 - Public runtime behavior is preserved while internal ownership becomes explicit.
+- Legacy support files that are still only acting as bridge layers are either deleted or retained with an explicit documented reason.
+- Bounded-context modules no longer rely on `pub use crate::<legacy_file>::...` as a steady-state structure.
 
 Plan complete and saved to `docs/plans/v0.5.3/2026-05-18-zen-agent-app-bounded-context-refactor-implementation-plan.md`. Two execution options:
 

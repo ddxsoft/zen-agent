@@ -10,6 +10,7 @@ use zen_agent_ports::{
 };
 
 use crate::{
+    channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
         ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot,
@@ -18,7 +19,6 @@ use crate::{
         QueuedChannelDeliverySnapshot,
     },
     session_runtime::SessionRuntimeAppService,
-    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
 };
 
 #[derive(Clone, Copy)]

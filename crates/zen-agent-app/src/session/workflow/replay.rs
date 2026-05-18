@@ -1,5 +1,239 @@
-#![allow(unused_imports)]
-
-pub(crate) use crate::context_recovery::{
-    load_or_rebuild_session_prompt_context, SessionPromptContext,
+use anyhow::Result;
+use time::OffsetDateTime;
+use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
+use zen_agent_domain::{
+    AssistantTurnCompletedPayload, CompressionTriggerReason, ProjectionLifecycleSource,
+    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
+    ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole, UserPromptSubmittedPayload,
 };
+use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPromptContext {
+    pub compressed_block: Option<String>,
+    pub replay_events: Vec<RuntimeEventRecord>,
+    pub through_sequence_no: Option<i64>,
+    pub latest_sequence_no: i64,
+    pub used_persisted_projection: bool,
+    pub projection_source: String,
+    pub source_first_sequence_no: Option<i64>,
+    pub source_last_sequence_no: Option<i64>,
+    pub source_event_count: usize,
+    pub compression_reason: Option<String>,
+}
+
+pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<TranscriptItem>> {
+    let mut items = Vec::new();
+
+    for event in events {
+        match event.event_kind {
+            RuntimeEventKind::SessionStarted => {}
+            RuntimeEventKind::SessionInterrupted | RuntimeEventKind::SessionResumed => {}
+            RuntimeEventKind::GatewayIngressReceived
+            | RuntimeEventKind::ChannelPromptEvidenceRecorded
+            | RuntimeEventKind::DraftFollowUpResumeCreated
+            | RuntimeEventKind::DraftFollowUpResumeBlocked
+            | RuntimeEventKind::DraftFollowUpResumeApprovalEscalated
+            | RuntimeEventKind::PromptGuardVerdictRecorded
+            | RuntimeEventKind::SkillContextAttached => {}
+            RuntimeEventKind::PolicyDecisionRecorded
+            | RuntimeEventKind::SandboxProfileSelected
+            | RuntimeEventKind::ToolCallRequested
+            | RuntimeEventKind::ToolCallStarted
+            | RuntimeEventKind::BudgetCharged
+            | RuntimeEventKind::ApprovalRequired
+            | RuntimeEventKind::ApprovalResolved
+            | RuntimeEventKind::ApprovalRememberedDecisionApplied
+            | RuntimeEventKind::ApprovalRememberedDecisionRejected
+            | RuntimeEventKind::BackgroundJobScheduled
+            | RuntimeEventKind::BackgroundJobStarted
+            | RuntimeEventKind::BackgroundJobCompleted
+            | RuntimeEventKind::ModelCallStarted
+            | RuntimeEventKind::ModelCallCompleted
+            | RuntimeEventKind::AssistantDelta
+            | RuntimeEventKind::TaskStateChanged
+            | RuntimeEventKind::ContextSignalEmitted
+            | RuntimeEventKind::ProviderErrorClassified => {}
+            RuntimeEventKind::UserPromptSubmitted => {
+                let payload: UserPromptSubmittedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                items.push(TranscriptItem {
+                    sequence_no: event.sequence_no,
+                    role: TranscriptItemRole::User,
+                    text: payload.prompt_text,
+                    source_event_type: event.event_kind.as_str().to_owned(),
+                    recorded_at: event.recorded_at,
+                });
+            }
+            RuntimeEventKind::AssistantTurnCompleted => {
+                let payload: AssistantTurnCompletedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                items.push(TranscriptItem {
+                    sequence_no: event.sequence_no,
+                    role: TranscriptItemRole::Assistant,
+                    text: payload.assistant_text,
+                    source_event_type: event.event_kind.as_str().to_owned(),
+                    recorded_at: event.recorded_at,
+                });
+            }
+            RuntimeEventKind::ToolCallCompleted => {
+                let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
+                let partial_summary = partial_tool_output_summary(&payload.output_json);
+                let text = if payload.outcome != "SUCCEEDED" {
+                    Some(payload.output_json)
+                } else {
+                    partial_summary
+                };
+                if let Some(text) = text {
+                    items.push(TranscriptItem {
+                        sequence_no: event.sequence_no,
+                        role: TranscriptItemRole::Tool,
+                        text,
+                        source_event_type: event.event_kind.as_str().to_owned(),
+                        recorded_at: event.recorded_at,
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(items)
+}
+
+pub async fn load_or_rebuild_session_prompt_context<E, P>(
+    session_id: &SessionId,
+    workspace_id: &str,
+    event_store: &E,
+    projection_store: &P,
+    policy: &ContextCompressionPolicy,
+) -> Result<SessionPromptContext>
+where
+    E: RuntimeEventStorePort,
+    P: ContextProjectionStorePort,
+{
+    match projection_store.get_latest_session_projection(session_id).await {
+        Ok(Some(projection)) => {
+            let replay_events = event_store
+                .list_session_events_after(session_id, projection.through_sequence_no)
+                .await?;
+            let latest_sequence_no = replay_events
+                .last()
+                .map(|event| event.sequence_no)
+                .unwrap_or(projection.through_sequence_no);
+
+            return Ok(SessionPromptContext {
+                compressed_block: Some(projection.compressed_transcript),
+                replay_events,
+                through_sequence_no: Some(projection.through_sequence_no),
+                latest_sequence_no,
+                used_persisted_projection: true,
+                projection_source: ProjectionLifecycleSource::Persisted.as_str().to_owned(),
+                source_first_sequence_no: Some(projection.source_first_sequence_no),
+                source_last_sequence_no: Some(projection.source_last_sequence_no),
+                source_event_count: projection.source_event_count,
+                compression_reason: Some(projection.compression_reason),
+            });
+        }
+        Ok(None) => {}
+        Err(_) => {
+            let prior_events = event_store.list_session_events(session_id).await?;
+            let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+
+            return Ok(SessionPromptContext {
+                compressed_block: None,
+                replay_events: prior_events,
+                through_sequence_no: None,
+                latest_sequence_no,
+                used_persisted_projection: false,
+                projection_source: ProjectionLifecycleSource::Degraded.as_str().to_owned(),
+                source_first_sequence_no: None,
+                source_last_sequence_no: None,
+                source_event_count: 0,
+                compression_reason: None,
+            });
+        }
+    }
+
+    let prior_events = event_store.list_session_events(session_id).await?;
+    let transcript_items = project_transcript(&prior_events)?;
+    let decision = compress_transcript_for_context(&transcript_items, policy);
+    let latest_sequence_no = prior_events.last().map(|event| event.sequence_no).unwrap_or(0);
+
+    if let (Some(through_sequence_no), Some(compressed_transcript)) = (
+        decision.through_sequence_no,
+        decision.compressed_block.clone(),
+    ) {
+        let now = OffsetDateTime::now_utc();
+        projection_store
+            .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
+                session_id.clone(),
+                workspace_id.to_owned(),
+                decision
+                    .source_first_sequence_no
+                    .unwrap_or(through_sequence_no),
+                through_sequence_no,
+                decision.source_event_count.max(1),
+                decision.compression_reason.clone().unwrap_or_else(|| {
+                    CompressionTriggerReason::ThresholdExceeded
+                        .as_str()
+                        .to_owned()
+                }),
+                compressed_transcript,
+                now,
+            ))
+            .await?;
+    }
+
+    let replay_events = match decision.through_sequence_no {
+        Some(sequence_no) => prior_events
+            .into_iter()
+            .filter(|event| event.sequence_no > sequence_no)
+            .collect(),
+        None => prior_events,
+    };
+
+    let has_compressed_block = decision.compressed_block.is_some();
+    Ok(SessionPromptContext {
+        compressed_block: decision.compressed_block,
+        replay_events,
+        through_sequence_no: decision.through_sequence_no,
+        latest_sequence_no,
+        used_persisted_projection: false,
+        projection_source: if has_compressed_block {
+            ProjectionLifecycleSource::Rebuilt.as_str().to_owned()
+        } else {
+            ProjectionLifecycleSource::None.as_str().to_owned()
+        },
+        source_first_sequence_no: decision.source_first_sequence_no,
+        source_last_sequence_no: decision.through_sequence_no,
+        source_event_count: decision.source_event_count,
+        compression_reason: decision.compression_reason,
+    })
+}
+
+fn partial_tool_output_summary(output_json: &str) -> Option<String> {
+    let value = serde_json::from_str::<serde_json::Value>(output_json).ok()?;
+    let truncated = value
+        .get("truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+    let stdout_truncated = value
+        .get("stdout_truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+    let stderr_truncated = value
+        .get("stderr_truncated")
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false);
+
+    (truncated || stdout_truncated || stderr_truncated).then(|| {
+        serde_json::json!({
+            "outcome": "SUCCEEDED",
+            "contract_kind": "tool_succeeded",
+            "truncated": truncated,
+            "stdout_truncated": stdout_truncated,
+            "stderr_truncated": stderr_truncated,
+        })
+        .to_string()
+    })
+}

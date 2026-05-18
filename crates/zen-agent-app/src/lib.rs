@@ -1,33 +1,21 @@
 mod app;
-mod autonomy_policy;
 mod autonomy;
 mod channel;
-mod channel_delivery;
-mod channel_ingress;
 mod compatibility;
-mod context_recovery;
 mod extensions;
-mod follow_up_scheduler;
 mod learning;
-mod learning_projection;
 mod memory;
-mod memory_context;
-mod profile_projection;
-mod prompt_assembly;
 mod session;
 mod service_shell;
 mod shared;
 mod session_runtime;
-mod skill_candidate_pipeline;
 mod skill_context;
-#[path = "stewardship/mod.rs"]
 mod stewardship;
 mod task;
-mod transcript_projection;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use memory_context::RecordingChatModel;
+use memory::workflow::retrieval::RecordingChatModel;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,16 +41,18 @@ use zen_agent_ports::{
     MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 
-pub use autonomy_policy::{
-    AutonomyAuditEventSnapshot, AutonomyDecisionRequest, AutonomyDecisionSnapshot,
-    AutonomyLevelSnapshot, DelegationScopeSnapshot, GrantDelegationScopeRequest,
+pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
+pub use autonomy::snapshot::{
+    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+    DelegationScopeSnapshot,
 };
-pub use channel_delivery::{
+pub use channel::api::{
+    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
+    GatewaySubmitPromptResult,
+};
+pub use channel::snapshot::{
     ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
-};
-pub use channel_ingress::{
-    ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest, ChannelIdentityBindingSnapshot,
-    ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult,
+    ChannelBindingDecisionSnapshot, ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
     ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
 };
@@ -79,38 +69,49 @@ pub use app::wiring::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
-pub use context_recovery::{load_or_rebuild_session_prompt_context, SessionPromptContext};
-pub use follow_up_scheduler::{
-    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
-    ActivateScheduleIntentRequest, ActivateScheduleIntentResult, CancelRecurringTriggerRequest,
-    CreateScheduleIntentRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-    DraftFollowUpResumeSnapshot, ExecuteScheduledAutomationRunsRequest,
-    FollowUpSchedulerTickResult, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
-    ParsedScheduleIntent, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
-    ScheduleIntentSnapshot, ScheduledAutomationTickResult,
+pub use session::workflow::replay::{
+    load_or_rebuild_session_prompt_context, SessionPromptContext,
 };
-pub use prompt_assembly::render_channel_prompt_evidence;
+pub use stewardship::api::{
+    ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
+    CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    ExecuteScheduledAutomationRunsRequest, ManualFollowUpResumeRequest,
+    NonTimeTriggerFireResult, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+};
+pub use stewardship::snapshot::{
+    AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
+    FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ParsedScheduleIntent,
+    ScheduleIntentSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
+    StewardshipGoalSnapshot, WatchTriggerSnapshot, build_scheduled_automation_run_snapshot,
+};
+pub use stewardship::workflow::schedules::{
+    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
+};
+pub use session::workflow::submit_prompt::render_channel_prompt_evidence;
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
-pub use session_runtime::{
-    ApprovalRequestSnapshot, ApprovalResponseResult, BackgroundJobSnapshot, BudgetUsageAppSnapshot,
-    ExperienceRecordSnapshot, ExtensionsCatalogSnapshot, GatewaySnapshot,
-    GatewaySubmitPromptResult, InterruptSessionResult, LearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot, LearningIntentSourceSnapshot, MemoryEvidenceSnapshot, MemorySnapshot,
-    PluginSnapshot, ProfileFactSnapshot, RememberedApprovalDecisionSnapshot,
-    RespondApprovalOptions, ResumeSessionResult, RuntimeEventDeltaSnapshot, SchedulerTickResult,
-    SessionDiagnosticsSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
-    SkillCandidateContentBlockSnapshot, SkillCandidateSnapshot, SkillCandidateSourceSnapshot,
-    SkillRegistryEntrySnapshot, SkillSnapshot, SkillVersionSnapshot, TaskDiagnosticsSnapshot,
-    TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+pub use extensions::snapshot::{
+    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
 };
-pub use session_runtime::{SessionRuntimeAppService, SessionRuntimeSnapshot, SubmitPromptResult};
-pub use stewardship::{
-    build_scheduled_automation_run_snapshot, AggregatedDiagnosticsRequest,
-    AggregatedDiagnosticsSnapshot, CreateFollowUpRequest, CreateStewardshipGoalRequest,
-    FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduledAutomationRunSnapshot,
-    StewardshipGoalSnapshot, WatchTriggerSnapshot,
+pub use learning::snapshot::{
+    ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
+    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
+    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot,
+    SkillVersionSnapshot,
+};
+pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
+pub use session::snapshot::{
+    BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
+    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+};
+pub use session_runtime::SessionRuntimeAppService;
+pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
+pub use task::snapshot::{
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
+    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
 };
 
 #[derive(Debug, Clone)]

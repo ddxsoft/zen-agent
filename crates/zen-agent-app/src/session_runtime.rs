@@ -65,47 +65,52 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    autonomy_policy::{
+    autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
+    autonomy::snapshot::{
         build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionRequest,
-        AutonomyDecisionSnapshot, AutonomyLevelSnapshot, DelegationScopeSnapshot,
-        GrantDelegationScopeRequest,
+        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot,
+        AutonomyLevelSnapshot, DelegationScopeSnapshot,
     },
     build_bootstrap_workspace,
-    channel_delivery::{
+    channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
+    channel::snapshot::{
         ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
-    },
-    channel_ingress::{
-        ChannelBindingDecisionSnapshot, ChannelBindingReviewRequest,
-        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelIngressRequest,
-        ChannelIngressResult, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
+        ChannelBindingDecisionSnapshot, ChannelIdentityBindingSnapshot,
+        ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
         ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
     },
-    context_recovery::load_or_rebuild_session_prompt_context,
-    follow_up_scheduler::{
-        compute_next_due_after, parse_schedule_intent_text, ActivateScheduleIntentRequest,
-        ActivateScheduleIntentResult, CancelRecurringTriggerRequest, CreateScheduleIntentRequest,
-        CreateWatchTriggerRequest, DraftFollowUpResumeRequest, DraftFollowUpResumeSnapshot,
-        ExecuteScheduledAutomationRunsRequest, FollowUpSchedulerTickResult,
-        NonTimeTriggerFireResult, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
-        ScheduleIntentSnapshot, ScheduledAutomationTickResult,
+    session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
+    session::workflow::submit_prompt::{
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        PromptAssemblyTrace,
     },
-    learning_projection::{
+    stewardship::api::{
+        ActivateScheduleIntentRequest, ActivateScheduleIntentResult,
+        AggregatedDiagnosticsRequest, CancelRecurringTriggerRequest, CreateFollowUpRequest,
+        CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+        DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
+        NonTimeTriggerFireResult, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+    },
+    stewardship::snapshot::{
+        AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot,
+        FollowUpSchedulerTickResult, FollowUpTaskSnapshot, GoalMemoryLinkSnapshot,
+        ScheduleIntentSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
+        StewardshipGoalSnapshot, WatchTriggerSnapshot,
+    },
+    stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
+    learning::workflow::experience::{
         build_experience_record_from_terminal_task, extract_learning_intents_from_terminal_task,
     },
-    memory_context::{build_memory_evidence_ingest_batch, CapturedMessagesPort},
-    profile_projection::derive_profile_fact_update,
-    prompt_assembly::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+    learning::workflow::profile_projection::derive_profile_fact_update,
+    learning::workflow::skill_candidate::{
+        derive_skill_candidate_dedupe_key, derive_skill_candidate_update,
     },
-    skill_candidate_pipeline::{derive_skill_candidate_dedupe_key, derive_skill_candidate_update},
-    stewardship::{
+    memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
+    memory::workflow::retrieval::CapturedMessagesPort,
+    stewardship::snapshot::{
         build_follow_up_snapshot, build_goal_memory_link_snapshot,
         build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot, AggregatedDiagnosticsRequest, AggregatedDiagnosticsSnapshot,
-        CreateFollowUpRequest, CreateStewardshipGoalRequest, FollowUpTaskSnapshot,
-        GoalMemoryLinkSnapshot, ScheduledAutomationRunSnapshot, StewardshipGoalSnapshot,
-        WatchTriggerSnapshot,
+        build_watch_trigger_snapshot,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -116,7 +121,6 @@ use crate::{
         },
         time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
     },
-    transcript_projection::project_transcript,
 };
 pub use crate::channel::api::GatewaySubmitPromptResult;
 pub use crate::extensions::snapshot::{
@@ -10851,7 +10855,7 @@ fn parse_approval_prompt(prompt_text: &str) -> Option<String> {
 }
 
 fn build_recovery_note(
-    prompt_context: &crate::context_recovery::SessionPromptContext,
+    prompt_context: &crate::session::workflow::replay::SessionPromptContext,
     memory_recall_state: &str,
     memory_recall_count: usize,
     memory_recall_note: &str,
