@@ -59,9 +59,10 @@ use zen_agent_ports::{
     GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
     PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -71,7 +72,7 @@ pub use crate::extensions::snapshot::{
 pub use crate::learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot,
+    SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
 };
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
@@ -110,8 +111,8 @@ use crate::{
     learning::workflow::skill_registry::{
         build_imported_skill_version, build_skill_registry_entry_snapshot,
         content_hash_for_filesystem_package, derive_skill_registry_stable_name,
-        derive_skill_version_content_hash, skill_md_body_from_package_file,
-        stable_name_for_filesystem_package,
+        derive_skill_version_content_hash, render_exported_skill_md,
+        skill_md_body_from_package_file, stable_name_for_filesystem_package,
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
@@ -8087,6 +8088,58 @@ where
             .set_active_skill_version(&entry_id, &target_version_id)
             .await?;
         self.get_skill_registry_entry(skill_registry_entry_id).await
+    }
+
+    pub async fn export_active_skill_version(
+        &self,
+        skill_registry_entry_id: String,
+        target_package_dir: Option<String>,
+        overwrite: bool,
+        operator_note: String,
+    ) -> Result<Option<SkillPackageExportSnapshot>> {
+        let entry_id = SkillRegistryEntryId(Uuid::parse_str(&skill_registry_entry_id)?);
+        let Some(entry) = self
+            .skill_registry_store
+            .get_skill_registry_entry(&entry_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let active_version_id = entry
+            .active_version_id
+            .clone()
+            .ok_or_else(|| anyhow!("skill registry entry has no active version"))?;
+        let version = self
+            .skill_registry_store
+            .get_skill_version(&active_version_id)
+            .await?
+            .ok_or_else(|| anyhow!("active skill version not found"))?;
+        if version.rollout_state != SkillVersionRolloutState::Active {
+            return Err(anyhow!("active skill version is not ACTIVE"));
+        }
+        let generated_at = OffsetDateTime::now_utc();
+        let skill_md = render_exported_skill_md(&entry, &version, &operator_note, generated_at);
+        let package_dir =
+            target_package_dir.unwrap_or_else(|| format!("exported/{}", entry.stable_name));
+        let export = self
+            .extension_catalog
+            .export_skill_package(SkillPackageExportRequest {
+                package_dir,
+                skill_md,
+                overwrite,
+            })
+            .await?;
+
+        Ok(Some(SkillPackageExportSnapshot {
+            skill_registry_entry_id: entry.skill_registry_entry_id.0.to_string(),
+            skill_version_id: version.skill_version_id.0.to_string(),
+            stable_name: entry.stable_name,
+            package_dir: export.package_dir,
+            skill_md_relative_path: export.skill_md_relative_path,
+            content_hash: version.content_hash,
+            operator_note,
+            overwritten: export.overwritten,
+        }))
     }
 
     async fn set_skill_registry_entry_state(

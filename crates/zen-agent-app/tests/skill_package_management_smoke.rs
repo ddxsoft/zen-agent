@@ -223,6 +223,108 @@ Blocked body.
     Ok(())
 }
 
+#[tokio::test]
+async fn active_lifecycle_skill_exports_generated_package_and_preserves_files() -> Result<()> {
+    let fixture = SkillPackageFixture::new("lifecycle-export")?;
+    fixture.write_skill(
+        "planner",
+        r#"---
+name: skill.planner
+description: Planning package.
+version: 1.0.0
+category: planning
+---
+Prefer concise implementation plans.
+"#,
+    )?;
+    let service = fixture.build_service().await?;
+    let imported = service
+        .learning()
+        .import_filesystem_skill_package(
+            "skill.planner".to_owned(),
+            "import package for export".to_owned(),
+        )
+        .await?
+        .expect("imported entry");
+    let activated = service
+        .learning()
+        .activate_skill_version(
+            imported.skill_registry_entry_id.clone(),
+            imported.versions[0].skill_version_id.clone(),
+        )
+        .await?
+        .expect("activated entry");
+
+    let exported = service
+        .learning()
+        .export_active_skill_version(
+            activated.skill_registry_entry_id.clone(),
+            Some("exported/planner".to_owned()),
+            false,
+            "export active package".to_owned(),
+        )
+        .await?
+        .expect("export snapshot");
+    let skill_md_path = fixture
+        .workspace_skills_dir
+        .join("exported")
+        .join("planner")
+        .join("SKILL.md");
+    let skill_md = std::fs::read_to_string(&skill_md_path)?;
+
+    assert_eq!(exported.package_dir, "exported/planner");
+    assert_eq!(exported.skill_md_relative_path, "exported/planner/SKILL.md");
+    assert!(!exported.overwritten);
+    assert!(skill_md.contains(&format!(
+        "source_registry_entry_id: {}",
+        activated.skill_registry_entry_id
+    )));
+    assert!(skill_md.contains(&format!(
+        "source_skill_version_id: {}",
+        activated.versions[0].skill_version_id
+    )));
+    assert!(skill_md.contains(&format!(
+        "source_content_hash: {}",
+        activated.versions[0].content_hash
+    )));
+    assert!(skill_md.contains("operator_note: export active package"));
+    assert!(skill_md.contains("generated_at:"));
+    assert!(skill_md.contains("Prefer concise implementation plans."));
+
+    assert!(service
+        .learning()
+        .export_active_skill_version(
+            activated.skill_registry_entry_id.clone(),
+            Some("exported/planner".to_owned()),
+            false,
+            "conflict".to_owned(),
+        )
+        .await
+        .is_err());
+    let overwritten = service
+        .learning()
+        .export_active_skill_version(
+            activated.skill_registry_entry_id.clone(),
+            Some("exported/planner".to_owned()),
+            true,
+            "overwrite active package".to_owned(),
+        )
+        .await?
+        .expect("overwrite snapshot");
+    assert!(overwritten.overwritten);
+
+    service
+        .learning()
+        .disable_skill_registry_entry(activated.skill_registry_entry_id.clone())
+        .await?;
+    service
+        .learning()
+        .retire_skill_registry_entry(activated.skill_registry_entry_id.clone())
+        .await?;
+    assert!(skill_md_path.is_file());
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

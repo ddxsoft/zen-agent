@@ -116,3 +116,15 @@ pub struct SkillRegistryEntrySnapshot {
     pub source_candidate_id: Option<String>,
     pub versions: Vec<SkillVersionSnapshot>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPackageExportSnapshot {
+    pub skill_registry_entry_id: String,
+    pub skill_version_id: String,
+    pub stable_name: String,
+    pub package_dir: String,
+    pub skill_md_relative_path: String,
+    pub content_hash: String,
+    pub operator_note: String,
+    pub overwritten: bool,
+}

@@ -13,6 +13,7 @@ use crate::{
     learning::snapshot::{
         ExperienceRecordSnapshot, LearningIntentSnapshot, ProfileFactSnapshot,
         SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+        SkillPackageExportSnapshot,
     },
     session_runtime::SessionRuntimeAppService,
 };
@@ -263,6 +264,23 @@ where
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
         self.runtime
             .rollback_skill_registry_entry(skill_registry_entry_id, target_skill_version_id)
+            .await
+    }
+
+    pub async fn export_active_skill_version(
+        &self,
+        skill_registry_entry_id: String,
+        target_package_dir: Option<String>,
+        overwrite: bool,
+        operator_note: String,
+    ) -> Result<Option<SkillPackageExportSnapshot>> {
+        self.runtime
+            .export_active_skill_version(
+                skill_registry_entry_id,
+                target_package_dir,
+                overwrite,
+                operator_note,
+            )
             .await
     }
 }
