@@ -424,6 +424,18 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         self.skill_attachment_policy_source
             .disable_for_test(skill_name);
     }
+
+    pub(crate) fn extension_catalog_ref(&self) -> &K {
+        &self.extension_catalog
+    }
+
+    pub(crate) fn skill_package_state_store_ref(&self) -> &L {
+        &self.skill_registry_store
+    }
+
+    pub(crate) fn tool_registry_ref(&self) -> &R {
+        &self.tool_registry
+    }
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
