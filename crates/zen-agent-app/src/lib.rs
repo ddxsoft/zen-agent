@@ -1,18 +1,28 @@
+mod app;
 mod autonomy_policy;
+mod autonomy;
+mod channel;
 mod channel_delivery;
 mod channel_ingress;
 mod compatibility;
 mod context_recovery;
+mod extensions;
 mod follow_up_scheduler;
+mod learning;
 mod learning_projection;
+mod memory;
 mod memory_context;
 mod profile_projection;
 mod prompt_assembly;
+mod session;
 mod service_shell;
+mod shared;
 mod session_runtime;
 mod skill_candidate_pipeline;
 mod skill_context;
+#[path = "stewardship/mod.rs"]
 mod stewardship;
+mod task;
 mod transcript_projection;
 
 use anyhow::{anyhow, Result};
@@ -55,6 +65,16 @@ pub use channel_ingress::{
     ChannelIngressDiagnosticSnapshot, ChannelIngressRequest, ChannelIngressResult,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
     ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+};
+pub use app::runtime::ZenAgentApp;
+pub use app::wiring::{
+    build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
+    build_sqlite_zen_agent_app_with_database_url_and_chat_model,
+    build_sqlite_zen_agent_app_with_database_url_workspace_root_and_chat_model,
+    build_sqlite_zen_agent_app_with_database_url_workspace_root_chat_model_and_extension_catalog,
+    build_sqlite_zen_agent_app_with_session_tool_budget,
+    build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
+    ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,

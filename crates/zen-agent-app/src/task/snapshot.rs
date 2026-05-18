@@ -1,0 +1,84 @@
+use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
+use zen_agent_domain::ApprovalSafetyContext;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallSnapshot {
+    pub tool_call_id: String,
+    pub task_id: String,
+    pub tool_name: String,
+    pub lifecycle_state: String,
+    pub output_json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRequestSnapshot {
+    pub approval_request_id: String,
+    pub task_id: String,
+    pub approval_state: String,
+    pub requested_action: String,
+    pub reason: String,
+    pub resolution_note: Option<String>,
+    pub safety_context: Option<ApprovalSafetyContext>,
+    pub approval_pattern_key: Option<String>,
+    pub operator_explanation: Option<String>,
+    pub remembered_decision_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundJobSnapshot {
+    pub background_job_id: String,
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub job_type: String,
+    pub payload_json: String,
+    pub due_at: String,
+    pub output_json: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedApprovalDecisionSnapshot {
+    pub remembered_approval_id: String,
+    pub profile_id: String,
+    pub pattern_key: String,
+    pub decision: String,
+    pub note: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRuntimeSnapshot {
+    pub task_id: String,
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub input_text: String,
+    pub task_event_count: usize,
+    pub last_event_type: Option<String>,
+    pub latest_approval_request_id: Option<String>,
+    pub latest_approval_request_state: Option<String>,
+    pub latest_background_job_id: Option<String>,
+    pub latest_background_job_state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEventDeltaSnapshot {
+    pub sequence_no: i64,
+    pub event_kind: String,
+    pub payload_json: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskDiagnosticsSnapshot {
+    pub task: TaskRuntimeSnapshot,
+    pub latest_approval: Option<ApprovalRequestSnapshot>,
+    pub background_jobs: Vec<BackgroundJobSnapshot>,
+    pub tool_calls: Vec<ToolCallSnapshot>,
+    pub task_events: Vec<TaskEventDeltaSnapshot>,
+    pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    pub draft_follow_up_resume: Option<DraftFollowUpResumeSnapshot>,
+    pub latest_failure_chain: Option<String>,
+    pub latest_stuck_reason: Option<String>,
+    pub latest_recovery_path: Option<String>,
+    pub latest_replay_rebuild_source: Option<String>,
+}

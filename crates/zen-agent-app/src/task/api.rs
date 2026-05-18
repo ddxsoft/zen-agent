@@ -1,0 +1,18 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalResponseResult {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RespondApprovalOptions {
+    pub remember_for_profile: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchedulerTickResult {
+    pub executed_job_count: usize,
+    pub failed_job_count: usize,
+}

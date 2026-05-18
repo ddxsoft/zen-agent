@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Result};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
@@ -33,7 +32,7 @@ use zen_agent_domain::{
     MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
     MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
     ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, ProfileFactState,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
     PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
     PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, RememberedApprovalDecision,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
@@ -108,438 +107,42 @@ use crate::{
         GoalMemoryLinkSnapshot, ScheduledAutomationRunSnapshot, StewardshipGoalSnapshot,
         WatchTriggerSnapshot,
     },
+    shared::{
+        hashes::{compute_channel_payload_hash, compute_payload_hash},
+        parsing::{
+            parse_learning_intent_review_state_value, parse_profile_fact_state_value,
+            parse_skill_candidate_state_value, parse_skill_registry_entry_state_value,
+            parse_watch_trigger_kind_value,
+        },
+        time::{format_optional_timestamp, format_rfc3339, parse_optional_rfc3339},
+    },
     transcript_projection::project_transcript,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionRuntimeSnapshot {
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub latest_task_id: Option<String>,
-    pub latest_task_lifecycle_state: Option<String>,
-    pub latest_approval_request_id: Option<String>,
-    pub latest_approval_request_state: Option<String>,
-    pub latest_background_job_id: Option<String>,
-    pub latest_background_job_state: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubmitPromptResult {
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub assistant_text: String,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub task_id: String,
-    pub task_lifecycle_state: String,
-    pub approval_request_id: Option<String>,
-    pub approval_request_state: Option<String>,
-    pub background_job_id: Option<String>,
-    pub background_job_state: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolCallSnapshot {
-    pub tool_call_id: String,
-    pub task_id: String,
-    pub tool_name: String,
-    pub lifecycle_state: String,
-    pub output_json: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovalRequestSnapshot {
-    pub approval_request_id: String,
-    pub task_id: String,
-    pub approval_state: String,
-    pub requested_action: String,
-    pub reason: String,
-    pub resolution_note: Option<String>,
-    pub safety_context: Option<ApprovalSafetyContext>,
-    pub approval_pattern_key: Option<String>,
-    pub operator_explanation: Option<String>,
-    pub remembered_decision_state: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackgroundJobSnapshot {
-    pub background_job_id: String,
-    pub task_id: String,
-    pub lifecycle_state: String,
-    pub job_type: String,
-    pub payload_json: String,
-    pub due_at: String,
-    pub output_json: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApprovalResponseResult {
-    pub approval_request_id: String,
-    pub approval_state: String,
-    pub task_id: String,
-    pub task_lifecycle_state: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct RespondApprovalOptions {
-    pub remember_for_profile: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SchedulerTickResult {
-    pub executed_job_count: usize,
-    pub failed_job_count: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemorySnapshot {
-    pub memory_id: String,
-    pub scope: String,
-    pub workspace_id: Option<String>,
-    pub session_id: Option<String>,
-    pub source_task_id: Option<String>,
-    pub title: String,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryEvidenceSnapshot {
-    pub chunk_id: String,
-    pub workspace_id: String,
-    pub normalized_content: String,
-    pub chunk_index: u32,
-    pub score: u8,
-    pub lifecycle_state: String,
-    pub review_state: String,
-    pub source_kind: String,
-    pub source_identity: String,
-    pub source_session_id: Option<String>,
-    pub source_task_id: Option<String>,
-    pub source_goal_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExperienceRecordSnapshot {
-    pub experience_id: String,
-    pub session_id: String,
-    pub task_id: String,
-    pub outcome: String,
-    pub extraction_status: String,
-    pub source_first_sequence_no: i64,
-    pub source_last_sequence_no: i64,
-    pub summary: String,
-    pub signals: Vec<String>,
-    pub confidence: u8,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LearningIntentSourceSnapshot {
-    pub source_kind: String,
-    pub source_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LearningIntentRouteResultSnapshot {
-    pub target: String,
-    pub target_id: Option<String>,
-    pub status: String,
-    pub degraded_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LearningIntentSnapshot {
-    pub learning_intent_id: String,
-    pub workspace_id: String,
-    pub kind: String,
-    pub proposed_content: String,
-    pub confidence: u8,
-    pub risk_label: String,
-    pub dedupe_key: String,
-    pub review_state: String,
-    pub source_session_id: Option<String>,
-    pub source_task_id: Option<String>,
-    pub source_goal_id: Option<String>,
-    pub source_links: Vec<LearningIntentSourceSnapshot>,
-    pub route_result: Option<LearningIntentRouteResultSnapshot>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RememberedApprovalDecisionSnapshot {
-    pub remembered_approval_id: String,
-    pub profile_id: String,
-    pub pattern_key: String,
-    pub decision: String,
-    pub note: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileFactSnapshot {
-    pub profile_fact_id: String,
-    pub profile_key: String,
-    pub workspace_id: Option<String>,
-    pub kind: String,
-    pub scope: String,
-    pub state: String,
-    pub value: String,
-    pub explanation: String,
-    pub confidence: u8,
-    pub stable_evidence_count: u32,
-    pub source_experience_ids: Vec<String>,
-    pub disabled_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillCandidateSourceSnapshot {
-    pub source_kind: String,
-    pub source_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillCandidateContentBlockSnapshot {
-    pub title: String,
-    pub content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillCandidateSnapshot {
-    pub skill_candidate_id: String,
-    pub dedupe_key: String,
-    pub title: String,
-    pub rationale: String,
-    pub proposed_blocks: Vec<SkillCandidateContentBlockSnapshot>,
-    pub source_links: Vec<SkillCandidateSourceSnapshot>,
-    pub risk_label: String,
-    pub state: String,
-    pub confidence: u8,
-    pub review_decision: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillVersionSnapshot {
-    pub skill_version_id: String,
-    pub version: u32,
-    pub rollout_state: String,
-    pub source_candidate_id: Option<String>,
-    pub content_hash: String,
-    pub context_titles: Vec<String>,
-    pub usage_count: u64,
-    pub successful_usage_count: u64,
-    pub failed_usage_count: u64,
-    pub operator_correction_count: u64,
-    pub latest_outcome: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillRegistryEntrySnapshot {
-    pub skill_registry_entry_id: String,
-    pub stable_name: String,
-    pub display_name: String,
-    pub description: String,
-    pub state: String,
-    pub active_version_id: Option<String>,
-    pub source_candidate_id: Option<String>,
-    pub versions: Vec<SkillVersionSnapshot>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InterruptSessionResult {
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-}
-
-pub type ResumeSessionResult = InterruptSessionResult;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionTranscriptItemSnapshot {
-    pub sequence_no: i64,
-    pub role: String,
-    pub text: String,
-    pub source_event_type: String,
-    pub recorded_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionTranscriptSnapshot {
-    pub session_id: String,
-    pub items: Vec<SessionTranscriptItemSnapshot>,
-    pub runtime_event_count: usize,
-    pub last_event_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeEventDeltaSnapshot {
-    pub sequence_no: i64,
-    pub event_kind: String,
-    pub payload_json: String,
-    pub recorded_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BudgetUsageAppSnapshot {
-    pub session_id: String,
-    pub consumed_tool_units: u32,
-    pub max_tool_units: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionDiagnosticsSnapshot {
-    pub session: SessionRuntimeSnapshot,
-    pub latest_task: Option<TaskRuntimeSnapshot>,
-    pub latest_approval: Option<ApprovalRequestSnapshot>,
-    pub latest_background_job: Option<BackgroundJobSnapshot>,
-    pub budget_usage: BudgetUsageAppSnapshot,
-    pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
-    pub latest_runtime_sequence_no: i64,
-    pub latest_streaming_event_type: Option<String>,
-    pub latest_context_pressure_state: Option<String>,
-    pub latest_context_used_units: Option<u32>,
-    pub latest_context_max_units: Option<u32>,
-    pub memory_recall_state: Option<String>,
-    pub memory_recall_count: Option<u32>,
-    pub profile_context_state: Option<String>,
-    pub profile_context_count: Option<u32>,
-    pub active_skill_version_count: Option<u32>,
-    pub latest_active_skill_version_ids: Vec<String>,
-    pub skill_context_state: Option<String>,
-    pub memory_write_state: Option<String>,
-    pub recovery_projection_state: Option<String>,
-    pub latest_compression_summary: Option<String>,
-    pub latest_provider_error_category: Option<String>,
-    pub latest_provider_error_message: Option<String>,
-    pub latest_provider_error_provider: Option<String>,
-    pub latest_provider_error_model: Option<String>,
-    pub latest_provider_error_note: Option<String>,
-    pub active_provider: Option<String>,
-    pub active_model: Option<String>,
-    pub active_streaming_state: Option<String>,
-    pub active_streaming_unsupported_reason: Option<String>,
-    pub active_tool_calls_state: Option<String>,
-    pub active_tool_calls_unsupported_reason: Option<String>,
-    pub active_max_context_units: Option<u32>,
-    pub latest_tool_name: Option<String>,
-    pub latest_tool_outcome: Option<String>,
-    pub latest_tool_contract_kind: Option<String>,
-    pub latest_tool_not_executed: Option<bool>,
-    pub latest_tool_message: Option<String>,
-    pub latest_failure_chain: Option<String>,
-    pub latest_stuck_reason: Option<String>,
-    pub latest_recovery_path: Option<String>,
-    pub latest_replay_rebuild_source: Option<String>,
-    pub latest_experience_id: Option<String>,
-    pub latest_experience_outcome: Option<String>,
-    pub latest_experience_extraction_status: Option<String>,
-    pub latest_experience_summary: Option<String>,
-    pub latest_skill_candidate_id: Option<String>,
-    pub latest_skill_candidate_state: Option<String>,
-    pub latest_skill_candidate_risk_label: Option<String>,
-    pub latest_skill_candidate_summary: Option<String>,
-    pub learning_intent_count: Option<u32>,
-    pub pending_learning_intent_count: Option<u32>,
-    pub latest_learning_intent_kind: Option<String>,
-    pub latest_learning_intent_state: Option<String>,
-    pub latest_learning_route_target: Option<String>,
-    pub learning_degraded_reason: Option<String>,
-    pub memory_evidence_chunk_count: Option<u32>,
-    pub memory_evidence_pending_review_count: Option<u32>,
-    pub latest_memory_evidence_chunk_id: Option<String>,
-    pub latest_memory_evidence_source_kind: Option<String>,
-    pub latest_memory_evidence_lifecycle_state: Option<String>,
-    pub memory_evidence_prompt_summary_count: Option<u32>,
-    pub memory_evidence_source_ordering: Option<String>,
-    pub memory_evidence_degraded_reason: Option<String>,
-    pub latest_channel_message_id: Option<String>,
-    pub latest_channel_user_id: Option<String>,
-    pub latest_channel_identity_binding_id: Option<String>,
-    pub latest_channel_thread_binding_id: Option<String>,
-    pub latest_channel_attachment_skipped_reason: Option<String>,
-    pub latest_channel_ingress_diagnostic_id: Option<String>,
-    pub latest_channel_source_event_id: Option<String>,
-    pub latest_channel_adapter_id: Option<String>,
-    pub latest_channel_thread_id: Option<String>,
-    pub latest_channel_delivery_state: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatewaySnapshot {
-    pub name: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginSnapshot {
-    pub name: String,
-    pub description: String,
-    pub allowed_rpcs: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillSnapshot {
-    pub name: String,
-    pub description: String,
-    pub context_titles: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtensionsCatalogSnapshot {
-    pub gateways: Vec<GatewaySnapshot>,
-    pub plugins: Vec<PluginSnapshot>,
-    pub skills: Vec<SkillSnapshot>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatewaySubmitPromptResult {
-    pub session_id: String,
-    pub task_id: String,
-    pub task_lifecycle_state: String,
-    pub created_session: bool,
-    pub applied_skills: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskRuntimeSnapshot {
-    pub task_id: String,
-    pub session_id: String,
-    pub lifecycle_state: String,
-    pub workspace_id: String,
-    pub input_text: String,
-    pub task_event_count: usize,
-    pub last_event_type: Option<String>,
-    pub latest_approval_request_id: Option<String>,
-    pub latest_approval_request_state: Option<String>,
-    pub latest_background_job_id: Option<String>,
-    pub latest_background_job_state: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskEventDeltaSnapshot {
-    pub sequence_no: i64,
-    pub event_kind: String,
-    pub payload_json: String,
-    pub recorded_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskDiagnosticsSnapshot {
-    pub task: TaskRuntimeSnapshot,
-    pub latest_approval: Option<ApprovalRequestSnapshot>,
-    pub background_jobs: Vec<BackgroundJobSnapshot>,
-    pub tool_calls: Vec<ToolCallSnapshot>,
-    pub task_events: Vec<TaskEventDeltaSnapshot>,
-    pub channel_prompt_evidence: Option<ChannelPromptEvidenceSnapshot>,
-    pub draft_follow_up_resume: Option<DraftFollowUpResumeSnapshot>,
-    pub latest_failure_chain: Option<String>,
-    pub latest_stuck_reason: Option<String>,
-    pub latest_recovery_path: Option<String>,
-    pub latest_replay_rebuild_source: Option<String>,
-}
+pub use crate::channel::api::GatewaySubmitPromptResult;
+pub use crate::extensions::snapshot::{
+    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
+};
+pub use crate::learning::snapshot::{
+    ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
+    LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
+    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillRegistryEntrySnapshot,
+    SkillVersionSnapshot,
+};
+pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use crate::session::api::{
+    InterruptSessionResult, ResumeSessionResult, SubmitPromptResult,
+};
+pub use crate::session::snapshot::{
+    BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
+    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+};
+pub use crate::task::api::{
+    ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult,
+};
+pub use crate::task::snapshot::{
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
+    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+};
 
 #[derive(Debug, Clone)]
 struct PolicyToolApprovalAction {
@@ -10884,58 +10487,6 @@ fn degraded_learning_route(
     }
 }
 
-fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
-    match value {
-        "CANDIDATE" => Ok(ProfileFactState::Candidate),
-        "ACTIVE" => Ok(ProfileFactState::Active),
-        "DISABLED" => Ok(ProfileFactState::Disabled),
-        "RESET" => Ok(ProfileFactState::Reset),
-        _ => Err(anyhow!("unknown profile fact state: {value}")),
-    }
-}
-
-fn parse_learning_intent_review_state_value(value: &str) -> Result<LearningIntentReviewState> {
-    match value {
-        "PENDING_REVIEW" => Ok(LearningIntentReviewState::PendingReview),
-        "APPROVED" => Ok(LearningIntentReviewState::Approved),
-        "REJECTED" => Ok(LearningIntentReviewState::Rejected),
-        "ROUTED" => Ok(LearningIntentReviewState::Routed),
-        "DUPLICATE" => Ok(LearningIntentReviewState::Duplicate),
-        "DEGRADED" => Ok(LearningIntentReviewState::Degraded),
-        _ => Err(anyhow!("unknown learning intent review state: {value}")),
-    }
-}
-
-fn parse_watch_trigger_kind_value(value: &str) -> Result<WatchTriggerKind> {
-    match value {
-        "TIME" => Ok(WatchTriggerKind::Time),
-        "CHANNEL_MESSAGE" => Ok(WatchTriggerKind::ChannelMessage),
-        "TASK_OUTCOME" => Ok(WatchTriggerKind::TaskOutcome),
-        "MANUAL" => Ok(WatchTriggerKind::Manual),
-        _ => Err(anyhow!("unknown watch trigger kind: {value}")),
-    }
-}
-
-fn parse_skill_candidate_state_value(value: &str) -> Result<SkillCandidateState> {
-    match value {
-        "PROPOSED" => Ok(SkillCandidateState::Proposed),
-        "NEEDS_REVIEW" => Ok(SkillCandidateState::NeedsReview),
-        "ACCEPTED" => Ok(SkillCandidateState::Accepted),
-        "REJECTED" => Ok(SkillCandidateState::Rejected),
-        "ARCHIVED" => Ok(SkillCandidateState::Archived),
-        _ => Err(anyhow!("unknown skill candidate state: {value}")),
-    }
-}
-
-fn parse_skill_registry_entry_state_value(value: &str) -> Result<SkillRegistryEntryState> {
-    match value {
-        "ACTIVE" => Ok(SkillRegistryEntryState::Active),
-        "DISABLED" => Ok(SkillRegistryEntryState::Disabled),
-        "RETIRED" => Ok(SkillRegistryEntryState::Retired),
-        _ => Err(anyhow!("unknown skill registry entry state: {value}")),
-    }
-}
-
 fn derive_skill_registry_stable_name(candidate: &SkillCandidate) -> String {
     let source = candidate
         .dedupe_key
@@ -11032,10 +10583,6 @@ fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<Background
     })
 }
 
-fn format_rfc3339(value: OffsetDateTime) -> Result<String> {
-    Ok(value.format(&time::format_description::well_known::Rfc3339)?)
-}
-
 fn autonomy_rank(level: &AutonomyLevel) -> u8 {
     match level {
         AutonomyLevel::ObserveOnly => 0,
@@ -11043,35 +10590,6 @@ fn autonomy_rank(level: &AutonomyLevel) -> u8 {
         AutonomyLevel::AskBeforeAction => 2,
         AutonomyLevel::ScopedAutoAction => 3,
     }
-}
-
-fn parse_optional_rfc3339(value: Option<&str>) -> Option<OffsetDateTime> {
-    value.and_then(|value| {
-        OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339).ok()
-    })
-}
-
-fn compute_channel_payload_hash(
-    adapter_id: &str,
-    external_message_id: &str,
-    external_thread_id: &str,
-    external_user_id: &str,
-    text: &str,
-    attachments_json: &str,
-) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(adapter_id.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(external_message_id.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(external_thread_id.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(external_user_id.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(text.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(attachments_json.as_bytes());
-    format!("sha256:{:x}", hasher.finalize())
 }
 
 fn detect_attachment_skipped_reason(attachments_json: &str) -> Option<String> {
@@ -11777,21 +11295,6 @@ fn non_empty_string(value: String) -> Option<String> {
     } else {
         Some(value)
     }
-}
-
-fn format_optional_timestamp(value: Option<OffsetDateTime>) -> String {
-    value
-        .map(|timestamp| timestamp.format(&time::format_description::well_known::Rfc3339))
-        .transpose()
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-}
-
-fn compute_payload_hash(payload_json: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(payload_json.as_bytes());
-    format!("sha256:{:x}", hasher.finalize())
 }
 
 async fn apply_delivery_failure<G: ChannelStorePort>(

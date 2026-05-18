@@ -1,0 +1,26 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitPromptResult {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub assistant_text: String,
+    pub runtime_event_count: usize,
+    pub last_event_type: Option<String>,
+    pub task_id: String,
+    pub task_lifecycle_state: String,
+    pub approval_request_id: Option<String>,
+    pub approval_request_state: Option<String>,
+    pub background_job_id: Option<String>,
+    pub background_job_state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterruptSessionResult {
+    pub session_id: String,
+    pub lifecycle_state: String,
+    pub workspace_id: String,
+    pub runtime_event_count: usize,
+    pub last_event_type: Option<String>,
+}
+
+pub type ResumeSessionResult = InterruptSessionResult;
