@@ -3,9 +3,8 @@ use zen_agent_ports::{
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
     MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
     ToolExecutorPort, ToolRegistryPort,
 };
 
@@ -61,7 +60,7 @@ where
     H: ExperienceRecordStorePort + LearningIntentStorePort,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort + SkillPackageStateStorePort,
+    L: SkillRegistryStorePort,
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
