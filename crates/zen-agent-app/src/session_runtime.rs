@@ -472,6 +472,13 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
+    pub async fn list_registered_tools(
+        &self,
+        query: ToolSpecQuery,
+    ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.tool_registry.list_tools(query).await
+    }
+
     async fn emit_context_signal(
         &self,
         session_id: &SessionId,

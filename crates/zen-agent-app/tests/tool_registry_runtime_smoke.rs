@@ -1,4 +1,6 @@
 use anyhow::Result;
+use zen_agent_domain::{ToolCategory, ToolPermissionLevel};
+use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
 async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding() -> Result<()> {
@@ -99,5 +101,64 @@ async fn submit_prompt_marks_task_failed_when_tool_is_not_registered() -> Result
             .len(),
         0
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+            "legacy.echo",
+        ]
+    );
+
+    let high_frequency = service
+        .list_registered_tools(ToolSpecQuery::all().high_frequency_only())
+        .await?;
+    assert_eq!(
+        high_frequency
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
+
+    let fs_tools = service
+        .list_registered_tools(ToolSpecQuery::all().with_toolset("filesystem"))
+        .await?;
+    assert_eq!(
+        fs_tools
+            .iter()
+            .map(|tool| (tool.name.as_str(), tool.permission_level.clone()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("native.fs.read", ToolPermissionLevel::Read),
+            ("native.fs.write", ToolPermissionLevel::Write),
+        ]
+    );
+
+    let shell = service
+        .list_registered_tools(ToolSpecQuery::all().with_category(ToolCategory::Shell))
+        .await?;
+    assert_eq!(shell.len(), 1);
+    assert_eq!(shell[0].name, "native.shell.run");
+    assert!(shell[0].is_high_frequency);
+    assert!(shell[0].requires_approval_hint);
     Ok(())
 }
