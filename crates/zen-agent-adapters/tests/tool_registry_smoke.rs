@@ -58,7 +58,10 @@ async fn static_registry_no_longer_resolves_retired_echo_alias() -> Result<()> {
 async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<()> {
     let registry = StaticToolRegistry::for_p4_m3();
 
-    let echo = registry.get_tool("native.echo").await?.expect("native echo");
+    let echo = registry
+        .get_tool("native.echo")
+        .await?
+        .expect("native echo");
     assert_eq!(echo.category, ToolCategory::System);
     assert_eq!(echo.scope, ToolScope::ModelVisible);
     assert_eq!(echo.permission_level, ToolPermissionLevel::None);
@@ -95,9 +98,67 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
     assert!(shell.requires_approval_hint);
     assert_eq!(shell.required_sandbox_capabilities, vec!["shell_command"]);
 
-    let legacy = registry.get_tool("legacy.echo").await?.expect("legacy echo");
+    let legacy = registry
+        .get_tool("legacy.echo")
+        .await?
+        .expect("legacy echo");
     assert_eq!(legacy.category, ToolCategory::Legacy);
     assert_eq!(legacy.toolset, "legacy");
     assert_eq!(legacy.source, ToolSource::LegacyCompat);
+    Ok(())
+}
+
+#[tokio::test]
+async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
+    let registry = StaticToolRegistry::for_p4_m3();
+
+    let filesystem = registry
+        .list_tools(ToolSpecQuery::all().with_toolset("filesystem"))
+        .await?;
+    assert_eq!(
+        filesystem
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["native.fs.read", "native.fs.write"]
+    );
+
+    let shell = registry
+        .list_tools(ToolSpecQuery::all().with_category(ToolCategory::Shell))
+        .await?;
+    assert_eq!(shell.len(), 1);
+    assert_eq!(shell[0].name, "native.shell.run");
+
+    let visible = registry
+        .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
+        .await?;
+    assert_eq!(visible.len(), 5);
+
+    let available = registry
+        .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
+        .await?;
+    assert_eq!(available.len(), 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
+    let registry = StaticToolRegistry::for_p4_m3();
+    let tools = registry
+        .list_tools(ToolSpecQuery::all().high_frequency_only())
+        .await?;
+
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
     Ok(())
 }

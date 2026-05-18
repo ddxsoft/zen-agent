@@ -78,6 +78,30 @@ impl ToolRegistryPort for StaticToolRegistry {
             .tools
             .iter()
             .filter(|tool| !query.high_frequency_only || tool.is_high_frequency)
+            .filter(|tool| {
+                query
+                    .toolset
+                    .as_deref()
+                    .is_none_or(|toolset| tool.toolset == toolset)
+            })
+            .filter(|tool| {
+                query
+                    .category
+                    .as_ref()
+                    .is_none_or(|category| &tool.category == category)
+            })
+            .filter(|tool| {
+                query
+                    .scope
+                    .as_ref()
+                    .is_none_or(|scope| &tool.scope == scope)
+            })
+            .filter(|tool| {
+                query
+                    .availability
+                    .as_ref()
+                    .is_none_or(|availability| &tool.availability == availability)
+            })
             .cloned()
             .collect();
         Ok(tools)
