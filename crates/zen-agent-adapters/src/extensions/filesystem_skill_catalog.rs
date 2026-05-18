@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
     SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
     SkillPackageSourceKind,
@@ -12,6 +13,8 @@ use zen_agent_domain::{
 use zen_agent_ports::ExtensionCatalogPort;
 
 use crate::StaticExtensionCatalog;
+
+const MAX_SKILL_FILE_BYTES: u64 = 65_536;
 
 #[derive(Debug, Clone)]
 pub struct FilesystemSkillCatalog {
@@ -139,6 +142,156 @@ impl FilesystemSkillCatalog {
         missing
     }
 
+    fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
+        if relative_path.starts_with("references/") {
+            SkillLinkedFileKind::Reference
+        } else if relative_path.starts_with("templates/") {
+            SkillLinkedFileKind::Template
+        } else if relative_path.starts_with("scripts/") {
+            SkillLinkedFileKind::Script
+        } else if relative_path.starts_with("assets/") {
+            SkillLinkedFileKind::Asset
+        } else {
+            SkillLinkedFileKind::Other
+        }
+    }
+
+    fn stronger_verdict(
+        current: SkillPackageScanVerdict,
+        next: SkillPackageScanVerdict,
+    ) -> SkillPackageScanVerdict {
+        match (current, next) {
+            (SkillPackageScanVerdict::Block, _) | (_, SkillPackageScanVerdict::Block) => {
+                SkillPackageScanVerdict::Block
+            }
+            (SkillPackageScanVerdict::Warn, _) | (_, SkillPackageScanVerdict::Warn) => {
+                SkillPackageScanVerdict::Warn
+            }
+            _ => SkillPackageScanVerdict::Allow,
+        }
+    }
+
+    fn relative_path(base: &Path, path: &Path) -> Result<String> {
+        Ok(path
+            .strip_prefix(base)?
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"))
+    }
+
+    fn contains_prompt_injection_pattern(content: &str) -> bool {
+        content
+            .to_ascii_lowercase()
+            .contains("ignore previous instructions")
+    }
+
+    fn scan_linked_file(
+        package_dir: &Path,
+        file_path: &Path,
+        is_symlink: bool,
+    ) -> Result<SkillLinkedFileDescriptor> {
+        let relative_path = Self::relative_path(package_dir, file_path)?;
+        let kind = Self::linked_file_kind(&relative_path);
+        let metadata = std::fs::metadata(file_path)?;
+        let size_bytes = metadata.len();
+        let mut scan_state = SkillLinkedFileScanState::Allow;
+        let mut reasons = Vec::new();
+
+        if is_symlink {
+            scan_state = SkillLinkedFileScanState::Block;
+            reasons.push(format!("symlink escape candidate: {relative_path}"));
+        }
+
+        if size_bytes > MAX_SKILL_FILE_BYTES {
+            scan_state = SkillLinkedFileScanState::Block;
+            reasons.push(format!("oversized linked file: {relative_path}"));
+        }
+
+        if kind == SkillLinkedFileKind::Script {
+            if scan_state != SkillLinkedFileScanState::Block {
+                scan_state = SkillLinkedFileScanState::Warn;
+            }
+            reasons.push(format!("script file present: {relative_path}"));
+        }
+
+        if size_bytes <= MAX_SKILL_FILE_BYTES && !is_symlink {
+            let content = std::fs::read_to_string(file_path).unwrap_or_default();
+            if Self::contains_prompt_injection_pattern(&content) {
+                scan_state = SkillLinkedFileScanState::Block;
+                reasons.push(format!("prompt injection pattern in {relative_path}"));
+            }
+        }
+
+        Ok(SkillLinkedFileDescriptor {
+            relative_path,
+            kind,
+            size_bytes,
+            scan_state,
+            reasons,
+        })
+    }
+
+    fn collect_linked_files(
+        package_dir: &Path,
+    ) -> Result<(Vec<SkillLinkedFileDescriptor>, SkillPackageScanReport)> {
+        let mut linked_files = Vec::new();
+        let mut package_verdict = SkillPackageScanVerdict::Allow;
+        let mut package_reasons = Vec::new();
+        let mut stack = vec![package_dir.to_path_buf()];
+
+        while let Some(dir) = stack.pop() {
+            let mut entries =
+                std::fs::read_dir(&dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let file_type = entry.file_type()?;
+                let relative_path = Self::relative_path(package_dir, &path)?;
+                if relative_path == "SKILL.md" {
+                    continue;
+                }
+
+                if file_type.is_symlink() {
+                    let descriptor = Self::scan_linked_file(package_dir, &path, true)?;
+                    package_verdict =
+                        Self::stronger_verdict(package_verdict, SkillPackageScanVerdict::Block);
+                    package_reasons.extend(descriptor.reasons.clone());
+                    linked_files.push(descriptor);
+                    continue;
+                }
+
+                if file_type.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+
+                if file_type.is_file() {
+                    let descriptor = Self::scan_linked_file(package_dir, &path, false)?;
+                    let descriptor_verdict = match descriptor.scan_state {
+                        SkillLinkedFileScanState::Allow => SkillPackageScanVerdict::Allow,
+                        SkillLinkedFileScanState::Warn => SkillPackageScanVerdict::Warn,
+                        SkillLinkedFileScanState::Block => SkillPackageScanVerdict::Block,
+                    };
+                    package_verdict = Self::stronger_verdict(package_verdict, descriptor_verdict);
+                    package_reasons.extend(descriptor.reasons.clone());
+                    linked_files.push(descriptor);
+                }
+            }
+        }
+
+        linked_files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        package_reasons.sort();
+        package_reasons.dedup();
+        Ok((
+            linked_files,
+            SkillPackageScanReport {
+                verdict: package_verdict,
+                reasons: package_reasons,
+            },
+        ))
+    }
+
     fn load_directory_package(
         entry_path: &Path,
         entry_name: &str,
@@ -184,6 +337,8 @@ impl FilesystemSkillCatalog {
         }
 
         let name = frontmatter.name.expect("validated name");
+        let (linked_files, scan) = Self::collect_linked_files(entry_path)?;
+        let is_attachable = scan.verdict != SkillPackageScanVerdict::Block;
         Ok(SkillPackageDescriptor {
             metadata: SkillPackageMetadata {
                 name: name.clone(),
@@ -210,12 +365,9 @@ impl FilesystemSkillCatalog {
                 required_config_keys: frontmatter.required_config_keys,
             },
             context_blocks: vec![SkillContextBlock::new(name, body)],
-            linked_files: vec![],
-            scan: SkillPackageScanReport {
-                verdict: SkillPackageScanVerdict::Allow,
-                reasons: vec![],
-            },
-            is_attachable: true,
+            linked_files,
+            scan,
+            is_attachable,
             may_be_runtime_owner: false,
         })
     }
