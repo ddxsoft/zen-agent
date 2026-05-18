@@ -43,6 +43,133 @@ async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Resul
 }
 
 #[tokio::test]
+async fn filesystem_skill_catalog_projects_legacy_json_as_package() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_dir)?;
+    std::fs::write(
+        profile_dir.join("safe.json"),
+        r#"{
+  "name":"skill.safe-execution",
+  "description":"profile copy",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"safe","content":"profile"}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let package = catalog
+        .get_skill_package("skill.safe-execution")
+        .await?
+        .expect("legacy package");
+
+    assert_eq!(package.format, zen_agent_domain::SkillPackageFormat::LegacyJsonDescriptor);
+    assert!(package.is_attachable);
+    assert!(!package.may_be_runtime_owner);
+    assert_eq!(package.context_blocks[0].content, "profile");
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_workspace_directory_overrides_profile_package_by_name(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let profile_package_dir = profile_dir.join("research");
+    let workspace_package_dir = workspace_dir.join("research");
+    std::fs::create_dir_all(&profile_package_dir)?;
+    std::fs::create_dir_all(&workspace_package_dir)?;
+    std::fs::write(
+        profile_package_dir.join("SKILL.md"),
+        r#"---
+name: skill.workspace-research
+description: Profile package
+version: 1.0.0
+category: software-development
+---
+
+Profile body.
+"#,
+    )?;
+    std::fs::write(
+        workspace_package_dir.join("SKILL.md"),
+        r#"---
+name: skill.workspace-research
+description: Workspace package
+version: 2.0.0
+category: software-development
+---
+
+Workspace body.
+"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let package = catalog
+        .get_skill_package("skill.workspace-research")
+        .await?
+        .expect("workspace package");
+
+    assert_eq!(package.metadata.description, "Workspace package");
+    assert_eq!(package.metadata.version, "2.0.0");
+    assert_eq!(package.context_blocks[0].content.trim(), "Workspace body.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_workspace_directory_overrides_profile_json_by_name(
+) -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let workspace_package_dir = workspace_dir.join("safe-execution");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&workspace_package_dir)?;
+    std::fs::write(
+        profile_dir.join("safe.json"),
+        r#"{
+  "name":"skill.safe-execution",
+  "description":"profile json",
+  "access_mode":"PromptContext",
+  "context_blocks":[{"title":"safe","content":"profile json"}],
+  "may_be_runtime_owner":false
+}"#,
+    )?;
+    std::fs::write(
+        workspace_package_dir.join("SKILL.md"),
+        r#"---
+name: skill.safe-execution
+description: workspace package
+version: 2.0.0
+category: safety
+---
+
+workspace package
+"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let package = catalog
+        .get_skill_package("skill.safe-execution")
+        .await?
+        .expect("workspace package");
+    let skill = catalog
+        .get_skill("skill.safe-execution")
+        .await?
+        .expect("legacy projection");
+
+    assert_eq!(package.metadata.description, "workspace package");
+    assert_eq!(package.format, zen_agent_domain::SkillPackageFormat::DirectorySkillPackage);
+    assert_eq!(skill.description, "workspace package");
+    assert_eq!(skill.context_blocks[0].content.trim(), "workspace package");
+    Ok(())
+}
+
+#[tokio::test]
 async fn filesystem_skill_catalog_lists_valid_directory_package() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
