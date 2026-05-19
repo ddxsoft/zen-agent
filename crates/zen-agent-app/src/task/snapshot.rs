@@ -46,6 +46,44 @@ pub struct RememberedApprovalDecisionSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRegistryConflictSnapshot {
+    pub tool_name: String,
+    pub source_names: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDiagnosticsEntrySnapshot {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub category: String,
+    pub scope: String,
+    pub permission_level: String,
+    pub toolset: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_hint: bool,
+    pub availability: String,
+    pub is_high_frequency: bool,
+    pub max_result_bytes: Option<u32>,
+    pub default_compaction_rule: String,
+    pub concurrency_safe: bool,
+    pub model_visible: bool,
+    pub visibility_reason_code: String,
+    pub visibility_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDiagnosticsSnapshot {
+    pub registered_tool_count: u32,
+    pub visible_tool_count: u32,
+    pub conflict_count: u32,
+    pub toolsets: Vec<String>,
+    pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
+    pub conflicts: Vec<ToolRegistryConflictSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRuntimeSnapshot {
     pub task_id: String,
     pub session_id: String,
