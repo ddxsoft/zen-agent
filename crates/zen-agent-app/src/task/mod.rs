@@ -8,4 +8,5 @@ pub mod workflow {
     pub mod background_jobs;
     pub mod lifecycle;
     pub mod tool_calls;
+    pub mod visible_tools;
 }
