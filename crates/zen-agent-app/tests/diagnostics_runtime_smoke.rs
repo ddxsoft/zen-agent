@@ -1532,6 +1532,51 @@ Prefer concise implementation plans.
     Ok(())
 }
 
+#[tokio::test]
+async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
+
+    let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
+    assert_eq!(tool_diagnostics.registered_tool_count, 5);
+    assert_eq!(tool_diagnostics.visible_tool_count, 5);
+    assert!(tool_diagnostics.tools.iter().any(|tool| {
+        tool.name == "native.shell.run"
+            && tool.permission_level == "execute"
+            && tool.requires_approval_hint
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(started.session_id.clone(), "hello diagnostics".to_owned())
+        .await?;
+
+    let diagnostics = service
+        .inspect_aggregated_diagnostics(zen_agent_app::AggregatedDiagnosticsRequest {
+            session_id: Some(started.session_id),
+            goal_id: None,
+            channel_adapter_id: None,
+            limit: 20,
+        })
+        .await?;
+
+    assert_eq!(diagnostics.tool_registered_count, 5);
+    assert_eq!(diagnostics.tool_visible_count, 5);
+    assert_eq!(diagnostics.tool_conflict_count, 0);
+    assert_eq!(
+        diagnostics.toolsets,
+        vec!["core", "filesystem", "legacy", "shell"]
+    );
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::MemoryAwareTestAppService,
     session_id: &str,

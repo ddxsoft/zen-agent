@@ -1,4 +1,6 @@
-use crate::task::snapshot::{ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot};
+use crate::task::snapshot::{
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeSnapshot {
@@ -53,6 +55,7 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_task: Option<TaskRuntimeSnapshot>,
     pub latest_approval: Option<ApprovalRequestSnapshot>,
     pub latest_background_job: Option<BackgroundJobSnapshot>,
+    pub tool_diagnostics: Option<ToolDiagnosticsSnapshot>,
     pub budget_usage: BudgetUsageAppSnapshot,
     pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
     pub latest_runtime_sequence_no: i64,

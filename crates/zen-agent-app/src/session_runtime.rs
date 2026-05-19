@@ -42,15 +42,15 @@ use zen_agent_domain::{
     SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
     SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionId,
-    SkillVersionRolloutState, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
+    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -4700,11 +4700,9 @@ where
             }
         }
         let visible_tools = self.list_visible_tools_for_model().await?;
-        let env = build_skill_runtime_environment_from_tools(
-            visible_tools,
-            &self.extension_catalog,
-        )
-        .await?;
+        let env =
+            build_skill_runtime_environment_from_tools(visible_tools, &self.extension_catalog)
+                .await?;
         resolve_skill_attachments_with_environment(
             skill_names,
             &self.extension_catalog,
@@ -6693,12 +6691,14 @@ where
             .map(|attempt| attempt.state.as_str().to_owned());
         let latest_channel_prompt_evidence =
             latest_channel_prompt_evidence(&all_runtime_events, None);
+        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
 
         Ok(SessionDiagnosticsSnapshot {
             session,
             latest_task,
             latest_approval,
             latest_background_job,
+            tool_diagnostics,
             budget_usage,
             runtime_events,
             latest_runtime_sequence_no,
@@ -7039,6 +7039,19 @@ where
         if scheduled_automation_diagnostics.degraded_reason.is_some() {
             degraded_sections.push("scheduled_automation".to_owned());
         }
+        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
+            diagnostics
+                .tool_diagnostics
+                .as_ref()
+                .map(|tool_diagnostics| {
+                    (
+                        tool_diagnostics.registered_tool_count,
+                        tool_diagnostics.visible_tool_count,
+                        tool_diagnostics.conflict_count,
+                        tool_diagnostics.toolsets.clone(),
+                    )
+                })
+                .unwrap_or((0, 0, 0, Vec::new()));
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "SESSION".to_owned(),
@@ -7080,6 +7093,10 @@ where
                 .latest_compacted_bytes,
             latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
             tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
+            tool_registered_count,
+            tool_visible_count,
+            tool_conflict_count,
+            toolsets,
             schedule_intent_count: schedule_intent_diagnostics.count,
             pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
             latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
@@ -7196,6 +7213,19 @@ where
         if scheduled_automation_diagnostics.degraded_reason.is_some() {
             degraded_sections.push("scheduled_automation".to_owned());
         }
+        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
+        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
+            tool_diagnostics
+                .as_ref()
+                .map(|tool_diagnostics| {
+                    (
+                        tool_diagnostics.registered_tool_count,
+                        tool_diagnostics.visible_tool_count,
+                        tool_diagnostics.conflict_count,
+                        tool_diagnostics.toolsets.clone(),
+                    )
+                })
+                .unwrap_or((0, 0, 0, Vec::new()));
 
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "GOAL".to_owned(),
@@ -7243,6 +7273,10 @@ where
                 .latest_compacted_bytes,
             latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
             tool_compaction_degraded_reason: tool_compaction_diagnostics.degraded_reason,
+            tool_registered_count,
+            tool_visible_count,
+            tool_conflict_count,
+            toolsets,
             schedule_intent_count: schedule_intent_diagnostics.count,
             pending_schedule_intent_count: schedule_intent_diagnostics.pending_count,
             latest_schedule_intent_id: schedule_intent_diagnostics.latest_id,
@@ -7294,6 +7328,19 @@ where
             .ok()
             .and_then(|mut attempts| attempts.pop())
             .map(|attempt| attempt.state.as_str().to_owned());
+        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
+        let (tool_registered_count, tool_visible_count, tool_conflict_count, toolsets) =
+            tool_diagnostics
+                .as_ref()
+                .map(|tool_diagnostics| {
+                    (
+                        tool_diagnostics.registered_tool_count,
+                        tool_diagnostics.visible_tool_count,
+                        tool_diagnostics.conflict_count,
+                        tool_diagnostics.toolsets.clone(),
+                    )
+                })
+                .unwrap_or((0, 0, 0, Vec::new()));
         Ok(AggregatedDiagnosticsSnapshot {
             scope_kind: "CHANNEL".to_owned(),
             session_id: None,
@@ -7331,6 +7378,10 @@ where
             latest_tool_compaction_compacted_bytes: None,
             latest_tool_compaction_reason: None,
             tool_compaction_degraded_reason: None,
+            tool_registered_count,
+            tool_visible_count,
+            tool_conflict_count,
+            toolsets,
             schedule_intent_count: 0,
             pending_schedule_intent_count: 0,
             latest_schedule_intent_id: None,
@@ -8000,11 +8051,17 @@ where
         skill_name: String,
         operator_note: String,
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
-        let Some(package) = self.extension_catalog.get_skill_package(&skill_name).await? else {
+        let Some(package) = self
+            .extension_catalog
+            .get_skill_package(&skill_name)
+            .await?
+        else {
             return Ok(None);
         };
         if package.scan.verdict == SkillPackageScanVerdict::Block || !package.is_attachable {
-            return Err(anyhow!("blocked filesystem skill package cannot be imported"));
+            return Err(anyhow!(
+                "blocked filesystem skill package cannot be imported"
+            ));
         }
         let skill_md = self
             .extension_catalog
@@ -8070,7 +8127,9 @@ where
             operator_note,
             now,
         );
-        self.skill_registry_store.create_skill_version(version).await?;
+        self.skill_registry_store
+            .create_skill_version(version)
+            .await?;
 
         self.get_skill_registry_entry(entry.skill_registry_entry_id.0.to_string())
             .await

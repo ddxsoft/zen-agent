@@ -5,10 +5,10 @@ mod compatibility;
 mod extensions;
 mod learning;
 mod memory;
-mod session;
 mod service_shell;
-mod shared;
+mod session;
 mod session_runtime;
+mod shared;
 mod stewardship;
 mod task;
 
@@ -40,21 +40,6 @@ use zen_agent_ports::{
     MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 
-pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
-pub use autonomy::snapshot::{
-    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-    DelegationScopeSnapshot,
-};
-pub use channel::api::{
-    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-    GatewaySubmitPromptResult,
-};
-pub use channel::snapshot::{
-    ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult, QueuedChannelDeliverySnapshot,
-    ChannelBindingDecisionSnapshot, ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
-    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
-};
 pub use app::runtime::ZenAgentApp;
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -65,31 +50,23 @@ pub use app::wiring::{
     build_sqlite_zen_agent_app_with_workspace_root, ConfiguredSqliteZenAgentApp,
     ConfiguredSqliteZenAgentAppWithCatalog, SqliteZenAgentApp,
 };
+pub use autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest};
+pub use autonomy::snapshot::{
+    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+    DelegationScopeSnapshot,
+};
+pub use channel::api::{
+    ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
+    GatewaySubmitPromptResult,
+};
+pub use channel::snapshot::{
+    ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
+    ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
+    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
+};
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
-};
-pub use session::workflow::replay::{
-    load_or_rebuild_session_prompt_context, SessionPromptContext,
-};
-pub use stewardship::api::{
-    ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
-    CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
-    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-    ExecuteScheduledAutomationRunsRequest, ManualFollowUpResumeRequest,
-    NonTimeTriggerFireResult, PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
-};
-pub use stewardship::snapshot::{
-    AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
-    FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ParsedScheduleIntent,
-    ScheduleIntentSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
-    StewardshipGoalSnapshot, WatchTriggerSnapshot, build_scheduled_automation_run_snapshot,
-};
-pub use stewardship::workflow::schedules::{
-    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
-};
-pub use session::workflow::submit_prompt::render_channel_prompt_evidence;
-pub use service_shell::{
-    HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
@@ -101,16 +78,39 @@ pub use learning::snapshot::{
     SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use service_shell::{
+    HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
+};
 pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
+pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
+pub use session::workflow::submit_prompt::render_channel_prompt_evidence;
 pub use session_runtime::SessionRuntimeAppService;
+pub use stewardship::api::{
+    ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
+    CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
+    ExecuteScheduledAutomationRunsRequest, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
+    PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+};
+pub use stewardship::snapshot::{
+    build_scheduled_automation_run_snapshot, AggregatedDiagnosticsSnapshot,
+    DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
+    GoalMemoryLinkSnapshot, ParsedScheduleIntent, ScheduleIntentSnapshot,
+    ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
+    WatchTriggerSnapshot,
+};
+pub use stewardship::workflow::schedules::{
+    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
+};
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
 };
 
 #[derive(Debug, Clone)]

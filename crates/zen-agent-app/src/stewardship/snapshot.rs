@@ -135,6 +135,10 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_tool_compaction_compacted_bytes: Option<u32>,
     pub latest_tool_compaction_reason: Option<String>,
     pub tool_compaction_degraded_reason: Option<String>,
+    pub tool_registered_count: u32,
+    pub tool_visible_count: u32,
+    pub tool_conflict_count: u32,
+    pub toolsets: Vec<String>,
     pub schedule_intent_count: u32,
     pub pending_schedule_intent_count: u32,
     pub latest_schedule_intent_id: Option<String>,
@@ -202,15 +206,25 @@ impl ScheduledAutomationTickResult {
         let mut result = Self::empty(inspected_count);
         for run in runs {
             match run.state {
-                zen_agent_domain::ScheduledAutomationRunState::Observed => result.observed_count += 1,
-                zen_agent_domain::ScheduledAutomationRunState::DraftCreated => result.draft_created_count += 1,
+                zen_agent_domain::ScheduledAutomationRunState::Observed => {
+                    result.observed_count += 1
+                }
+                zen_agent_domain::ScheduledAutomationRunState::DraftCreated => {
+                    result.draft_created_count += 1
+                }
                 zen_agent_domain::ScheduledAutomationRunState::ApprovalPending => {
                     result.approval_created_count += 1;
                 }
-                zen_agent_domain::ScheduledAutomationRunState::DeliveryQueued => result.delivery_queued_count += 1,
-                zen_agent_domain::ScheduledAutomationRunState::ToolExecuted => result.tool_executed_count += 1,
+                zen_agent_domain::ScheduledAutomationRunState::DeliveryQueued => {
+                    result.delivery_queued_count += 1
+                }
+                zen_agent_domain::ScheduledAutomationRunState::ToolExecuted => {
+                    result.tool_executed_count += 1
+                }
                 zen_agent_domain::ScheduledAutomationRunState::Blocked => result.blocked_count += 1,
-                zen_agent_domain::ScheduledAutomationRunState::Degraded => result.degraded_count += 1,
+                zen_agent_domain::ScheduledAutomationRunState::Degraded => {
+                    result.degraded_count += 1
+                }
                 zen_agent_domain::ScheduledAutomationRunState::Pending => {}
             }
         }
