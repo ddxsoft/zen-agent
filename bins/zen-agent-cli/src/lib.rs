@@ -231,6 +231,29 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             snapshot.latest_tool_message
         ));
     }
+    if let Some(tool_diagnostics) = &snapshot.tool_diagnostics {
+        lines.push(format!(
+            "tools: registered={} visible={} conflicts={}",
+            tool_diagnostics.registered_tool_count,
+            tool_diagnostics.visible_tool_count,
+            tool_diagnostics.conflict_count
+        ));
+        if !tool_diagnostics.toolsets.is_empty() {
+            lines.push(format!("toolsets: {}", tool_diagnostics.toolsets.join(", ")));
+        }
+        for tool in &tool_diagnostics.tools {
+            lines.push(format!(
+                "tool: {} source={} category={} permission={} toolset={} availability={} visibility={}",
+                tool.name,
+                tool.source,
+                tool.category,
+                tool.permission_level,
+                tool.toolset,
+                tool.availability,
+                tool.visibility_reason_code
+            ));
+        }
+    }
     lines.join("\n") + "\n"
 }
 
@@ -1214,6 +1237,7 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             "learning_intents: total={learning_intent_count} pending={pending_learning_intent_count} latest={latest_learning_intent_kind}/{latest_learning_intent_state} route_target={latest_learning_route_target} degraded={learning_degraded_reason}\n",
             "prompt_guard: verdict={latest_prompt_guard_verdict} reason={latest_prompt_guard_reason_code}\n",
             "tool_compaction: rule={latest_tool_compaction_rule_id} bytes={latest_tool_compaction_original_bytes}/{latest_tool_compaction_compacted_bytes} reason={latest_tool_compaction_reason} degraded={tool_compaction_degraded_reason}\n",
+            "tools: registered={tool_registered_count} visible={tool_visible_count} conflicts={tool_conflict_count} toolsets={toolsets}\n",
             "schedule_intent_count: {schedule_intent_count}\n",
             "schedule_intents: total={schedule_intent_count} pending={pending_schedule_intent_count} latest={latest_schedule_intent_id} state={latest_schedule_intent_state} next_due={latest_schedule_next_due_at} degraded={schedule_intent_degraded_reason}\n",
             "pending_schedule_intent_count: {pending_schedule_intent_count}\n",
@@ -1325,6 +1349,10 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
             .tool_compaction_degraded_reason
             .as_deref()
             .unwrap_or(""),
+        tool_registered_count = snapshot.tool_registered_count,
+        tool_visible_count = snapshot.tool_visible_count,
+        tool_conflict_count = snapshot.tool_conflict_count,
+        toolsets = snapshot.toolsets.join(", "),
         schedule_intent_count = snapshot.schedule_intent_count,
         pending_schedule_intent_count = snapshot.pending_schedule_intent_count,
         latest_schedule_intent_id = snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),

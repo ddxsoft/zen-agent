@@ -833,6 +833,52 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 }
 
 #[test]
+fn cli_status_formats_m4_tool_diagnostics() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        tool_diagnostics: Some(zen_agent_cli::client::ToolDiagnosticsSnapshot {
+            registered_tool_count: 5,
+            visible_tool_count: 5,
+            conflict_count: 0,
+            toolsets: vec![
+                "core".to_owned(),
+                "filesystem".to_owned(),
+                "legacy".to_owned(),
+                "shell".to_owned(),
+            ],
+            tools: vec![zen_agent_cli::client::ToolDiagnosticsEntrySnapshot {
+                name: "native.fs.read".to_owned(),
+                description: "Read file".to_owned(),
+                source: "static_builtin".to_owned(),
+                category: "filesystem".to_owned(),
+                scope: "model_visible".to_owned(),
+                permission_level: "read".to_owned(),
+                toolset: "filesystem".to_owned(),
+                required_sandbox_capabilities: vec!["workspace_read".to_owned()],
+                requires_approval_hint: false,
+                availability: "available".to_owned(),
+                is_high_frequency: true,
+                max_result_bytes: Some(16_384),
+                default_compaction_rule: "builtin_default".to_owned(),
+                concurrency_safe: true,
+                model_visible: true,
+                visibility_reason_code: "VISIBLE".to_owned(),
+                visibility_reason: "tool is model-visible".to_owned(),
+            }],
+            conflicts: vec![],
+        }),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("tools: registered=5 visible=5 conflicts=0"));
+    assert!(rendered.contains("toolsets: core, filesystem, legacy, shell"));
+    assert!(rendered.contains("native.fs.read"));
+    assert!(rendered.contains("permission=read"));
+    assert!(rendered.contains("visibility=VISIBLE"));
+}
+
+#[test]
 fn cli_formats_channel_list_and_delivery_attempts() {
     let channels = vec![zen_agent_cli::client::ChannelSnapshot {
         adapter_id: "feishu.default".to_owned(),
