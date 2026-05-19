@@ -402,6 +402,33 @@ async fn runtime_threads_tools_and_tool_replay_into_follow_up_model_request() ->
     Ok(())
 }
 
+#[tokio::test]
+async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id, "hello".to_owned())
+        .await?;
+    let requests = service.captured_requests_for_test();
+
+    assert_eq!(
+        requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+            "legacy.echo",
+        ]
+    );
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

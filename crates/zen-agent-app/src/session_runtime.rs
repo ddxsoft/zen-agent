@@ -5321,12 +5321,13 @@ where
                 })?,
             )
             .await?;
-            let tools = if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
-                Vec::new()
-            } else {
-                self.tool_registry.list_tools(ToolSpecQuery::all()).await?
-            };
-            if !tools.is_empty() && !self.chat_model.supports_tools() {
+            let visible_tool_resolution = self
+                .resolve_visible_tools_for_prompt_mode(prompt_mode)
+                .await?;
+            let tools = visible_tool_resolution.visible_tools;
+            if visible_tool_resolution.would_be_visible_without_model_capability_count > 0
+                && !self.chat_model.supports_tools()
+            {
                 let normalized = zen_agent_domain::NormalizedProviderError::unsupported_capability(
                     format!("tool calls unsupported for active model {provider}/{model}"),
                 );

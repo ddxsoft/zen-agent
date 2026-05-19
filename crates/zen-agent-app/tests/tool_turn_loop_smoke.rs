@@ -1,4 +1,7 @@
 use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
+use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
 async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Result<()> {
@@ -368,4 +371,60 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+#[derive(Clone, Default)]
+struct NoToolSupportChatModel;
+
+#[async_trait]
+impl ChatModelPort for NoToolSupportChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        panic!("model should not be called when visible tools require tool-call support")
+    }
+
+    fn provider_label(&self) -> String {
+        "test".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "no-tools".to_owned()
+    }
+
+    fn supports_tools(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn model_without_tool_support_preserves_provider_capability_error() -> Result<()> {
+    let workspace = unique_workspace("no-tool-support")?;
+    let mut db_path = std::env::temp_dir();
+    db_path.push(format!("zen-agent-no-tools-{}.sqlite3", uuid::Uuid::new_v4()));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace,
+            NoToolSupportChatModel,
+        )
+        .await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(started.session_id.clone(), "hello".to_owned())
+        .await
+        .expect_err("unsupported tool-call model should fail before provider call");
+
+    assert!(err.to_string().contains("tool calls unsupported"));
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    let provider_error = events
+        .iter()
+        .find(|event| event.event_kind == "ProviderErrorClassified")
+        .expect("provider unsupported capability event");
+    assert!(provider_error
+        .payload_json
+        .contains("\"category\":\"unsupported_capability\""));
+    Ok(())
 }
