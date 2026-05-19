@@ -189,12 +189,13 @@ fn pre_model_filter_reason(
 #[cfg(test)]
 mod tests {
     use zen_agent_domain::{
-        ToolInputSchema, ToolScope, ToolSpec,
+        ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSpec,
     };
 
     use super::{
         resolve_visible_tools, VisibleToolPromptMode, VisibleToolResolverContext,
-        FILTERED_MODEL_UNSUPPORTED, FILTERED_PROMPT_MODE, FILTERED_SCOPE, VISIBLE,
+        FILTERED_DISABLED, FILTERED_MODEL_UNSUPPORTED, FILTERED_PERMISSION, FILTERED_PROMPT_MODE,
+        FILTERED_SANDBOX, FILTERED_SCOPE, FILTERED_TOOLSET, FILTERED_UNAVAILABLE, VISIBLE,
     };
 
     fn tool(name: &str) -> ToolSpec {
@@ -258,5 +259,94 @@ mod tests {
         assert!(resolution.visible_tools.is_empty());
         assert_eq!(resolution.decisions[0].reason_code, FILTERED_MODEL_UNSUPPORTED);
         assert_eq!(resolution.would_be_visible_without_model_capability_count, 1);
+    }
+
+    #[test]
+    fn resolver_filters_disabled_and_unavailable_tools() {
+        let resolution = resolve_visible_tools(
+            vec![
+                tool("native.disabled").with_availability(ToolAvailability::Disabled),
+                tool("native.setup").with_availability(ToolAvailability::SetupNeeded),
+            ],
+            VisibleToolResolverContext::default(),
+        );
+
+        assert!(resolution.visible_tools.is_empty());
+        assert_eq!(resolution.decisions[0].reason_code, FILTERED_DISABLED);
+        assert_eq!(resolution.decisions[1].reason_code, FILTERED_UNAVAILABLE);
+    }
+
+    #[test]
+    fn resolver_filters_dangerous_permission() {
+        let resolution = resolve_visible_tools(
+            vec![tool("native.dangerous").with_permission_level(ToolPermissionLevel::Dangerous)],
+            VisibleToolResolverContext::default(),
+        );
+
+        assert!(resolution.visible_tools.is_empty());
+        assert_eq!(resolution.decisions[0].reason_code, FILTERED_PERMISSION);
+    }
+
+    #[test]
+    fn resolver_applies_toolset_allow_and_deny_lists() {
+        let resolution = resolve_visible_tools(
+            vec![
+                tool("native.echo").with_toolset("core"),
+                tool("native.fs.read")
+                    .with_category(ToolCategory::Filesystem)
+                    .with_toolset("filesystem"),
+                tool("native.shell.run")
+                    .with_category(ToolCategory::Shell)
+                    .with_toolset("shell"),
+            ],
+            VisibleToolResolverContext {
+                allowed_toolsets: vec!["core".to_owned(), "filesystem".to_owned()],
+                denied_toolsets: vec!["filesystem".to_owned()],
+                ..VisibleToolResolverContext::default()
+            },
+        );
+
+        assert_eq!(
+            resolution
+                .visible_tools
+                .iter()
+                .map(|tool| tool.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["native.echo"]
+        );
+        assert_eq!(resolution.decisions[1].reason_code, FILTERED_TOOLSET);
+        assert_eq!(resolution.decisions[2].reason_code, FILTERED_TOOLSET);
+    }
+
+    #[test]
+    fn resolver_filters_missing_sandbox_capabilities() {
+        let resolution = resolve_visible_tools(
+            vec![
+                tool("native.fs.read")
+                    .with_toolset("filesystem")
+                    .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()]),
+            ],
+            VisibleToolResolverContext::default(),
+        );
+
+        assert!(resolution.visible_tools.is_empty());
+        assert_eq!(resolution.decisions[0].reason_code, FILTERED_SANDBOX);
+    }
+
+    #[test]
+    fn resolver_allows_matching_sandbox_capabilities() {
+        let resolution = resolve_visible_tools(
+            vec![
+                tool("native.fs.read")
+                    .with_toolset("filesystem")
+                    .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()]),
+            ],
+            VisibleToolResolverContext {
+                sandbox_capabilities: vec!["workspace_read".to_owned()],
+                ..VisibleToolResolverContext::default()
+            },
+        );
+
+        assert_eq!(resolution.visible_tools.len(), 1);
     }
 }
