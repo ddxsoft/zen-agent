@@ -84,6 +84,7 @@ pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, Sched
 pub use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    ToolDiagnosticsSnapshot,
 };
 use crate::{
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
@@ -156,6 +157,7 @@ use crate::{
         WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
+    task::diagnostics::build_tool_diagnostics_snapshot,
     task::workflow::{
         approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
@@ -488,6 +490,19 @@ where
             .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
             .await?
             .visible_tools)
+    }
+
+    pub async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
+        let visible_resolution = self
+            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
+            .await?;
+        let conflicts = self.tool_registry.list_conflicts().await?;
+        Ok(build_tool_diagnostics_snapshot(
+            registered_tools,
+            visible_resolution,
+            conflicts,
+        ))
     }
 
     async fn resolve_visible_tools_for_prompt_mode(

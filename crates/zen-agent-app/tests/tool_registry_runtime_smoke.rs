@@ -221,3 +221,29 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    assert_eq!(diagnostics.registered_tool_count, 5);
+    assert_eq!(diagnostics.visible_tool_count, 5);
+    assert_eq!(diagnostics.conflict_count, 0);
+    assert_eq!(
+        diagnostics.toolsets,
+        vec!["core", "filesystem", "legacy", "shell"]
+    );
+    let fs_read = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "native.fs.read")
+        .expect("filesystem read diagnostics");
+    assert_eq!(fs_read.category, "filesystem");
+    assert_eq!(fs_read.permission_level, "read");
+    assert_eq!(fs_read.toolset, "filesystem");
+    assert_eq!(fs_read.visibility_reason_code, "VISIBLE");
+    assert!(fs_read.model_visible);
+    Ok(())
+}
