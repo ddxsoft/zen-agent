@@ -963,7 +963,7 @@ async fn channel_message_trigger_conflict_cancels_duplicate_watch() -> anyhow::R
 
 #[tokio::test]
 async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyhow::Result<()> {
-    let service = build_sqlite_backed_app_service().await?;
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
     service
         .set_workspace_autonomy_level("default", "DRAFT_ONLY")
         .await?;
@@ -1005,6 +1005,9 @@ async fn draft_only_ready_followup_creates_draft_task_with_diagnostics() -> anyh
         .input_text
         .contains("Draft a follow-up response"));
     assert!(inspected.task.input_text.contains(&goal.goal_id));
+    let requests = service.captured_requests_for_test();
+    let draft_request = requests.last().expect("draft model request");
+    assert!(draft_request.tools.is_empty());
     Ok(())
 }
 
