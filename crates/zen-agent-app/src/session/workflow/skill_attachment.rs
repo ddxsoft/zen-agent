@@ -210,8 +210,18 @@ where
     K: ExtensionCatalogPort,
 {
     let tools = tool_registry.list_tools(ToolSpecQuery::all()).await?;
+    build_skill_runtime_environment_from_tools(tools, extension_catalog).await
+}
+
+pub(crate) async fn build_skill_runtime_environment_from_tools<K>(
+    visible_tools: Vec<zen_agent_domain::ToolSpec>,
+    extension_catalog: &K,
+) -> Result<SkillRuntimeEnvironment>
+where
+    K: ExtensionCatalogPort,
+{
     let (available_tools, available_toolsets) =
-        derive_available_tool_names_and_toolsets(&tools);
+        derive_available_tool_names_and_toolsets(&visible_tools);
     let packages = extension_catalog.list_skill_packages().await?;
     let configured_environment_variables = packages
         .iter()
@@ -234,6 +244,7 @@ where
     })
 }
 
+#[allow(dead_code)]
 pub(crate) async fn resolve_skill_attachments<R, K, L>(
     skill_names: &[String],
     tool_registry: &R,
@@ -246,8 +257,29 @@ where
     K: ExtensionCatalogPort,
     L: SkillRegistryStorePort,
 {
-    let mut resolution = SkillAttachmentResolution::default();
     let env = build_skill_runtime_environment(tool_registry, extension_catalog).await?;
+    resolve_skill_attachments_with_environment(
+        skill_names,
+        extension_catalog,
+        skill_registry_store,
+        policy,
+        env,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_skill_attachments_with_environment<K, L>(
+    skill_names: &[String],
+    extension_catalog: &K,
+    skill_registry_store: &L,
+    policy: SkillAttachmentPolicy,
+    env: SkillRuntimeEnvironment,
+) -> Result<SkillAttachmentResolution>
+where
+    K: ExtensionCatalogPort,
+    L: SkillRegistryStorePort,
+{
+    let mut resolution = SkillAttachmentResolution::default();
     for skill_name in skill_names {
         let Some(package) = extension_catalog.get_skill_package(skill_name).await? else {
             return Err(anyhow::anyhow!("skill not found: {skill_name}"));

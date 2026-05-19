@@ -183,14 +183,14 @@ Use the browser before answering.
 async fn fallback_skill_skips_when_primary_toolset_is_available() -> Result<()> {
     let fixture = SkillPackageFixture::new("fallback-toolset")?;
     fixture.write_skill(
-        "fallback-native",
+        "fallback-core",
         r#"---
-name: skill.fallback-native
-description: Fallback when native tools are absent.
+name: skill.fallback-core
+description: Fallback when core tools are absent.
 version: 1.0.0
 category: fallback
 fallback_for_toolsets:
-  - native
+  - core
 ---
 Use fallback behavior.
 "#,
@@ -203,7 +203,7 @@ Use fallback behavior.
         .submit_prompt_with_skills(
             started.session_id.clone(),
             "summarize this".to_owned(),
-            vec!["skill.fallback-native".to_owned()],
+            vec!["skill.fallback-core".to_owned()],
         )
         .await?;
 
@@ -219,6 +219,83 @@ Use fallback behavior.
     assert!(skipped
         .payload_json
         .contains("\"reason_code\":\"fallback_toolset_available\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_requires_filesystem_toolset_attaches_when_visible_toolset_exists() -> Result<()> {
+    let fixture = SkillPackageFixture::new("requires-filesystem")?;
+    fixture.write_skill(
+        "requires-filesystem",
+        r#"---
+name: skill.requires-filesystem
+description: Filesystem helper.
+version: 1.0.0
+category: filesystem
+requires_toolsets:
+  - filesystem
+---
+Use filesystem tools when needed.
+"#,
+    )?;
+    let model = TestRecordingChatModel::default();
+    let service = fixture.build_service(model.clone()).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt_with_skills(
+            started.session_id,
+            "summarize this".to_owned(),
+            vec!["skill.requires-filesystem".to_owned()],
+        )
+        .await?;
+
+    let captured = model.captured_messages();
+    assert!(captured[0][0]
+        .content
+        .contains("Use filesystem tools when needed."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_requires_retired_echo_alias_is_skipped_as_missing_tool() -> Result<()> {
+    let fixture = SkillPackageFixture::new("requires-retired-alias")?;
+    fixture.write_skill(
+        "requires-echo-alias",
+        r#"---
+name: skill.requires-echo-alias
+description: Retired echo alias.
+version: 1.0.0
+category: compatibility
+requires_tools:
+  - echo
+---
+This should not attach.
+"#,
+    )?;
+    let model = TestRecordingChatModel::default();
+    let service = fixture.build_service(model.clone()).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt_with_skills(
+            started.session_id.clone(),
+            "summarize this".to_owned(),
+            vec!["skill.requires-echo-alias".to_owned()],
+        )
+        .await?;
+
+    let captured = model.captured_messages();
+    assert!(!captured[0][0].content.contains("This should not attach."));
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let skipped = events
+        .iter()
+        .find(|event| event.event_kind == "SkillContextSkipped")
+        .expect("skill skipped event");
+    assert!(skipped
+        .payload_json
+        .contains("\"reason_code\":\"missing_required_tool\""));
+    assert!(skipped.payload_json.contains("echo"));
     Ok(())
 }
 

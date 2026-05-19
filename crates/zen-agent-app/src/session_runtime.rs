@@ -121,7 +121,7 @@ use crate::{
     session::diagnostics::client_safe_relative_path,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
-        resolve_skill_attachments as resolve_session_skill_attachments,
+        build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
         SkillAttachmentPolicySource, SkillAttachmentResolution,
     },
     session::workflow::skill_context::load_skill_index_entries,
@@ -4684,12 +4684,18 @@ where
                 policy.disabled_skill_names.push(disabled);
             }
         }
-        resolve_session_skill_attachments(
+        let visible_tools = self.list_visible_tools_for_model().await?;
+        let env = build_skill_runtime_environment_from_tools(
+            visible_tools,
+            &self.extension_catalog,
+        )
+        .await?;
+        resolve_skill_attachments_with_environment(
             skill_names,
-            &self.tool_registry,
             &self.extension_catalog,
             &self.skill_registry_store,
             policy,
+            env,
         )
         .await
     }
