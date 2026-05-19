@@ -1041,12 +1041,23 @@ pub fn draw_session_diagnostics_dashboard(
     frame: &mut Frame,
     snapshot: &SessionDiagnosticsSnapshot,
 ) {
-    let areas = Layout::vertical([
-        Constraint::Length(6),
-        Constraint::Length(9),
-        Constraint::Min(8),
-    ])
-    .split(frame.area());
+    let show_tool_catalog = frame.area().height >= 34;
+    let areas = if show_tool_catalog {
+        Layout::vertical([
+            Constraint::Length(6),
+            Constraint::Length(9),
+            Constraint::Length(5),
+            Constraint::Min(8),
+        ])
+        .split(frame.area())
+    } else {
+        Layout::vertical([
+            Constraint::Length(6),
+            Constraint::Length(9),
+            Constraint::Min(8),
+        ])
+        .split(frame.area())
+    };
 
     frame.render_widget(
         Paragraph::new(format!(
@@ -1140,6 +1151,17 @@ pub fn draw_session_diagnostics_dashboard(
         areas[1],
     );
 
+    if show_tool_catalog {
+        frame.render_widget(
+            Paragraph::new(format_tool_diagnostics(snapshot)).block(
+                Block::default()
+                    .title("Tool Catalog")
+                    .borders(Borders::ALL),
+            ),
+            areas[2],
+        );
+    }
+
     frame.render_widget(
         Paragraph::new(
             snapshot
@@ -1154,7 +1176,7 @@ pub fn draw_session_diagnostics_dashboard(
                 .title("Runtime Events")
                 .borders(Borders::ALL),
         ),
-        areas[2],
+        areas[if show_tool_catalog { 3 } else { 2 }],
     );
 }
 
@@ -1371,7 +1393,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
 ) {
     let areas = Layout::vertical([
         Constraint::Length(5),
-        Constraint::Length(16),
+        Constraint::Length(17),
         Constraint::Min(6),
     ])
     .split(frame.area());
@@ -1406,6 +1428,7 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 "learning_intents: {} pending={} latest={}/{}\n",
                 "prompt_guard: verdict={} reason={}\n",
                 "tool_compaction: rule={} bytes={}/{} degraded={}\n",
+                "tools: registered={} visible={} conflicts={} toolsets={}\n",
                 "schedule_intents: {} pending={} latest={} state={} next_due={}\n",
                 "recurring_triggers: {} due={} latest={} gate={} reason={} next_due={}\n",
                 "scheduled_automation: {} latest={} state={} kind={} decision={} degraded={}"
@@ -1475,6 +1498,10 @@ pub fn draw_aggregated_diagnostics_dashboard(
                 .tool_compaction_degraded_reason
                 .as_deref()
                 .unwrap_or(""),
+            snapshot.tool_registered_count,
+            snapshot.tool_visible_count,
+            snapshot.tool_conflict_count,
+            snapshot.toolsets.join(", "),
             snapshot.schedule_intent_count,
             snapshot.pending_schedule_intent_count,
             snapshot.latest_schedule_intent_id.as_deref().unwrap_or(""),
@@ -2416,6 +2443,28 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    let Some(tool_diagnostics) = &snapshot.tool_diagnostics else {
+        return String::new();
+    };
+    let mut lines = vec![format!(
+        "registered={} visible={} conflicts={}",
+        tool_diagnostics.registered_tool_count,
+        tool_diagnostics.visible_tool_count,
+        tool_diagnostics.conflict_count
+    )];
+    if !tool_diagnostics.toolsets.is_empty() {
+        lines.push(format!("toolsets: {}", tool_diagnostics.toolsets.join(", ")));
+    }
+    lines.extend(tool_diagnostics.tools.iter().map(|tool| {
+        format!(
+            "{} permission={} toolset={} visibility={}",
+            tool.name, tool.permission_level, tool.toolset, tool.visibility_reason_code
+        )
+    }));
+    lines.join("\n")
 }
 
 fn format_learning_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {

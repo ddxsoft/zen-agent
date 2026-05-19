@@ -648,6 +648,51 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_session_diagnostics_renders_m4_tool_catalog() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {
+            registered_tool_count: 5,
+            visible_tool_count: 5,
+            conflict_count: 0,
+            toolsets: vec![
+                "core".to_owned(),
+                "filesystem".to_owned(),
+                "legacy".to_owned(),
+                "shell".to_owned(),
+            ],
+            tools: vec![zen_agent_tui::client::ToolDiagnosticsEntrySnapshot {
+                name: "native.fs.read".to_owned(),
+                description: "Read file".to_owned(),
+                source: "static_builtin".to_owned(),
+                category: "filesystem".to_owned(),
+                scope: "model_visible".to_owned(),
+                permission_level: "read".to_owned(),
+                toolset: "filesystem".to_owned(),
+                required_sandbox_capabilities: vec!["workspace_read".to_owned()],
+                requires_approval_hint: false,
+                availability: "available".to_owned(),
+                is_high_frequency: true,
+                max_result_bytes: Some(16_384),
+                default_compaction_rule: "builtin_default".to_owned(),
+                concurrency_safe: true,
+                model_visible: true,
+                visibility_reason_code: "VISIBLE".to_owned(),
+                visibility_reason: "tool is model-visible".to_owned(),
+            }],
+            conflicts: vec![],
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 34);
+
+    assert!(rendered.contains("Tool Catalog"));
+    assert!(rendered.contains("registered=5"));
+    assert!(rendered.contains("native.fs.read"));
+    assert!(rendered.contains("visibility=VISIBLE"));
+}
+
+#[test]
 fn tui_renders_channel_status_panel() {
     let channels = vec![zen_agent_tui::client::ChannelSnapshot {
         adapter_id: "email.default".to_owned(),
@@ -1919,6 +1964,10 @@ fn tui_renders_aggregated_diagnostics_panel() {
         latest_tool_compaction_compacted_bytes: Some(64),
         latest_tool_compaction_reason: None,
         tool_compaction_degraded_reason: None,
+        tool_registered_count: 5,
+        tool_visible_count: 5,
+        tool_conflict_count: 0,
+        toolsets: vec!["core".to_owned(), "filesystem".to_owned()],
         schedule_intent_count: 1,
         pending_schedule_intent_count: 1,
         latest_schedule_intent_id: Some("schedule-1".to_owned()),
@@ -1956,6 +2005,7 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("learning_intents"));
     assert!(rendered.contains("prompt_guard"));
     assert!(rendered.contains("tool_compaction"));
+    assert!(rendered.contains("tools: registered=5"));
     assert!(rendered.contains("schedule_intents: 1"));
     assert!(rendered.contains("schedule-1"));
     assert!(rendered.contains("recurring_triggers: 1"));

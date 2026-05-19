@@ -55,6 +55,9 @@ use zen_agent_proto::control::{
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
+    ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
+    ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
+    ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
     WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
@@ -292,6 +295,7 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_task: Option<TaskSnapshot>,
     pub latest_approval: Option<ApprovalRequestSnapshot>,
     pub latest_background_job: Option<BackgroundJobSnapshot>,
+    pub tool_diagnostics: Option<ToolDiagnosticsSnapshot>,
     pub budget_usage: BudgetUsageSnapshot,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
     pub latest_context_pressure_state: Option<String>,
@@ -314,6 +318,19 @@ pub struct SessionDiagnosticsSnapshot {
     pub active_tool_calls_state: Option<String>,
     pub active_tool_calls_unsupported_reason: Option<String>,
     pub active_max_context_units: Option<u32>,
+    pub latest_policy_tool_category: Option<String>,
+    pub latest_policy_tool_scope: Option<String>,
+    pub latest_policy_tool_permission_level: Option<String>,
+    pub latest_policy_tool_toolset: Option<String>,
+    pub latest_policy_tool_source: Option<String>,
+    pub latest_policy_tool_availability: Option<String>,
+    pub latest_policy_requires_approval_hint: Option<bool>,
+    pub latest_sandbox_required_capabilities: Vec<String>,
+    pub latest_sandbox_tool_permission_level: Option<String>,
+    pub latest_sandbox_tool_toolset: Option<String>,
+    pub latest_budget_tool_toolset: Option<String>,
+    pub latest_budget_tool_source: Option<String>,
+    pub latest_budget_default_compaction_rule: Option<String>,
     pub latest_tool_name: String,
     pub latest_tool_outcome: String,
     pub latest_tool_contract_kind: String,
@@ -353,6 +370,7 @@ impl SessionDiagnosticsSnapshot {
             latest_task: None,
             latest_approval: None,
             latest_background_job: None,
+            tool_diagnostics: None,
             budget_usage: BudgetUsageSnapshot {
                 session_id: String::new(),
                 consumed_tool_units: 0,
@@ -379,6 +397,19 @@ impl SessionDiagnosticsSnapshot {
             active_tool_calls_state: None,
             active_tool_calls_unsupported_reason: None,
             active_max_context_units: None,
+            latest_policy_tool_category: None,
+            latest_policy_tool_scope: None,
+            latest_policy_tool_permission_level: None,
+            latest_policy_tool_toolset: None,
+            latest_policy_tool_source: None,
+            latest_policy_tool_availability: None,
+            latest_policy_requires_approval_hint: None,
+            latest_sandbox_required_capabilities: Vec::new(),
+            latest_sandbox_tool_permission_level: None,
+            latest_sandbox_tool_toolset: None,
+            latest_budget_tool_toolset: None,
+            latest_budget_tool_source: None,
+            latest_budget_default_compaction_rule: None,
             latest_tool_name: String::new(),
             latest_tool_outcome: String::new(),
             latest_tool_contract_kind: String::new(),
@@ -405,6 +436,44 @@ impl SessionDiagnosticsSnapshot {
             learning_degraded_reason: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRegistryConflictSnapshot {
+    pub tool_name: String,
+    pub source_names: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDiagnosticsEntrySnapshot {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub category: String,
+    pub scope: String,
+    pub permission_level: String,
+    pub toolset: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_hint: bool,
+    pub availability: String,
+    pub is_high_frequency: bool,
+    pub max_result_bytes: Option<u32>,
+    pub default_compaction_rule: String,
+    pub concurrency_safe: bool,
+    pub model_visible: bool,
+    pub visibility_reason_code: String,
+    pub visibility_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDiagnosticsSnapshot {
+    pub registered_tool_count: u32,
+    pub visible_tool_count: u32,
+    pub conflict_count: u32,
+    pub toolsets: Vec<String>,
+    pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
+    pub conflicts: Vec<ToolRegistryConflictSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -708,6 +777,10 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub latest_tool_compaction_compacted_bytes: Option<u32>,
     pub latest_tool_compaction_reason: Option<String>,
     pub tool_compaction_degraded_reason: Option<String>,
+    pub tool_registered_count: u32,
+    pub tool_visible_count: u32,
+    pub tool_conflict_count: u32,
+    pub toolsets: Vec<String>,
     pub schedule_intent_count: u32,
     pub pending_schedule_intent_count: u32,
     pub latest_schedule_intent_id: Option<String>,
@@ -995,6 +1068,7 @@ pub async fn fetch_session_diagnostics(
         latest_task: reply.latest_task.map(map_task_snapshot),
         latest_approval: reply.latest_approval.map(map_approval_snapshot),
         latest_background_job: reply.latest_background_job.map(map_background_job_snapshot),
+        tool_diagnostics: reply.tool_diagnostics.map(map_tool_diagnostics_snapshot),
         budget_usage: map_budget_usage_snapshot(reply.budget_usage.expect("budget should exist")),
         runtime_events: reply
             .runtime_events
@@ -1021,6 +1095,21 @@ pub async fn fetch_session_diagnostics(
         active_tool_calls_state: non_empty(reply.active_tool_calls_state),
         active_tool_calls_unsupported_reason: reply.active_tool_calls_unsupported_reason,
         active_max_context_units: reply.active_max_context_units,
+        latest_policy_tool_category: non_empty(reply.latest_policy_tool_category),
+        latest_policy_tool_scope: non_empty(reply.latest_policy_tool_scope),
+        latest_policy_tool_permission_level: non_empty(reply.latest_policy_tool_permission_level),
+        latest_policy_tool_toolset: non_empty(reply.latest_policy_tool_toolset),
+        latest_policy_tool_source: non_empty(reply.latest_policy_tool_source),
+        latest_policy_tool_availability: non_empty(reply.latest_policy_tool_availability),
+        latest_policy_requires_approval_hint: Some(reply.latest_policy_requires_approval_hint),
+        latest_sandbox_required_capabilities: reply.latest_sandbox_required_capabilities,
+        latest_sandbox_tool_permission_level: non_empty(reply.latest_sandbox_tool_permission_level),
+        latest_sandbox_tool_toolset: non_empty(reply.latest_sandbox_tool_toolset),
+        latest_budget_tool_toolset: non_empty(reply.latest_budget_tool_toolset),
+        latest_budget_tool_source: non_empty(reply.latest_budget_tool_source),
+        latest_budget_default_compaction_rule: non_empty(
+            reply.latest_budget_default_compaction_rule,
+        ),
         latest_tool_name: reply.latest_tool_name,
         latest_tool_outcome: reply.latest_tool_outcome,
         latest_tool_contract_kind: reply.latest_tool_contract_kind,
@@ -2131,6 +2220,61 @@ fn map_memory_evidence_provenance_snapshot(
     }
 }
 
+fn map_tool_diagnostics_snapshot(
+    snapshot: ProtoToolDiagnosticsSnapshot,
+) -> ToolDiagnosticsSnapshot {
+    ToolDiagnosticsSnapshot {
+        registered_tool_count: snapshot.registered_tool_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        conflict_count: snapshot.conflict_count,
+        toolsets: snapshot.toolsets,
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(map_tool_diagnostics_entry_snapshot)
+            .collect(),
+        conflicts: snapshot
+            .conflicts
+            .into_iter()
+            .map(map_tool_registry_conflict_snapshot)
+            .collect(),
+    }
+}
+
+fn map_tool_diagnostics_entry_snapshot(
+    tool: ProtoToolDiagnosticsEntrySnapshot,
+) -> ToolDiagnosticsEntrySnapshot {
+    ToolDiagnosticsEntrySnapshot {
+        name: tool.name,
+        description: tool.description,
+        source: tool.source,
+        category: tool.category,
+        scope: tool.scope,
+        permission_level: tool.permission_level,
+        toolset: tool.toolset,
+        required_sandbox_capabilities: tool.required_sandbox_capabilities,
+        requires_approval_hint: tool.requires_approval_hint,
+        availability: tool.availability,
+        is_high_frequency: tool.is_high_frequency,
+        max_result_bytes: non_zero(tool.max_result_bytes),
+        default_compaction_rule: tool.default_compaction_rule,
+        concurrency_safe: tool.concurrency_safe,
+        model_visible: tool.model_visible,
+        visibility_reason_code: tool.visibility_reason_code,
+        visibility_reason: tool.visibility_reason,
+    }
+}
+
+fn map_tool_registry_conflict_snapshot(
+    conflict: ProtoToolRegistryConflictSnapshot,
+) -> ToolRegistryConflictSnapshot {
+    ToolRegistryConflictSnapshot {
+        tool_name: conflict.tool_name,
+        source_names: conflict.source_names,
+        reason: conflict.reason,
+    }
+}
+
 fn map_aggregated_diagnostics_snapshot(
     snapshot: ProtoAggregatedDiagnosticsSnapshot,
 ) -> AggregatedDiagnosticsSnapshot {
@@ -2177,6 +2321,10 @@ fn map_aggregated_diagnostics_snapshot(
         ),
         latest_tool_compaction_reason: non_empty(snapshot.latest_tool_compaction_reason),
         tool_compaction_degraded_reason: non_empty(snapshot.tool_compaction_degraded_reason),
+        tool_registered_count: snapshot.tool_registered_count,
+        tool_visible_count: snapshot.tool_visible_count,
+        tool_conflict_count: snapshot.tool_conflict_count,
+        toolsets: snapshot.toolsets,
         schedule_intent_count: snapshot.schedule_intent_count,
         pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
         latest_schedule_intent_id: non_empty(snapshot.latest_schedule_intent_id),
