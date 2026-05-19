@@ -11,25 +11,25 @@ use zen_agent_proto::control::{
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
-    ExplainProfileFactReply, GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
+    ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
+    GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
     GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
     GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
-    InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
-    ExplainSkillPackageReply, ExplainSkillPackageRequest, InspectSkillPackageReply,
-    InspectSkillPackageRequest, LearningIntentSnapshot, LearningIntentSourceSnapshot,
-    ListExtensionsReply, ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest,
-    ListSkillCandidatesReply, ListSkillCandidatesRequest, ListSkillPackagesReply,
-    ListSkillPackagesRequest, ListTasksReply,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
+    LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
+    ListLearningIntentsReply, ListLearningIntentsRequest, ListMemoryEvidenceReply,
+    ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
     ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
     ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SkillCandidateContentBlock,
-    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateSnapshot,
+    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SetSkillPackageStateReply,
+    SetSkillPackageStateRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
     SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, TaskSnapshot, ViewSkillPackageFileReply, ViewSkillPackageFileRequest,
@@ -266,9 +266,7 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     let listed = ListSkillPackagesReply {
         packages: vec![summary],
     };
-    let inspected = InspectSkillPackageReply {
-        package: None,
-    };
+    let inspected = InspectSkillPackageReply { package: None };
     let viewed = ViewSkillPackageFileReply {
         skill_name: "skill.workspace-research".to_owned(),
         relative_path: "SKILL.md".to_owned(),
@@ -936,6 +934,47 @@ fn diagnostics_reply_carries_active_provider_metadata() {
 }
 
 #[test]
+fn proto_exposes_m4_tool_diagnostics_contract() {
+    let diagnostics = zen_agent_proto::control::ToolDiagnosticsSnapshot {
+        registered_tool_count: 5,
+        visible_tool_count: 5,
+        conflict_count: 0,
+        toolsets: vec!["core".to_owned(), "filesystem".to_owned()],
+        tools: vec![zen_agent_proto::control::ToolDiagnosticsEntrySnapshot {
+            name: "native.fs.read".to_owned(),
+            description: "Read file".to_owned(),
+            source: "static_builtin".to_owned(),
+            category: "filesystem".to_owned(),
+            scope: "model_visible".to_owned(),
+            permission_level: "read".to_owned(),
+            toolset: "filesystem".to_owned(),
+            required_sandbox_capabilities: vec!["workspace_read".to_owned()],
+            requires_approval_hint: false,
+            availability: "available".to_owned(),
+            is_high_frequency: true,
+            max_result_bytes: 16384,
+            default_compaction_rule: "builtin_default".to_owned(),
+            concurrency_safe: true,
+            model_visible: true,
+            visibility_reason_code: "VISIBLE".to_owned(),
+            visibility_reason: "tool is model-visible".to_owned(),
+        }],
+        conflicts: vec![],
+    };
+
+    let reply = zen_agent_proto::control::GetSessionDiagnosticsReply {
+        tool_diagnostics: Some(diagnostics),
+        latest_policy_tool_category: "filesystem".to_owned(),
+        latest_policy_tool_permission_level: "read".to_owned(),
+        latest_policy_tool_toolset: "filesystem".to_owned(),
+        ..Default::default()
+    };
+
+    assert_eq!(reply.tool_diagnostics.unwrap().registered_tool_count, 5);
+    assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
+}
+
+#[test]
 fn proto_exposes_m5_approval_safety_contract() {
     let approval = zen_agent_proto::control::ApprovalRequestSnapshot {
         approval_request_id: "approval-1".to_owned(),
@@ -1205,9 +1244,7 @@ fn proto_exposes_v054_m4_lifecycle_filesystem_interop_messages() {
         skill_name: "skill.planner".to_owned(),
         operator_note: "import package".to_owned(),
     };
-    let import_reply = zen_agent_proto::control::ImportSkillPackageReply {
-        entry: Some(entry),
-    };
+    let import_reply = zen_agent_proto::control::ImportSkillPackageReply { entry: Some(entry) };
     let export_snapshot = SkillPackageExportSnapshot {
         skill_registry_entry_id: "entry-1".to_owned(),
         skill_version_id: "version-1".to_owned(),
@@ -1230,17 +1267,16 @@ fn proto_exposes_v054_m4_lifecycle_filesystem_interop_messages() {
 
     assert_eq!(import_request.skill_name, "skill.planner");
     assert_eq!(
-        import_reply
-            .entry
-            .as_ref()
-            .expect("entry")
-            .versions[0]
-            .filesystem_package_path,
+        import_reply.entry.as_ref().expect("entry").versions[0].filesystem_package_path,
         "skills/planner"
     );
     assert!(export_request.overwrite);
     assert_eq!(
-        export_reply.export.as_ref().expect("export").skill_md_relative_path,
+        export_reply
+            .export
+            .as_ref()
+            .expect("export")
+            .skill_md_relative_path,
         "exported/skill.package.skill.planner/SKILL.md"
     );
 }

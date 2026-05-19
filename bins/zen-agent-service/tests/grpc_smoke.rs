@@ -19,21 +19,22 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelTaskRequest,
-    DisableProfileFactRequest, ExplainProfileFactRequest, GetAggregatedDiagnosticsRequest,
-    GetProfileFactRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    DisableProfileFactRequest, ExplainProfileFactRequest, ExplainSkillPackageRequest,
+    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest, GetProfileFactRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    ExportSkillPackageRequest, HealthCheckRequest, ImportSkillCandidateRequest,
-    ImportSkillPackageRequest, InspectSkillPackageRequest,
-    InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
-    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
+    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    InspectSkillPackageRequest, InterruptSessionRequest, ListExtensionsRequest,
+    ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
+    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, StartSessionRequest,
-    SetSkillPackageStateRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
-    SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest, TickChannelTransportDeliveryRequest,
-    ViewSkillPackageFileRequest, ExplainSkillPackageRequest,
-    WatchSessionEventsRequest, WatchTaskEventsRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, SetSkillPackageStateRequest,
+    StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
+    SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
+    TickChannelTransportDeliveryRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
+    WatchTaskEventsRequest,
 };
 
 #[tokio::test]
@@ -147,7 +148,10 @@ category: research
 Use workspace evidence before guessing.
 "#,
     )?;
-    std::fs::write(package_dir.join("references").join("guide.md"), "reference guide")?;
+    std::fs::write(
+        package_dir.join("references").join("guide.md"),
+        "reference guide",
+    )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
     let mut client = ExtensionControlClient::connect(endpoint).await?;
@@ -173,7 +177,10 @@ Use workspace evidence before guessing.
         .package
         .expect("inspect package");
     assert_eq!(inspected.source, "Profile");
-    assert_eq!(inspected.linked_files[0].relative_path, "references/guide.md");
+    assert_eq!(
+        inspected.linked_files[0].relative_path,
+        "references/guide.md"
+    );
 
     let viewed = client
         .view_skill_package_file(ViewSkillPackageFileRequest {
@@ -1460,7 +1467,10 @@ Prefer concise implementation plans.
         imported.versions[0].filesystem_provenance_kind,
         "IMPORTED_PACKAGE"
     );
-    assert_eq!(imported.versions[0].filesystem_package_name, "skill.planner");
+    assert_eq!(
+        imported.versions[0].filesystem_package_name,
+        "skill.planner"
+    );
 
     let missing_active = lifecycle_client
         .export_skill_package(ExportSkillPackageRequest {
@@ -1493,7 +1503,10 @@ Prefer concise implementation plans.
         .into_inner()
         .export
         .expect("export snapshot");
-    assert_eq!(exported.skill_registry_entry_id, activated.skill_registry_entry_id);
+    assert_eq!(
+        exported.skill_registry_entry_id,
+        activated.skill_registry_entry_id
+    );
     assert_eq!(exported.skill_version_id, activated.active_version_id);
     assert_eq!(exported.package_dir, "exported/planner");
     assert_eq!(exported.skill_md_relative_path, "exported/planner/SKILL.md");
@@ -3327,6 +3340,41 @@ async fn grpc_session_diagnostics_reports_latest_experience_extraction_status() 
     assert_eq!(diagnostics.latest_experience_extraction_status, "EXTRACTED");
     assert_eq!(diagnostics.latest_experience_outcome, "SUCCEEDED");
     assert!(diagnostics.latest_experience_summary.contains("SUCCEEDED"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let session_id = start_session(endpoint.clone()).await?;
+    submit_prompt(
+        endpoint.clone(),
+        session_id.clone(),
+        "hello tool diagnostics",
+    )
+    .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+
+    let tools = reply.tool_diagnostics.expect("tool diagnostics");
+    assert_eq!(tools.registered_tool_count, 5);
+    assert_eq!(tools.visible_tool_count, 5);
+    assert!(tools.tools.iter().any(|tool| {
+        tool.name == "native.fs.read"
+            && tool.toolset == "filesystem"
+            && tool.permission_level == "read"
+    }));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

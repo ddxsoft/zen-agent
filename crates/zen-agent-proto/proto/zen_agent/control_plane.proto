@@ -662,6 +662,41 @@ message ToolCallSnapshot {
   string output_json = 5;
 }
 
+message ToolRegistryConflictSnapshot {
+  string tool_name = 1;
+  repeated string source_names = 2;
+  string reason = 3;
+}
+
+message ToolDiagnosticsEntrySnapshot {
+  string name = 1;
+  string description = 2;
+  string source = 3;
+  string category = 4;
+  string scope = 5;
+  string permission_level = 6;
+  string toolset = 7;
+  repeated string required_sandbox_capabilities = 8;
+  bool requires_approval_hint = 9;
+  string availability = 10;
+  bool is_high_frequency = 11;
+  uint32 max_result_bytes = 12;
+  string default_compaction_rule = 13;
+  bool concurrency_safe = 14;
+  bool model_visible = 15;
+  string visibility_reason_code = 16;
+  string visibility_reason = 17;
+}
+
+message ToolDiagnosticsSnapshot {
+  uint32 registered_tool_count = 1;
+  uint32 visible_tool_count = 2;
+  uint32 conflict_count = 3;
+  repeated string toolsets = 4;
+  repeated ToolDiagnosticsEntrySnapshot tools = 5;
+  repeated ToolRegistryConflictSnapshot conflicts = 6;
+}
+
 message ApprovalRequestSnapshot {
   string approval_request_id = 1;
   string task_id = 2;
@@ -1148,6 +1183,20 @@ message GetSessionDiagnosticsReply {
   uint32 memory_evidence_prompt_summary_count = 65;
   string memory_evidence_source_ordering = 66;
   string memory_evidence_degraded_reason = 67;
+  optional ToolDiagnosticsSnapshot tool_diagnostics = 68;
+  string latest_policy_tool_category = 69;
+  string latest_policy_tool_scope = 70;
+  string latest_policy_tool_permission_level = 71;
+  string latest_policy_tool_toolset = 72;
+  string latest_policy_tool_source = 73;
+  string latest_policy_tool_availability = 74;
+  bool latest_policy_requires_approval_hint = 75;
+  repeated string latest_sandbox_required_capabilities = 76;
+  string latest_sandbox_tool_permission_level = 77;
+  string latest_sandbox_tool_toolset = 78;
+  string latest_budget_tool_toolset = 79;
+  string latest_budget_tool_source = 80;
+  string latest_budget_default_compaction_rule = 81;
 }
 
 message GetTaskDiagnosticsRequest {
@@ -1368,6 +1417,10 @@ message AggregatedDiagnosticsSnapshot {
   uint32 latest_tool_compaction_compacted_bytes = 59;
   string latest_tool_compaction_reason = 60;
   string tool_compaction_degraded_reason = 61;
+  uint32 tool_registered_count = 62;
+  uint32 tool_visible_count = 63;
+  uint32 tool_conflict_count = 64;
+  repeated string toolsets = 65;
 }
 
 message GetAggregatedDiagnosticsReply {

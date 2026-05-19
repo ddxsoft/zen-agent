@@ -61,27 +61,27 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest, ExportSkillPackageReply,
-    ExportSkillPackageRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
+    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
-    ExplainProfileFactRequest, FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
-    GetAggregatedDiagnosticsReply, GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply,
-    GetAutonomyLevelRequest, GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply,
-    GetProfileFactRequest, GetProviderStatusReply, GetProviderStatusRequest,
-    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
-    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
-    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
-    GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
-    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
-    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
+    ExportSkillPackageReply, ExportSkillPackageRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
+    GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
+    GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply, GetProfileFactRequest,
+    GetProviderStatusReply, GetProviderStatusRequest, GetScheduleIntentReply,
+    GetScheduleIntentRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
+    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
+    GetSkillCandidateRequest, GetStewardshipGoalReply, GetStewardshipGoalRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
+    GetVersionReply, GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
+    ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
+    ImportSkillPackageRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
     InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
-    InspectSkillPackageReply, InspectSkillPackageRequest,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsReply, ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsReply,
     ListChannelBindingDecisionsRequest, ListChannelBindingsReply, ListChannelBindingsRequest,
@@ -97,23 +97,23 @@ use zen_agent_proto::control::{
     ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest,
-    ListStewardshipGoalsReply, ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest,
-    ListWatchTriggersReply, ListWatchTriggersRequest, ManualResumeFollowUpReply,
-    ManualResumeFollowUpRequest, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
-    PollChannelTransportReply, PollChannelTransportRequest,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot, ProviderStatusSnapshot,
-    RebindChannelThreadReply, RebindChannelThreadRequest, RejectChannelBindingReply,
-    RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot, ResetChannelBindingReply,
-    ResetChannelBindingRequest, ResetProfileFactsReply, ResetProfileFactsRequest,
-    RespondApprovalReply, RespondApprovalRequest, ResumeRecurringTriggerReply,
-    ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
-    RetireSkillRegistryEntryRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeDelegationScopeReply,
-    RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
+    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
+    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
+    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderStatusSnapshot, RebindChannelThreadReply, RebindChannelThreadRequest,
+    RejectChannelBindingReply, RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot,
+    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
+    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest, ResumeSessionReply,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
+    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, RuntimeEventSnapshot,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
     SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateContentBlock,
@@ -129,7 +129,8 @@ use zen_agent_proto::control::{
     TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
     TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
     TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
-    TickChannelTransportDeliveryRequest, ToolCallSnapshot, TranscriptItem,
+    TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
+    ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
@@ -485,7 +486,11 @@ impl ExtensionControl for ControlPlaneGrpc {
                     )
                     .await
             }
-            _ => return Err(tonic::Status::invalid_argument("unknown skill package state")),
+            _ => {
+                return Err(tonic::Status::invalid_argument(
+                    "unknown skill package state",
+                ))
+            }
         }
         .map_err(map_skill_package_error)?;
 
@@ -2750,6 +2755,30 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             memory_evidence_degraded_reason: snapshot
                 .memory_evidence_degraded_reason
                 .unwrap_or_default(),
+            tool_diagnostics: snapshot.tool_diagnostics.map(map_tool_diagnostics_snapshot),
+            latest_policy_tool_category: snapshot.latest_policy_tool_category.unwrap_or_default(),
+            latest_policy_tool_scope: snapshot.latest_policy_tool_scope.unwrap_or_default(),
+            latest_policy_tool_permission_level: snapshot
+                .latest_policy_tool_permission_level
+                .unwrap_or_default(),
+            latest_policy_tool_toolset: snapshot.latest_policy_tool_toolset.unwrap_or_default(),
+            latest_policy_tool_source: snapshot.latest_policy_tool_source.unwrap_or_default(),
+            latest_policy_tool_availability: snapshot
+                .latest_policy_tool_availability
+                .unwrap_or_default(),
+            latest_policy_requires_approval_hint: snapshot
+                .latest_policy_requires_approval_hint
+                .unwrap_or_default(),
+            latest_sandbox_required_capabilities: snapshot.latest_sandbox_required_capabilities,
+            latest_sandbox_tool_permission_level: snapshot
+                .latest_sandbox_tool_permission_level
+                .unwrap_or_default(),
+            latest_sandbox_tool_toolset: snapshot.latest_sandbox_tool_toolset.unwrap_or_default(),
+            latest_budget_tool_toolset: snapshot.latest_budget_tool_toolset.unwrap_or_default(),
+            latest_budget_tool_source: snapshot.latest_budget_tool_source.unwrap_or_default(),
+            latest_budget_default_compaction_rule: snapshot
+                .latest_budget_default_compaction_rule
+                .unwrap_or_default(),
         }))
     }
 
@@ -3434,6 +3463,10 @@ fn map_aggregated_diagnostics_snapshot(
         tool_compaction_degraded_reason: snapshot
             .tool_compaction_degraded_reason
             .unwrap_or_default(),
+        tool_registered_count: snapshot.tool_registered_count,
+        tool_visible_count: snapshot.tool_visible_count,
+        tool_conflict_count: snapshot.tool_conflict_count,
+        toolsets: snapshot.toolsets,
         schedule_intent_count: snapshot.schedule_intent_count,
         pending_schedule_intent_count: snapshot.pending_schedule_intent_count,
         latest_schedule_intent_id: snapshot.latest_schedule_intent_id.unwrap_or_default(),
@@ -3766,6 +3799,49 @@ fn map_tool_call_snapshot(call: zen_agent_app::ToolCallSnapshot) -> ToolCallSnap
         tool_name: call.tool_name,
         lifecycle_state: call.lifecycle_state,
         output_json: call.output_json.unwrap_or_default(),
+    }
+}
+
+fn map_tool_diagnostics_snapshot(
+    snapshot: zen_agent_app::ToolDiagnosticsSnapshot,
+) -> ToolDiagnosticsSnapshot {
+    ToolDiagnosticsSnapshot {
+        registered_tool_count: snapshot.registered_tool_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        conflict_count: snapshot.conflict_count,
+        toolsets: snapshot.toolsets,
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(|tool| ToolDiagnosticsEntrySnapshot {
+                name: tool.name,
+                description: tool.description,
+                source: tool.source,
+                category: tool.category,
+                scope: tool.scope,
+                permission_level: tool.permission_level,
+                toolset: tool.toolset,
+                required_sandbox_capabilities: tool.required_sandbox_capabilities,
+                requires_approval_hint: tool.requires_approval_hint,
+                availability: tool.availability,
+                is_high_frequency: tool.is_high_frequency,
+                max_result_bytes: tool.max_result_bytes.unwrap_or_default(),
+                default_compaction_rule: tool.default_compaction_rule,
+                concurrency_safe: tool.concurrency_safe,
+                model_visible: tool.model_visible,
+                visibility_reason_code: tool.visibility_reason_code,
+                visibility_reason: tool.visibility_reason,
+            })
+            .collect(),
+        conflicts: snapshot
+            .conflicts
+            .into_iter()
+            .map(|conflict| ToolRegistryConflictSnapshot {
+                tool_name: conflict.tool_name,
+                source_names: conflict.source_names,
+                reason: conflict.reason,
+            })
+            .collect(),
     }
 }
 
