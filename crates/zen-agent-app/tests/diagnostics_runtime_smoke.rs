@@ -950,6 +950,26 @@ async fn session_diagnostics_projects_latest_tool_outcome_contract() -> Result<(
 }
 
 #[tokio::test]
+async fn tool_diagnostics_preserve_latest_outcome_and_compaction_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"diagnostics\"}".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+
+    assert_eq!(diagnostics.latest_tool_name.as_deref(), Some("native.echo"));
+    assert!(diagnostics.latest_tool_outcome.is_some());
+    assert!(diagnostics.tool_diagnostics.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn reopened_session_preserves_failed_tool_diagnostics_and_transcript() -> Result<()> {
     let db_url = temp_db_url("m4-reopen-failed-tool");
     let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
