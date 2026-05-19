@@ -190,6 +190,31 @@ struct MemoryEvidenceDiagnosticsProjection {
     degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct LatestPolicyToolMetadataProjection {
+    category: Option<String>,
+    scope: Option<String>,
+    permission_level: Option<String>,
+    toolset: Option<String>,
+    source: Option<String>,
+    availability: Option<String>,
+    requires_approval_hint: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct LatestSandboxToolMetadataProjection {
+    required_capabilities: Vec<String>,
+    permission_level: Option<String>,
+    toolset: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct LatestBudgetToolMetadataProjection {
+    toolset: Option<String>,
+    source: Option<String>,
+    default_compaction_rule: Option<String>,
+}
+
 const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
@@ -6553,6 +6578,12 @@ where
         let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
         let latest_provider_error = latest_provider_error_payload(&all_runtime_events);
         let latest_tool_outcome = latest_tool_outcome_projection(&all_runtime_events);
+        let latest_policy_tool_metadata =
+            latest_policy_tool_metadata_projection(&all_runtime_events);
+        let latest_sandbox_tool_metadata =
+            latest_sandbox_tool_metadata_projection(&all_runtime_events);
+        let latest_budget_tool_metadata =
+            latest_budget_tool_metadata_projection(&all_runtime_events);
         let memory_evidence_diagnostics = self
             .collect_memory_evidence_diagnostics(
                 session.workspace_id.clone(),
@@ -6807,6 +6838,22 @@ where
             active_max_context_units: latest_model_metadata
                 .as_ref()
                 .and_then(|payload| payload.max_context_units),
+            latest_policy_tool_category: latest_policy_tool_metadata.category,
+            latest_policy_tool_scope: latest_policy_tool_metadata.scope,
+            latest_policy_tool_permission_level: latest_policy_tool_metadata.permission_level,
+            latest_policy_tool_toolset: latest_policy_tool_metadata.toolset,
+            latest_policy_tool_source: latest_policy_tool_metadata.source,
+            latest_policy_tool_availability: latest_policy_tool_metadata.availability,
+            latest_policy_requires_approval_hint: latest_policy_tool_metadata
+                .requires_approval_hint,
+            latest_sandbox_required_capabilities: latest_sandbox_tool_metadata
+                .required_capabilities,
+            latest_sandbox_tool_permission_level: latest_sandbox_tool_metadata.permission_level,
+            latest_sandbox_tool_toolset: latest_sandbox_tool_metadata.toolset,
+            latest_budget_tool_toolset: latest_budget_tool_metadata.toolset,
+            latest_budget_tool_source: latest_budget_tool_metadata.source,
+            latest_budget_default_compaction_rule: latest_budget_tool_metadata
+                .default_compaction_rule,
             latest_tool_name: latest_tool_outcome
                 .as_ref()
                 .map(|item| item.tool_name.clone()),
@@ -11275,6 +11322,68 @@ fn build_latest_recovery_path(
 fn build_latest_replay_rebuild_source(recovery_projection_state: Option<&str>) -> Option<String> {
     recovery_projection_state
         .map(|state| format!("latest_replay_rebuild_source: projection={state}"))
+}
+
+fn latest_policy_tool_metadata_projection(
+    events: &[RuntimeEventRecord],
+) -> LatestPolicyToolMetadataProjection {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::PolicyDecisionRecorded)
+        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
+        .map(|payload| LatestPolicyToolMetadataProjection {
+            category: payload["tool_category"].as_str().map(str::to_owned),
+            scope: payload["tool_scope"].as_str().map(str::to_owned),
+            permission_level: payload["tool_permission_level"].as_str().map(str::to_owned),
+            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
+            source: payload["tool_source"].as_str().map(str::to_owned),
+            availability: payload["tool_availability"].as_str().map(str::to_owned),
+            requires_approval_hint: payload["requires_approval_hint"].as_bool(),
+        })
+        .unwrap_or_default()
+}
+
+fn latest_sandbox_tool_metadata_projection(
+    events: &[RuntimeEventRecord],
+) -> LatestSandboxToolMetadataProjection {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::SandboxProfileSelected)
+        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
+        .map(|payload| LatestSandboxToolMetadataProjection {
+            required_capabilities: payload["required_sandbox_capabilities"]
+                .as_array()
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(|value| value.as_str().map(str::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            permission_level: payload["tool_permission_level"].as_str().map(str::to_owned),
+            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
+        })
+        .unwrap_or_default()
+}
+
+fn latest_budget_tool_metadata_projection(
+    events: &[RuntimeEventRecord],
+) -> LatestBudgetToolMetadataProjection {
+    events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == RuntimeEventKind::BudgetCharged)
+        .and_then(|event| serde_json::from_str::<serde_json::Value>(&event.payload_json).ok())
+        .map(|payload| LatestBudgetToolMetadataProjection {
+            toolset: payload["tool_toolset"].as_str().map(str::to_owned),
+            source: payload["tool_source"].as_str().map(str::to_owned),
+            default_compaction_rule: payload["default_compaction_rule"]
+                .as_str()
+                .map(str::to_owned),
+        })
+        .unwrap_or_default()
 }
 
 fn parse_note_token<'a>(note: &'a str, key: &str) -> Option<&'a str> {

@@ -1647,6 +1647,44 @@ async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn session_diagnostics_project_latest_tool_metadata_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"metadata\"}".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+
+    assert_eq!(
+        diagnostics.latest_policy_tool_category.as_deref(),
+        Some("system")
+    );
+    assert_eq!(
+        diagnostics.latest_policy_tool_permission_level.as_deref(),
+        Some("none")
+    );
+    assert_eq!(
+        diagnostics.latest_policy_tool_toolset.as_deref(),
+        Some("core")
+    );
+    assert_eq!(
+        diagnostics.latest_sandbox_tool_toolset.as_deref(),
+        Some("core")
+    );
+    assert_eq!(diagnostics.latest_budget_tool_toolset.as_deref(), Some("core"));
+    assert_eq!(
+        diagnostics.latest_budget_default_compaction_rule.as_deref(),
+        Some("builtin_default")
+    );
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::MemoryAwareTestAppService,
     session_id: &str,
