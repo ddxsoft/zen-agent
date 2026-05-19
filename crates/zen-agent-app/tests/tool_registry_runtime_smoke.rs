@@ -176,3 +176,25 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(tools.iter().any(|tool| tool.source.as_str() == "legacy_compat"));
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let tools = service.list_visible_tools_for_model().await?;
+
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+            "legacy.echo",
+        ]
+    );
+    Ok(())
+}

@@ -171,6 +171,10 @@ use crate::{
             tool_failed_output_json, tool_runtime_contract_output_json,
             LatestToolOutcomeProjection, ParsedToolPrompt,
         },
+        visible_tools::{
+            resolve_visible_tools, VisibleToolPromptMode, VisibleToolResolution,
+            VisibleToolResolverContext,
+        },
     },
 };
 
@@ -477,6 +481,38 @@ where
         query: ToolSpecQuery,
     ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
         self.tool_registry.list_tools(query).await
+    }
+
+    pub async fn list_visible_tools_for_model(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
+        Ok(self
+            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
+            .await?
+            .visible_tools)
+    }
+
+    async fn resolve_visible_tools_for_prompt_mode(
+        &self,
+        prompt_mode: PromptExecutionMode,
+    ) -> Result<VisibleToolResolution> {
+        let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
+        Ok(resolve_visible_tools(
+            registered_tools,
+            VisibleToolResolverContext {
+                prompt_mode: match prompt_mode {
+                    PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
+                    PromptExecutionMode::DraftOnlyNoTools => {
+                        VisibleToolPromptMode::DraftOnlyNoTools
+                    }
+                },
+                model_supports_tools: self.chat_model.supports_tools(),
+                sandbox_capabilities: vec![
+                    "workspace_read".to_owned(),
+                    "workspace_write".to_owned(),
+                    "shell_command".to_owned(),
+                ],
+                ..VisibleToolResolverContext::default()
+            },
+        ))
     }
 
     pub async fn list_tool_registry_conflicts(
