@@ -210,8 +210,8 @@ where
     K: ExtensionCatalogPort,
 {
     let tools = tool_registry.list_tools(ToolSpecQuery::all()).await?;
-    let available_tools: Vec<String> = tools.into_iter().map(|tool| tool.name).collect();
-    let available_toolsets = derive_toolsets(&available_tools);
+    let (available_tools, available_toolsets) =
+        derive_available_tool_names_and_toolsets(&tools);
     let packages = extension_catalog.list_skill_packages().await?;
     let configured_environment_variables = packages
         .iter()
@@ -291,20 +291,18 @@ pub(crate) fn package_source_label(package: &SkillPackageDescriptor) -> String {
     .to_owned()
 }
 
-pub(crate) fn derive_toolsets(available_tools: &[String]) -> Vec<String> {
+pub(crate) fn derive_available_tool_names_and_toolsets(
+    tools: &[zen_agent_domain::ToolSpec],
+) -> (Vec<String>, Vec<String>) {
+    let available_tools = tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect::<Vec<_>>();
     let mut toolsets = BTreeSet::new();
-    for tool in available_tools {
-        if tool.starts_with("native.") {
-            toolsets.insert("native".to_owned());
-        } else if tool.starts_with("legacy.") {
-            toolsets.insert("legacy".to_owned());
-        } else if let Some((prefix, _)) = tool.split_once('.') {
-            if !prefix.is_empty() {
-                toolsets.insert(prefix.to_owned());
-            }
-        }
+    for tool in tools {
+        toolsets.insert(tool.toolset.clone());
     }
-    toolsets.into_iter().collect()
+    (available_tools, toolsets.into_iter().collect())
 }
 
 fn contains_name(names: &[String], target: &str) -> bool {
@@ -332,12 +330,13 @@ mod tests {
     use zen_agent_domain::{
         SkillContextBlock, SkillPackageConditionSummary, SkillPackageDescriptor,
         SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-        SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+        SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolInputSchema,
+        ToolSpec,
     };
 
     use super::{
-        derive_toolsets, evaluate_skill_package_attachment, SkillAttachmentDecision,
-        SkillAttachmentPolicy, SkillRuntimeEnvironment,
+        derive_available_tool_names_and_toolsets, evaluate_skill_package_attachment,
+        SkillAttachmentDecision, SkillAttachmentPolicy, SkillRuntimeEnvironment,
     };
 
     fn env() -> SkillRuntimeEnvironment {
@@ -484,13 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn derives_toolsets_from_tool_names() {
-        let toolsets = derive_toolsets(&[
-            "native.echo".to_owned(),
-            "legacy.echo".to_owned(),
-            "browser.open".to_owned(),
-        ]);
+    fn derives_available_tools_and_toolsets_from_tool_metadata() {
+        let tools = vec![
+            ToolSpec::native(
+                "native.fs.read",
+                "Read",
+                ToolInputSchema::object(vec![("path".to_owned(), "string".to_owned())]),
+            )
+            .with_toolset("filesystem"),
+            ToolSpec::legacy_compat(
+                "legacy.echo",
+                "Echo",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            ),
+        ];
 
-        assert_eq!(toolsets, vec!["browser", "legacy", "native"]);
+        let (available_tools, available_toolsets) =
+            derive_available_tool_names_and_toolsets(&tools);
+
+        assert_eq!(available_tools, vec!["native.fs.read", "legacy.echo"]);
+        assert_eq!(available_toolsets, vec!["filesystem", "legacy"]);
     }
 }
