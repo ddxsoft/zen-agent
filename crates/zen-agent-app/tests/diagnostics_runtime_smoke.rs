@@ -1577,6 +1577,76 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn tool_policy_sandbox_and_budget_events_include_tool_metadata() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.read {\"path\":\"missing.txt\"}".to_owned(),
+        )
+        .await
+        .expect_err("missing file should fail after recording metadata evidence");
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let policy = events
+        .iter()
+        .find(|event| event.event_kind == "PolicyDecisionRecorded")
+        .expect("policy decision");
+    assert!(policy
+        .payload_json
+        .contains("\"tool_category\":\"filesystem\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_permission_level\":\"read\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_toolset\":\"filesystem\""));
+
+    let sandbox = events
+        .iter()
+        .find(|event| event.event_kind == "SandboxProfileSelected")
+        .expect("sandbox selected");
+    assert!(sandbox
+        .payload_json
+        .contains("\"required_sandbox_capabilities\":[\"workspace_read\"]"));
+
+    let budget = events
+        .iter()
+        .find(|event| event.event_kind == "BudgetCharged");
+    assert!(
+        budget.is_none(),
+        "failed tool before success should not charge budget"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"metadata\"}".to_owned(),
+        )
+        .await?;
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let budget = events
+        .iter()
+        .find(|event| event.event_kind == "BudgetCharged")
+        .expect("budget charged");
+    assert!(budget.payload_json.contains("\"tool_toolset\":\"core\""));
+    assert!(budget
+        .payload_json
+        .contains("\"tool_source\":\"static_builtin\""));
+    Ok(())
+}
+
 async fn seed_and_activate_lifecycle_skill_for_test(
     app: &zen_agent_app::MemoryAwareTestAppService,
     session_id: &str,

@@ -259,6 +259,20 @@ pub struct PolicyDecisionRecordedPayload {
     pub tool_name: String,
     pub outcome: String,
     pub reason: String,
+    #[serde(default)]
+    pub tool_category: String,
+    #[serde(default)]
+    pub tool_scope: String,
+    #[serde(default)]
+    pub tool_permission_level: String,
+    #[serde(default)]
+    pub tool_toolset: String,
+    #[serde(default)]
+    pub tool_source: String,
+    #[serde(default)]
+    pub tool_availability: String,
+    #[serde(default)]
+    pub requires_approval_hint: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +280,12 @@ pub struct SandboxProfileSelectedPayload {
     pub task_id: String,
     pub tool_name: String,
     pub sandbox_profile_name: String,
+    #[serde(default)]
+    pub required_sandbox_capabilities: Vec<String>,
+    #[serde(default)]
+    pub tool_permission_level: String,
+    #[serde(default)]
+    pub tool_toolset: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +317,12 @@ pub struct BudgetChargedPayload {
     pub tool_name: String,
     pub tool_units: u32,
     pub consumed_tool_units: u32,
+    #[serde(default)]
+    pub tool_toolset: String,
+    #[serde(default)]
+    pub tool_source: String,
+    #[serde(default)]
+    pub default_compaction_rule: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

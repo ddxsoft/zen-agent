@@ -208,6 +208,39 @@ struct RegisteredToolExecutionOutcome {
     next_sequence_no: i64,
 }
 
+fn tool_metadata_for_event(tool: Option<&zen_agent_domain::ToolSpec>) -> ToolEventMetadata {
+    tool.map(ToolEventMetadata::from_tool).unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Default)]
+struct ToolEventMetadata {
+    category: String,
+    scope: String,
+    permission_level: String,
+    toolset: String,
+    source: String,
+    availability: String,
+    requires_approval_hint: bool,
+    required_sandbox_capabilities: Vec<String>,
+    default_compaction_rule: String,
+}
+
+impl ToolEventMetadata {
+    fn from_tool(tool: &zen_agent_domain::ToolSpec) -> Self {
+        Self {
+            category: tool.category.as_str().to_owned(),
+            scope: tool.scope.as_str().to_owned(),
+            permission_level: tool.permission_level.as_str().to_owned(),
+            toolset: tool.toolset.clone(),
+            source: tool.source.as_str().to_owned(),
+            availability: tool.availability.as_str().to_owned(),
+            requires_approval_hint: tool.requires_approval_hint,
+            required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
+            default_compaction_rule: tool.default_compaction_rule.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum RegisteredToolCallAppOutcome {
     Executed(RegisteredToolExecutionOutcome),
@@ -9087,6 +9120,11 @@ where
         sequence_start: i64,
         completion_mode: &str,
     ) -> Result<RegisteredToolCallAppOutcome> {
+        let registered_tool = self
+            .tool_registry
+            .get_tool(&tool_prompt.requested_tool_name)
+            .await?;
+        let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
         let policy_decision = self
             .policy_evaluator
             .evaluate_tool_request(ToolPolicyRequest::for_tool(
@@ -9112,6 +9150,13 @@ where
                         PolicyDecisionOutcome::Deny => "DENY".to_owned(),
                     },
                     reason: policy_decision.reason.clone(),
+                    tool_category: tool_metadata.category.clone(),
+                    tool_scope: tool_metadata.scope.clone(),
+                    tool_permission_level: tool_metadata.permission_level.clone(),
+                    tool_toolset: tool_metadata.toolset.clone(),
+                    tool_source: tool_metadata.source.clone(),
+                    tool_availability: tool_metadata.availability.clone(),
+                    requires_approval_hint: tool_metadata.requires_approval_hint,
                 })?,
                 recorded_at: OffsetDateTime::now_utc(),
             })
@@ -9151,11 +9196,7 @@ where
             };
         }
 
-        let Some(_tool_spec) = self
-            .tool_registry
-            .get_tool(&tool_prompt.requested_tool_name)
-            .await?
-        else {
+        let Some(_tool_spec) = registered_tool else {
             let _ = self
                 .transition_task(
                     executing_task,
@@ -9483,7 +9524,7 @@ where
             return Err(anyhow!("budget exceeded for session"));
         }
 
-        let Some(_tool_spec) = self
+        let Some(tool_spec) = self
             .tool_registry
             .get_tool(&tool_prompt.requested_tool_name)
             .await?
@@ -9503,6 +9544,7 @@ where
                 tool_prompt.requested_tool_name
             ));
         };
+        let tool_metadata = tool_metadata_for_event(Some(&tool_spec));
 
         let sandbox_profile = self
             .sandbox_profile_catalog
@@ -9516,6 +9558,11 @@ where
                 task_id: executing_task.task_id.0.to_string(),
                 tool_name: tool_prompt.requested_tool_name.clone(),
                 sandbox_profile_name: sandbox_profile.name.clone(),
+                required_sandbox_capabilities: tool_metadata
+                    .required_sandbox_capabilities
+                    .clone(),
+                tool_permission_level: tool_metadata.permission_level.clone(),
+                tool_toolset: tool_metadata.toolset.clone(),
             })?,
         )
         .await?;
@@ -9675,6 +9722,9 @@ where
                 tool_name: tool_call.tool_name.clone(),
                 tool_units: policy_decision.estimated_tool_units,
                 consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
+                tool_toolset: tool_metadata.toolset.clone(),
+                tool_source: tool_metadata.source.clone(),
+                default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
             })?,
         )
         .await?;
