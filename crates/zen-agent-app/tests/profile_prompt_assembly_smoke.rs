@@ -202,3 +202,25 @@ async fn session_view_retrieval_does_not_leak_unrelated_workspace_evidence_when_
     assert!(!captured[0].content.contains("unrelated session fact"));
     Ok(())
 }
+
+#[tokio::test]
+async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .await?;
+
+    assert!(captured[0].content.contains("SELF-IMPROVEMENT POLICY"));
+    assert_eq!(
+        service
+            .captured_requests_for_test()
+            .last()
+            .expect("model request")
+            .tools
+            .len(),
+        5
+    );
+    Ok(())
+}

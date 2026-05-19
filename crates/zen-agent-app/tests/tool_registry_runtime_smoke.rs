@@ -198,3 +198,26 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    let high_frequency = visible
+        .iter()
+        .filter(|tool| tool.is_high_frequency)
+        .map(|tool| tool.name.as_str())
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        high_frequency,
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
+    Ok(())
+}
