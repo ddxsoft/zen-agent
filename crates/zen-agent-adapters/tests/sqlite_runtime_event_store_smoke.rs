@@ -35,6 +35,13 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
                 tool_name: "native.echo".to_owned(),
                 outcome: "ALLOW".to_owned(),
                 reason: "allowlisted".to_owned(),
+                tool_category: "system".to_owned(),
+                tool_scope: "model_visible".to_owned(),
+                tool_permission_level: "none".to_owned(),
+                tool_toolset: "core".to_owned(),
+                tool_source: "static_builtin".to_owned(),
+                tool_availability: "available".to_owned(),
+                requires_approval_hint: false,
             })?,
             recorded_at: OffsetDateTime::now_utc(),
         })
@@ -49,6 +56,9 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
                 task_id: "task-1".to_owned(),
                 tool_name: "native.echo".to_owned(),
                 sandbox_profile_name: "NO_EXTERNAL_ACCESS".to_owned(),
+                required_sandbox_capabilities: Vec::new(),
+                tool_permission_level: "none".to_owned(),
+                tool_toolset: "core".to_owned(),
             })?,
             recorded_at: OffsetDateTime::now_utc(),
         })
@@ -64,6 +74,9 @@ async fn sqlite_runtime_event_store_round_trips_policy_budget_and_sandbox_events
                 tool_name: "native.echo".to_owned(),
                 tool_units: 1,
                 consumed_tool_units: 1,
+                tool_toolset: "core".to_owned(),
+                tool_source: "static_builtin".to_owned(),
+                default_compaction_rule: "builtin_default".to_owned(),
             })?,
             recorded_at: OffsetDateTime::now_utc(),
         })
