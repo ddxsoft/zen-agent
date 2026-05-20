@@ -3,6 +3,15 @@ use zen_agent_adapters::NativeToolExecutor;
 use zen_agent_domain::{SandboxProfile, ToolBackend};
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
+fn assert_bounded_output(output: &serde_json::Value, expected_rule: &str) {
+    assert_eq!(output["max_result_bytes"], 64 * 1024);
+    assert_eq!(output["summary_rule"], expected_rule);
+    assert!(output["original_bytes"].as_u64().expect("original bytes") > 0);
+    assert!(output["returned_bytes"].as_u64().expect("returned bytes") > 0);
+    assert!(output["returned_bytes"].as_u64().unwrap() <= 64 * 1024);
+    assert!(output["truncation_reason"].is_string());
+}
+
 #[tokio::test]
 async fn native_fs_list_rejects_missing_filesystem_read_capability() -> Result<()> {
     let workspace = unique_workspace("fs-list-cap")?;
@@ -133,6 +142,26 @@ async fn native_fs_list_truncates_to_limit_deterministically() -> Result<()> {
 }
 
 #[tokio::test]
+async fn native_fs_list_reports_large_output_boundary_fields() -> Result<()> {
+    let workspace = unique_workspace("fs-list-boundary-fields")?;
+    std::fs::write(workspace.join("a.txt"), "a")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.list".to_owned(),
+            input_json: serde_json::json!({ "path": "." }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_bounded_output(&output, "filesystem_listing_summary");
+    assert_eq!(output["truncation_reason"], "none");
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_glob_returns_workspace_relative_matches() -> Result<()> {
     let workspace = unique_workspace("fs-glob")?;
     std::fs::create_dir_all(workspace.join("src/bin"))?;
@@ -232,6 +261,26 @@ async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
         .map(|entry| entry["path"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(paths, vec!["a.rs", "b.rs"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_glob_reports_large_output_boundary_fields() -> Result<()> {
+    let workspace = unique_workspace("fs-glob-boundary-fields")?;
+    std::fs::write(workspace.join("a.rs"), "a")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "*.rs" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_bounded_output(&output, "filesystem_glob_summary");
+    assert_eq!(output["truncation_reason"], "none");
     Ok(())
 }
 
@@ -423,6 +472,83 @@ async fn native_fs_grep_skips_binary_and_large_files() -> Result<()> {
     assert_eq!(output["skipped_binary_count"], 1);
     assert_eq!(output["skipped_large_file_count"], 1);
     assert_eq!(output["original_count"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_truncates_to_limit_deterministically() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-limit")?;
+    std::fs::write(workspace.join("main.rs"), "needle a\nneedle b\nneedle c\n")?;
+
+    let first = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "include": "*.rs",
+                "limit": 2
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+    let second = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "include": "*.rs",
+                "limit": 2
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    assert_eq!(first.output_json, second.output_json);
+    let output: serde_json::Value = serde_json::from_str(&first.output_json)?;
+    assert_bounded_output(&output, "filesystem_grep_summary");
+    assert_eq!(output["original_count"], 3);
+    assert_eq!(output["returned_count"], 2);
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["truncation_reason"], "limit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_truncates_to_max_result_bytes_deterministically() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-max-bytes")?;
+    let mut content = String::new();
+    for index in 0..2000 {
+        content.push_str(&format!("needle line {index:04} {}\n", "x".repeat(80)));
+    }
+    std::fs::write(workspace.join("main.rs"), content)?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "include": "*.rs",
+                "limit": 1000,
+                "max_file_bytes": 262144
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_bounded_output(&output, "filesystem_grep_summary");
+    assert_eq!(output["truncated"], true);
+    assert!(
+        ["max_result_bytes", "limit_and_max_result_bytes"]
+            .contains(&output["truncation_reason"].as_str().unwrap())
+    );
+    assert!(output["returned_count"].as_u64().unwrap() < output["original_count"].as_u64().unwrap());
     Ok(())
 }
 

@@ -112,6 +112,34 @@ struct FsGrepStats {
     skipped_large_file_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FsTruncationReason {
+    None,
+    Limit,
+    MaxResultBytes,
+    LimitAndMaxResultBytes,
+}
+
+impl FsTruncationReason {
+    fn from_boundaries(limit_limited: bool, byte_limited: bool) -> Self {
+        match (limit_limited, byte_limited) {
+            (false, false) => Self::None,
+            (true, false) => Self::Limit,
+            (false, true) => Self::MaxResultBytes,
+            (true, true) => Self::LimitAndMaxResultBytes,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Limit => "limit",
+            Self::MaxResultBytes => "max_result_bytes",
+            Self::LimitAndMaxResultBytes => "limit_and_max_result_bytes",
+        }
+    }
+}
+
 fn default_glob_path() -> String {
     ".".to_owned()
 }
@@ -253,6 +281,103 @@ fn clamp_max_file_bytes(input: Option<usize>) -> usize {
     input
         .unwrap_or(DEFAULT_FS_GREP_MAX_FILE_BYTES)
         .clamp(1024, MAX_FS_GREP_MAX_FILE_BYTES)
+}
+
+fn add_boundary_fields(
+    value: &mut serde_json::Value,
+    original_value: &serde_json::Value,
+    max_result_bytes: usize,
+    reason: FsTruncationReason,
+    summary_rule: &str,
+) -> Result<()> {
+    let original_bytes = serde_json::to_string(original_value)?.len();
+    let Some(object) = value.as_object_mut() else {
+        return Ok(());
+    };
+
+    object.insert("original_bytes".to_owned(), serde_json::json!(original_bytes));
+    object.insert(
+        "max_result_bytes".to_owned(),
+        serde_json::json!(max_result_bytes),
+    );
+    object.insert(
+        "truncation_reason".to_owned(),
+        serde_json::json!(reason.as_str()),
+    );
+    object.insert(
+        "summary_rule".to_owned(),
+        serde_json::json!(summary_rule),
+    );
+    object.insert("returned_bytes".to_owned(), serde_json::json!(0));
+
+    loop {
+        let returned_bytes = serde_json::to_string(value)?.len();
+        let Some(object) = value.as_object_mut() else {
+            return Ok(());
+        };
+        let previous = object
+            .insert("returned_bytes".to_owned(), serde_json::json!(returned_bytes))
+            .and_then(|value| value.as_u64())
+            .unwrap_or_default() as usize;
+        if previous == returned_bytes {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+fn bounded_filesystem_json(
+    mut value: serde_json::Value,
+    entries_field: &str,
+    original_value: serde_json::Value,
+    limit_limited: bool,
+    summary_rule: &str,
+) -> Result<serde_json::Value> {
+    let mut byte_limited = false;
+    loop {
+        let returned_count = filesystem_items_len(&value, entries_field);
+        let reason = FsTruncationReason::from_boundaries(limit_limited, byte_limited);
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "returned_count".to_owned(),
+                serde_json::json!(returned_count),
+            );
+            object.insert(
+                "truncated".to_owned(),
+                serde_json::json!(reason != FsTruncationReason::None),
+            );
+        }
+        add_boundary_fields(
+            &mut value,
+            &original_value,
+            MAX_FS_RESULT_BYTES,
+            reason,
+            summary_rule,
+        )?;
+
+        if serde_json::to_string(&value)?.len() <= MAX_FS_RESULT_BYTES {
+            return Ok(value);
+        }
+
+        let popped = value
+            .get_mut(entries_field)
+            .and_then(|items| items.as_array_mut())
+            .and_then(|items| items.pop())
+            .is_some();
+        if !popped {
+            return Ok(value);
+        }
+        byte_limited = true;
+    }
+}
+
+fn filesystem_items_len(value: &serde_json::Value, entries_field: &str) -> usize {
+    value
+        .get(entries_field)
+        .and_then(|items| items.as_array())
+        .map(|items| items.len())
+        .unwrap_or_default()
 }
 
 fn collect_list_entries(
@@ -622,22 +747,42 @@ impl ToolExecutorPort for NativeToolExecutor {
                 let mut ignored = BTreeSet::new();
                 let entries = collect_list_entries(&root, &path, max_depth, &mut ignored)?;
                 let original_count = entries.len();
+                let normalized_path = workspace_relative_path(&root, &path)?;
+                let ignored_directories = ignored_directories_json(ignored);
+                let original_value = serde_json::json!({
+                    "path": input.path.clone(),
+                    "normalized_path": normalized_path.clone(),
+                    "entries": entries.clone(),
+                    "ignored_directories": ignored_directories.clone(),
+                    "original_count": original_count,
+                    "returned_count": original_count,
+                    "truncated": false,
+                    "max_depth": max_depth,
+                    "limit": limit,
+                });
                 let returned_entries = entries.into_iter().take(limit).collect::<Vec<_>>();
                 let returned_count = returned_entries.len();
+                let value = serde_json::json!({
+                    "path": input.path,
+                    "normalized_path": normalized_path,
+                    "entries": returned_entries,
+                    "ignored_directories": ignored_directories,
+                    "original_count": original_count,
+                    "returned_count": returned_count,
+                    "truncated": returned_count < original_count,
+                    "max_depth": max_depth,
+                    "limit": limit,
+                });
+                let output = bounded_filesystem_json(
+                    value,
+                    "entries",
+                    original_value,
+                    returned_count < original_count,
+                    "filesystem_listing_summary",
+                )?;
 
                 Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
-                        "path": input.path,
-                        "normalized_path": workspace_relative_path(&root, &path)?,
-                        "entries": returned_entries,
-                        "ignored_directories": ignored_directories_json(ignored),
-                        "original_count": original_count,
-                        "returned_count": returned_count,
-                        "truncated": returned_count < original_count,
-                        "max_depth": max_depth,
-                        "limit": limit,
-                    })
-                    .to_string(),
+                    output_json: output.to_string(),
                 })
             }
             "native.fs.glob" => {
@@ -655,21 +800,41 @@ impl ToolExecutorPort for NativeToolExecutor {
                     .filter(|entry| glob_matches(&input.pattern, &entry.path))
                     .collect::<Vec<_>>();
                 let original_count = matches.len();
+                let ignored_directories = ignored_directories_json(ignored);
+                let original_value = serde_json::json!({
+                    "path": input.path.clone(),
+                    "normalized_path": workspace_relative_path(&root, &path)?,
+                    "pattern": input.pattern.clone(),
+                    "matches": matches.clone(),
+                    "ignored_directories": ignored_directories.clone(),
+                    "original_count": original_count,
+                    "returned_count": original_count,
+                    "truncated": false,
+                    "limit": limit,
+                });
                 let returned_matches = matches.into_iter().take(limit).collect::<Vec<_>>();
                 let returned_count = returned_matches.len();
+                let value = serde_json::json!({
+                    "path": input.path,
+                    "normalized_path": workspace_relative_path(&root, &path)?,
+                    "pattern": input.pattern,
+                    "matches": returned_matches,
+                    "ignored_directories": ignored_directories,
+                    "original_count": original_count,
+                    "returned_count": returned_count,
+                    "truncated": returned_count < original_count,
+                    "limit": limit,
+                });
+                let output = bounded_filesystem_json(
+                    value,
+                    "matches",
+                    original_value,
+                    returned_count < original_count,
+                    "filesystem_glob_summary",
+                )?;
 
                 Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
-                        "path": input.path,
-                        "pattern": input.pattern,
-                        "matches": returned_matches,
-                        "ignored_directories": ignored_directories_json(ignored),
-                        "original_count": original_count,
-                        "returned_count": returned_count,
-                        "truncated": returned_count < original_count,
-                        "limit": limit,
-                    })
-                    .to_string(),
+                    output_json: output.to_string(),
                 })
             }
             "native.fs.grep" => {
@@ -700,34 +865,56 @@ impl ToolExecutorPort for NativeToolExecutor {
                     )?);
                 }
                 let original_count = matches.len();
+                let normalized_path = workspace_relative_path(&root, &path)?;
+                let ignored_directories = ignored_directories_json(ignored);
+                let original_value = serde_json::json!({
+                    "path": input.path.clone(),
+                    "normalized_path": normalized_path.clone(),
+                    "query": input.query.clone(),
+                    "include": input.include.clone(),
+                    "case_sensitive": input.case_sensitive,
+                    "context_lines": context_lines,
+                    "matches": matches.clone(),
+                    "ignored_directories": ignored_directories.clone(),
+                    "searched_file_count": stats.searched_file_count,
+                    "skipped_binary_count": stats.skipped_binary_count,
+                    "skipped_large_file_count": stats.skipped_large_file_count,
+                    "original_count": original_count,
+                    "returned_count": original_count,
+                    "truncated": false,
+                    "limit": limit,
+                    "max_file_bytes": max_file_bytes,
+                });
                 let returned_matches = matches.into_iter().take(limit).collect::<Vec<_>>();
                 let returned_count = returned_matches.len();
+                let value = serde_json::json!({
+                    "path": input.path,
+                    "normalized_path": normalized_path,
+                    "query": input.query,
+                    "include": input.include,
+                    "case_sensitive": input.case_sensitive,
+                    "context_lines": context_lines,
+                    "matches": returned_matches,
+                    "ignored_directories": ignored_directories,
+                    "searched_file_count": stats.searched_file_count,
+                    "skipped_binary_count": stats.skipped_binary_count,
+                    "skipped_large_file_count": stats.skipped_large_file_count,
+                    "original_count": original_count,
+                    "returned_count": returned_count,
+                    "truncated": returned_count < original_count,
+                    "limit": limit,
+                    "max_file_bytes": max_file_bytes,
+                });
+                let output = bounded_filesystem_json(
+                    value,
+                    "matches",
+                    original_value,
+                    returned_count < original_count,
+                    "filesystem_grep_summary",
+                )?;
 
                 Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
-                        "path": input.path,
-                        "normalized_path": workspace_relative_path(&root, &path)?,
-                        "query": input.query,
-                        "include": input.include,
-                        "case_sensitive": input.case_sensitive,
-                        "context_lines": context_lines,
-                        "matches": returned_matches,
-                        "ignored_directories": ignored_directories_json(ignored),
-                        "searched_file_count": stats.searched_file_count,
-                        "skipped_binary_count": stats.skipped_binary_count,
-                        "skipped_large_file_count": stats.skipped_large_file_count,
-                        "original_count": original_count,
-                        "returned_count": returned_count,
-                        "original_bytes": 0,
-                        "returned_bytes": 0,
-                        "max_result_bytes": MAX_FS_RESULT_BYTES,
-                        "truncated": returned_count < original_count,
-                        "truncation_reason": if returned_count < original_count { "limit" } else { "none" },
-                        "summary_rule": "filesystem_grep_summary",
-                        "limit": limit,
-                        "max_file_bytes": max_file_bytes,
-                    })
-                    .to_string(),
+                    output_json: output.to_string(),
                 })
             }
             "native.shell.run" => {
