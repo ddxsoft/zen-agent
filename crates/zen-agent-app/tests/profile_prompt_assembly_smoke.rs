@@ -220,7 +220,14 @@ async fn visible_tool_resolution_does_not_remove_profile_context() -> Result<()>
             .expect("model request")
             .tools
             .len(),
-        7
+        8
     );
+    assert!(service
+        .captured_requests_for_test()
+        .last()
+        .expect("model request")
+        .tools
+        .iter()
+        .any(|tool| tool.name == "native.fs.grep"));
     Ok(())
 }
