@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use zen_agent_domain::ToolBackend;
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
 use super::{LegacyToolCompatibilityExecutor, NativeToolExecutor};
@@ -22,14 +23,14 @@ impl NativeAndLegacyToolExecutor {
 #[async_trait]
 impl ToolExecutorPort for NativeAndLegacyToolExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
-        if request.tool_name.starts_with("native.") {
-            return self.native.execute_tool(request).await;
-        }
+        let backend = request
+            .backend
+            .clone()
+            .ok_or_else(|| anyhow!("missing tool backend for {}", request.tool_name))?;
 
-        if request.tool_name.starts_with("legacy.") {
-            return self.legacy.execute_tool(request).await;
+        match backend {
+            ToolBackend::NativeBuiltin => self.native.execute_tool(request).await,
+            ToolBackend::LegacyCompat => self.legacy.execute_tool(request).await,
         }
-
-        Err(anyhow!("unsupported tool: {}", request.tool_name))
     }
 }
