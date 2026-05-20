@@ -1,6 +1,6 @@
 use zen_agent_domain::{
-    ToolAvailability, ToolCategory, ToolExecutionMode, ToolInputSchema, ToolPermissionLevel,
-    ToolScope, ToolSource, ToolSpec,
+    ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputSchema,
+    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 
 #[test]
@@ -13,12 +13,16 @@ fn tool_spec_freezes_name_mode_and_schema_contract() {
 
     assert_eq!(spec.name, "native.echo");
     assert_eq!(spec.execution_mode, ToolExecutionMode::Native);
+    assert_eq!(spec.backend, ToolBackend::NativeBuiltin);
     assert!(spec.input_schema.requires_field("text"));
     assert!(spec.is_high_frequency);
 }
 
 #[test]
 fn tool_metadata_enum_string_values_are_stable() {
+    assert_eq!(ToolBackend::NativeBuiltin.as_str(), "native_builtin");
+    assert_eq!(ToolBackend::LegacyCompat.as_str(), "legacy_compat");
+
     assert_eq!(ToolCategory::System.as_str(), "system");
     assert_eq!(ToolCategory::Filesystem.as_str(), "filesystem");
     assert_eq!(ToolCategory::Shell.as_str(), "shell");
@@ -56,6 +60,7 @@ fn native_tool_constructor_sets_metadata_defaults() {
     );
 
     assert_eq!(spec.category, ToolCategory::System);
+    assert_eq!(spec.backend, ToolBackend::NativeBuiltin);
     assert_eq!(spec.scope, ToolScope::ModelVisible);
     assert_eq!(spec.permission_level, ToolPermissionLevel::None);
     assert_eq!(spec.toolset, "core");
@@ -77,6 +82,7 @@ fn legacy_compat_constructor_sets_legacy_metadata_defaults() {
     );
 
     assert_eq!(spec.category, ToolCategory::Legacy);
+    assert_eq!(spec.backend, ToolBackend::LegacyCompat);
     assert_eq!(spec.scope, ToolScope::ModelVisible);
     assert_eq!(spec.permission_level, ToolPermissionLevel::None);
     assert_eq!(spec.toolset, "legacy");

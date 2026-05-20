@@ -16,6 +16,21 @@ impl ToolExecutionMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolBackend {
+    NativeBuiltin,
+    LegacyCompat,
+}
+
+impl ToolBackend {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NativeBuiltin => "native_builtin",
+            Self::LegacyCompat => "legacy_compat",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolCategory {
     System,
     Filesystem,
@@ -153,6 +168,7 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub execution_mode: ToolExecutionMode,
+    pub backend: ToolBackend,
     pub input_schema: ToolInputSchema,
     pub is_high_frequency: bool,
     pub category: ToolCategory,
@@ -178,6 +194,7 @@ impl ToolSpec {
             name: name.into(),
             description: description.into(),
             execution_mode: ToolExecutionMode::Native,
+            backend: ToolBackend::NativeBuiltin,
             input_schema,
             is_high_frequency: true,
             category: ToolCategory::System,
@@ -203,6 +220,7 @@ impl ToolSpec {
             name: name.into(),
             description: description.into(),
             execution_mode: ToolExecutionMode::LegacyCompat,
+            backend: ToolBackend::LegacyCompat,
             input_schema,
             is_high_frequency: false,
             category: ToolCategory::Legacy,
@@ -221,6 +239,11 @@ impl ToolSpec {
 
     pub fn with_category(mut self, category: ToolCategory) -> Self {
         self.category = category;
+        self
+    }
+
+    pub fn with_backend(mut self, backend: ToolBackend) -> Self {
+        self.backend = backend;
         self
     }
 
