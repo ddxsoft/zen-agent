@@ -307,3 +307,145 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_filesystem_grep_output() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let output = serde_json::json!({
+        "path": ".",
+        "normalized_path": ".",
+        "query": "needle",
+        "include": "*.rs",
+        "matches": (0..50)
+            .map(|index| {
+                serde_json::json!({
+                    "path": "main.rs",
+                    "line_number": index + 1,
+                    "line": format!("needle line {index}"),
+                    "before": [],
+                    "after": []
+                })
+            })
+            .collect::<Vec<_>>(),
+        "ignored_directories": ["target"],
+        "searched_file_count": 1,
+        "skipped_binary_count": 0,
+        "skipped_large_file_count": 0,
+        "original_count": 50,
+        "returned_count": 50,
+        "original_bytes": 12000,
+        "returned_bytes": 8000,
+        "max_result_bytes": 65536,
+        "truncated": false,
+        "truncation_reason": "none",
+        "summary_rule": "filesystem_grep_summary",
+        "limit": 200,
+        "max_file_bytes": 65536
+    });
+
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-1".to_owned(),
+            tool_name: "native.fs.grep".to_owned(),
+            original_output_json: output.to_string(),
+        })
+        .await?;
+
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(compacted["summary_kind"], "filesystem_grep_summary");
+    assert_eq!(compacted["original_count"], 50);
+    assert!(compacted["sample_matches"].as_array().unwrap().len() <= 5);
+    assert!(result.compacted_output_json.len() < result.evidence.original_byte_count);
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_filesystem_list_output() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let output = serde_json::json!({
+        "path": ".",
+        "normalized_path": ".",
+        "entries": (0..20)
+            .map(|index| serde_json::json!({
+                "path": format!("file-{index}.txt"),
+                "kind": "file"
+            }))
+            .collect::<Vec<_>>(),
+        "ignored_directories": [".git"],
+        "original_count": 20,
+        "returned_count": 20,
+        "original_bytes": 3000,
+        "returned_bytes": 2000,
+        "max_result_bytes": 65536,
+        "truncated": false,
+        "truncation_reason": "none",
+        "summary_rule": "filesystem_listing_summary",
+        "limit": 200
+    });
+
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-2".to_owned(),
+            tool_name: "native.fs.list".to_owned(),
+            original_output_json: output.to_string(),
+        })
+        .await?;
+
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(compacted["summary_kind"], "filesystem_listing_summary");
+    assert_eq!(compacted["original_count"], 20);
+    assert!(compacted["sample_entries"].as_array().unwrap().len() <= 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_filesystem_glob_output() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let output = serde_json::json!({
+        "path": ".",
+        "normalized_path": ".",
+        "pattern": "*.rs",
+        "matches": (0..20)
+            .map(|index| serde_json::json!({
+                "path": format!("file-{index}.rs"),
+                "kind": "file"
+            }))
+            .collect::<Vec<_>>(),
+        "ignored_directories": ["target"],
+        "original_count": 20,
+        "returned_count": 20,
+        "original_bytes": 3000,
+        "returned_bytes": 2000,
+        "max_result_bytes": 65536,
+        "truncated": false,
+        "truncation_reason": "none",
+        "summary_rule": "filesystem_glob_summary",
+        "limit": 200
+    });
+
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-3".to_owned(),
+            tool_name: "native.fs.glob".to_owned(),
+            original_output_json: output.to_string(),
+        })
+        .await?;
+
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(compacted["summary_kind"], "filesystem_glob_summary");
+    assert_eq!(compacted["original_count"], 20);
+    assert!(compacted["sample_matches"].as_array().unwrap().len() <= 5);
+    Ok(())
+}

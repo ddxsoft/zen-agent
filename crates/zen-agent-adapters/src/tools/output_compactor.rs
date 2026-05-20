@@ -39,6 +39,13 @@ fn compact_output(
     tool_name: &str,
     original_output_json: &str,
 ) -> Result<(ToolOutputCompactionRule, String)> {
+    if matches!(
+        tool_name,
+        "native.fs.list" | "native.fs.glob" | "native.fs.grep"
+    ) {
+        return compact_filesystem_json_output(tool_name, original_output_json);
+    }
+
     if tool_name != "native.shell.run" {
         return Ok((
             ToolOutputCompactionRule::None,
@@ -113,6 +120,59 @@ fn compact_output(
         })
         .to_string(),
     ))
+}
+
+fn compact_filesystem_json_output(
+    tool_name: &str,
+    original_output_json: &str,
+) -> Result<(ToolOutputCompactionRule, String)> {
+    let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+    let summary_kind = parsed
+        .get("summary_rule")
+        .and_then(|value| value.as_str())
+        .unwrap_or(match tool_name {
+            "native.fs.list" => "filesystem_listing_summary",
+            "native.fs.glob" => "filesystem_glob_summary",
+            "native.fs.grep" => "filesystem_grep_summary",
+            _ => "filesystem_summary",
+        });
+    let sample_field = if tool_name == "native.fs.list" {
+        "entries"
+    } else {
+        "matches"
+    };
+    let sample_name = if tool_name == "native.fs.list" {
+        "sample_entries"
+    } else {
+        "sample_matches"
+    };
+    let sample = parsed
+        .get(sample_field)
+        .and_then(|value| value.as_array())
+        .map(|items| items.iter().take(5).cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    let mut summary = json!({
+        "summary_kind": summary_kind,
+        "path": parsed.get("path").cloned().unwrap_or(serde_json::Value::Null),
+        "normalized_path": parsed.get("normalized_path").cloned().unwrap_or(serde_json::Value::Null),
+        "pattern": parsed.get("pattern").cloned().unwrap_or(serde_json::Value::Null),
+        "query": parsed.get("query").cloned().unwrap_or(serde_json::Value::Null),
+        "include": parsed.get("include").cloned().unwrap_or(serde_json::Value::Null),
+        "original_count": parsed.get("original_count").cloned().unwrap_or(serde_json::json!(0)),
+        "returned_count": parsed.get("returned_count").cloned().unwrap_or(serde_json::json!(0)),
+        "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "returned_bytes": parsed.get("returned_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "max_result_bytes": parsed.get("max_result_bytes").cloned().unwrap_or(serde_json::json!(0)),
+        "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+        "truncation_reason": parsed.get("truncation_reason").cloned().unwrap_or(serde_json::json!("none")),
+        "ignored_directories": parsed.get("ignored_directories").cloned().unwrap_or(serde_json::json!([])),
+    });
+    if let Some(object) = summary.as_object_mut() {
+        object.insert(sample_name.to_owned(), serde_json::json!(sample));
+    }
+
+    Ok((ToolOutputCompactionRule::JsonFieldPrune, summary.to_string()))
 }
 
 fn first_lines(text: &str, limit: usize) -> Vec<String> {
