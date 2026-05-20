@@ -24,12 +24,14 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
             "legacy.echo",
         ]
     );
     assert_eq!(tools[0].execution_mode.as_str(), "NATIVE");
-    assert_eq!(tools[4].execution_mode.as_str(), "LEGACY_COMPAT");
+    assert_eq!(tools[6].execution_mode.as_str(), "LEGACY_COMPAT");
 
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
     assert!(fs_read.input_schema.requires_field("path"));
@@ -40,6 +42,12 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
         .expect("fs write");
     assert!(fs_write.input_schema.requires_field("path"));
     assert!(fs_write.input_schema.requires_field("content"));
+
+    let fs_list = registry.get_tool("native.fs.list").await?.expect("fs list");
+    assert!(fs_list.input_schema.requires_field("path"));
+
+    let fs_glob = registry.get_tool("native.fs.glob").await?.expect("fs glob");
+    assert!(fs_glob.input_schema.requires_field("pattern"));
 
     let shell = registry
         .get_tool("native.shell.run")
@@ -98,6 +106,34 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
         vec!["workspace_write"]
     );
 
+    let fs_list = registry.get_tool("native.fs.list").await?.expect("fs list");
+    assert_eq!(fs_list.category, ToolCategory::Filesystem);
+    assert_eq!(fs_list.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(fs_list.toolset, "filesystem");
+    assert_eq!(fs_list.backend, ToolBackend::NativeBuiltin);
+    assert_eq!(
+        fs_list.required_sandbox_capabilities,
+        vec!["workspace_read"]
+    );
+    assert!(!fs_list.requires_approval_hint);
+    assert_eq!(fs_list.max_result_bytes, Some(64 * 1024));
+    assert_eq!(
+        fs_list.default_compaction_rule,
+        "filesystem_listing_summary"
+    );
+
+    let fs_glob = registry.get_tool("native.fs.glob").await?.expect("fs glob");
+    assert_eq!(fs_glob.category, ToolCategory::Filesystem);
+    assert_eq!(fs_glob.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(fs_glob.toolset, "filesystem");
+    assert_eq!(fs_glob.backend, ToolBackend::NativeBuiltin);
+    assert_eq!(
+        fs_glob.required_sandbox_capabilities,
+        vec!["workspace_read"]
+    );
+    assert!(!fs_glob.requires_approval_hint);
+    assert_eq!(fs_glob.default_compaction_rule, "filesystem_glob_summary");
+
     let shell = registry.get_tool("native.shell.run").await?.expect("shell");
     assert_eq!(shell.backend, ToolBackend::NativeBuiltin);
     assert_eq!(shell.category, ToolCategory::Shell);
@@ -129,7 +165,12 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             .iter()
             .map(|tool| tool.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["native.fs.read", "native.fs.write"]
+        vec![
+            "native.fs.read",
+            "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
+        ]
     );
 
     let shell = registry
@@ -141,12 +182,12 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
     let visible = registry
         .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
         .await?;
-    assert_eq!(visible.len(), 5);
+    assert_eq!(visible.len(), 7);
 
     let available = registry
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
         .await?;
-    assert_eq!(available.len(), 5);
+    assert_eq!(available.len(), 7);
 
     let native_backend = registry
         .list_tools(ToolSpecQuery::all().with_backend(ToolBackend::NativeBuiltin))
@@ -160,6 +201,8 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
         ]
     );
@@ -182,6 +225,8 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
         ]
     );
@@ -205,6 +250,8 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
         ]
     );
@@ -239,6 +286,8 @@ async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
             "legacy.echo",
         ]
@@ -262,7 +311,12 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             .iter()
             .map(|tool| tool.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["native.fs.read", "native.fs.write"]
+        vec![
+            "native.fs.read",
+            "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
+        ]
     );
 
     let high_frequency = registry
@@ -277,6 +331,8 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
         ]
     );

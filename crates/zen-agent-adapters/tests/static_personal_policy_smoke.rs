@@ -44,6 +44,25 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     Ok(())
 }
 
+#[tokio::test]
+async fn read_only_filesystem_list_and_glob_are_allowed_with_workspace_read_sandbox() -> Result<()>
+{
+    let evaluator = StaticPersonalPolicyEvaluator::for_p4_m4();
+
+    let list = evaluator
+        .evaluate_tool_request(test_request("native.fs.list"))
+        .await?;
+    assert_eq!(list.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(list.sandbox_profile_name, "WORKSPACE_READ");
+
+    let glob = evaluator
+        .evaluate_tool_request(test_request("native.fs.glob"))
+        .await?;
+    assert_eq!(glob.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(glob.sandbox_profile_name, "WORKSPACE_READ");
+    Ok(())
+}
+
 fn test_request(tool_name: &str) -> zen_agent_domain::ToolPolicyRequest {
     zen_agent_domain::ToolPolicyRequest::for_tool(
         "workspace-1",
