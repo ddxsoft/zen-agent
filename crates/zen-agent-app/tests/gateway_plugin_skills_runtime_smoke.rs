@@ -287,7 +287,9 @@ This should not attach.
 
     let captured = model.captured_messages();
     assert!(!captured[0][0].content.contains("This should not attach."));
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let skipped = events
         .iter()
         .find(|event| event.event_kind == "SkillContextSkipped")

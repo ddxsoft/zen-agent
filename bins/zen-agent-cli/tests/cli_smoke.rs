@@ -93,7 +93,10 @@ category: research
 Use workspace evidence before guessing.
 "#,
     )?;
-    std::fs::write(package_dir.join("references").join("guide.md"), "reference guide")?;
+    std::fs::write(
+        package_dir.join("references").join("guide.md"),
+        "reference guide",
+    )?;
     let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
     let endpoint = profile_endpoint(&layout)?;
 
@@ -134,11 +137,9 @@ Use workspace evidence before guessing.
     .await?;
     assert!(explained.contains("reason_code: disabled"));
 
-    let enabled = zen_agent_cli::run_skill_packages_enable_command(
-        endpoint,
-        "skill.viewable".to_owned(),
-    )
-    .await?;
+    let enabled =
+        zen_agent_cli::run_skill_packages_enable_command(endpoint, "skill.viewable".to_owned())
+            .await?;
     assert!(enabled.contains("state: enabled"));
 
     let _ = shutdown_tx.send(());
@@ -1345,8 +1346,8 @@ fn cli_renders_skill_lifecycle_registry_entries() {
 
 #[test]
 fn cli_renders_skill_package_export_snapshot() {
-    let rendered =
-        zen_agent_cli::format_skill_package_export(&zen_agent_cli::client::SkillPackageExportSnapshot {
+    let rendered = zen_agent_cli::format_skill_package_export(
+        &zen_agent_cli::client::SkillPackageExportSnapshot {
             skill_registry_entry_id: "entry-1".to_owned(),
             skill_version_id: "version-1".to_owned(),
             stable_name: "skill.package.skill.planner".to_owned(),
@@ -1355,7 +1356,8 @@ fn cli_renders_skill_package_export_snapshot() {
             content_hash: "sha256:planner".to_owned(),
             operator_note: "export package".to_owned(),
             overwritten: true,
-        });
+        },
+    );
 
     assert!(rendered.contains("skill_registry_entry_id: entry-1"));
     assert!(rendered.contains("skill_version_id: version-1"));

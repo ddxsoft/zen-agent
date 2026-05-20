@@ -1631,7 +1631,9 @@ async fn tool_policy_sandbox_and_budget_events_include_tool_metadata() -> Result
         .await
         .expect_err("missing file should fail after recording metadata evidence");
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let policy = events
         .iter()
         .find(|event| event.event_kind == "PolicyDecisionRecorded")
@@ -1679,7 +1681,9 @@ async fn list_and_glob_policy_sandbox_events_include_filesystem_metadata() -> Re
         )
         .await?;
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let policy = events
         .iter()
         .find(|event| event.event_kind == "PolicyDecisionRecorded")
@@ -1719,7 +1723,9 @@ async fn grep_policy_sandbox_budget_events_include_filesystem_metadata() -> Resu
         )
         .await?;
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let policy = events
         .iter()
         .find(|event| event.event_kind == "PolicyDecisionRecorded")
@@ -1746,7 +1752,9 @@ async fn grep_policy_sandbox_budget_events_include_filesystem_metadata() -> Resu
         .iter()
         .find(|event| event.event_kind == "BudgetCharged")
         .expect("budget");
-    assert!(budget.payload_json.contains("\"tool_toolset\":\"filesystem\""));
+    assert!(budget
+        .payload_json
+        .contains("\"tool_toolset\":\"filesystem\""));
     assert!(budget
         .payload_json
         .contains("\"default_compaction_rule\":\"filesystem_grep_summary\""));
@@ -1778,14 +1786,18 @@ async fn grep_large_output_evidence_reaches_session_diagnostics() -> Result<()> 
 
     assert_eq!(projection.evidence.rule.as_str(), "json_field_prune");
     assert_eq!(compacted["summary_kind"], "filesystem_grep_summary");
-    assert!(diagnostics
-        .latest_tool_compaction_original_bytes
-        .unwrap_or_default()
-        > 0);
-    assert!(diagnostics
-        .latest_tool_compaction_compacted_bytes
-        .unwrap_or_default()
-        > 0);
+    assert!(
+        diagnostics
+            .latest_tool_compaction_original_bytes
+            .unwrap_or_default()
+            > 0
+    );
+    assert!(
+        diagnostics
+            .latest_tool_compaction_compacted_bytes
+            .unwrap_or_default()
+            > 0
+    );
     assert_eq!(
         diagnostics.latest_budget_default_compaction_rule.as_deref(),
         Some("filesystem_grep_summary")
@@ -1805,7 +1817,9 @@ async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()
         )
         .await?;
 
-    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
     let budget = events
         .iter()
         .find(|event| event.event_kind == "BudgetCharged")
@@ -1847,7 +1861,10 @@ async fn session_diagnostics_project_latest_tool_metadata_evidence() -> Result<(
         diagnostics.latest_sandbox_tool_toolset.as_deref(),
         Some("core")
     );
-    assert_eq!(diagnostics.latest_budget_tool_toolset.as_deref(), Some("core"));
+    assert_eq!(
+        diagnostics.latest_budget_tool_toolset.as_deref(),
+        Some("core")
+    );
     assert_eq!(
         diagnostics.latest_budget_default_compaction_rule.as_deref(),
         Some("builtin_default")

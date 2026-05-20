@@ -192,8 +192,12 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
     assert_eq!(tools.len(), 8);
-    assert!(tools.iter().any(|tool| tool.source.as_str() == "static_builtin"));
-    assert!(tools.iter().any(|tool| tool.source.as_str() == "legacy_compat"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool.source.as_str() == "static_builtin"));
+    assert!(tools
+        .iter()
+        .any(|tool| tool.source.as_str() == "legacy_compat"));
     Ok(())
 }
 

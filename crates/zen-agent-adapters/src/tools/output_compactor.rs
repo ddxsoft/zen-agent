@@ -172,7 +172,10 @@ fn compact_filesystem_json_output(
         object.insert(sample_name.to_owned(), serde_json::json!(sample));
     }
 
-    Ok((ToolOutputCompactionRule::JsonFieldPrune, summary.to_string()))
+    Ok((
+        ToolOutputCompactionRule::JsonFieldPrune,
+        summary.to_string(),
+    ))
 }
 
 fn first_lines(text: &str, limit: usize) -> Vec<String> {

@@ -9618,9 +9618,7 @@ where
                 task_id: executing_task.task_id.0.to_string(),
                 tool_name: tool_prompt.requested_tool_name.clone(),
                 sandbox_profile_name: sandbox_profile.name.clone(),
-                required_sandbox_capabilities: tool_metadata
-                    .required_sandbox_capabilities
-                    .clone(),
+                required_sandbox_capabilities: tool_metadata.required_sandbox_capabilities.clone(),
                 tool_permission_level: tool_metadata.permission_level.clone(),
                 tool_toolset: tool_metadata.toolset.clone(),
             })?,

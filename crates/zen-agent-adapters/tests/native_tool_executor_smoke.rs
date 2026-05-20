@@ -355,7 +355,10 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_grep_output() -> Re
         .await?;
 
     let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
-    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
     assert_eq!(compacted["summary_kind"], "filesystem_grep_summary");
     assert_eq!(compacted["original_count"], 50);
     assert!(compacted["sample_matches"].as_array().unwrap().len() <= 5);
@@ -399,7 +402,10 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_list_output() -> Re
         .await?;
 
     let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
-    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
     assert_eq!(compacted["summary_kind"], "filesystem_listing_summary");
     assert_eq!(compacted["original_count"], 20);
     assert!(compacted["sample_entries"].as_array().unwrap().len() <= 5);
@@ -443,7 +449,10 @@ async fn builtin_tool_output_compactor_summarizes_filesystem_glob_output() -> Re
         .await?;
 
     let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
-    assert_eq!(result.evidence.rule, ToolOutputCompactionRule::JsonFieldPrune);
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
     assert_eq!(compacted["summary_kind"], "filesystem_glob_summary");
     assert_eq!(compacted["original_count"], 20);
     assert!(compacted["sample_matches"].as_array().unwrap().len() <= 5);

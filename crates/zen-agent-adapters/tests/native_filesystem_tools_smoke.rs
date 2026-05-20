@@ -423,7 +423,10 @@ async fn native_fs_grep_supports_case_insensitive_literal_search() -> Result<()>
 async fn native_fs_grep_ignores_default_ignored_directories() -> Result<()> {
     let workspace = unique_workspace("fs-grep-ignore")?;
     std::fs::create_dir_all(workspace.join("target"))?;
-    std::fs::write(workspace.join("target").join("generated.rs"), "needle ignored\n")?;
+    std::fs::write(
+        workspace.join("target").join("generated.rs"),
+        "needle ignored\n",
+    )?;
     std::fs::write(workspace.join("main.rs"), "needle visible\n")?;
 
     let result = NativeToolExecutor::for_p4_m3()
@@ -544,11 +547,11 @@ async fn native_fs_grep_truncates_to_max_result_bytes_deterministically() -> Res
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert_bounded_output(&output, "filesystem_grep_summary");
     assert_eq!(output["truncated"], true);
+    assert!(["max_result_bytes", "limit_and_max_result_bytes"]
+        .contains(&output["truncation_reason"].as_str().unwrap()));
     assert!(
-        ["max_result_bytes", "limit_and_max_result_bytes"]
-            .contains(&output["truncation_reason"].as_str().unwrap())
+        output["returned_count"].as_u64().unwrap() < output["original_count"].as_u64().unwrap()
     );
-    assert!(output["returned_count"].as_u64().unwrap() < output["original_count"].as_u64().unwrap());
     Ok(())
 }
 

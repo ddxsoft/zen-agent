@@ -295,7 +295,10 @@ fn add_boundary_fields(
         return Ok(());
     };
 
-    object.insert("original_bytes".to_owned(), serde_json::json!(original_bytes));
+    object.insert(
+        "original_bytes".to_owned(),
+        serde_json::json!(original_bytes),
+    );
     object.insert(
         "max_result_bytes".to_owned(),
         serde_json::json!(max_result_bytes),
@@ -304,10 +307,7 @@ fn add_boundary_fields(
         "truncation_reason".to_owned(),
         serde_json::json!(reason.as_str()),
     );
-    object.insert(
-        "summary_rule".to_owned(),
-        serde_json::json!(summary_rule),
-    );
+    object.insert("summary_rule".to_owned(), serde_json::json!(summary_rule));
     object.insert("returned_bytes".to_owned(), serde_json::json!(0));
 
     loop {
@@ -316,7 +316,10 @@ fn add_boundary_fields(
             return Ok(());
         };
         let previous = object
-            .insert("returned_bytes".to_owned(), serde_json::json!(returned_bytes))
+            .insert(
+                "returned_bytes".to_owned(),
+                serde_json::json!(returned_bytes),
+            )
             .and_then(|value| value.as_u64())
             .unwrap_or_default() as usize;
         if previous == returned_bytes {
@@ -594,7 +597,9 @@ fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
         return match_segments(&pattern[1..], path)
             || (!path.is_empty() && match_segments(pattern, &path[1..]));
     }
-    !path.is_empty() && match_segment(pattern[0], path[0]) && match_segments(&pattern[1..], &path[1..])
+    !path.is_empty()
+        && match_segment(pattern[0], path[0])
+        && match_segments(&pattern[1..], &path[1..])
 }
 
 fn match_segment(pattern: &str, text: &str) -> bool {

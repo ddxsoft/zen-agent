@@ -14,7 +14,10 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
             "please use a tool to echo hello".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
     let events = service
         .list_runtime_events_after(started.session_id.clone(), 1)
         .await?;
@@ -126,7 +129,10 @@ async fn invalid_model_tool_call_fails_task_and_records_failed_tool_call() -> Re
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 1);
@@ -162,7 +168,10 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
     let events = service
         .list_runtime_events_after(started.session_id, 0)
         .await?;
@@ -213,7 +222,10 @@ async fn model_tool_loop_exhaustion_fails_task_after_max_turns() -> Result<()> {
         .get_task(session.latest_task_id.expect("task id"))
         .await?
         .expect("task should exist");
-    let tool_calls = service.task().list_task_tool_calls(task.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(task.task_id.clone())
+        .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
     assert_eq!(tool_calls.len(), 4);
@@ -257,7 +269,10 @@ async fn direct_native_fs_list_tool_prompt_returns_bounded_listing() -> Result<(
             "tool:native.fs.list {\"path\":\".\",\"limit\":10}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls[0].tool_name, "native.fs.list");
@@ -283,7 +298,10 @@ async fn direct_native_fs_glob_tool_prompt_returns_bounded_matches() -> Result<(
             "tool:native.fs.glob {\"pattern\":\"*.rs\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls[0].tool_name, "native.fs.glob");
@@ -309,7 +327,10 @@ async fn direct_native_fs_grep_tool_prompt_returns_bounded_matches() -> Result<(
             "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\"}".to_owned(),
         )
         .await?;
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
     assert_eq!(tool_calls[0].tool_name, "native.fs.grep");
@@ -476,7 +497,10 @@ impl ChatModelPort for NoToolSupportChatModel {
 async fn model_without_tool_support_preserves_provider_capability_error() -> Result<()> {
     let workspace = unique_workspace("no-tool-support")?;
     let mut db_path = std::env::temp_dir();
-    db_path.push(format!("zen-agent-no-tools-{}.sqlite3", uuid::Uuid::new_v4()));
+    db_path.push(format!(
+        "zen-agent-no-tools-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
     let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
     let service =
         zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
