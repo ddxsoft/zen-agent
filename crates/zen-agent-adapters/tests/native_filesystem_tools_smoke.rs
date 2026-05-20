@@ -37,6 +37,101 @@ async fn native_fs_list_rejects_workspace_escape_paths() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn native_fs_list_returns_workspace_relative_entries() -> Result<()> {
+    let workspace = unique_workspace("fs-list")?;
+    std::fs::create_dir_all(workspace.join("src"))?;
+    std::fs::write(workspace.join("README.md"), "hello")?;
+    std::fs::write(workspace.join("src").join("main.rs"), "fn main() {}")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.list".to_owned(),
+            input_json: serde_json::json!({
+                "path": ".",
+                "max_depth": 1,
+                "limit": 10
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["normalized_path"], ".");
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["returned_count"], 2);
+    assert_eq!(output["truncated"], false);
+    let paths = output["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, vec!["README.md", "src"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_list_ignores_default_ignored_directories() -> Result<()> {
+    let workspace = unique_workspace("fs-list-ignore")?;
+    std::fs::create_dir_all(workspace.join(".git"))?;
+    std::fs::create_dir_all(workspace.join("target"))?;
+    std::fs::write(workspace.join("visible.txt"), "ok")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.list".to_owned(),
+            input_json: serde_json::json!({ "path": ".", "max_depth": 2 }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(output["ignored_directories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == ".git"));
+    let rendered = output["entries"].to_string();
+    assert!(!rendered.contains(".git"));
+    assert!(!rendered.contains("target"));
+    assert!(rendered.contains("visible.txt"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_list_truncates_to_limit_deterministically() -> Result<()> {
+    let workspace = unique_workspace("fs-list-limit")?;
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(workspace.join(name), name)?;
+    }
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.list".to_owned(),
+            input_json: serde_json::json!({ "path": ".", "limit": 2 }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["original_count"], 3);
+    assert_eq!(output["returned_count"], 2);
+    assert_eq!(output["truncated"], true);
+    let paths = output["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, vec!["a.txt", "b.txt"]);
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,12 @@ struct FsListInput {
     path: String,
     max_depth: Option<usize>,
     limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct FsEntryJson {
+    path: String,
+    kind: String,
 }
 
 fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
@@ -126,13 +132,16 @@ fn resolve_existing_workspace_path(root: &Path, input_path: &str) -> Result<Path
         root.join(candidate)
     };
 
-    let existing_parent = nearest_existing_parent(&combined)?;
-    let canonical_parent = existing_parent.canonicalize()?;
-    if !canonical_parent.starts_with(&root) {
-        return Err(anyhow!("workspace boundary violation"));
-    }
-
-    let canonical = combined.canonicalize()?;
+    let canonical = if combined.exists() {
+        combined.canonicalize()?
+    } else {
+        let existing_parent = nearest_existing_parent(&combined)?;
+        let canonical_parent = existing_parent.canonicalize()?;
+        if !canonical_parent.starts_with(&root) {
+            return Err(anyhow!("workspace boundary violation"));
+        }
+        combined.canonicalize()?
+    };
     if !canonical.starts_with(&root) {
         return Err(anyhow!("workspace boundary violation"));
     }
@@ -157,7 +166,6 @@ fn path_to_json_slashes(path: &Path) -> String {
         .join("/")
 }
 
-#[allow(dead_code)]
 fn is_ignored_dir_name(name: &str) -> bool {
     IGNORED_DIRECTORIES.contains(&name)
 }
@@ -172,6 +180,64 @@ fn clamp_limit(input: Option<usize>, default: usize) -> usize {
 
 fn clamp_depth(input: Option<usize>) -> usize {
     input.unwrap_or(1).min(MAX_FS_DEPTH)
+}
+
+fn collect_list_entries(
+    root: &Path,
+    start: &Path,
+    max_depth: usize,
+    ignored: &mut BTreeSet<String>,
+) -> Result<Vec<FsEntryJson>> {
+    let metadata = fs::metadata(start)?;
+    if metadata.is_file() {
+        return Ok(vec![FsEntryJson {
+            path: workspace_relative_path(root, start)?,
+            kind: "file".to_owned(),
+        }]);
+    }
+    if !metadata.is_dir() || max_depth == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut entries = Vec::new();
+    collect_list_entries_from_dir(root, start, 0, max_depth, ignored, &mut entries)?;
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries)
+}
+
+fn collect_list_entries_from_dir(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    ignored: &mut BTreeSet<String>,
+    entries: &mut Vec<FsEntryJson>,
+) -> Result<()> {
+    if depth >= max_depth {
+        return Ok(());
+    }
+
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if file_type.is_dir() && is_ignored_dir_name(&name) {
+            ignored.insert(workspace_relative_path(root, &path)?);
+            continue;
+        }
+
+        let kind = if file_type.is_dir() { "dir" } else { "file" };
+        entries.push(FsEntryJson {
+            path: workspace_relative_path(root, &path)?,
+            kind: kind.to_owned(),
+        });
+
+        if file_type.is_dir() {
+            collect_list_entries_from_dir(root, &path, depth + 1, max_depth, ignored, entries)?;
+        }
+    }
+    Ok(())
 }
 
 fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
@@ -301,19 +367,25 @@ impl ToolExecutorPort for NativeToolExecutor {
                 let root = workspace_root_canonical(&request.context.workspace_root)?;
                 let path =
                     resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
-                let ignored = BTreeSet::new();
+                let max_depth = clamp_depth(input.max_depth);
+                let limit = clamp_limit(input.limit, MAX_FS_LIST_ENTRIES);
+                let mut ignored = BTreeSet::new();
+                let entries = collect_list_entries(&root, &path, max_depth, &mut ignored)?;
+                let original_count = entries.len();
+                let returned_entries = entries.into_iter().take(limit).collect::<Vec<_>>();
+                let returned_count = returned_entries.len();
 
                 Ok(ToolExecutionResult {
                     output_json: serde_json::json!({
                         "path": input.path,
                         "normalized_path": workspace_relative_path(&root, &path)?,
-                        "entries": [],
+                        "entries": returned_entries,
                         "ignored_directories": ignored_directories_json(ignored),
-                        "original_count": 0,
-                        "returned_count": 0,
-                        "truncated": false,
-                        "max_depth": clamp_depth(input.max_depth),
-                        "limit": clamp_limit(input.limit, MAX_FS_LIST_ENTRIES),
+                        "original_count": original_count,
+                        "returned_count": returned_count,
+                        "truncated": returned_count < original_count,
+                        "max_depth": max_depth,
+                        "limit": limit,
                     })
                     .to_string(),
                 })
