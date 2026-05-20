@@ -9678,6 +9678,7 @@ where
                     workspace_root: self.workspace_root.clone(),
                     sandbox_profile,
                 },
+                backend: Some(tool_spec.backend.clone()),
             })
             .await
         {

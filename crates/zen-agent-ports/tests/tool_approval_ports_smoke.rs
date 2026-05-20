@@ -152,6 +152,7 @@ async fn tool_and_approval_ports_smoke() -> Result<()> {
             tool_name: "echo".to_owned(),
             input_json: r#"{"text":"hello"}"#.to_owned(),
             context: ToolExecutionContext::test_default(),
+            backend: None,
         })
         .await?;
 

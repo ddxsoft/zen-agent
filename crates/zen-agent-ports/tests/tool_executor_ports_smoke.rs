@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolOutputCompactionEvidence, ToolOutputCompactionRule};
+use zen_agent_domain::{ToolBackend, ToolOutputCompactionEvidence, ToolOutputCompactionRule};
 use zen_agent_ports::ToolOutputCompactorPort;
 
 #[test]
@@ -9,6 +9,18 @@ fn tool_execution_context_carries_workspace_root() {
 
     assert_eq!(context.workspace_id, "default");
     assert!(context.workspace_root.ends_with("workspace-root"));
+}
+
+#[test]
+fn tool_execution_request_can_carry_resolved_backend() {
+    let request = zen_agent_ports::ToolExecutionRequest {
+        tool_name: "native.echo".to_owned(),
+        input_json: "{}".to_owned(),
+        context: zen_agent_ports::ToolExecutionContext::test_default(),
+        backend: Some(ToolBackend::NativeBuiltin),
+    };
+
+    assert_eq!(request.backend, Some(ToolBackend::NativeBuiltin));
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::LegacyToolCompatibilityExecutor;
+use zen_agent_domain::ToolBackend;
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
 #[tokio::test]
@@ -10,6 +11,7 @@ async fn legacy_compatibility_adapter_maps_legacy_echo_to_native_shape() -> Resu
             tool_name: "legacy.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
+            backend: Some(ToolBackend::LegacyCompat),
         })
         .await?;
 

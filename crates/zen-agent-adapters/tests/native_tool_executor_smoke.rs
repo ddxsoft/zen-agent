@@ -1,6 +1,6 @@
 use anyhow::Result;
 use zen_agent_adapters::{BuiltinToolOutputCompactor, NativeToolExecutor};
-use zen_agent_domain::{SandboxProfile, ToolOutputCompactionRule};
+use zen_agent_domain::{SandboxProfile, ToolBackend, ToolOutputCompactionRule};
 use zen_agent_ports::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort,
@@ -14,6 +14,7 @@ async fn native_echo_tool_returns_structured_json_output() -> Result<()> {
             tool_name: "native.echo".to_owned(),
             input_json: serde_json::json!({ "text": "hello" }).to_string(),
             context: ToolExecutionContext::test_default(),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -33,6 +34,7 @@ async fn native_fs_read_reads_workspace_relative_file() -> Result<()> {
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "note.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -57,6 +59,7 @@ async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
             })
             .to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -78,6 +81,7 @@ async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "../outside.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await
         .expect_err("escape should fail");
@@ -96,6 +100,7 @@ async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
             })
             .to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await
         .expect_err("absolute outside path should fail");
@@ -114,6 +119,7 @@ async fn native_fs_read_truncates_large_file() -> Result<()> {
             tool_name: "native.fs.read".to_owned(),
             input_json: serde_json::json!({ "path": "large.txt" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -138,6 +144,7 @@ async fn native_shell_run_executes_from_workspace_root() -> Result<()> {
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": command }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -165,6 +172,7 @@ async fn native_shell_run_captures_stdout_stderr_and_non_zero_exit() -> Result<(
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": command }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 
@@ -191,6 +199,7 @@ async fn native_shell_run_times_out_with_bounded_error() -> Result<()> {
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": command }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await
         .expect_err("timeout should fail");
@@ -207,6 +216,7 @@ async fn native_shell_run_rejects_missing_shell_capability() -> Result<()> {
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": "echo hello" }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await
         .expect_err("missing shell capability should fail");
@@ -234,6 +244,7 @@ async fn native_shell_run_redacts_provider_and_api_secret_environment() -> Resul
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": command }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
+            backend: Some(ToolBackend::NativeBuiltin),
         })
         .await?;
 

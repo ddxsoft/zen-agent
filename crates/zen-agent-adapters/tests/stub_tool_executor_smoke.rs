@@ -11,6 +11,7 @@ async fn stub_tool_executor_returns_deterministic_echo_output() -> Result<()> {
             tool_name: "echo".to_owned(),
             input_json: r#"{"text":"hello world"}"#.to_owned(),
             context: ToolExecutionContext::test_default(),
+            backend: None,
         })
         .await?;
 
