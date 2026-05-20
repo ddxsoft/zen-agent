@@ -499,6 +499,8 @@ async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Resu
             "native.echo",
             "native.fs.read",
             "native.fs.write",
+            "native.fs.list",
+            "native.fs.glob",
             "native.shell.run",
             "legacy.echo",
         ]
