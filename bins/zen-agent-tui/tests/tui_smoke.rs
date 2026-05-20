@@ -1964,8 +1964,8 @@ fn tui_renders_aggregated_diagnostics_panel() {
         latest_tool_compaction_compacted_bytes: Some(64),
         latest_tool_compaction_reason: None,
         tool_compaction_degraded_reason: None,
-        tool_registered_count: 5,
-        tool_visible_count: 5,
+        tool_registered_count: 7,
+        tool_visible_count: 7,
         tool_conflict_count: 0,
         toolsets: vec!["core".to_owned(), "filesystem".to_owned()],
         schedule_intent_count: 1,
@@ -2005,7 +2005,7 @@ fn tui_renders_aggregated_diagnostics_panel() {
     assert!(rendered.contains("learning_intents"));
     assert!(rendered.contains("prompt_guard"));
     assert!(rendered.contains("tool_compaction"));
-    assert!(rendered.contains("tools: registered=5"));
+    assert!(rendered.contains("tools: registered=7"));
     assert!(rendered.contains("schedule_intents: 1"));
     assert!(rendered.contains("schedule-1"));
     assert!(rendered.contains("recurring_triggers: 1"));
