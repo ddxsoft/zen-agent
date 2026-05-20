@@ -244,6 +244,58 @@ async fn model_requested_fs_read_tool_returns_file_content_to_final_answer() -> 
 }
 
 #[tokio::test]
+async fn direct_native_fs_list_tool_prompt_returns_bounded_listing() -> Result<()> {
+    let workspace = unique_workspace("app-fs-list")?;
+    std::fs::write(workspace.join("README.md"), "readme")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.list {\"path\":\".\",\"limit\":10}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "native.fs.list");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("README.md"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_native_fs_glob_tool_prompt_returns_bounded_matches() -> Result<()> {
+    let workspace = unique_workspace("app-fs-glob")?;
+    std::fs::write(workspace.join("main.rs"), "fn main() {}")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.glob {\"pattern\":\"*.rs\"}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "native.fs.glob");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("main.rs"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

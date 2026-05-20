@@ -1560,12 +1560,26 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
     let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tool_diagnostics.registered_tool_count, 5);
-    assert_eq!(tool_diagnostics.visible_tool_count, 5);
+    assert_eq!(tool_diagnostics.registered_tool_count, 7);
+    assert_eq!(tool_diagnostics.visible_tool_count, 7);
     assert!(tool_diagnostics.tools.iter().any(|tool| {
         tool.name == "native.shell.run"
             && tool.permission_level == "execute"
             && tool.requires_approval_hint
+    }));
+    assert!(tool_diagnostics.tools.iter().any(|tool| {
+        tool.name == "native.fs.list"
+            && tool.category == "filesystem"
+            && tool.permission_level == "read"
+            && tool.toolset == "filesystem"
+            && tool.visibility_reason_code == "VISIBLE"
+    }));
+    assert!(tool_diagnostics.tools.iter().any(|tool| {
+        tool.name == "native.fs.glob"
+            && tool.category == "filesystem"
+            && tool.permission_level == "read"
+            && tool.toolset == "filesystem"
+            && tool.visibility_reason_code == "VISIBLE"
     }));
     Ok(())
 }
@@ -1587,8 +1601,8 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         })
         .await?;
 
-    assert_eq!(diagnostics.tool_registered_count, 5);
-    assert_eq!(diagnostics.tool_visible_count, 5);
+    assert_eq!(diagnostics.tool_registered_count, 7);
+    assert_eq!(diagnostics.tool_visible_count, 7);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
@@ -1640,6 +1654,46 @@ async fn tool_policy_sandbox_and_budget_events_include_tool_metadata() -> Result
         budget.is_none(),
         "failed tool before success should not charge budget"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_and_glob_policy_sandbox_events_include_filesystem_metadata() -> Result<()> {
+    let workspace = unique_workspace("app-fs-metadata")?;
+    std::fs::write(workspace.join("a.rs"), "a")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.glob {\"pattern\":\"*.rs\"}".to_owned(),
+        )
+        .await?;
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let policy = events
+        .iter()
+        .find(|event| event.event_kind == "PolicyDecisionRecorded")
+        .expect("policy decision");
+    assert!(policy
+        .payload_json
+        .contains("\"tool_name\":\"native.fs.glob\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_category\":\"filesystem\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_permission_level\":\"read\""));
+
+    let sandbox = events
+        .iter()
+        .find(|event| event.event_kind == "SandboxProfileSelected")
+        .expect("sandbox selected");
+    assert!(sandbox
+        .payload_json
+        .contains("\"required_sandbox_capabilities\":[\"workspace_read\"]"));
     Ok(())
 }
 
