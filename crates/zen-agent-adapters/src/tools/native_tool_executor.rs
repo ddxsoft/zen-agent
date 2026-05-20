@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use zen_agent_domain::SandboxCapability;
@@ -13,6 +14,17 @@ const MAX_FILE_READ_BYTES: usize = 65_536;
 const MAX_FILE_WRITE_BYTES: usize = 65_536;
 const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
 const MAX_SHELL_EXECUTION_SECS: u64 = 8;
+const MAX_FS_LIST_ENTRIES: usize = 200;
+const MAX_FS_DEPTH: usize = 16;
+const IGNORED_DIRECTORIES: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "dist",
+    "build",
+    ".cache",
+];
 
 impl NativeToolExecutor {
     pub fn for_p4_m3() -> Self {
@@ -41,6 +53,13 @@ struct FsWriteInput {
 #[derive(Debug, Deserialize)]
 struct ShellRunInput {
     command: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FsListInput {
+    path: String,
+    max_depth: Option<usize>,
+    limit: Option<usize>,
 }
 
 fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
@@ -75,6 +94,84 @@ fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Res
         let canonical = combined.canonicalize()?;
         Ok(canonical)
     }
+}
+
+fn ensure_filesystem_read(request: &ToolExecutionRequest) -> Result<()> {
+    if !request
+        .context
+        .sandbox_profile
+        .allows(SandboxCapability::FilesystemRead)
+    {
+        return Err(anyhow!("sandbox missing FilesystemRead"));
+    }
+    Ok(())
+}
+
+fn workspace_root_canonical(root: &Path) -> Result<PathBuf> {
+    root.canonicalize()
+        .map_err(|error| anyhow!("workspace root unavailable: {error}"))
+}
+
+fn resolve_existing_workspace_path(root: &Path, input_path: &str) -> Result<PathBuf> {
+    let trimmed = input_path.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("path is required"));
+    }
+
+    let root = workspace_root_canonical(root)?;
+    let candidate = PathBuf::from(trimmed);
+    let combined = if candidate.is_absolute() {
+        candidate
+    } else {
+        root.join(candidate)
+    };
+
+    let existing_parent = nearest_existing_parent(&combined)?;
+    let canonical_parent = existing_parent.canonicalize()?;
+    if !canonical_parent.starts_with(&root) {
+        return Err(anyhow!("workspace boundary violation"));
+    }
+
+    let canonical = combined.canonicalize()?;
+    if !canonical.starts_with(&root) {
+        return Err(anyhow!("workspace boundary violation"));
+    }
+    Ok(canonical)
+}
+
+fn workspace_relative_path(root: &Path, path: &Path) -> Result<String> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| anyhow!("workspace boundary violation"))?;
+    if relative.as_os_str().is_empty() {
+        Ok(".".to_owned())
+    } else {
+        Ok(path_to_json_slashes(relative))
+    }
+}
+
+fn path_to_json_slashes(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[allow(dead_code)]
+fn is_ignored_dir_name(name: &str) -> bool {
+    IGNORED_DIRECTORIES.contains(&name)
+}
+
+fn ignored_directories_json(ignored: BTreeSet<String>) -> Vec<String> {
+    ignored.into_iter().collect()
+}
+
+fn clamp_limit(input: Option<usize>, default: usize) -> usize {
+    input.unwrap_or(default).clamp(1, 1000)
+}
+
+fn clamp_depth(input: Option<usize>) -> usize {
+    input.unwrap_or(1).min(MAX_FS_DEPTH)
 }
 
 fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
@@ -194,6 +291,29 @@ impl ToolExecutorPort for NativeToolExecutor {
                     output_json: serde_json::json!({
                         "path": input.path,
                         "bytes_written": input.content.len(),
+                    })
+                    .to_string(),
+                })
+            }
+            "native.fs.list" => {
+                ensure_filesystem_read(&request)?;
+                let input: FsListInput = serde_json::from_str(&request.input_json)?;
+                let root = workspace_root_canonical(&request.context.workspace_root)?;
+                let path =
+                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let ignored = BTreeSet::new();
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "path": input.path,
+                        "normalized_path": workspace_relative_path(&root, &path)?,
+                        "entries": [],
+                        "ignored_directories": ignored_directories_json(ignored),
+                        "original_count": 0,
+                        "returned_count": 0,
+                        "truncated": false,
+                        "max_depth": clamp_depth(input.max_depth),
+                        "limit": clamp_limit(input.limit, MAX_FS_LIST_ENTRIES),
                     })
                     .to_string(),
                 })
