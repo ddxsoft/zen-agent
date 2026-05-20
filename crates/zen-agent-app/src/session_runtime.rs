@@ -6584,6 +6584,13 @@ where
             latest_sandbox_tool_metadata_projection(&all_runtime_events);
         let latest_budget_tool_metadata =
             latest_budget_tool_metadata_projection(&all_runtime_events);
+        let tool_compaction_diagnostics = self
+            .collect_tool_compaction_diagnostics_from_events(&all_runtime_events)
+            .await
+            .unwrap_or_else(|error| ToolCompactionDiagnostics {
+                degraded_reason: Some(format!("tool_compaction_diagnostics_failed: {error}")),
+                ..ToolCompactionDiagnostics::default()
+            });
         let memory_evidence_diagnostics = self
             .collect_memory_evidence_diagnostics(
                 session.workspace_id.clone(),
@@ -6854,6 +6861,12 @@ where
             latest_budget_tool_source: latest_budget_tool_metadata.source,
             latest_budget_default_compaction_rule: latest_budget_tool_metadata
                 .default_compaction_rule,
+            latest_tool_compaction_rule_id: tool_compaction_diagnostics.latest_rule_id,
+            latest_tool_compaction_original_bytes: tool_compaction_diagnostics
+                .latest_original_bytes,
+            latest_tool_compaction_compacted_bytes: tool_compaction_diagnostics
+                .latest_compacted_bytes,
+            latest_tool_compaction_reason: tool_compaction_diagnostics.latest_reason,
             latest_tool_name: latest_tool_outcome
                 .as_ref()
                 .map(|item| item.tool_name.clone()),

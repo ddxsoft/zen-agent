@@ -1705,6 +1705,95 @@ async fn list_and_glob_policy_sandbox_events_include_filesystem_metadata() -> Re
 }
 
 #[tokio::test]
+async fn grep_policy_sandbox_budget_events_include_filesystem_metadata() -> Result<()> {
+    let workspace = unique_workspace("app-fs-grep-metadata")?;
+    std::fs::write(workspace.join("a.rs"), "needle\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\"}".to_owned(),
+        )
+        .await?;
+
+    let events = service.list_runtime_events_after(started.session_id, 0).await?;
+    let policy = events
+        .iter()
+        .find(|event| event.event_kind == "PolicyDecisionRecorded")
+        .expect("policy");
+    assert!(policy
+        .payload_json
+        .contains("\"tool_name\":\"native.fs.grep\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_category\":\"filesystem\""));
+    assert!(policy
+        .payload_json
+        .contains("\"tool_permission_level\":\"read\""));
+
+    let sandbox = events
+        .iter()
+        .find(|event| event.event_kind == "SandboxProfileSelected")
+        .expect("sandbox");
+    assert!(sandbox
+        .payload_json
+        .contains("\"required_sandbox_capabilities\":[\"workspace_read\"]"));
+
+    let budget = events
+        .iter()
+        .find(|event| event.event_kind == "BudgetCharged")
+        .expect("budget");
+    assert!(budget.payload_json.contains("\"tool_toolset\":\"filesystem\""));
+    assert!(budget
+        .payload_json
+        .contains("\"default_compaction_rule\":\"filesystem_grep_summary\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn grep_large_output_evidence_reaches_session_diagnostics() -> Result<()> {
+    let workspace = unique_workspace("app-fs-grep-diagnostics")?;
+    std::fs::write(workspace.join("main.rs"), "needle\n".repeat(100))?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.grep {\"query\":\"needle\",\"include\":\"*.rs\",\"limit\":50}"
+                .to_owned(),
+        )
+        .await?;
+    let tool_calls = service.list_task_tool_calls(reply.task_id.clone()).await?;
+    let projection = service
+        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .await?
+        .expect("tool projection");
+    let compacted: serde_json::Value = serde_json::from_str(&projection.compacted_output_json)?;
+    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+
+    assert_eq!(projection.evidence.rule.as_str(), "json_field_prune");
+    assert_eq!(compacted["summary_kind"], "filesystem_grep_summary");
+    assert!(diagnostics
+        .latest_tool_compaction_original_bytes
+        .unwrap_or_default()
+        > 0);
+    assert!(diagnostics
+        .latest_tool_compaction_compacted_bytes
+        .unwrap_or_default()
+        > 0);
+    assert_eq!(
+        diagnostics.latest_budget_default_compaction_rule.as_deref(),
+        Some("filesystem_grep_summary")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn budget_charge_event_includes_tool_metadata_after_success() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
