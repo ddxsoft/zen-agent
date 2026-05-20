@@ -96,6 +96,22 @@ struct FsEntryJson {
     kind: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct FsGrepMatchJson {
+    path: String,
+    line_number: usize,
+    line: String,
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct FsGrepStats {
+    searched_file_count: usize,
+    skipped_binary_count: usize,
+    skipped_large_file_count: usize,
+}
+
 fn default_glob_path() -> String {
     ".".to_owned()
 }
@@ -372,6 +388,79 @@ fn glob_matches(pattern: &str, relative_path: &str) -> bool {
     match_segments(&pattern_segments, &path_segments)
 }
 
+fn collect_grep_candidate_files(
+    root: &Path,
+    start: &Path,
+    include: &str,
+    ignored: &mut BTreeSet<String>,
+) -> Result<Vec<FsEntryJson>> {
+    Ok(collect_all_non_ignored_entries(root, start, ignored)?
+        .into_iter()
+        .filter(|entry| entry.kind == "file" && glob_matches(include, &entry.path))
+        .collect())
+}
+
+fn grep_file(
+    file_path: &Path,
+    relative_path: &str,
+    input: &FsGrepInput,
+    context_lines: usize,
+    max_file_bytes: usize,
+    stats: &mut FsGrepStats,
+) -> Result<Vec<FsGrepMatchJson>> {
+    let metadata = fs::metadata(file_path)?;
+    if metadata.len() as usize > max_file_bytes {
+        stats.skipped_large_file_count += 1;
+        return Ok(Vec::new());
+    }
+
+    let bytes = fs::read(file_path)?;
+    let content = match String::from_utf8(bytes) {
+        Ok(content) => content,
+        Err(_) => {
+            stats.skipped_binary_count += 1;
+            return Ok(Vec::new());
+        }
+    };
+    stats.searched_file_count += 1;
+
+    let lines = content.lines().collect::<Vec<_>>();
+    let matches = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            if !grep_matches_line(&input.query, line, input.case_sensitive) {
+                return None;
+            }
+
+            let before_start = index.saturating_sub(context_lines);
+            let after_end = (index + 1 + context_lines).min(lines.len());
+            Some(FsGrepMatchJson {
+                path: relative_path.to_owned(),
+                line_number: index + 1,
+                line: (*line).to_owned(),
+                before: lines[before_start..index]
+                    .iter()
+                    .map(|line| (*line).to_owned())
+                    .collect(),
+                after: lines[index + 1..after_end]
+                    .iter()
+                    .map(|line| (*line).to_owned())
+                    .collect(),
+            })
+        })
+        .collect();
+    Ok(matches)
+}
+
+fn grep_matches_line(query: &str, line: &str, case_sensitive: bool) -> bool {
+    if case_sensitive {
+        line.contains(query)
+    } else {
+        line.to_lowercase().contains(&query.to_lowercase())
+    }
+}
+
 fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
     if pattern.is_empty() {
         return path.is_empty();
@@ -594,6 +683,25 @@ impl ToolExecutorPort for NativeToolExecutor {
                 let context_lines = clamp_context_lines(input.context_lines);
                 let limit = clamp_limit(input.limit, MAX_FS_GREP_MATCHES);
                 let max_file_bytes = clamp_max_file_bytes(input.max_file_bytes);
+                let mut ignored = BTreeSet::new();
+                let candidate_files =
+                    collect_grep_candidate_files(&root, &path, &input.include, &mut ignored)?;
+                let mut stats = FsGrepStats::default();
+                let mut matches = Vec::new();
+                for entry in candidate_files {
+                    let file_path = root.join(&entry.path);
+                    matches.extend(grep_file(
+                        &file_path,
+                        &entry.path,
+                        &input,
+                        context_lines,
+                        max_file_bytes,
+                        &mut stats,
+                    )?);
+                }
+                let original_count = matches.len();
+                let returned_matches = matches.into_iter().take(limit).collect::<Vec<_>>();
+                let returned_count = returned_matches.len();
 
                 Ok(ToolExecutionResult {
                     output_json: serde_json::json!({
@@ -603,18 +711,18 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "include": input.include,
                         "case_sensitive": input.case_sensitive,
                         "context_lines": context_lines,
-                        "matches": [],
-                        "ignored_directories": [],
-                        "searched_file_count": 0,
-                        "skipped_binary_count": 0,
-                        "skipped_large_file_count": 0,
-                        "original_count": 0,
-                        "returned_count": 0,
+                        "matches": returned_matches,
+                        "ignored_directories": ignored_directories_json(ignored),
+                        "searched_file_count": stats.searched_file_count,
+                        "skipped_binary_count": stats.skipped_binary_count,
+                        "skipped_large_file_count": stats.skipped_large_file_count,
+                        "original_count": original_count,
+                        "returned_count": returned_count,
                         "original_bytes": 0,
                         "returned_bytes": 0,
                         "max_result_bytes": MAX_FS_RESULT_BYTES,
-                        "truncated": false,
-                        "truncation_reason": "none",
+                        "truncated": returned_count < original_count,
+                        "truncation_reason": if returned_count < original_count { "limit" } else { "none" },
                         "summary_rule": "filesystem_grep_summary",
                         "limit": limit,
                         "max_file_bytes": max_file_bytes,

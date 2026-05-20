@@ -303,6 +303,129 @@ async fn native_fs_grep_rejects_invalid_include_pattern() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn native_fs_grep_returns_workspace_relative_line_matches() -> Result<()> {
+    let workspace = unique_workspace("fs-grep")?;
+    std::fs::create_dir_all(workspace.join("src"))?;
+    std::fs::write(
+        workspace.join("src").join("lib.rs"),
+        "alpha\nneedle one\nbeta\nneedle two\n",
+    )?;
+    std::fs::write(workspace.join("README.md"), "needle docs\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "path": ".",
+                "include": "**/*.rs",
+                "context_lines": 1,
+                "limit": 10
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["normalized_path"], ".");
+    assert_eq!(output["searched_file_count"], 1);
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["returned_count"], 2);
+    assert_eq!(output["truncated"], false);
+    let matches = output["matches"].as_array().expect("matches");
+    assert_eq!(matches[0]["path"], "src/lib.rs");
+    assert_eq!(matches[0]["line_number"], 2);
+    assert_eq!(matches[0]["line"], "needle one");
+    assert_eq!(matches[0]["before"], serde_json::json!(["alpha"]));
+    assert_eq!(matches[0]["after"], serde_json::json!(["beta"]));
+    assert_eq!(matches[1]["line_number"], 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_supports_case_insensitive_literal_search() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-case")?;
+    std::fs::write(workspace.join("main.rs"), "Needle\nneedle\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "case_sensitive": false,
+                "include": "*.rs"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["original_count"], 2);
+    assert_eq!(output["returned_count"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_ignores_default_ignored_directories() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-ignore")?;
+    std::fs::create_dir_all(workspace.join("target"))?;
+    std::fs::write(workspace.join("target").join("generated.rs"), "needle ignored\n")?;
+    std::fs::write(workspace.join("main.rs"), "needle visible\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({ "query": "needle", "include": "**/*.rs" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(output["matches"].to_string().contains("main.rs"));
+    assert!(!output["matches"].to_string().contains("generated.rs"));
+    assert!(output["ignored_directories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "target"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_skips_binary_and_large_files() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-skip")?;
+    std::fs::write(workspace.join("ok.rs"), "needle visible\n")?;
+    std::fs::write(workspace.join("binary.rs"), vec![0, 159, 146, 150])?;
+    std::fs::write(workspace.join("large.rs"), "needle\n".repeat(5000))?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({
+                "query": "needle",
+                "include": "*.rs",
+                "max_file_bytes": 1024
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["searched_file_count"], 1);
+    assert_eq!(output["skipped_binary_count"], 1);
+    assert_eq!(output["skipped_large_file_count"], 1);
+    assert_eq!(output["original_count"], 1);
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
