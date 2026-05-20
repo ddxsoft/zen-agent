@@ -15,6 +15,7 @@ const MAX_FILE_WRITE_BYTES: usize = 65_536;
 const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
 const MAX_SHELL_EXECUTION_SECS: u64 = 8;
 const MAX_FS_LIST_ENTRIES: usize = 200;
+const MAX_FS_GLOB_MATCHES: usize = 200;
 const MAX_FS_DEPTH: usize = 16;
 const IGNORED_DIRECTORIES: &[&str] = &[
     ".git",
@@ -62,10 +63,22 @@ struct FsListInput {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+struct FsGlobInput {
+    pattern: String,
+    #[serde(default = "default_glob_path")]
+    path: String,
+    limit: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct FsEntryJson {
     path: String,
     kind: String,
+}
+
+fn default_glob_path() -> String {
+    ".".to_owned()
 }
 
 fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
@@ -240,6 +253,110 @@ fn collect_list_entries_from_dir(
     Ok(())
 }
 
+fn validate_glob_pattern(pattern: &str) -> Result<()> {
+    let trimmed = pattern.trim();
+    let path = Path::new(trimmed);
+    if trimmed.is_empty()
+        || path.is_absolute()
+        || trimmed.contains('\\')
+        || path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(anyhow!("invalid glob pattern"));
+    }
+    Ok(())
+}
+
+fn collect_all_non_ignored_entries(
+    root: &Path,
+    start: &Path,
+    ignored: &mut BTreeSet<String>,
+) -> Result<Vec<FsEntryJson>> {
+    let metadata = fs::metadata(start)?;
+    if metadata.is_file() {
+        return Ok(vec![FsEntryJson {
+            path: workspace_relative_path(root, start)?,
+            kind: "file".to_owned(),
+        }]);
+    }
+    if !metadata.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut entries = Vec::new();
+    collect_all_non_ignored_entries_from_dir(root, start, ignored, &mut entries)?;
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries)
+}
+
+fn collect_all_non_ignored_entries_from_dir(
+    root: &Path,
+    dir: &Path,
+    ignored: &mut BTreeSet<String>,
+    entries: &mut Vec<FsEntryJson>,
+) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if file_type.is_dir() && is_ignored_dir_name(&name) {
+            ignored.insert(workspace_relative_path(root, &path)?);
+            continue;
+        }
+
+        let kind = if file_type.is_dir() { "dir" } else { "file" };
+        entries.push(FsEntryJson {
+            path: workspace_relative_path(root, &path)?,
+            kind: kind.to_owned(),
+        });
+
+        if file_type.is_dir() {
+            collect_all_non_ignored_entries_from_dir(root, &path, ignored, entries)?;
+        }
+    }
+    Ok(())
+}
+
+fn glob_matches(pattern: &str, relative_path: &str) -> bool {
+    let pattern_segments = pattern.split('/').collect::<Vec<_>>();
+    let path_segments = relative_path.split('/').collect::<Vec<_>>();
+    match_segments(&pattern_segments, &path_segments)
+}
+
+fn match_segments(pattern: &[&str], path: &[&str]) -> bool {
+    if pattern.is_empty() {
+        return path.is_empty();
+    }
+    if pattern[0] == "**" {
+        return match_segments(&pattern[1..], path)
+            || (!path.is_empty() && match_segments(pattern, &path[1..]));
+    }
+    !path.is_empty() && match_segment(pattern[0], path[0]) && match_segments(&pattern[1..], &path[1..])
+}
+
+fn match_segment(pattern: &str, text: &str) -> bool {
+    fn inner(pattern: &[char], text: &[char]) -> bool {
+        if pattern.is_empty() {
+            return text.is_empty();
+        }
+        match pattern[0] {
+            '*' => inner(&pattern[1..], text) || (!text.is_empty() && inner(pattern, &text[1..])),
+            '?' => !text.is_empty() && inner(&pattern[1..], &text[1..]),
+            literal => !text.is_empty() && literal == text[0] && inner(&pattern[1..], &text[1..]),
+        }
+    }
+
+    inner(
+        &pattern.chars().collect::<Vec<_>>(),
+        &text.chars().collect::<Vec<_>>(),
+    )
+}
+
 fn nearest_existing_parent(path: &Path) -> Result<PathBuf> {
     let mut current = path.parent().map(Path::to_path_buf);
     while let Some(candidate) = current {
@@ -385,6 +502,38 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "returned_count": returned_count,
                         "truncated": returned_count < original_count,
                         "max_depth": max_depth,
+                        "limit": limit,
+                    })
+                    .to_string(),
+                })
+            }
+            "native.fs.glob" => {
+                ensure_filesystem_read(&request)?;
+                let input: FsGlobInput = serde_json::from_str(&request.input_json)?;
+                validate_glob_pattern(&input.pattern)?;
+                let root = workspace_root_canonical(&request.context.workspace_root)?;
+                let path =
+                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let limit = clamp_limit(input.limit, MAX_FS_GLOB_MATCHES);
+                let mut ignored = BTreeSet::new();
+                let entries = collect_all_non_ignored_entries(&root, &path, &mut ignored)?;
+                let matches = entries
+                    .into_iter()
+                    .filter(|entry| glob_matches(&input.pattern, &entry.path))
+                    .collect::<Vec<_>>();
+                let original_count = matches.len();
+                let returned_matches = matches.into_iter().take(limit).collect::<Vec<_>>();
+                let returned_count = returned_matches.len();
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "path": input.path,
+                        "pattern": input.pattern,
+                        "matches": returned_matches,
+                        "ignored_directories": ignored_directories_json(ignored),
+                        "original_count": original_count,
+                        "returned_count": returned_count,
+                        "truncated": returned_count < original_count,
                         "limit": limit,
                     })
                     .to_string(),

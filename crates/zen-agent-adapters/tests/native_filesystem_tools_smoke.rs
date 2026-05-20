@@ -132,6 +132,109 @@ async fn native_fs_list_truncates_to_limit_deterministically() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn native_fs_glob_returns_workspace_relative_matches() -> Result<()> {
+    let workspace = unique_workspace("fs-glob")?;
+    std::fs::create_dir_all(workspace.join("src/bin"))?;
+    std::fs::write(workspace.join("src/lib.rs"), "lib")?;
+    std::fs::write(workspace.join("src/bin/main.rs"), "main")?;
+    std::fs::write(workspace.join("README.md"), "readme")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "**/*.rs", "path": "." }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    let paths = output["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, vec!["src/bin/main.rs", "src/lib.rs"]);
+    assert_eq!(output["truncated"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_glob_rejects_invalid_patterns() -> Result<()> {
+    let workspace = unique_workspace("fs-glob-invalid")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "../*.rs" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("parent traversal pattern should fail");
+
+    assert!(error.to_string().contains("invalid glob pattern"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_glob_ignores_default_ignored_directories() -> Result<()> {
+    let workspace = unique_workspace("fs-glob-ignore")?;
+    std::fs::create_dir_all(workspace.join("target"))?;
+    std::fs::write(workspace.join("target/generated.rs"), "ignored")?;
+    std::fs::write(workspace.join("main.rs"), "visible")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "**/*.rs" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(output["matches"].to_string().contains("main.rs"));
+    assert!(!output["matches"].to_string().contains("generated.rs"));
+    assert!(output["ignored_directories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "target"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
+    let workspace = unique_workspace("fs-glob-limit")?;
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        std::fs::write(workspace.join(name), name)?;
+    }
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.glob".to_owned(),
+            input_json: serde_json::json!({ "pattern": "*.rs", "limit": 2 }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["original_count"], 3);
+    assert_eq!(output["returned_count"], 2);
+    assert_eq!(output["truncated"], true);
+    let paths = output["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, vec!["a.rs", "b.rs"]);
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
