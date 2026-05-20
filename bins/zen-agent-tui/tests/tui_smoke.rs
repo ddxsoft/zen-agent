@@ -651,8 +651,8 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 fn tui_session_diagnostics_renders_m4_tool_catalog() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {
-            registered_tool_count: 5,
-            visible_tool_count: 5,
+            registered_tool_count: 7,
+            visible_tool_count: 7,
             conflict_count: 0,
             toolsets: vec![
                 "core".to_owned(),
@@ -687,7 +687,7 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 34);
 
     assert!(rendered.contains("Tool Catalog"));
-    assert!(rendered.contains("registered=5"));
+    assert!(rendered.contains("registered=7"));
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("visibility=VISIBLE"));
 }

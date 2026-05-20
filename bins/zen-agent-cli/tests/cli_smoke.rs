@@ -836,8 +836,8 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 fn cli_status_formats_m4_tool_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_cli::client::ToolDiagnosticsSnapshot {
-            registered_tool_count: 5,
-            visible_tool_count: 5,
+            registered_tool_count: 7,
+            visible_tool_count: 7,
             conflict_count: 0,
             toolsets: vec![
                 "core".to_owned(),
@@ -871,7 +871,7 @@ fn cli_status_formats_m4_tool_diagnostics() {
 
     let rendered = zen_agent_cli::format_diagnostics(&snapshot);
 
-    assert!(rendered.contains("tools: registered=5 visible=5 conflicts=0"));
+    assert!(rendered.contains("tools: registered=7 visible=7 conflicts=0"));
     assert!(rendered.contains("toolsets: core, filesystem, legacy, shell"));
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("permission=read"));
