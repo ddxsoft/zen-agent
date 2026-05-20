@@ -235,6 +235,74 @@ async fn native_fs_glob_truncates_to_limit_deterministically() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn native_fs_grep_rejects_missing_filesystem_read_capability() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-cap")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({ "query": "needle", "path": "." }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::no_external_access()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("missing read capability should fail");
+
+    assert!(error.to_string().contains("missing FilesystemRead"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_rejects_workspace_escape_paths() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-boundary")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({ "query": "needle", "path": "../outside" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("escape should fail");
+
+    assert!(error.to_string().contains("workspace boundary"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_rejects_empty_query() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-empty")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({ "query": "   ", "path": "." }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("empty query should fail");
+
+    assert!(error.to_string().contains("query is required"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_grep_rejects_invalid_include_pattern() -> Result<()> {
+    let workspace = unique_workspace("fs-grep-invalid-include")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.grep".to_owned(),
+            input_json: serde_json::json!({ "query": "needle", "include": "../*.rs" }).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("parent traversal include should fail");
+
+    assert!(error.to_string().contains("invalid glob pattern"));
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;

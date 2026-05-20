@@ -16,6 +16,11 @@ const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
 const MAX_SHELL_EXECUTION_SECS: u64 = 8;
 const MAX_FS_LIST_ENTRIES: usize = 200;
 const MAX_FS_GLOB_MATCHES: usize = 200;
+const MAX_FS_GREP_MATCHES: usize = 200;
+const MAX_FS_GREP_CONTEXT_LINES: usize = 3;
+const DEFAULT_FS_GREP_MAX_FILE_BYTES: usize = 65_536;
+const MAX_FS_GREP_MAX_FILE_BYTES: usize = 262_144;
+const MAX_FS_RESULT_BYTES: usize = 64 * 1024;
 const MAX_FS_DEPTH: usize = 16;
 const IGNORED_DIRECTORIES: &[&str] = &[
     ".git",
@@ -71,6 +76,20 @@ struct FsGlobInput {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+struct FsGrepInput {
+    query: String,
+    #[serde(default = "default_glob_path")]
+    path: String,
+    #[serde(default = "default_grep_include")]
+    include: String,
+    #[serde(default = "default_case_sensitive")]
+    case_sensitive: bool,
+    context_lines: Option<usize>,
+    limit: Option<usize>,
+    max_file_bytes: Option<usize>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct FsEntryJson {
     path: String,
@@ -79,6 +98,14 @@ struct FsEntryJson {
 
 fn default_glob_path() -> String {
     ".".to_owned()
+}
+
+fn default_grep_include() -> String {
+    "**/*".to_owned()
+}
+
+fn default_case_sensitive() -> bool {
+    true
 }
 
 fn resolve_workspace_path(root: &Path, input_path: &str, for_write: bool) -> Result<PathBuf> {
@@ -193,6 +220,23 @@ fn clamp_limit(input: Option<usize>, default: usize) -> usize {
 
 fn clamp_depth(input: Option<usize>) -> usize {
     input.unwrap_or(1).min(MAX_FS_DEPTH)
+}
+
+fn validate_grep_query(query: &str) -> Result<()> {
+    if query.trim().is_empty() {
+        return Err(anyhow!("query is required"));
+    }
+    Ok(())
+}
+
+fn clamp_context_lines(input: Option<usize>) -> usize {
+    input.unwrap_or(0).min(MAX_FS_GREP_CONTEXT_LINES)
+}
+
+fn clamp_max_file_bytes(input: Option<usize>) -> usize {
+    input
+        .unwrap_or(DEFAULT_FS_GREP_MAX_FILE_BYTES)
+        .clamp(1024, MAX_FS_GREP_MAX_FILE_BYTES)
 }
 
 fn collect_list_entries(
@@ -535,6 +579,45 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "returned_count": returned_count,
                         "truncated": returned_count < original_count,
                         "limit": limit,
+                    })
+                    .to_string(),
+                })
+            }
+            "native.fs.grep" => {
+                ensure_filesystem_read(&request)?;
+                let input: FsGrepInput = serde_json::from_str(&request.input_json)?;
+                validate_grep_query(&input.query)?;
+                validate_glob_pattern(&input.include)?;
+                let root = workspace_root_canonical(&request.context.workspace_root)?;
+                let path =
+                    resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
+                let context_lines = clamp_context_lines(input.context_lines);
+                let limit = clamp_limit(input.limit, MAX_FS_GREP_MATCHES);
+                let max_file_bytes = clamp_max_file_bytes(input.max_file_bytes);
+
+                Ok(ToolExecutionResult {
+                    output_json: serde_json::json!({
+                        "path": input.path,
+                        "normalized_path": workspace_relative_path(&root, &path)?,
+                        "query": input.query,
+                        "include": input.include,
+                        "case_sensitive": input.case_sensitive,
+                        "context_lines": context_lines,
+                        "matches": [],
+                        "ignored_directories": [],
+                        "searched_file_count": 0,
+                        "skipped_binary_count": 0,
+                        "skipped_large_file_count": 0,
+                        "original_count": 0,
+                        "returned_count": 0,
+                        "original_bytes": 0,
+                        "returned_bytes": 0,
+                        "max_result_bytes": MAX_FS_RESULT_BYTES,
+                        "truncated": false,
+                        "truncation_reason": "none",
+                        "summary_rule": "filesystem_grep_summary",
+                        "limit": limit,
+                        "max_file_bytes": max_file_bytes,
                     })
                     .to_string(),
                 })
