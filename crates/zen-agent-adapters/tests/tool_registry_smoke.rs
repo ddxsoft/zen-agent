@@ -4,8 +4,8 @@ use zen_agent_adapters::{
     ToolRegistrySource,
 };
 use zen_agent_domain::{
-    ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource,
-    ToolSpec,
+    ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope,
+    ToolSource, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
@@ -67,6 +67,7 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
         .await?
         .expect("native echo");
     assert_eq!(echo.category, ToolCategory::System);
+    assert_eq!(echo.backend, ToolBackend::NativeBuiltin);
     assert_eq!(echo.scope, ToolScope::ModelVisible);
     assert_eq!(echo.permission_level, ToolPermissionLevel::None);
     assert_eq!(echo.toolset, "core");
@@ -74,6 +75,7 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
     assert_eq!(echo.availability, ToolAvailability::Available);
 
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
+    assert_eq!(fs_read.backend, ToolBackend::NativeBuiltin);
     assert_eq!(fs_read.category, ToolCategory::Filesystem);
     assert_eq!(fs_read.permission_level, ToolPermissionLevel::Read);
     assert_eq!(fs_read.toolset, "filesystem");
@@ -86,6 +88,7 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
         .get_tool("native.fs.write")
         .await?
         .expect("fs write");
+    assert_eq!(fs_write.backend, ToolBackend::NativeBuiltin);
     assert_eq!(fs_write.category, ToolCategory::Filesystem);
     assert_eq!(fs_write.permission_level, ToolPermissionLevel::Write);
     assert_eq!(fs_write.toolset, "filesystem");
@@ -96,6 +99,7 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
     );
 
     let shell = registry.get_tool("native.shell.run").await?.expect("shell");
+    assert_eq!(shell.backend, ToolBackend::NativeBuiltin);
     assert_eq!(shell.category, ToolCategory::Shell);
     assert_eq!(shell.permission_level, ToolPermissionLevel::Execute);
     assert_eq!(shell.toolset, "shell");
@@ -106,6 +110,7 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
         .get_tool("legacy.echo")
         .await?
         .expect("legacy echo");
+    assert_eq!(legacy.backend, ToolBackend::LegacyCompat);
     assert_eq!(legacy.category, ToolCategory::Legacy);
     assert_eq!(legacy.toolset, "legacy");
     assert_eq!(legacy.source, ToolSource::LegacyCompat);
@@ -142,6 +147,22 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
         .await?;
     assert_eq!(available.len(), 5);
+
+    let native_backend = registry
+        .list_tools(ToolSpecQuery::all().with_backend(ToolBackend::NativeBuiltin))
+        .await?;
+    assert_eq!(
+        native_backend
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "native.echo",
+            "native.fs.read",
+            "native.fs.write",
+            "native.shell.run",
+        ]
+    );
     Ok(())
 }
 

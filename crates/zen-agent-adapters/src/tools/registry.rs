@@ -33,6 +33,12 @@ fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
                 .as_ref()
                 .is_none_or(|availability| &tool.availability == availability)
         })
+        .filter(|tool| {
+            query
+                .backend
+                .as_ref()
+                .is_none_or(|backend| &tool.backend == backend)
+        })
         .cloned()
         .collect()
 }

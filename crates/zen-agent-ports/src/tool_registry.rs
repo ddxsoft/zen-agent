@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolAvailability, ToolCategory, ToolScope, ToolSpec};
+use zen_agent_domain::{ToolAvailability, ToolBackend, ToolCategory, ToolScope, ToolSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ToolSpecQuery {
@@ -9,6 +9,7 @@ pub struct ToolSpecQuery {
     pub category: Option<ToolCategory>,
     pub scope: Option<ToolScope>,
     pub availability: Option<ToolAvailability>,
+    pub backend: Option<ToolBackend>,
 }
 
 impl ToolSpecQuery {
@@ -19,6 +20,7 @@ impl ToolSpecQuery {
             category: None,
             scope: None,
             availability: None,
+            backend: None,
         }
     }
 
@@ -44,6 +46,11 @@ impl ToolSpecQuery {
 
     pub fn with_availability(mut self, availability: ToolAvailability) -> Self {
         self.availability = Some(availability);
+        self
+    }
+
+    pub fn with_backend(mut self, backend: ToolBackend) -> Self {
+        self.backend = Some(backend);
         self
     }
 }

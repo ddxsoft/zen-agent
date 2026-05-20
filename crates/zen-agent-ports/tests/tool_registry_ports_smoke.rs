@@ -1,6 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolScope, ToolSpec};
+use zen_agent_domain::{ToolBackend, ToolCategory, ToolInputSchema, ToolScope, ToolSpec};
 use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
 #[derive(Debug, Default)]
@@ -51,17 +51,26 @@ fn tool_spec_query_supports_metadata_filters_without_forcing_callers() {
     assert!(all.category.is_none());
     assert!(all.scope.is_none());
     assert!(all.availability.is_none());
+    assert!(all.backend.is_none());
 
     let query = ToolSpecQuery::all()
         .high_frequency_only()
         .with_toolset("filesystem")
         .with_category(ToolCategory::Filesystem)
-        .with_scope(ToolScope::ModelVisible);
+        .with_scope(ToolScope::ModelVisible)
+        .with_backend(ToolBackend::NativeBuiltin);
 
     assert!(query.high_frequency_only);
     assert_eq!(query.toolset.as_deref(), Some("filesystem"));
     assert_eq!(query.category, Some(ToolCategory::Filesystem));
     assert_eq!(query.scope, Some(ToolScope::ModelVisible));
+    assert_eq!(query.backend, Some(ToolBackend::NativeBuiltin));
+}
+
+#[test]
+fn tool_spec_query_can_filter_by_backend() {
+    let query = ToolSpecQuery::all().with_backend(ToolBackend::NativeBuiltin);
+    assert_eq!(query.backend, Some(ToolBackend::NativeBuiltin));
 }
 
 #[test]
