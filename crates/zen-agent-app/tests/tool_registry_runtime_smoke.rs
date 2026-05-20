@@ -1,5 +1,5 @@
 use anyhow::Result;
-use zen_agent_domain::{ToolCategory, ToolPermissionLevel};
+use zen_agent_domain::{ToolBackend, ToolCategory, ToolPermissionLevel};
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
@@ -109,6 +109,17 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    let native_echo = tools
+        .iter()
+        .find(|tool| tool.name == "native.echo")
+        .expect("native echo");
+    assert_eq!(native_echo.backend, ToolBackend::NativeBuiltin);
+    let legacy_echo = tools
+        .iter()
+        .find(|tool| tool.name == "legacy.echo")
+        .expect("legacy echo");
+    assert_eq!(legacy_echo.backend, ToolBackend::LegacyCompat);
+
     assert_eq!(
         tools
             .iter()
