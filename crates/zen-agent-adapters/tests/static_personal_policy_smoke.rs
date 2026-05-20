@@ -60,6 +60,12 @@ async fn read_only_filesystem_list_and_glob_are_allowed_with_workspace_read_sand
         .await?;
     assert_eq!(glob.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(glob.sandbox_profile_name, "WORKSPACE_READ");
+
+    let grep = evaluator
+        .evaluate_tool_request(test_request("native.fs.grep"))
+        .await?;
+    assert_eq!(grep.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(grep.sandbox_profile_name, "WORKSPACE_READ");
     Ok(())
 }
 

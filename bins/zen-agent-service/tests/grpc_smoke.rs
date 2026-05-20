@@ -3368,8 +3368,8 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
         .into_inner();
 
     let tools = reply.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tools.registered_tool_count, 7);
-    assert_eq!(tools.visible_tool_count, 7);
+    assert_eq!(tools.registered_tool_count, 8);
+    assert_eq!(tools.visible_tool_count, 8);
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "native.fs.read"
             && tool.toolset == "filesystem"
@@ -3382,6 +3382,11 @@ async fn grpc_session_diagnostics_returns_tool_catalog_metadata() -> Result<()> 
     }));
     assert!(tools.tools.iter().any(|tool| {
         tool.name == "native.fs.glob"
+            && tool.toolset == "filesystem"
+            && tool.permission_level == "read"
+    }));
+    assert!(tools.tools.iter().any(|tool| {
+        tool.name == "native.fs.grep"
             && tool.toolset == "filesystem"
             && tool.permission_level == "read"
     }));

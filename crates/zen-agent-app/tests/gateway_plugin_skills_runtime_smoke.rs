@@ -501,6 +501,7 @@ async fn prompt_execution_uses_visible_tool_resolver_for_model_request() -> Resu
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
             "legacy.echo",
         ]

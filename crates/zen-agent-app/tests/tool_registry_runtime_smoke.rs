@@ -131,6 +131,7 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
             "legacy.echo",
         ]
@@ -150,6 +151,7 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );
@@ -167,6 +169,7 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             ("native.fs.write", ToolPermissionLevel::Write),
             ("native.fs.list", ToolPermissionLevel::Read),
             ("native.fs.glob", ToolPermissionLevel::Read),
+            ("native.fs.grep", ToolPermissionLevel::Read),
         ]
     );
 
@@ -188,7 +191,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 7);
+    assert_eq!(tools.len(), 8);
     assert!(tools.iter().any(|tool| tool.source.as_str() == "static_builtin"));
     assert!(tools.iter().any(|tool| tool.source.as_str() == "legacy_compat"));
     Ok(())
@@ -211,6 +214,7 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
             "legacy.echo",
         ]
@@ -237,6 +241,7 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );
@@ -249,8 +254,8 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 7);
-    assert_eq!(diagnostics.visible_tool_count, 7);
+    assert_eq!(diagnostics.registered_tool_count, 8);
+    assert_eq!(diagnostics.visible_tool_count, 8);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
@@ -275,6 +280,13 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
     }));
     assert!(diagnostics.tools.iter().any(|tool| {
         tool.name == "native.fs.glob"
+            && tool.category == "filesystem"
+            && tool.permission_level == "read"
+            && tool.toolset == "filesystem"
+            && tool.visibility_reason_code == "VISIBLE"
+    }));
+    assert!(diagnostics.tools.iter().any(|tool| {
+        tool.name == "native.fs.grep"
             && tool.category == "filesystem"
             && tool.permission_level == "read"
             && tool.toolset == "filesystem"

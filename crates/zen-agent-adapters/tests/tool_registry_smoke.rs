@@ -26,12 +26,13 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
             "legacy.echo",
         ]
     );
     assert_eq!(tools[0].execution_mode.as_str(), "NATIVE");
-    assert_eq!(tools[6].execution_mode.as_str(), "LEGACY_COMPAT");
+    assert_eq!(tools[7].execution_mode.as_str(), "LEGACY_COMPAT");
 
     let fs_read = registry.get_tool("native.fs.read").await?.expect("fs read");
     assert!(fs_read.input_schema.requires_field("path"));
@@ -48,6 +49,9 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
 
     let fs_glob = registry.get_tool("native.fs.glob").await?.expect("fs glob");
     assert!(fs_glob.input_schema.requires_field("pattern"));
+
+    let fs_grep = registry.get_tool("native.fs.grep").await?.expect("fs grep");
+    assert!(fs_grep.input_schema.requires_field("query"));
 
     let shell = registry
         .get_tool("native.shell.run")
@@ -134,6 +138,20 @@ async fn static_registry_exposes_v0_5_5_metadata_for_existing_tools() -> Result<
     assert!(!fs_glob.requires_approval_hint);
     assert_eq!(fs_glob.default_compaction_rule, "filesystem_glob_summary");
 
+    let fs_grep = registry.get_tool("native.fs.grep").await?.expect("fs grep");
+    assert_eq!(fs_grep.category, ToolCategory::Filesystem);
+    assert_eq!(fs_grep.permission_level, ToolPermissionLevel::Read);
+    assert_eq!(fs_grep.toolset, "filesystem");
+    assert_eq!(fs_grep.backend, ToolBackend::NativeBuiltin);
+    assert_eq!(
+        fs_grep.required_sandbox_capabilities,
+        vec!["workspace_read"]
+    );
+    assert!(!fs_grep.requires_approval_hint);
+    assert_eq!(fs_grep.max_result_bytes, Some(64 * 1024));
+    assert_eq!(fs_grep.default_compaction_rule, "filesystem_grep_summary");
+    assert!(fs_grep.input_schema.requires_field("query"));
+
     let shell = registry.get_tool("native.shell.run").await?.expect("shell");
     assert_eq!(shell.backend, ToolBackend::NativeBuiltin);
     assert_eq!(shell.category, ToolCategory::Shell);
@@ -170,6 +188,7 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
         ]
     );
 
@@ -182,12 +201,12 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
     let visible = registry
         .list_tools(ToolSpecQuery::all().with_scope(ToolScope::ModelVisible))
         .await?;
-    assert_eq!(visible.len(), 7);
+    assert_eq!(visible.len(), 8);
 
     let available = registry
         .list_tools(ToolSpecQuery::all().with_availability(ToolAvailability::Available))
         .await?;
-    assert_eq!(available.len(), 7);
+    assert_eq!(available.len(), 8);
 
     let native_backend = registry
         .list_tools(ToolSpecQuery::all().with_backend(ToolBackend::NativeBuiltin))
@@ -203,6 +222,7 @@ async fn static_registry_filters_by_metadata_query_fields() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );
@@ -227,6 +247,7 @@ async fn high_frequency_query_behavior_is_unchanged() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );
@@ -252,6 +273,7 @@ async fn static_native_and_legacy_sources_are_separate_queryable_registries() ->
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );
@@ -288,6 +310,7 @@ async fn composite_registry_merges_static_native_and_legacy_sources() -> Result<
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
             "legacy.echo",
         ]
@@ -316,6 +339,7 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
         ]
     );
 
@@ -333,6 +357,7 @@ async fn composite_registry_preserves_metadata_query_behavior() -> Result<()> {
             "native.fs.write",
             "native.fs.list",
             "native.fs.glob",
+            "native.fs.grep",
             "native.shell.run",
         ]
     );

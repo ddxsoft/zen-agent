@@ -186,6 +186,17 @@ impl StaticNativeToolRegistry {
                 .with_max_result_bytes(Some(64 * 1024))
                 .with_default_compaction_rule("filesystem_glob_summary"),
                 ToolSpec::native(
+                    "native.fs.grep",
+                    "Search workspace text files for literal matches through the native Rust filesystem path.",
+                    ToolInputSchema::object(vec![("query".to_owned(), "string".to_owned())]),
+                )
+                .with_category(ToolCategory::Filesystem)
+                .with_permission_level(ToolPermissionLevel::Read)
+                .with_toolset("filesystem")
+                .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+                .with_max_result_bytes(Some(64 * 1024))
+                .with_default_compaction_rule("filesystem_grep_summary"),
+                ToolSpec::native(
                     "native.shell.run",
                     "Run a bounded non-interactive shell command from the workspace root.",
                     ToolInputSchema::object(vec![("command".to_owned(), "string".to_owned())]),

@@ -19,7 +19,7 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
-            "native.fs.read" | "native.fs.list" | "native.fs.glob" => PolicyDecision::allow_with_sandbox(
+            "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep" => PolicyDecision::allow_with_sandbox(
                 &request.tool_name,
                 "workspace filesystem read",
                 "WORKSPACE_READ",
