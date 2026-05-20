@@ -936,8 +936,8 @@ fn diagnostics_reply_carries_active_provider_metadata() {
 #[test]
 fn proto_exposes_m4_tool_diagnostics_contract() {
     let diagnostics = zen_agent_proto::control::ToolDiagnosticsSnapshot {
-        registered_tool_count: 5,
-        visible_tool_count: 5,
+        registered_tool_count: 7,
+        visible_tool_count: 7,
         conflict_count: 0,
         toolsets: vec!["core".to_owned(), "filesystem".to_owned()],
         tools: vec![zen_agent_proto::control::ToolDiagnosticsEntrySnapshot {
@@ -970,7 +970,7 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
         ..Default::default()
     };
 
-    assert_eq!(reply.tool_diagnostics.unwrap().registered_tool_count, 5);
+    assert_eq!(reply.tool_diagnostics.unwrap().registered_tool_count, 7);
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
 }
 
