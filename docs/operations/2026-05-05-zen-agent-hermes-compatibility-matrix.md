@@ -16,6 +16,9 @@
 | workspace file glob | `native.fs.glob` | Supported read-only baseline in v0.6.0 | Use bounded workspace-relative glob matching; no mutation | `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
 | workspace text grep | `native.fs.grep` | Supported read-only baseline in v0.6.0 | Use literal bounded grep with `filesystem_grep_summary`; no regex or mutation | `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
 | terminal command | `native.shell.run` | Supported baseline | Approval required; bounded non-interactive shell from workspace root | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
+| dry-run readiness | `DiagnosticsControl.GetReadiness` + `zen readiness` | Narrow local replacement in v0.6.1 | Use service-owned readiness snapshots before executing prompts/tools; no model or tool execution | `crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs`; `bins/zen-agent-service/tests/grpc_smoke.rs`; `bins/zen-agent-cli/tests/cli_smoke.rs` |
+| operator JSON readiness | `zen readiness --json` | Supported operator surface in v0.6.1 | Script against bounded service-owned readiness JSON; ignore unknown future fields | `bins/zen-agent-cli/tests/cli_smoke.rs` |
+| shell/path readiness hardening | readiness shell/path checks + native executor classifiers | Supported hardening in v0.6.1 | Preview shell/path risk; do not treat preview as execution approval | `crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs`; `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
 | unified streaming | service-owned `WatchSessionEvents` + `AssistantDelta` runtime events | Narrow replacement | Clients consume gRPC event stream with cursor; no direct provider subscription | `crates/zen-agent-domain/src/runtime_event.rs` |
 | interactive CLI/TUI | `zen-agent-cli` streaming/watch/model/approval commands + `zen-agent-tui` chat control surface | Narrow replacement | Use thin control-plane clients; service owns runtime truth | `bins/zen-agent-cli/tests/cli_smoke.rs` |
 | provider router | minimal `ProviderControl` profile/model switching | Narrow replacement | Use `models`, `provider-status`, `switch-model`; no full router/fallback matrix | `bins/zen-agent-service/tests/provider_profile_smoke.rs` |
@@ -50,4 +53,7 @@
 - `v0.5` 只声明 bounded multi-channel ingress、active stewardship 和 safe autonomy baseline，不声明 browser/voice/ACP/MCP 或 unrestricted autonomy parity
 - `v0.6.0` adds read-only filesystem list/glob/grep and backend-aware dispatch. No Hermes parity claim is made.
 - `v0.6.0` does not support `native.fs.edit`, `native.fs.patch`, `native.git.*`, MCP tools, plugin tools, or skill executable tools.
+- `v0.6.1` adds dry-run readiness, operator JSON readiness, and shell/path hardening. No Hermes parity claim is made.
+- `v0.6.1` does not support MCP, credential pool, plugin-provided tools, executable skill tools, write/patch/git mutation, or long-session microcompact.
+- No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目
