@@ -31,6 +31,18 @@ pub struct ProviderReadinessInput {
     pub tool_prompt_requested: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolReadinessInput {
+    pub registered_tool_count: u32,
+    pub visible_tool_count: u32,
+    pub conflict_count: u32,
+    pub toolsets: Vec<String>,
+    pub requested_tool_name: Option<String>,
+    pub requested_tool_visible: bool,
+    pub requested_tool_conflicted: bool,
+    pub hidden_reason_codes: Vec<String>,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -127,6 +139,59 @@ pub fn build_provider_readiness_check(input: ProviderReadinessInput) -> Readines
             "tool_calls_unsupported_reason": input.tool_calls_unsupported_reason,
             "max_context_units": input.max_context_units,
             "tool_prompt_requested": input.tool_prompt_requested,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_tool_readiness_check(input: ToolReadinessInput) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.requested_tool_conflicted {
+        (
+            ReadinessState::Blocked,
+            "readiness.tools.requested_tool_conflicted",
+            "requested tool is conflicted in the registry",
+            Some("Resolve the tool registry conflict or choose a different tool.".to_owned()),
+        )
+    } else if input.requested_tool_name.is_some() && !input.requested_tool_visible {
+        (
+            ReadinessState::Blocked,
+            "readiness.tools.requested_tool_not_visible",
+            "requested tool is not visible to the active model/runtime context",
+            Some("Use a visible tool or adjust tool visibility prerequisites.".to_owned()),
+        )
+    } else if input.conflict_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.tools.conflicts_present",
+            "tool registry contains conflicts",
+            Some(
+                "Inspect tool registry diagnostics before relying on conflicted tools.".to_owned(),
+            ),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.tools.ready",
+            "tool registry and visible tool set are readable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "tools.visibility",
+        ReadinessCheckCategory::Tools,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "registered_tool_count": input.registered_tool_count,
+            "visible_tool_count": input.visible_tool_count,
+            "conflict_count": input.conflict_count,
+            "toolsets": input.toolsets,
+            "requested_tool_name": input.requested_tool_name,
+            "requested_tool_visible": input.requested_tool_visible,
+            "requested_tool_conflicted": input.requested_tool_conflicted,
+            "hidden_reason_codes": input.hidden_reason_codes,
         }),
         next_action,
     )

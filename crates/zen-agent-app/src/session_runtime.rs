@@ -123,8 +123,8 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_provider_readiness_check,
-            build_readiness_snapshot, BasicReadinessInput, ProviderReadinessInput,
-            ReadinessBuildInput,
+            build_readiness_snapshot, build_tool_readiness_check, BasicReadinessInput,
+            ProviderReadinessInput, ReadinessBuildInput, ToolReadinessInput,
         },
     },
     session::diagnostics::client_safe_relative_path,
@@ -187,6 +187,12 @@ use crate::{
         },
     },
 };
+
+fn extract_readiness_requested_tool_name(prompt_text: &str) -> Option<String> {
+    let trimmed = prompt_text.trim_start();
+    let rest = trimmed.strip_prefix("tool:")?;
+    rest.split_whitespace().next().map(str::to_owned)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MemoryEvidenceDiagnosticsProjection {
@@ -746,11 +752,12 @@ where
             session_found,
         };
         let mut checks = build_basic_readiness_snapshot(basic_input)?.checks;
-        let provider_metadata = self.chat_model.capability_metadata();
-        let tool_prompt_requested = request
+        let requested_tool_name = request
             .prompt_text
             .as_deref()
-            .is_some_and(|prompt| prompt.trim_start().starts_with("tool:"));
+            .and_then(extract_readiness_requested_tool_name);
+        let provider_metadata = self.chat_model.capability_metadata();
+        let tool_prompt_requested = requested_tool_name.is_some();
         checks.push(build_provider_readiness_check(ProviderReadinessInput {
             provider: provider_metadata.provider,
             model: provider_metadata.model,
@@ -760,6 +767,35 @@ where
             tool_calls_unsupported_reason: provider_metadata.tool_calls_unsupported_reason,
             max_context_units: provider_metadata.max_context_units,
             tool_prompt_requested,
+        }));
+        let tool_diagnostics = self.inspect_tool_diagnostics().await?;
+        let requested_tool_visible = requested_tool_name.as_ref().is_some_and(|name| {
+            tool_diagnostics
+                .tools
+                .iter()
+                .any(|tool| tool.name == *name && tool.model_visible)
+        });
+        let requested_tool_conflicted = requested_tool_name.as_ref().is_some_and(|name| {
+            tool_diagnostics
+                .conflicts
+                .iter()
+                .any(|conflict| conflict.tool_name == *name)
+        });
+        let hidden_reason_codes = tool_diagnostics
+            .tools
+            .iter()
+            .filter(|tool| !tool.model_visible)
+            .map(|tool| tool.visibility_reason_code.clone())
+            .collect::<Vec<_>>();
+        checks.push(build_tool_readiness_check(ToolReadinessInput {
+            registered_tool_count: tool_diagnostics.registered_tool_count,
+            visible_tool_count: tool_diagnostics.visible_tool_count,
+            conflict_count: tool_diagnostics.conflict_count,
+            toolsets: tool_diagnostics.toolsets.clone(),
+            requested_tool_name,
+            requested_tool_visible,
+            requested_tool_conflicted,
+            hidden_reason_codes,
         }));
 
         build_readiness_snapshot(ReadinessBuildInput {

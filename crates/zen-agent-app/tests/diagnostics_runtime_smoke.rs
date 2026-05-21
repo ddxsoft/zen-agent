@@ -240,6 +240,51 @@ async fn readiness_blocks_tool_prompt_when_model_tool_calls_are_unsupported() ->
 }
 
 #[tokio::test]
+async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let tools = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "tools.visibility")
+        .expect("tool readiness check");
+    assert_eq!(tools.category, "tools");
+    assert_eq!(tools.state, "ready");
+    assert_eq!(tools.reason_code, "readiness.tools.ready");
+    assert!(tools.evidence_json.contains("\"registered_tool_count\":8"));
+    assert!(tools.evidence_json.contains("\"visible_tool_count\":8"));
+    assert!(tools.evidence_json.contains("\"conflict_count\":0"));
+    assert!(tools.evidence_json.contains("\"filesystem\""));
+    Ok(())
+}
+
+#[test]
+fn readiness_tool_check_blocks_requested_conflicted_tool() {
+    let check = zen_agent_app::build_tool_readiness_check_for_test(
+        zen_agent_app::ToolReadinessInput {
+            registered_tool_count: 1,
+            visible_tool_count: 0,
+            conflict_count: 1,
+            toolsets: vec!["core".to_owned()],
+            requested_tool_name: Some("native.echo".to_owned()),
+            requested_tool_visible: false,
+            requested_tool_conflicted: true,
+            hidden_reason_codes: vec!["CONFLICT".to_owned()],
+        },
+    );
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(
+        check.reason_code,
+        "readiness.tools.requested_tool_conflicted"
+    );
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service
