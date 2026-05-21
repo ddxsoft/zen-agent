@@ -529,3 +529,37 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
         .contains("\"category\":\"unsupported_capability\""));
     Ok(())
 }
+
+#[tokio::test]
+async fn mcp_tool_execution_still_fails_closed_until_m3_dispatch() -> Result<()> {
+    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        tools: vec![zen_agent_ports::McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: "{}".to_owned(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        unique_workspace("mcp-fail-closed")?,
+        vec![catalog.source],
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    let error = service
+        .submit_prompt(
+            started.session_id,
+            "tool:mcp.docs.search_docs {\"query\":\"hello\"}".to_owned(),
+        )
+        .await
+        .expect_err("MCP execution is M3");
+
+    assert!(error.to_string().contains("mcp stdio backend"));
+    Ok(())
+}

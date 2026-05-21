@@ -912,6 +912,49 @@ where
     ))
 }
 
+pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
+    workspace_root: PathBuf,
+    mcp_sources: Vec<zen_agent_adapters::ToolRegistrySource>,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-registry-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(mcp_sources),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
 pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(
     database_url: &str,
     chat_model: M,

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use zen_agent_domain::{ToolBackend, ToolCategory, ToolPermissionLevel};
+use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
@@ -296,5 +297,43 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
             && tool.toolset == "filesystem"
             && tool.visibility_reason_code == "VISIBLE"
     }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Result<()> {
+    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        tools: vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({"type":"object","required":["query"]})
+                .to_string(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        std::env::temp_dir().join(format!("zen-agent-mcp-{}", uuid::Uuid::new_v4())),
+        vec![catalog.source],
+    )
+    .await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    assert_eq!(diagnostics.registered_tool_count, 9);
+    let mcp = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "mcp.docs.search_docs")
+        .expect("mcp tool diagnostics");
+    assert_eq!(mcp.source, "mcp");
+    assert_eq!(mcp.permission_level, "read");
+    assert_eq!(mcp.toolset, "mcp:docs");
+    assert_eq!(mcp.visibility_reason_code, "VISIBLE");
+    assert!(mcp.model_visible);
     Ok(())
 }

@@ -53,6 +53,15 @@ pub(crate) struct VisibleToolResolution {
     pub would_be_visible_without_model_capability_count: usize,
 }
 
+pub(crate) fn runtime_visible_tool_sandbox_capabilities() -> Vec<String> {
+    vec![
+        "workspace_read".to_owned(),
+        "workspace_write".to_owned(),
+        "shell_command".to_owned(),
+        "mcp_stdio".to_owned(),
+    ]
+}
+
 pub(crate) fn resolve_visible_tools(
     registered_tools: Vec<ToolSpec>,
     context: VisibleToolResolverContext,

@@ -194,7 +194,8 @@ use crate::{
             LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::{
-            resolve_visible_tools, VisibleToolPromptMode, VisibleToolResolution,
+            resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
+            VisibleToolPromptMode, VisibleToolResolution,
             VisibleToolResolverContext,
         },
     },
@@ -604,11 +605,7 @@ where
                     }
                 },
                 model_supports_tools: self.chat_model.supports_tools(),
-                sandbox_capabilities: vec![
-                    "workspace_read".to_owned(),
-                    "workspace_write".to_owned(),
-                    "shell_command".to_owned(),
-                ],
+                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
                 ..VisibleToolResolverContext::default()
             },
         ))
