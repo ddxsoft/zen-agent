@@ -119,4 +119,11 @@ where
     {
         self.runtime.extensions()
     }
+
+    pub async fn get_readiness(
+        &self,
+        request: crate::ReadinessRequest,
+    ) -> anyhow::Result<crate::ReadinessSnapshot> {
+        self.runtime.get_readiness(request).await
+    }
 }

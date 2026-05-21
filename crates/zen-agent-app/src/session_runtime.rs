@@ -119,6 +119,10 @@ use crate::{
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
+    readiness::{
+        snapshot::{ReadinessRequest, ReadinessSnapshot},
+        workflow::{build_basic_readiness_snapshot, BasicReadinessInput},
+    },
     session::diagnostics::client_safe_relative_path,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
@@ -715,6 +719,28 @@ where
             latest_approval.as_ref(),
             latest_background_job.as_ref(),
         )))
+    }
+
+    pub async fn get_readiness(&self, request: ReadinessRequest) -> Result<ReadinessSnapshot> {
+        let session = match request.session_id.as_deref() {
+            Some(raw_session_id) => {
+                let session_id = SessionId(Uuid::parse_str(raw_session_id)?);
+                self.session_store.get_session(&session_id).await?
+            }
+            None => None,
+        };
+
+        let session_found = request.session_id.as_ref().map(|_| session.is_some());
+        let workspace_id = session
+            .as_ref()
+            .map(|session| session.workspace_id.clone())
+            .unwrap_or_else(|| build_bootstrap_workspace().0);
+
+        build_basic_readiness_snapshot(BasicReadinessInput {
+            workspace_id,
+            session_id: request.session_id,
+            session_found,
+        })
     }
 
     pub async fn create_stewardship_goal(

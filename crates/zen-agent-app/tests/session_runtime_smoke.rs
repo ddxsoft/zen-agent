@@ -27,6 +27,23 @@ async fn get_session_returns_same_backend_state_created_by_start_session() -> Re
 }
 
 #[tokio::test]
+async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    assert_eq!(snapshot.workspace_id, "default");
+    assert_eq!(snapshot.session_id, None);
+    assert_eq!(snapshot.overall_state, "ready");
+    assert_eq!(snapshot.side_effects, "none");
+    assert_eq!(snapshot.summary.ready_count, 1);
+    assert_eq!(snapshot.checks[0].reason_code, "readiness.foundation.ready");
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_exclusive() -> Result<()>
 {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
