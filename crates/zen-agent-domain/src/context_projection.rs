@@ -37,8 +37,56 @@ impl ProjectionLifecycleSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompressionLayer {
+    None,
+    ToolOutputCompaction,
+    Microcompact,
+    SessionMemoryCheckpoint,
+    ReactiveRetryCompaction,
+}
+
+impl CompressionLayer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ToolOutputCompaction => "tool_output_compaction",
+            Self::Microcompact => "microcompact",
+            Self::SessionMemoryCheckpoint => "session_memory_checkpoint",
+            Self::ReactiveRetryCompaction => "reactive_retry_compaction",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionContextProjectionId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CompactionCheckpointId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactionCheckpointEvidence {
+    pub checkpoint_id: CompactionCheckpointId,
+    pub session_id: SessionId,
+    pub layer: CompressionLayer,
+    pub trigger_reason: String,
+    pub source_sequence_start: i64,
+    pub source_sequence_end: i64,
+    pub input_bytes: usize,
+    pub output_bytes: usize,
+    pub input_units: usize,
+    pub output_units: usize,
+    pub retention_policy: String,
+    pub dropped_policy: String,
+    pub created_at: OffsetDateTime,
+    pub source_projection_id: Option<String>,
+    pub retry_attempt_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompactionCheckpointRecord {
+    pub evidence: CompactionCheckpointEvidence,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionContextProjectionRecord {
@@ -134,6 +182,93 @@ impl SessionContextProjectionRecord {
             ));
         }
 
+        Ok(())
+    }
+}
+
+impl CompactionCheckpointRecord {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        session_id: SessionId,
+        layer: CompressionLayer,
+        trigger_reason: impl Into<String>,
+        source_sequence_start: i64,
+        source_sequence_end: i64,
+        input_bytes: usize,
+        output_bytes: usize,
+        input_units: usize,
+        output_units: usize,
+        retention_policy: impl Into<String>,
+        dropped_policy: impl Into<String>,
+        source_projection_id: Option<String>,
+        retry_attempt_id: Option<String>,
+    ) -> Result<Self> {
+        let record = Self {
+            evidence: CompactionCheckpointEvidence {
+                checkpoint_id: CompactionCheckpointId(Uuid::new_v4()),
+                session_id,
+                layer,
+                trigger_reason: trigger_reason.into(),
+                source_sequence_start,
+                source_sequence_end,
+                input_bytes,
+                output_bytes,
+                input_units,
+                output_units,
+                retention_policy: retention_policy.into(),
+                dropped_policy: dropped_policy.into(),
+                created_at: OffsetDateTime::now_utc(),
+                source_projection_id,
+                retry_attempt_id,
+            },
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        let evidence = &self.evidence;
+        if evidence.source_sequence_start < 1 {
+            return Err(anyhow!(
+                "compaction checkpoint source_sequence_start must be >= 1"
+            ));
+        }
+        if evidence.source_sequence_end < evidence.source_sequence_start {
+            return Err(anyhow!(
+                "compaction checkpoint source_sequence_end must be >= source_sequence_start"
+            ));
+        }
+        if evidence.trigger_reason.trim().is_empty() {
+            return Err(anyhow!(
+                "compaction checkpoint trigger_reason must not be empty"
+            ));
+        }
+        if evidence.input_bytes == 0 {
+            return Err(anyhow!("compaction checkpoint input_bytes must be > 0"));
+        }
+        if evidence.output_bytes > evidence.input_bytes {
+            return Err(anyhow!(
+                "compaction checkpoint output_bytes must be <= input_bytes"
+            ));
+        }
+        if evidence.input_units == 0 {
+            return Err(anyhow!("compaction checkpoint input_units must be > 0"));
+        }
+        if evidence.output_units > evidence.input_units {
+            return Err(anyhow!(
+                "compaction checkpoint output_units must be <= input_units"
+            ));
+        }
+        if evidence.retention_policy.trim().is_empty() {
+            return Err(anyhow!(
+                "compaction checkpoint retention_policy must not be empty"
+            ));
+        }
+        if evidence.dropped_policy.trim().is_empty() {
+            return Err(anyhow!(
+                "compaction checkpoint dropped_policy must not be empty"
+            ));
+        }
         Ok(())
     }
 }

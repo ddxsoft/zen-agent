@@ -1,6 +1,8 @@
+use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestState, ToolCallLifecycleState, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, SessionId,
+    ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 
 #[test]
@@ -138,4 +140,83 @@ fn tool_output_compaction_evidence_validates_ids_and_byte_relationships() {
         None,
     )
     .expect("rule none may preserve original size");
+}
+
+#[test]
+fn compression_layer_vocabulary_serializes_stably() {
+    assert_eq!(CompressionLayer::None.as_str(), "none");
+    assert_eq!(
+        CompressionLayer::ToolOutputCompaction.as_str(),
+        "tool_output_compaction"
+    );
+    assert_eq!(CompressionLayer::Microcompact.as_str(), "microcompact");
+    assert_eq!(
+        CompressionLayer::SessionMemoryCheckpoint.as_str(),
+        "session_memory_checkpoint"
+    );
+    assert_eq!(
+        CompressionLayer::ReactiveRetryCompaction.as_str(),
+        "reactive_retry_compaction"
+    );
+}
+
+#[test]
+fn compaction_checkpoint_evidence_validates_source_range_and_byte_relationships() {
+    let session_id = SessionId(Uuid::new_v4());
+    let valid = CompactionCheckpointRecord::new(
+        session_id.clone(),
+        CompressionLayer::Microcompact,
+        "threshold_warn".to_owned(),
+        3,
+        9,
+        4096,
+        1024,
+        1200,
+        320,
+        "retain_decisions_and_open_questions".to_owned(),
+        "drop_repeated_tool_noise".to_owned(),
+        None,
+        None,
+    )
+    .expect("valid checkpoint");
+
+    assert_eq!(valid.evidence.source_sequence_start, 3);
+    assert_eq!(valid.evidence.source_sequence_end, 9);
+    assert_eq!(valid.evidence.output_bytes, 1024);
+
+    let invalid_range = CompactionCheckpointRecord::new(
+        session_id.clone(),
+        CompressionLayer::Microcompact,
+        "threshold_warn",
+        9,
+        3,
+        4096,
+        1024,
+        1200,
+        320,
+        "retain",
+        "drop",
+        None,
+        None,
+    )
+    .expect_err("range should be rejected");
+    assert!(invalid_range.to_string().contains("source_sequence_end"));
+
+    let invalid_bytes = CompactionCheckpointRecord::new(
+        session_id,
+        CompressionLayer::Microcompact,
+        "threshold_warn",
+        3,
+        9,
+        1024,
+        4096,
+        1200,
+        320,
+        "retain",
+        "drop",
+        None,
+        None,
+    )
+    .expect_err("output bytes should be rejected");
+    assert!(invalid_bytes.to_string().contains("output_bytes"));
 }

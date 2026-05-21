@@ -49,8 +49,9 @@ pub use channel::{
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
-    CompressionTriggerReason, ProjectionLifecycleSource, SessionContextProjectionId,
-    SessionContextProjectionRecord, ToolOutputContextProjectionId,
+    CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
+    CompressionLayer, CompressionTriggerReason, ProjectionLifecycleSource,
+    SessionContextProjectionId, SessionContextProjectionRecord, ToolOutputContextProjectionId,
     ToolOutputContextProjectionRecord,
 };
 pub use extensions::{
