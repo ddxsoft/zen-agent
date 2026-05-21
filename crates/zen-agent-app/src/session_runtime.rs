@@ -182,7 +182,8 @@ use crate::{
         },
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
-            tool_failed_output_json, tool_runtime_contract_output_json,
+            tool_failed_output_json, tool_failed_output_json_with_evidence,
+            tool_runtime_contract_output_json,
             LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::{
@@ -10123,6 +10124,68 @@ where
                 return Err(error);
             }
         };
+
+        let shell_timeout_error = if tool_call.tool_name == "native.shell.run" {
+            serde_json::from_str::<serde_json::Value>(&execution.output_json)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("timed_out")
+                        .and_then(|item| item.as_bool())
+                        .filter(|timed_out| *timed_out)
+                        .map(|_| {
+                            let timeout_secs =
+                                value.get("timeout_secs").and_then(|item| item.as_u64());
+                            let elapsed_ms =
+                                value.get("elapsed_ms").and_then(|item| item.as_u64());
+                            match (timeout_secs, elapsed_ms) {
+                                (Some(timeout_secs), Some(elapsed_ms)) => format!(
+                                    "shell command timed out after {timeout_secs}s ({elapsed_ms} ms elapsed)"
+                                ),
+                                (Some(timeout_secs), None) => {
+                                    format!("shell command timed out after {timeout_secs}s")
+                                }
+                                _ => "shell command timed out".to_owned(),
+                            }
+                        })
+                })
+        } else {
+            None
+        };
+
+        if let Some(error_message) = shell_timeout_error {
+            tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
+            tool_call.output_json = Some(tool_failed_output_json_with_evidence(
+                error_message.clone(),
+                &execution.output_json,
+            ));
+            tool_call.updated_at = OffsetDateTime::now_utc();
+            let failed_tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
+            self.append_runtime_event(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ToolCallCompleted,
+                serde_json::to_string(&ToolCallCompletedPayload {
+                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
+                    task_id: waiting_task.task_id.0.to_string(),
+                    tool_name: failed_tool_call.tool_name.clone(),
+                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
+                    output_json: failed_tool_call.output_json.clone().unwrap_or_default(),
+                })?,
+            )
+            .await?;
+            let _ = self
+                .transition_task_and_record_runtime_event(
+                    &session.session_id,
+                    waiting_task,
+                    TaskLifecycleState::Failed,
+                    "tool execution failed",
+                    task_events,
+                    &mut next_sequence_no,
+                )
+                .await;
+            return Err(anyhow::anyhow!(error_message));
+        }
 
         tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
         tool_call.output_json = Some(execution.output_json.clone());

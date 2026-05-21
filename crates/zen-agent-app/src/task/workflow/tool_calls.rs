@@ -102,6 +102,28 @@ pub(crate) fn tool_failed_output_json(error: impl Into<String>) -> String {
     )
 }
 
+pub(crate) fn tool_failed_output_json_with_evidence(
+    error: impl Into<String>,
+    evidence_json: &str,
+) -> String {
+    let error = error.into();
+    let mut value = serde_json::from_str::<serde_json::Value>(evidence_json)
+        .unwrap_or_else(|_| json!({ "raw_output_json": evidence_json }));
+    let object = value.as_object_mut().expect("tool failure evidence object");
+    object.insert(
+        "contract_kind".to_owned(),
+        json!(ToolRuntimeContractKind::ToolFailed.as_str()),
+    );
+    object.insert("error".to_owned(), json!(error.clone()));
+    object.insert("message".to_owned(), json!("tool execution failed"));
+    object.insert("reason".to_owned(), json!(error));
+    object.insert("not_executed".to_owned(), json!(false));
+    object.insert("tool_visible".to_owned(), json!(true));
+    object.insert("transcript_visible".to_owned(), json!(true));
+    object.insert("assistant_visible".to_owned(), json!(true));
+    value.to_string()
+}
+
 pub(crate) fn latest_tool_outcome_projection(
     events: &[RuntimeEventRecord],
 ) -> Option<LatestToolOutcomeProjection> {
