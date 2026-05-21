@@ -239,7 +239,10 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             tool_diagnostics.conflict_count
         ));
         if !tool_diagnostics.toolsets.is_empty() {
-            lines.push(format!("toolsets: {}", tool_diagnostics.toolsets.join(", ")));
+            lines.push(format!(
+                "toolsets: {}",
+                tool_diagnostics.toolsets.join(", ")
+            ));
         }
         for tool in &tool_diagnostics.tools {
             lines.push(format!(
@@ -435,9 +438,15 @@ pub fn format_skill_registry_entries(entries: &[client::SkillRegistryEntrySnapsh
                         version.successful_usage_count,
                         version.failed_usage_count,
                         version.latest_outcome.clone().unwrap_or_default(),
-                        version.filesystem_provenance_kind.clone().unwrap_or_default(),
+                        version
+                            .filesystem_provenance_kind
+                            .clone()
+                            .unwrap_or_default(),
                         version.filesystem_package_name.clone().unwrap_or_default(),
-                        version.filesystem_package_version.clone().unwrap_or_default(),
+                        version
+                            .filesystem_package_version
+                            .clone()
+                            .unwrap_or_default(),
                         version.filesystem_package_path.clone().unwrap_or_default(),
                         version.filesystem_operator_note.clone().unwrap_or_default()
                     )
@@ -1432,6 +1441,72 @@ pub fn format_aggregated_diagnostics(snapshot: &client::AggregatedDiagnosticsSna
     )
 }
 
+pub fn format_readiness(snapshot: &client::ReadinessSnapshot) -> String {
+    let mut lines = vec![
+        format!("readiness: {}", snapshot.overall_state),
+        format!(
+            "summary: ready={} warning={} blocked={}",
+            snapshot.summary.ready_count,
+            snapshot.summary.warning_count,
+            snapshot.summary.blocked_count
+        ),
+        format!("side_effects: {}", snapshot.side_effects),
+    ];
+    for check in snapshot
+        .checks
+        .iter()
+        .filter(|check| check.state == "warning" || check.state == "blocked")
+    {
+        lines.push(format!(
+            "{} {} {}: {}",
+            check.state, check.check_id, check.reason_code, check.message
+        ));
+    }
+    if !snapshot.next_actions.is_empty() {
+        lines.push("next_actions:".to_owned());
+        lines.extend(
+            snapshot
+                .next_actions
+                .iter()
+                .map(|action| format!("- {action}")),
+        );
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn format_readiness_json(snapshot: &client::ReadinessSnapshot) -> Result<String> {
+    let checks = snapshot
+        .checks
+        .iter()
+        .map(|check| {
+            serde_json::json!({
+                "check_id": check.check_id,
+                "category": check.category,
+                "state": check.state,
+                "reason_code": check.reason_code,
+                "message": check.message,
+                "evidence_json": check.evidence_json,
+                "next_action": check.next_action,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "snapshot_id": snapshot.snapshot_id,
+        "generated_at": snapshot.generated_at,
+        "workspace_id": snapshot.workspace_id,
+        "session_id": snapshot.session_id,
+        "overall_state": snapshot.overall_state,
+        "checks": checks,
+        "summary": {
+            "ready_count": snapshot.summary.ready_count,
+            "warning_count": snapshot.summary.warning_count,
+            "blocked_count": snapshot.summary.blocked_count,
+        },
+        "next_actions": snapshot.next_actions,
+        "side_effects": snapshot.side_effects,
+    }))? + "\n")
+}
+
 pub fn format_follow_up_explanation(follow_up_task_id: &str, explanation: &str) -> String {
     format!("follow_up_task_id: {follow_up_task_id}\nexplanation: {explanation}\n")
 }
@@ -1568,7 +1643,12 @@ pub async fn run_skill_packages_inspect_command(
     let linked_files = package
         .linked_files
         .iter()
-        .map(|file| format!("{}:{}:{} bytes", file.relative_path, file.kind, file.size_bytes))
+        .map(|file| {
+            format!(
+                "{}:{}:{} bytes",
+                file.relative_path, file.kind, file.size_bytes
+            )
+        })
         .collect::<Vec<_>>()
         .join(",");
     Ok(format!(
@@ -2160,6 +2240,19 @@ pub async fn run_aggregated_diagnostics_command(
     )
     .await?;
     Ok(format_aggregated_diagnostics(&snapshot))
+}
+
+pub async fn run_readiness_command(
+    endpoint: String,
+    command: client::ReadinessCommand,
+    json: bool,
+) -> Result<String> {
+    let snapshot = client::get_readiness(endpoint, command).await?;
+    if json {
+        format_readiness_json(&snapshot)
+    } else {
+        Ok(format_readiness(&snapshot))
+    }
 }
 
 pub async fn run_autonomy_level_set_command(

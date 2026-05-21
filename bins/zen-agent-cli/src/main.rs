@@ -45,6 +45,20 @@ pub(crate) enum Command {
     Compatibility,
     Models,
     ProviderStatus,
+    Readiness {
+        #[arg(long = "session")]
+        session_id: Option<String>,
+        #[arg(long = "prompt")]
+        prompt_text: Option<String>,
+        #[arg(long = "skill")]
+        skill_names: Vec<String>,
+        #[arg(long = "shell-command")]
+        shell_command: Option<String>,
+        #[arg(long = "path")]
+        path: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     SwitchModel {
         model: String,
     },
@@ -645,7 +659,12 @@ mod tests {
         let cli = Cli::parse_from(["zen-agent-cli", "models"]);
         assert!(matches!(cli.command, Command::Models));
 
-        let cli = Cli::parse_from(["zen-agent-cli", "skill-packages", "inspect", "skill.viewable"]);
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "skill-packages",
+            "inspect",
+            "skill.viewable",
+        ]);
         match cli.command {
             Command::SkillPackages {
                 command: SkillPackageCommand::Inspect { skill_name },
@@ -723,6 +742,40 @@ mod tests {
                 assert_eq!(prompt_text, "hello");
                 assert!(stream);
                 assert_eq!(stream_limit, 8);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "readiness",
+            "--session",
+            "session-1",
+            "--prompt",
+            "tool:native.shell.run",
+            "--skill",
+            "skill.safe-execution",
+            "--shell-command",
+            "vim Cargo.toml",
+            "--path",
+            ".env",
+            "--json",
+        ]);
+        match cli.command {
+            Command::Readiness {
+                session_id,
+                prompt_text,
+                skill_names,
+                shell_command,
+                path,
+                json,
+            } => {
+                assert_eq!(session_id.as_deref(), Some("session-1"));
+                assert_eq!(prompt_text.as_deref(), Some("tool:native.shell.run"));
+                assert_eq!(skill_names, vec!["skill.safe-execution".to_owned()]);
+                assert_eq!(shell_command.as_deref(), Some("vim Cargo.toml"));
+                assert_eq!(path.as_deref(), Some(".env"));
+                assert!(json);
             }
             other => panic!("unexpected command: {other:?}"),
         }
@@ -1289,6 +1342,30 @@ async fn run_cli(cli: Cli) -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_provider_status_command(endpoint).await?
+            );
+        }
+        Command::Readiness {
+            session_id,
+            prompt_text,
+            skill_names,
+            shell_command,
+            path,
+            json,
+        } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_readiness_command(
+                    endpoint,
+                    zen_agent_cli::client::ReadinessCommand {
+                        session_id,
+                        prompt_text,
+                        skill_names,
+                        shell_command,
+                        path,
+                    },
+                    json,
+                )
+                .await?
             );
         }
         Command::SwitchModel { model } => {

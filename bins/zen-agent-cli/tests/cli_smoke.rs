@@ -15,6 +15,29 @@ fn cargo_exposes_short_zen_binary_alias() {
     assert!(file_name.starts_with("zen"));
 }
 
+#[test]
+fn cli_formats_readiness_human_output() {
+    let snapshot = zen_agent_cli::client::ReadinessSnapshot::for_test_blocked();
+    let rendered = zen_agent_cli::format_readiness(&snapshot);
+
+    assert!(rendered.contains("readiness: blocked"));
+    assert!(rendered.contains("blocked=1"));
+    assert!(rendered.contains("readiness.path.sensitive_path"));
+    assert!(rendered.contains("next_actions:"));
+}
+
+#[test]
+fn cli_formats_readiness_json_output_stably() -> Result<()> {
+    let snapshot = zen_agent_cli::client::ReadinessSnapshot::for_test_blocked();
+    let rendered = zen_agent_cli::format_readiness_json(&snapshot)?;
+    let value: serde_json::Value = serde_json::from_str(&rendered)?;
+
+    assert_eq!(value["overall_state"], "blocked");
+    assert_eq!(value["side_effects"], "none");
+    assert!(!rendered.contains("should-not-leak"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

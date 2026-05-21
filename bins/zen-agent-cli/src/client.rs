@@ -31,36 +31,38 @@ use zen_agent_proto::control::{
     CreateScheduleIntentRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
     DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
-    DisableSkillRegistryEntryRequest, ExportSkillPackageRequest,
+    DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
     EvaluateFollowUpTriggersRequest, ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
-    ExplainProfileFactRequest, ExplainSkillPackageRequest,
-    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot,
-    GetAggregatedDiagnosticsRequest, GetAutonomyLevelRequest, GetFollowUpRequest,
-    GetProfileFactRequest, GetProviderStatusRequest, GetScheduleIntentRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
+    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
+    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
+    GetReadinessRequest, GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InterruptSessionRequest,
+    InspectSkillPackageRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
     ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
-    InspectSkillPackageRequest, ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
+    ListDelegationScopesRequest, ListExtensionsRequest, ListFollowUpsRequest,
     ListGoalMemoryLinksRequest, ListLearningIntentsRequest, ListMemoryEvidenceRequest,
     ListModelsRequest, ListProfileFactsRequest, ListRememberedApprovalsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, ManualResumeFollowUpRequest,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTasksRequest, ListWatchTriggersRequest, ManualResumeFollowUpRequest,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RebindChannelThreadRequest,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ReadinessSnapshot as ProtoReadinessSnapshot,
+    ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
     RejectChannelBindingRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
@@ -981,6 +983,78 @@ pub struct AggregatedDiagnosticsSnapshot {
     pub scheduled_automation_degraded_reason: Option<String>,
     pub degraded_sections: Vec<String>,
     pub goal_memory_links: Vec<GoalMemoryLinkSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadinessCheckSnapshot {
+    pub check_id: String,
+    pub category: String,
+    pub state: String,
+    pub reason_code: String,
+    pub message: String,
+    pub evidence_json: String,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReadinessSummarySnapshot {
+    pub ready_count: u32,
+    pub warning_count: u32,
+    pub blocked_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadinessSnapshot {
+    pub snapshot_id: String,
+    pub generated_at: String,
+    pub workspace_id: String,
+    pub session_id: Option<String>,
+    pub overall_state: String,
+    pub checks: Vec<ReadinessCheckSnapshot>,
+    pub summary: ReadinessSummarySnapshot,
+    pub next_actions: Vec<String>,
+    pub side_effects: String,
+}
+
+impl ReadinessSnapshot {
+    pub fn for_test_blocked() -> Self {
+        Self {
+            snapshot_id: "snapshot-1".to_owned(),
+            generated_at: "2026-05-21T00:00:00Z".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            overall_state: "blocked".to_owned(),
+            checks: vec![ReadinessCheckSnapshot {
+                check_id: "path.safety".to_owned(),
+                category: "path".to_owned(),
+                state: "blocked".to_owned(),
+                reason_code: "readiness.path.sensitive_path".to_owned(),
+                message: "path preview targets a sensitive path".to_owned(),
+                evidence_json: r#"{"normalized_path_hint":".env"}"#.to_owned(),
+                next_action: Some(
+                    "Choose a non-sensitive workspace path before execution.".to_owned(),
+                ),
+            }],
+            summary: ReadinessSummarySnapshot {
+                ready_count: 0,
+                warning_count: 0,
+                blocked_count: 1,
+            },
+            next_actions: vec![
+                "Choose a non-sensitive workspace path before execution.".to_owned(),
+            ],
+            side_effects: "none".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReadinessCommand {
+    pub session_id: Option<String>,
+    pub prompt_text: Option<String>,
+    pub skill_names: Vec<String>,
+    pub shell_command: Option<String>,
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2260,6 +2334,27 @@ pub async fn fetch_aggregated_diagnostics(
         .snapshot
         .map(map_aggregated_diagnostics_snapshot)
         .ok_or_else(|| anyhow::anyhow!("aggregated diagnostics not returned"))
+}
+
+pub async fn get_readiness(
+    endpoint: String,
+    command: ReadinessCommand,
+) -> Result<ReadinessSnapshot> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .get_readiness(GetReadinessRequest {
+            session_id: command.session_id,
+            prompt_text: command.prompt_text.unwrap_or_default(),
+            skill_names: command.skill_names,
+            shell_command: command.shell_command.unwrap_or_default(),
+            path: command.path.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    reply
+        .snapshot
+        .map(map_readiness_snapshot)
+        .ok_or_else(|| anyhow::anyhow!("readiness snapshot not returned"))
 }
 
 pub async fn set_autonomy_level(
@@ -3694,6 +3789,49 @@ fn map_aggregated_diagnostics_snapshot(
             .into_iter()
             .map(map_goal_memory_link_snapshot)
             .collect(),
+    }
+}
+
+fn map_readiness_snapshot(snapshot: ProtoReadinessSnapshot) -> ReadinessSnapshot {
+    ReadinessSnapshot {
+        snapshot_id: snapshot.snapshot_id,
+        generated_at: snapshot.generated_at,
+        workspace_id: snapshot.workspace_id,
+        session_id: non_empty(snapshot.session_id.unwrap_or_default()),
+        overall_state: snapshot.overall_state,
+        checks: snapshot
+            .checks
+            .into_iter()
+            .map(map_readiness_check_snapshot)
+            .collect(),
+        summary: snapshot
+            .summary
+            .map(map_readiness_summary_snapshot)
+            .unwrap_or_default(),
+        next_actions: snapshot.next_actions,
+        side_effects: snapshot.side_effects,
+    }
+}
+
+fn map_readiness_check_snapshot(check: ProtoReadinessCheckSnapshot) -> ReadinessCheckSnapshot {
+    ReadinessCheckSnapshot {
+        check_id: check.check_id,
+        category: check.category,
+        state: check.state,
+        reason_code: check.reason_code,
+        message: check.message,
+        evidence_json: check.evidence_json,
+        next_action: check.next_action,
+    }
+}
+
+fn map_readiness_summary_snapshot(
+    summary: ProtoReadinessSummarySnapshot,
+) -> ReadinessSummarySnapshot {
+    ReadinessSummarySnapshot {
+        ready_count: summary.ready_count,
+        warning_count: summary.warning_count,
+        blocked_count: summary.blocked_count,
     }
 }
 
