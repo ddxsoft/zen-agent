@@ -154,6 +154,92 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
 }
 
 #[tokio::test]
+async fn readiness_reports_provider_capabilities_without_calling_model() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let db_url = temp_db_url("readiness-provider-ready");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        MetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "test-model".to_owned(),
+            supports_tools: true,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
+            calls: calls.clone(),
+        },
+    )
+    .await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some("hello readiness".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let provider = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "provider.capabilities")
+        .expect("provider check");
+    assert_eq!(provider.category, "provider");
+    assert_eq!(provider.state, "ready");
+    assert_eq!(provider.reason_code, "readiness.provider.ready");
+    assert!(provider.evidence_json.contains("\"provider\":\"test-provider\""));
+    assert!(provider.evidence_json.contains("\"model\":\"test-model\""));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_blocks_tool_prompt_when_model_tool_calls_are_unsupported() -> Result<()> {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let db_url = temp_db_url("readiness-provider-no-tools");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        MetadataTestModel {
+            provider: "test-provider".to_owned(),
+            model: "tool-less-model".to_owned(),
+            supports_tools: false,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "unsupported".to_owned(),
+            tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+            max_context_units: Some(4096),
+            calls: calls.clone(),
+        },
+    )
+    .await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some("tool:native.echo {\"text\":\"hello\"}".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    assert_eq!(snapshot.overall_state, "blocked");
+    let provider = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "provider.capabilities")
+        .expect("provider check");
+    assert_eq!(provider.state, "blocked");
+    assert_eq!(
+        provider.reason_code,
+        "readiness.provider.tool_calls_unsupported"
+    );
+    assert!(provider
+        .evidence_json
+        .contains("\"tool_prompt_requested\":true"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service
@@ -1160,6 +1246,7 @@ struct MetadataTestModel {
     model: String,
     supports_tools: bool,
     streaming_state: String,
+    streaming_unsupported_reason: Option<String>,
     tool_calls_state: String,
     tool_calls_unsupported_reason: Option<String>,
     max_context_units: Option<u32>,
@@ -1238,7 +1325,7 @@ impl ChatModelPort for MetadataTestModel {
             provider: self.provider.clone(),
             model: self.model.clone(),
             streaming_state: self.streaming_state.clone(),
-            streaming_unsupported_reason: None,
+            streaming_unsupported_reason: self.streaming_unsupported_reason.clone(),
             tool_calls_state: self.tool_calls_state.clone(),
             tool_calls_unsupported_reason: self.tool_calls_unsupported_reason.clone(),
             max_context_units: self.max_context_units,
@@ -1260,6 +1347,7 @@ async fn diagnostics_surface_active_provider_and_model_from_chat_model_metadata(
             model: "test-model".to_owned(),
             supports_tools: true,
             streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
             tool_calls_state: "supported".to_owned(),
             tool_calls_unsupported_reason: None,
             max_context_units: Some(4096),
@@ -1310,6 +1398,7 @@ async fn diagnostics_classify_unsupported_provider_capability_before_model_call(
             model: "tool-less-model".to_owned(),
             supports_tools: false,
             streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
             tool_calls_state: "unsupported".to_owned(),
             tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
             max_context_units: Some(4096),

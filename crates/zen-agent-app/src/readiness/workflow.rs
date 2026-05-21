@@ -19,6 +19,18 @@ pub struct ReadinessBuildInput {
     pub checks: Vec<ReadinessCheckSnapshot>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderReadinessInput {
+    pub provider: String,
+    pub model: String,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub max_context_units: Option<u32>,
+    pub tool_prompt_requested: bool,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -69,6 +81,55 @@ pub fn readiness_check(
         evidence_json: evidence.to_string(),
         next_action,
     }
+}
+
+pub fn build_provider_readiness_check(input: ProviderReadinessInput) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) =
+        if input.tool_prompt_requested && input.tool_calls_state != "supported" {
+            (
+                ReadinessState::Blocked,
+                "readiness.provider.tool_calls_unsupported",
+                "active model does not support tool calls required by the requested prompt",
+                Some(
+                    "Choose a model with tool-call support or remove the tool request.".to_owned(),
+                ),
+            )
+        } else if input.streaming_state == "unsupported" {
+            (
+                ReadinessState::Warning,
+                "readiness.provider.streaming_unsupported",
+                "active provider does not support streaming",
+                Some(
+                    "Continue without streaming or choose a streaming-capable model.".to_owned(),
+                ),
+            )
+        } else {
+            (
+                ReadinessState::Ready,
+                "readiness.provider.ready",
+                "active provider and model capabilities are readable",
+                None,
+            )
+        };
+
+    readiness_check(
+        "provider.capabilities",
+        ReadinessCheckCategory::Provider,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "provider": input.provider,
+            "model": input.model,
+            "streaming_state": input.streaming_state,
+            "streaming_unsupported_reason": input.streaming_unsupported_reason,
+            "tool_calls_state": input.tool_calls_state,
+            "tool_calls_unsupported_reason": input.tool_calls_unsupported_reason,
+            "max_context_units": input.max_context_units,
+            "tool_prompt_requested": input.tool_prompt_requested,
+        }),
+        next_action,
+    )
 }
 
 fn foundation_check(input: &BasicReadinessInput) -> Result<ReadinessCheckSnapshot> {

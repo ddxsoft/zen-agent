@@ -121,7 +121,11 @@ use crate::{
     memory::workflow::retrieval::CapturedMessagesPort,
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
-        workflow::{build_basic_readiness_snapshot, BasicReadinessInput},
+        workflow::{
+            build_basic_readiness_snapshot, build_provider_readiness_check,
+            build_readiness_snapshot, BasicReadinessInput, ProviderReadinessInput,
+            ReadinessBuildInput,
+        },
     },
     session::diagnostics::client_safe_relative_path,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
@@ -736,10 +740,32 @@ where
             .map(|session| session.workspace_id.clone())
             .unwrap_or_else(|| build_bootstrap_workspace().0);
 
-        build_basic_readiness_snapshot(BasicReadinessInput {
+        let basic_input = BasicReadinessInput {
+            workspace_id: workspace_id.clone(),
+            session_id: request.session_id.clone(),
+            session_found,
+        };
+        let mut checks = build_basic_readiness_snapshot(basic_input)?.checks;
+        let provider_metadata = self.chat_model.capability_metadata();
+        let tool_prompt_requested = request
+            .prompt_text
+            .as_deref()
+            .is_some_and(|prompt| prompt.trim_start().starts_with("tool:"));
+        checks.push(build_provider_readiness_check(ProviderReadinessInput {
+            provider: provider_metadata.provider,
+            model: provider_metadata.model,
+            streaming_state: provider_metadata.streaming_state,
+            streaming_unsupported_reason: provider_metadata.streaming_unsupported_reason,
+            tool_calls_state: provider_metadata.tool_calls_state,
+            tool_calls_unsupported_reason: provider_metadata.tool_calls_unsupported_reason,
+            max_context_units: provider_metadata.max_context_units,
+            tool_prompt_requested,
+        }));
+
+        build_readiness_snapshot(ReadinessBuildInput {
             workspace_id,
             session_id: request.session_id,
-            session_found,
+            checks,
         })
     }
 
