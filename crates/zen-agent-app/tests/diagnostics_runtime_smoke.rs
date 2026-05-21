@@ -110,6 +110,44 @@ fn readiness_snapshot_builder_aggregates_warning_and_blocked_checks() -> anyhow:
     Ok(())
 }
 
+#[test]
+fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> anyhow::Result<()> {
+    let snapshot =
+        zen_agent_app::build_readiness_snapshot_for_test(zen_agent_app::ReadinessBuildInput {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            checks: vec![zen_agent_app::build_mcp_static_readiness_check_for_test(
+                zen_agent_app::McpStaticReadinessInput {
+                    config_count: 2,
+                    enabled_count: 1,
+                    invalid_count: 1,
+                    conflict_count: 0,
+                    server_states: vec![
+                        "docs:ready_static".to_owned(),
+                        "bad:blocked".to_owned(),
+                    ],
+                    next_actions: vec!["Fix invalid MCP config bad.toml.".to_owned()],
+                },
+            )],
+        })?;
+
+    let mcp = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp check");
+
+    assert_eq!(mcp.category, "tools");
+    assert_eq!(mcp.state, "blocked");
+    assert_eq!(mcp.reason_code, "readiness.mcp.invalid_config");
+    assert!(mcp.evidence_json.contains("\"mcp_config_count\":2"));
+    assert!(mcp
+        .evidence_json
+        .contains("\"mcp_static_check_side_effects\":\"none\""));
+    assert_eq!(snapshot.side_effects, "none");
+    Ok(())
+}
+
 #[tokio::test]
 async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
 ) -> anyhow::Result<()> {
@@ -180,6 +218,51 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
         after_budget.consumed_tool_units
     );
     assert_eq!(before_approvals.len(), after_approvals.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_mcp_static_check_reads_config_without_starting_external_processes(
+) -> anyhow::Result<()> {
+    let workspace = unique_workspace("mcp-static-readiness")?;
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+display_name = "Docs Server"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+env_keys = ["DOCS_TOKEN"]
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some("mcp config static check".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let mcp = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp static check exists");
+
+    assert_eq!(snapshot.side_effects, "none");
+    assert_eq!(mcp.reason_code, "readiness.mcp.static_ready");
+    assert!(mcp.evidence_json.contains("\"mcp_config_count\":1"));
+    assert!(mcp.evidence_json.contains("\"mcp_enabled_count\":1"));
+    assert!(mcp.evidence_json.contains("docs:ready_static"));
     Ok(())
 }
 

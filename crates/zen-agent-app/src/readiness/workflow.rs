@@ -109,6 +109,16 @@ pub struct PathReadinessInput {
     pub path_preview_present: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpStaticReadinessInput {
+    pub config_count: usize,
+    pub enabled_count: usize,
+    pub invalid_count: usize,
+    pub conflict_count: usize,
+    pub server_states: Vec<String>,
+    pub next_actions: Vec<String>,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -520,6 +530,58 @@ pub fn build_path_readiness_check(input: PathReadinessInput) -> ReadinessCheckSn
             "path_preview_present": input.path_preview_present,
             "path_state": path_state,
             "normalized_path_hint": normalized_path_hint,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_mcp_static_readiness_check(
+    input: McpStaticReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.mcp.invalid_config",
+            "one or more MCP configs are invalid",
+            input.next_actions.first().cloned(),
+        )
+    } else if input.enabled_count == 0 {
+        (
+            ReadinessState::Ready,
+            "readiness.mcp.none_enabled",
+            "no enabled MCP stdio servers configured",
+            None,
+        )
+    } else if input.conflict_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.mcp.conflicts_present",
+            "MCP config has static conflicts that must be resolved before visibility",
+            input.next_actions.first().cloned(),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.mcp.static_ready",
+            "MCP stdio read-only configs are statically valid",
+            None,
+        )
+    };
+
+    readiness_check(
+        "mcp.static_config",
+        ReadinessCheckCategory::Tools,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "mcp_config_count": input.config_count,
+            "mcp_enabled_count": input.enabled_count,
+            "mcp_invalid_count": input.invalid_count,
+            "mcp_conflict_count": input.conflict_count,
+            "mcp_server_states": input.server_states,
+            "mcp_static_check_side_effects": ReadinessSideEffectMode::None.as_str(),
+            "mcp_next_actions": input.next_actions,
         }),
         next_action,
     )

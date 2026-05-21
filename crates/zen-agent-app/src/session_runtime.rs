@@ -123,12 +123,13 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_path_readiness_check,
+            build_mcp_static_readiness_check,
             build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
             build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
             build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
-            SkillReadinessSkip, ToolReadinessInput,
+            McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
+            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
+            ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::{
@@ -808,6 +809,9 @@ where
             requested_tool_conflicted,
             hidden_reason_codes,
         }));
+        checks.push(build_mcp_static_readiness_check(
+            self.load_mcp_static_readiness_input(),
+        ));
         let (skill_input, skill_resolution_for_prompt) = self
             .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
             .await?;
@@ -903,6 +907,50 @@ where
             session_id: request.session_id,
             checks,
         })
+    }
+
+    fn load_mcp_static_readiness_input(&self) -> McpStaticReadinessInput {
+        let mcp_dir = self.workspace_root.join(".zen-agent").join("mcp");
+        match zen_agent_adapters::load_mcp_server_configs_from_dir(&mcp_dir) {
+            Ok(report) => McpStaticReadinessInput {
+                config_count: report.configs.len() + report.errors.len(),
+                enabled_count: report.configs.iter().filter(|config| config.enabled).count(),
+                invalid_count: report.errors.len(),
+                conflict_count: 0,
+                server_states: report
+                    .configs
+                    .iter()
+                    .map(|config| {
+                        if config.enabled {
+                            format!("{}:ready_static", config.server_id)
+                        } else {
+                            format!("{}:disabled", config.server_id)
+                        }
+                    })
+                    .chain(
+                        report
+                            .errors
+                            .iter()
+                            .map(|error| format!("{}:blocked", error.file_name)),
+                    )
+                    .collect(),
+                next_actions: report
+                    .errors
+                    .iter()
+                    .map(|error| {
+                        format!("Fix invalid MCP config {}: {}", error.file_name, error.message)
+                    })
+                    .collect(),
+            },
+            Err(error) => McpStaticReadinessInput {
+                config_count: 0,
+                enabled_count: 0,
+                invalid_count: 1,
+                conflict_count: 0,
+                server_states: vec!["mcp_config_loader:blocked".to_owned()],
+                next_actions: vec![format!("Fix MCP config directory access: {error}")],
+            },
+        }
     }
 
     pub async fn create_stewardship_goal(
