@@ -5,7 +5,8 @@ use uuid::Uuid;
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
+    CompactionCheckpointRecord, SessionContextProjectionRecord, SessionId,
+    ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -44,6 +45,20 @@ impl ContextProjectionStorePort for EmptyProjectionStore {
     ) -> Result<Option<ToolOutputContextProjectionRecord>> {
         Ok(None)
     }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        Ok(checkpoint)
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -73,6 +88,20 @@ impl ContextProjectionStorePort for FailingProjectionStore {
         &self,
         _tool_call_id: &str,
     ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        Ok(None)
+    }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        Ok(checkpoint)
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
         Ok(None)
     }
 }

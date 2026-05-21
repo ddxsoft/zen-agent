@@ -8,9 +8,13 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{FilesystemSkillCatalog, SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
+    CompressionLayer, ModelMessage, SessionId, SessionLifecycleState, SessionRecord,
 };
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, StewardshipStorePort};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort, SessionStorePort,
+    StewardshipStorePort,
+};
 
 use zen_agent_app::{
     build_basic_readiness_snapshot_for_test, BasicReadinessInput, ReadinessCheckSnapshot,
@@ -1357,6 +1361,56 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
     assert_eq!(
         snapshot.latest_recovery_path.as_deref(),
         Some("latest_recovery_path: projection=PERSISTED memory_recall=OK")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() -> Result<()> {
+    let db_url = temp_db_url("compaction-checkpoint-diagnostics");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let session = SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: now,
+        updated_at: now,
+    };
+    store.create_session(session.clone()).await?;
+    let checkpoint = CompactionCheckpointRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::Microcompact,
+        "threshold_warn",
+        1,
+        3,
+        4096,
+        1024,
+        1200,
+        320,
+        "retain_decisions",
+        "drop_repeated_tool_noise",
+        None,
+        None,
+    )?;
+    let checkpoint_id = checkpoint.evidence.checkpoint_id.0.to_string();
+
+    store.insert_compaction_checkpoint(checkpoint).await?;
+
+    let diagnostics = zen_agent_app::build_latest_compaction_checkpoint_diagnostics_for_test(
+        &store,
+        &session.session_id,
+    )
+    .await?;
+
+    assert_eq!(
+        diagnostics.checkpoint_id.as_deref(),
+        Some(checkpoint_id.as_str())
+    );
+    assert_eq!(diagnostics.layer.as_deref(), Some("microcompact"));
+    assert_eq!(
+        diagnostics.trigger_reason.as_deref(),
+        Some("threshold_warn")
     );
     Ok(())
 }

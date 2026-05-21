@@ -99,6 +99,10 @@ pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
 pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
+pub use session::diagnostics::{
+    build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,
+    LatestCompactionCheckpointDiagnosticsSnapshot,
+};
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
