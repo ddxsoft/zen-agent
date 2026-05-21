@@ -1,7 +1,8 @@
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
-    McpConnectionStatus, McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
-    McpResourceDescriptor, McpToolDescriptor,
+    McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest, McpInvokeToolResult,
+    McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
+    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
 
 #[test]
@@ -48,4 +49,40 @@ fn mcp_tool_and_resource_descriptors_carry_catalog_metadata() {
     assert_eq!(tool.input_schema_json.contains("query"), true);
     assert_eq!(tool.read_only, true);
     assert_eq!(resource.content_type.as_deref(), Some("text/markdown"));
+}
+
+#[test]
+fn mcp_read_and_invoke_requests_carry_runtime_bounds() {
+    let read = McpReadResourceRequest {
+        server_id: "docs".to_owned(),
+        resource_uri: "mcp://docs/file:///README.md".to_owned(),
+        max_result_bytes: 4096,
+    };
+    let invoke = McpInvokeToolRequest {
+        server_id: "docs".to_owned(),
+        raw_tool_name: "search_docs".to_owned(),
+        input_json: serde_json::json!({ "query": "policy" }).to_string(),
+        max_result_bytes: 8192,
+    };
+    let read_result = McpReadResourceResult {
+        content_json: serde_json::json!({ "contents": [] }).to_string(),
+        original_bytes: 12000,
+        returned_bytes: 4096,
+        truncated: true,
+        server_id: "docs".to_owned(),
+        resource_uri: "mcp://docs/file:///README.md".to_owned(),
+    };
+    let invoke_result = McpInvokeToolResult {
+        output_json: serde_json::json!({ "content": [] }).to_string(),
+        original_bytes: 9000,
+        returned_bytes: 8192,
+        truncated: true,
+        server_id: "docs".to_owned(),
+        raw_tool_name: "search_docs".to_owned(),
+    };
+
+    assert_eq!(read.max_result_bytes, 4096);
+    assert_eq!(invoke.max_result_bytes, 8192);
+    assert!(read_result.truncated);
+    assert!(invoke_result.truncated);
 }

@@ -20,6 +20,7 @@ pub struct McpListResourcesRequest {
 pub struct McpReadResourceRequest {
     pub server_id: String,
     pub resource_uri: String,
+    pub max_result_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub struct McpInvokeToolRequest {
     pub server_id: String,
     pub raw_tool_name: String,
     pub input_json: String,
+    pub max_result_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +59,8 @@ pub struct McpReadResourceResult {
     pub original_bytes: usize,
     pub returned_bytes: usize,
     pub truncated: bool,
+    pub server_id: String,
+    pub resource_uri: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +69,8 @@ pub struct McpInvokeToolResult {
     pub original_bytes: usize,
     pub returned_bytes: usize,
     pub truncated: bool,
+    pub server_id: String,
+    pub raw_tool_name: String,
 }
 
 #[async_trait]
