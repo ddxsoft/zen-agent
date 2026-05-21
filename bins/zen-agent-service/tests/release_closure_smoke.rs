@@ -1184,6 +1184,60 @@ fn v0_6_0_release_closure_links_backend_filesystem_boundary_limitations_and_roll
     assert!(rollback.contains("tool output projections"));
 }
 
+#[test]
+fn v0_6_1_release_closure_links_readiness_json_shell_path_limits_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.1/2026-05-21-zen-agent-v0.6.1-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.1/2026-05-21-zen-agent-v0.6.1-development-milestones.md",
+    );
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.1/2026-05-21-zen-agent-v0.6.1-design.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-rollback-boundary.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    for milestone in ["V0.6.1-M1", "V0.6.1-M2", "V0.6.1-M3", "V0.6.1-M4"] {
+        assert!(closure.contains(milestone), "missing {milestone}");
+    }
+    for term in [
+        "service-owned readiness snapshot",
+        "side-effect-free dry-run",
+        "DiagnosticsControl.GetReadiness",
+        "zen readiness --json",
+        "shell/path hardening",
+        "readiness.path.sensitive_path",
+        "readiness.shell",
+    ] {
+        assert!(closure.contains(term), "missing {term}");
+    }
+    assert!(closure.contains("## Deferred Capabilities"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(closure.contains("v0.6.1.5 Entry Criteria"));
+
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.1-release-closure.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.1-operator-guide.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.1-known-limitations.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.1-rollback-boundary.md"));
+
+    assert!(design.contains("Dry-run Readiness + Shell/Path Hardening"));
+    assert!(operator.contains("zen readiness --json"));
+    assert!(operator.contains("GetReadiness"));
+    assert!(limitations.contains("no MCP"));
+    assert!(limitations.contains("no credential pool"));
+    assert!(limitations.contains("no write/patch/git mutation"));
+    assert!(limitations.contains("no long-session microcompact"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("Older clients may ignore readiness fields"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

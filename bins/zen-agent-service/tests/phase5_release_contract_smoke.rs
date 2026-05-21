@@ -539,3 +539,43 @@ fn v0_6_0_m4_docs_freeze_release_closure_operator_limits_rollback_and_matrix() {
     assert!(hermes.contains("workspace text grep"));
     assert!(hermes.contains("No Hermes parity claim"));
 }
+
+#[test]
+fn v0_6_1_m4_docs_freeze_readiness_operator_limits_rollback_and_matrix() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.1/2026-05-21-zen-agent-v0.6.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.1/2026-05-21-zen-agent-v0.6.1-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1-rollback-boundary.md");
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(
+        milestones.contains("### V0.6.1-M4：Release closure, operator docs, and rollback boundary")
+    );
+    assert!(milestones.contains(
+        "2026-05-21-zen-agent-v0.6.1-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+
+    assert!(matrix.contains("| `v0.6.1` | readiness snapshot foundation | `V0.6.1-M1`"));
+    assert!(matrix.contains("| `v0.6.1` | provider prompt tool skill policy sandbox budget readiness checks | `V0.6.1-M2`"));
+    assert!(matrix.contains("| `v0.6.1` | shell/path hardening and readiness JSON surface | `V0.6.1-M3`"));
+    assert!(matrix.contains("| `v0.6.1` | release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.1-M4`"));
+
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("readiness:"));
+    assert!(operator.contains("side_effects: none"));
+    assert!(limitations.contains("no plugin-provided tools"));
+    assert!(rollback.contains("readiness JSON fields"));
+    assert!(hermes.contains("dry-run readiness"));
+    assert!(hermes.contains("operator JSON readiness"));
+    assert!(hermes.contains("No Hermes parity claim"));
+}
