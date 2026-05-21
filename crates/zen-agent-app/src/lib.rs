@@ -83,7 +83,9 @@ pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
 pub use readiness::workflow::{
-    build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test, BasicReadinessInput,
+    build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
+    build_readiness_snapshot as build_readiness_snapshot_for_test,
+    readiness_check as readiness_check_for_test, BasicReadinessInput, ReadinessBuildInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

@@ -61,6 +61,49 @@ fn readiness_snapshot_builder_marks_missing_requested_session_blocked() -> anyho
     Ok(())
 }
 
+#[test]
+fn readiness_snapshot_builder_aggregates_warning_and_blocked_checks() -> anyhow::Result<()> {
+    let snapshot = zen_agent_app::build_readiness_snapshot_for_test(
+        zen_agent_app::ReadinessBuildInput {
+            workspace_id: "default".to_owned(),
+            session_id: Some("session-1".to_owned()),
+            checks: vec![
+                zen_agent_app::readiness_check_for_test(
+                    "provider.capabilities",
+                    zen_agent_domain::ReadinessCheckCategory::Provider,
+                    zen_agent_domain::ReadinessState::Warning,
+                    "readiness.provider.streaming_unsupported",
+                    "streaming is unsupported",
+                    serde_json::json!({"streaming_state":"unsupported"}),
+                    Some("Continue without streaming or choose a streaming-capable model.".to_owned()),
+                ),
+                zen_agent_app::readiness_check_for_test(
+                    "policy.sandbox_budget",
+                    zen_agent_domain::ReadinessCheckCategory::Budget,
+                    zen_agent_domain::ReadinessState::Blocked,
+                    "readiness.budget.exhausted",
+                    "session tool budget is exhausted",
+                    serde_json::json!({"consumed_tool_units":1,"max_tool_units":1}),
+                    Some("Start a new session or increase the session tool budget.".to_owned()),
+                ),
+            ],
+        },
+    )?;
+
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(snapshot.summary.ready_count, 0);
+    assert_eq!(snapshot.summary.warning_count, 1);
+    assert_eq!(snapshot.summary.blocked_count, 1);
+    assert_eq!(
+        snapshot.next_actions,
+        vec![
+            "Continue without streaming or choose a streaming-capable model.".to_owned(),
+            "Start a new session or increase the session tool budget.".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
 ) -> anyhow::Result<()> {
