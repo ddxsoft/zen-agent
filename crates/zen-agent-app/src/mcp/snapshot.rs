@@ -10,3 +10,43 @@ pub struct McpResourceReadSnapshot {
     pub reason: String,
     pub audit_json: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerDiagnosticsSnapshot {
+    pub server_id: String,
+    pub connection_state: String,
+    pub tool_count: u32,
+    pub resource_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpResourceReadOutcomeSnapshot {
+    pub server_id: String,
+    pub normalized_resource_uri: String,
+    pub outcome: String,
+    pub returned_bytes: u32,
+    pub truncated: bool,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolInvokeOutcomeSnapshot {
+    pub server_id: String,
+    pub normalized_tool_name: String,
+    pub raw_tool_name: String,
+    pub outcome: String,
+    pub returned_bytes: u32,
+    pub truncated: bool,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRuntimeDiagnosticsSnapshot {
+    pub configured_server_count: u32,
+    pub active_connection_count: u32,
+    pub degraded_connection_count: u32,
+    pub conflict_count: u32,
+    pub servers: Vec<McpServerDiagnosticsSnapshot>,
+    pub latest_resource_read: Option<McpResourceReadOutcomeSnapshot>,
+    pub latest_tool_invoke: Option<McpToolInvokeOutcomeSnapshot>,
+}

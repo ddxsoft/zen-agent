@@ -1,4 +1,5 @@
 use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
+use crate::mcp::snapshot::McpRuntimeDiagnosticsSnapshot;
 use zen_agent_domain::ApprovalSafetyContext;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +82,7 @@ pub struct ToolDiagnosticsSnapshot {
     pub toolsets: Vec<String>,
     pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
     pub conflicts: Vec<ToolRegistryConflictSnapshot>,
+    pub mcp_runtime: Option<McpRuntimeDiagnosticsSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

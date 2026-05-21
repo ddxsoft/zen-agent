@@ -267,6 +267,26 @@ read_only = true
 }
 
 #[tokio::test]
+async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
+        unique_workspace("mcp-runtime-diagnostics")?,
+    )
+    .await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let mcp = diagnostics.mcp_runtime.expect("mcp diagnostics");
+
+    assert_eq!(mcp.configured_server_count, 1);
+    assert_eq!(mcp.active_connection_count, 1);
+    assert_eq!(mcp.degraded_connection_count, 0);
+    assert_eq!(mcp.servers[0].server_id, "docs");
+    assert_eq!(mcp.servers[0].tool_count, 1);
+    assert_eq!(mcp.latest_resource_read, None);
+    assert_eq!(mcp.latest_tool_invoke, None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evidence() -> Result<()>
 {
     let db_url = temp_db_url("m3-readiness-compression-evidence");

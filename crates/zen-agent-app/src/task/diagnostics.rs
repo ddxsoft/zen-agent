@@ -9,6 +9,7 @@ use crate::task::{
     },
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
+use crate::mcp::diagnostics::build_mcp_runtime_diagnostics_snapshot;
 
 pub(crate) fn build_tool_diagnostics_snapshot(
     registered_tools: Vec<ToolSpec>,
@@ -31,6 +32,7 @@ pub(crate) fn build_tool_diagnostics_snapshot(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
+    let mcp_runtime = build_mcp_runtime_diagnostics_snapshot(&registered_tools, &conflicts);
 
     let tools = registered_tools
         .into_iter()
@@ -82,6 +84,7 @@ pub(crate) fn build_tool_diagnostics_snapshot(
         toolsets,
         tools,
         conflicts: conflict_snapshots,
+        mcp_runtime,
     }
 }
 
@@ -120,6 +123,7 @@ mod tests {
         assert_eq!(snapshot.registered_tool_count, 2);
         assert_eq!(snapshot.visible_tool_count, 1);
         assert_eq!(snapshot.conflict_count, 0);
+        assert_eq!(snapshot.mcp_runtime, None);
         assert_eq!(snapshot.toolsets, vec!["core"]);
         assert_eq!(snapshot.tools[0].name, "native.echo");
         assert_eq!(snapshot.tools[0].visibility_reason_code, VISIBLE);
@@ -161,5 +165,26 @@ mod tests {
         assert_eq!(fs.required_sandbox_capabilities, vec!["workspace_read"]);
         assert_eq!(fs.source, "static_builtin");
         assert_eq!(fs.availability, "available");
+    }
+
+    #[test]
+    fn tool_diagnostics_projects_mcp_runtime_summary() {
+        let registered = vec![tool("mcp.docs.search_docs")
+            .with_backend(zen_agent_domain::ToolBackend::McpStdio)];
+        let resolution = resolve_visible_tools(
+            registered.clone(),
+            VisibleToolResolverContext {
+                sandbox_capabilities: vec!["mcp_stdio".to_owned()],
+                ..VisibleToolResolverContext::default()
+            },
+        );
+
+        let snapshot = build_tool_diagnostics_snapshot(registered, resolution, Vec::new());
+
+        let mcp = snapshot.mcp_runtime.expect("mcp diagnostics");
+        assert_eq!(mcp.configured_server_count, 1);
+        assert_eq!(mcp.active_connection_count, 1);
+        assert_eq!(mcp.servers[0].server_id, "docs");
+        assert_eq!(mcp.servers[0].tool_count, 1);
     }
 }
