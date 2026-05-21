@@ -1,7 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
+    CompactionCheckpointRecord, SessionContextProjectionRecord, SessionId,
+    ToolOutputContextProjectionRecord,
 };
 
 #[async_trait]
@@ -25,4 +26,14 @@ pub trait ContextProjectionStorePort: Send + Sync {
         &self,
         tool_call_id: &str,
     ) -> Result<Option<ToolOutputContextProjectionRecord>>;
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord>;
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>>;
 }

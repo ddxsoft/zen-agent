@@ -4,9 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId, SessionLifecycleState,
-    SessionRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord,
+    CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionId,
+    SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::{ContextProjectionStorePort, SessionStorePort};
 
@@ -195,6 +195,45 @@ async fn sqlite_compaction_evidence_persists_separately_from_original_tool_outpu
     assert_eq!(loaded.original_output_json, "{\"stdout\":\"full output\"}");
     assert_eq!(loaded.compacted_output_json, "{\"stdout\":\"summary\"}");
     assert_eq!(loaded.evidence.rule.as_str(), "shell_output_head_tail");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_compaction_checkpoint_persists_latest_checkpoint_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v0615-m1-checkpoint");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+
+    store.create_session(session.clone()).await?;
+    let record = CompactionCheckpointRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::Microcompact,
+        "threshold_warn",
+        2,
+        8,
+        4096,
+        1024,
+        1200,
+        320,
+        "retain_decisions",
+        "drop_repeated_tool_noise",
+        None,
+        None,
+    )?;
+    let checkpoint_id = record.evidence.checkpoint_id.clone();
+
+    store.insert_compaction_checkpoint(record).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_latest_compaction_checkpoint(&session.session_id)
+        .await?
+        .expect("checkpoint should survive reopen");
+
+    assert_eq!(loaded.evidence.checkpoint_id, checkpoint_id);
+    assert_eq!(loaded.evidence.layer.as_str(), "microcompact");
+    assert_eq!(loaded.evidence.trigger_reason, "threshold_warn");
     Ok(())
 }
 

@@ -1079,6 +1079,31 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS compaction_checkpoints (
+            checkpoint_id TEXT PRIMARY KEY NOT NULL,
+            session_id TEXT NOT NULL,
+            layer TEXT NOT NULL,
+            trigger_reason TEXT NOT NULL,
+            source_sequence_start INTEGER NOT NULL,
+            source_sequence_end INTEGER NOT NULL,
+            input_bytes INTEGER NOT NULL,
+            output_bytes INTEGER NOT NULL,
+            input_units INTEGER NOT NULL,
+            output_units INTEGER NOT NULL,
+            retention_policy TEXT NOT NULL,
+            dropped_policy TEXT NOT NULL,
+            source_projection_id TEXT,
+            retry_attempt_id TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(session_id) REFERENCES sessions(session_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
     ensure_column(
         pool,
         "session_context_projections",
@@ -1373,6 +1398,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_tool_output_context_projections_session_created
         ON tool_output_context_projections(session_id, created_at DESC, projection_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_compaction_checkpoints_session_created
+        ON compaction_checkpoints(session_id, created_at DESC, checkpoint_id DESC);
         "#,
     )
     .execute(pool)

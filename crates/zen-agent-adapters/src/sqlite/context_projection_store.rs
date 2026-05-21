@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
+    CompressionLayer, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
     ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::ContextProjectionStorePort;
@@ -154,6 +155,90 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
 
         row.map(map_tool_output_projection_row).transpose()
     }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        checkpoint.validate()?;
+        let evidence = &checkpoint.evidence;
+        sqlx::query(
+            r#"
+            INSERT INTO compaction_checkpoints (
+                checkpoint_id,
+                session_id,
+                layer,
+                trigger_reason,
+                source_sequence_start,
+                source_sequence_end,
+                input_bytes,
+                output_bytes,
+                input_units,
+                output_units,
+                retention_policy,
+                dropped_policy,
+                source_projection_id,
+                retry_attempt_id,
+                created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "#,
+        )
+        .bind(evidence.checkpoint_id.0.to_string())
+        .bind(evidence.session_id.0.to_string())
+        .bind(evidence.layer.as_str())
+        .bind(evidence.trigger_reason.clone())
+        .bind(evidence.source_sequence_start)
+        .bind(evidence.source_sequence_end)
+        .bind(i64::try_from(evidence.input_bytes)?)
+        .bind(i64::try_from(evidence.output_bytes)?)
+        .bind(i64::try_from(evidence.input_units)?)
+        .bind(i64::try_from(evidence.output_units)?)
+        .bind(evidence.retention_policy.clone())
+        .bind(evidence.dropped_policy.clone())
+        .bind(evidence.source_projection_id.clone())
+        .bind(evidence.retry_attempt_id.clone())
+        .bind(format_timestamp(evidence.created_at)?)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(checkpoint)
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT
+                checkpoint_id,
+                session_id,
+                layer,
+                trigger_reason,
+                source_sequence_start,
+                source_sequence_end,
+                input_bytes,
+                output_bytes,
+                input_units,
+                output_units,
+                retention_policy,
+                dropped_policy,
+                source_projection_id,
+                retry_attempt_id,
+                created_at
+            FROM compaction_checkpoints
+            WHERE session_id = ?1
+            ORDER BY created_at DESC, checkpoint_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(map_compaction_checkpoint_row).transpose()
+    }
 }
 
 fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
@@ -192,4 +277,47 @@ fn map_tool_output_projection_row(
         evidence: serde_json::from_str(row.get::<&str, _>("evidence_json"))?,
         created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
     })
+}
+
+fn map_compaction_checkpoint_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<CompactionCheckpointRecord> {
+    let input_bytes: i64 = row.get("input_bytes");
+    let output_bytes: i64 = row.get("output_bytes");
+    let input_units: i64 = row.get("input_units");
+    let output_units: i64 = row.get("output_units");
+    let record = CompactionCheckpointRecord {
+        evidence: CompactionCheckpointEvidence {
+            checkpoint_id: CompactionCheckpointId(Uuid::parse_str(
+                row.get::<&str, _>("checkpoint_id"),
+            )?),
+            session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+            layer: parse_compression_layer(row.get::<&str, _>("layer"))?,
+            trigger_reason: row.get("trigger_reason"),
+            source_sequence_start: row.get("source_sequence_start"),
+            source_sequence_end: row.get("source_sequence_end"),
+            input_bytes: usize::try_from(input_bytes)?,
+            output_bytes: usize::try_from(output_bytes)?,
+            input_units: usize::try_from(input_units)?,
+            output_units: usize::try_from(output_units)?,
+            retention_policy: row.get("retention_policy"),
+            dropped_policy: row.get("dropped_policy"),
+            source_projection_id: row.get("source_projection_id"),
+            retry_attempt_id: row.get("retry_attempt_id"),
+            created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        },
+    };
+    record.validate()?;
+    Ok(record)
+}
+
+fn parse_compression_layer(value: &str) -> Result<CompressionLayer> {
+    match value {
+        "none" => Ok(CompressionLayer::None),
+        "tool_output_compaction" => Ok(CompressionLayer::ToolOutputCompaction),
+        "microcompact" => Ok(CompressionLayer::Microcompact),
+        "session_memory_checkpoint" => Ok(CompressionLayer::SessionMemoryCheckpoint),
+        "reactive_retry_compaction" => Ok(CompressionLayer::ReactiveRetryCompaction),
+        other => Err(anyhow::anyhow!("unknown compression layer: {other}")),
+    }
 }
