@@ -44,6 +44,69 @@ async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::R
 }
 
 #[tokio::test]
+async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -> anyhow::Result<()>
+{
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let before = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session before readiness");
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let after = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session after readiness");
+
+    assert_eq!(snapshot.session_id.as_deref(), Some(started.session_id.as_str()));
+    assert_eq!(snapshot.workspace_id, started.workspace_id);
+    assert_eq!(snapshot.overall_state, "ready");
+    assert_eq!(
+        snapshot.checks[0].reason_code,
+        "readiness.foundation.session_loaded"
+    );
+    assert_eq!(before.lifecycle_state, after.lifecycle_state);
+    assert_eq!(before.runtime_event_count, after.runtime_event_count);
+    assert_eq!(before.latest_task_id, after.latest_task_id);
+    assert_eq!(
+        before.latest_approval_request_id,
+        after.latest_approval_request_id
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let missing_session_id = uuid::Uuid::new_v4().to_string();
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(missing_session_id.clone()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    assert_eq!(snapshot.session_id.as_deref(), Some(missing_session_id.as_str()));
+    assert_eq!(snapshot.workspace_id, "default");
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(
+        snapshot.checks[0].reason_code,
+        "readiness.foundation.session_not_found"
+    );
+    assert_eq!(snapshot.summary.blocked_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_exclusive() -> Result<()>
 {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
