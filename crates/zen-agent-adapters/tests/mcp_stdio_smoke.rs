@@ -106,3 +106,29 @@ async fn mcp_stdio_fake_transport_initializes_and_lists_catalog() -> Result<()> 
     assert_eq!(resources[0].uri, "file:///README.md");
     Ok(())
 }
+
+#[tokio::test]
+async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
+    let client = McpStdioClient::new(vec![McpStdioServerConfig {
+        server_id: "bad".to_owned(),
+        command: "definitely-missing-mcp-command".to_owned(),
+        args: Vec::new(),
+        working_dir: None,
+        timeout_secs: 1,
+    }]);
+
+    let error = client
+        .initialize(McpInitializeRequest {
+            server_id: "bad".to_owned(),
+        })
+        .await
+        .expect_err("startup should fail");
+
+    assert!(error
+        .to_string()
+        .contains("failed to start MCP stdio server"));
+    let status = client.connection_status("bad").await?;
+    assert_eq!(status.state, "degraded");
+    assert!(status.message.len() <= 2048);
+    Ok(())
+}

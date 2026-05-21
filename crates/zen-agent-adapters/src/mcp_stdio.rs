@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use tokio::process::Command;
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
@@ -127,6 +128,22 @@ impl McpStdioClient {
                 message: "not initialized".to_owned(),
             }))
     }
+
+    fn set_status(&self, status: McpConnectionStatus) {
+        self.statuses
+            .lock()
+            .expect("mcp status mutex")
+            .insert(status.server_id.clone(), status);
+    }
+}
+
+fn bounded_message(message: impl AsRef<str>) -> String {
+    let message = message.as_ref();
+    if message.len() > 2048 {
+        format!("{}...[truncated]", &message[..2048])
+    } else {
+        message.to_owned()
+    }
 }
 
 #[async_trait]
@@ -139,13 +156,50 @@ impl McpClientPort for McpStdioClient {
                 state: McpConnectionState::Ready.as_str().to_owned(),
                 message: "fake MCP server initialized".to_owned(),
             };
-            self.statuses
-                .lock()
-                .expect("mcp status mutex")
-                .insert(request.server_id, status.clone());
+            self.set_status(status.clone());
             return Ok(status);
         }
-        self.configured_status(&request.server_id)
+
+        let config = self
+            .configs
+            .get(&request.server_id)
+            .ok_or_else(|| anyhow!("unknown MCP server: {}", request.server_id))?;
+        let mut command = Command::new(&config.command);
+        command.args(&config.args);
+        if let Some(working_dir) = &config.working_dir {
+            command.current_dir(working_dir);
+        }
+        command
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        match command.spawn() {
+            Ok(mut child) => {
+                let _ = child.kill().await;
+                let status = McpConnectionStatus {
+                    server_id: request.server_id,
+                    state: McpConnectionState::Degraded.as_str().to_owned(),
+                    message: "MCP stdio protocol initialization is not implemented in M2"
+                        .to_owned(),
+                };
+                self.set_status(status.clone());
+                Err(anyhow!(status.message))
+            }
+            Err(error) => {
+                let message = bounded_message(format!(
+                    "failed to start MCP stdio server {}: {error}",
+                    request.server_id
+                ));
+                let status = McpConnectionStatus {
+                    server_id: request.server_id,
+                    state: McpConnectionState::Degraded.as_str().to_owned(),
+                    message: message.clone(),
+                };
+                self.set_status(status);
+                Err(anyhow!(message))
+            }
+        }
     }
 
     async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
