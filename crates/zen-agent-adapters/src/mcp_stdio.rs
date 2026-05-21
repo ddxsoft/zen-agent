@@ -68,6 +68,20 @@ pub struct McpStdioClient {
 struct FakeMcpCatalog {
     tools: Vec<McpToolDescriptor>,
     resources: Vec<McpResourceDescriptor>,
+    resource_contents: Vec<FakeMcpResourceContent>,
+    tool_outputs: Vec<FakeMcpToolOutput>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FakeMcpResourceContent {
+    pub uri: String,
+    pub content_json: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FakeMcpToolOutput {
+    pub raw_tool_name: String,
+    pub output_json: String,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +109,16 @@ impl McpStdioClient {
         tools: Vec<McpToolDescriptor>,
         resources: Vec<McpResourceDescriptor>,
     ) -> Self {
+        Self::fake_for_test_with_runtime(server_id, tools, resources, Vec::new(), Vec::new())
+    }
+
+    pub fn fake_for_test_with_runtime(
+        server_id: impl Into<String>,
+        tools: Vec<McpToolDescriptor>,
+        resources: Vec<McpResourceDescriptor>,
+        resource_contents: Vec<FakeMcpResourceContent>,
+        tool_outputs: Vec<FakeMcpToolOutput>,
+    ) -> Self {
         let server_id = server_id.into();
         let config = McpStdioServerConfig {
             server_id: server_id.clone(),
@@ -104,7 +128,15 @@ impl McpStdioClient {
             timeout_secs: 1,
         };
         let mut catalogs = BTreeMap::new();
-        catalogs.insert(server_id, FakeMcpCatalog { tools, resources });
+        catalogs.insert(
+            server_id,
+            FakeMcpCatalog {
+                tools,
+                resources,
+                resource_contents,
+                tool_outputs,
+            },
+        );
         Self {
             configs: Arc::new([(config.server_id.clone(), config)].into_iter().collect()),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
@@ -144,6 +176,150 @@ fn bounded_message(message: impl AsRef<str>) -> String {
     } else {
         message.to_owned()
     }
+}
+
+fn bound_json_output(raw: String, max_result_bytes: usize) -> (String, usize, usize, bool) {
+    let original_bytes = raw.len();
+    if max_result_bytes == 0 {
+        let bounded = serde_json::json!({
+            "contract_kind": "mcp_output_truncated",
+            "content_prefix": "",
+            "truncated": true
+        })
+        .to_string();
+        let returned_bytes = bounded.len();
+        return (bounded, original_bytes, returned_bytes, true);
+    }
+    if original_bytes <= max_result_bytes {
+        return (raw, original_bytes, original_bytes, false);
+    }
+
+    let mut end = max_result_bytes.min(raw.len());
+    while !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    let bounded = serde_json::json!({
+        "contract_kind": "mcp_output_truncated",
+        "content_prefix": &raw[..end],
+        "truncated": true
+    })
+    .to_string();
+    let returned_bytes = bounded.len();
+    (bounded, original_bytes, returned_bytes, true)
+}
+
+fn build_json_rpc_request(method: &str, params: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params
+    })
+}
+
+#[allow(dead_code)]
+fn extract_json_rpc_result(response: serde_json::Value) -> Result<serde_json::Value> {
+    if let Some(error) = response.get("error") {
+        return Err(anyhow!("MCP JSON-RPC error: {error}"));
+    }
+    response
+        .get("result")
+        .cloned()
+        .ok_or_else(|| anyhow!("missing MCP JSON-RPC result"))
+}
+
+#[allow(dead_code)]
+fn map_tools_list_result(result: serde_json::Value) -> Result<Vec<McpToolDescriptor>> {
+    let tools = result
+        .get("tools")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| anyhow!("missing MCP tools list"))?;
+    Ok(tools
+        .iter()
+        .map(|tool| McpToolDescriptor {
+            name: tool
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            description: tool
+                .get("description")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            input_schema_json: tool
+                .get("inputSchema")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({ "type": "object" }))
+                .to_string(),
+            read_only: tool
+                .get("annotations")
+                .and_then(|annotations| annotations.get("readOnlyHint"))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false),
+        })
+        .collect())
+}
+
+#[allow(dead_code)]
+fn map_resources_list_result(result: serde_json::Value) -> Result<Vec<McpResourceDescriptor>> {
+    let resources = result
+        .get("resources")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| anyhow!("missing MCP resources list"))?;
+    Ok(resources
+        .iter()
+        .map(|resource| McpResourceDescriptor {
+            uri: resource
+                .get("uri")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            name: resource
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            content_type: resource
+                .get("mimeType")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned),
+        })
+        .collect())
+}
+
+#[allow(dead_code)]
+fn map_resource_read_result(
+    result: serde_json::Value,
+    request: &McpReadResourceRequest,
+) -> Result<McpReadResourceResult> {
+    let (content_json, original_bytes, returned_bytes, truncated) =
+        bound_json_output(result.to_string(), request.max_result_bytes);
+    Ok(McpReadResourceResult {
+        content_json,
+        original_bytes,
+        returned_bytes,
+        truncated,
+        server_id: request.server_id.clone(),
+        resource_uri: request.resource_uri.clone(),
+    })
+}
+
+#[allow(dead_code)]
+fn map_tool_call_result(
+    result: serde_json::Value,
+    request: &McpInvokeToolRequest,
+) -> Result<McpInvokeToolResult> {
+    let (output_json, original_bytes, returned_bytes, truncated) =
+        bound_json_output(result.to_string(), request.max_result_bytes);
+    Ok(McpInvokeToolResult {
+        output_json,
+        original_bytes,
+        returned_bytes,
+        truncated,
+        server_id: request.server_id.clone(),
+        raw_tool_name: request.raw_tool_name.clone(),
+    })
 }
 
 #[async_trait]
@@ -237,13 +413,72 @@ impl McpClientPort for McpStdioClient {
 
     async fn read_resource(
         &self,
-        _request: McpReadResourceRequest,
+        request: McpReadResourceRequest,
     ) -> Result<McpReadResourceResult> {
-        Err(anyhow!("MCP read_resource is deferred to v0.6.2 M3"))
+        let status = self.configured_status(&request.server_id)?;
+        if let McpClientMode::Fake(catalogs) = self.mode.as_ref() {
+            if status.state != McpConnectionState::Ready.as_str() {
+                return Err(anyhow!("MCP server is not initialized"));
+            }
+            let catalog = catalogs
+                .get(&request.server_id)
+                .ok_or_else(|| anyhow!("unknown MCP server: {}", request.server_id))?;
+            let content = catalog
+                .resource_contents
+                .iter()
+                .find(|content| content.uri == request.resource_uri)
+                .ok_or_else(|| anyhow!("unknown MCP resource: {}", request.resource_uri))?;
+            let (content_json, original_bytes, returned_bytes, truncated) =
+                bound_json_output(content.content_json.clone(), request.max_result_bytes);
+            return Ok(McpReadResourceResult {
+                content_json,
+                original_bytes,
+                returned_bytes,
+                truncated,
+                server_id: request.server_id,
+                resource_uri: request.resource_uri,
+            });
+        }
+
+        let _request = build_json_rpc_request(
+            "resources/read",
+            serde_json::json!({ "uri": request.resource_uri }),
+        );
+        Err(anyhow!("MCP read_resource stdio protocol is not implemented yet"))
     }
 
-    async fn invoke_tool(&self, _request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
-        Err(anyhow!("MCP invoke_tool is deferred to v0.6.2 M3"))
+    async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
+        let status = self.configured_status(&request.server_id)?;
+        if let McpClientMode::Fake(catalogs) = self.mode.as_ref() {
+            if status.state != McpConnectionState::Ready.as_str() {
+                return Err(anyhow!("MCP server is not initialized"));
+            }
+            let catalog = catalogs
+                .get(&request.server_id)
+                .ok_or_else(|| anyhow!("unknown MCP server: {}", request.server_id))?;
+            let output = catalog
+                .tool_outputs
+                .iter()
+                .find(|output| output.raw_tool_name == request.raw_tool_name)
+                .ok_or_else(|| anyhow!("unknown MCP tool: {}", request.raw_tool_name))?;
+            let (output_json, original_bytes, returned_bytes, truncated) =
+                bound_json_output(output.output_json.clone(), request.max_result_bytes);
+            return Ok(McpInvokeToolResult {
+                output_json,
+                original_bytes,
+                returned_bytes,
+                truncated,
+                server_id: request.server_id,
+                raw_tool_name: request.raw_tool_name,
+            });
+        }
+
+        let input_json: serde_json::Value = serde_json::from_str(&request.input_json)?;
+        let _request = build_json_rpc_request(
+            "tools/call",
+            serde_json::json!({ "name": request.raw_tool_name, "arguments": input_json }),
+        );
+        Err(anyhow!("MCP invoke_tool stdio protocol is not implemented yet"))
     }
 
     async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus> {

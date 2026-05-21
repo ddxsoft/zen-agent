@@ -25,7 +25,8 @@ pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
 };
 pub use mcp_stdio::{
-    decode_mcp_json_rpc_frame, encode_mcp_json_rpc_frame, McpStdioClient, McpStdioServerConfig,
+    decode_mcp_json_rpc_frame, encode_mcp_json_rpc_frame, FakeMcpResourceContent,
+    FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
 };
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,

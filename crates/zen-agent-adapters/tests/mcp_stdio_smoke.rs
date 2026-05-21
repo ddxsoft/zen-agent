@@ -1,9 +1,11 @@
 use anyhow::Result;
-use zen_agent_adapters::{McpStdioClient, McpStdioServerConfig};
+use zen_agent_adapters::{
+    FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
+};
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
-    McpClientPort, McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
-    McpResourceDescriptor, McpToolDescriptor,
+    McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListResourcesRequest,
+    McpListToolsRequest, McpReadResourceRequest, McpResourceDescriptor, McpToolDescriptor,
 };
 
 #[tokio::test]
@@ -104,6 +106,81 @@ async fn mcp_stdio_fake_transport_initializes_and_lists_catalog() -> Result<()> 
     assert_eq!(tools[0].name, "search_docs");
     assert_eq!(tools[0].read_only, true);
     assert_eq!(resources[0].uri, "file:///README.md");
+    Ok(())
+}
+
+#[tokio::test]
+async fn fake_mcp_server_reads_resource_with_bounded_output() -> Result<()> {
+    let client = McpStdioClient::fake_for_test_with_runtime(
+        "docs",
+        Vec::new(),
+        vec![McpResourceDescriptor {
+            uri: "file:///README.md".to_owned(),
+            name: "Readme".to_owned(),
+            content_type: Some("text/markdown".to_owned()),
+        }],
+        vec![FakeMcpResourceContent {
+            uri: "file:///README.md".to_owned(),
+            content_json: serde_json::json!({ "text": "abcdef" }).to_string(),
+        }],
+        Vec::new(),
+    );
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+
+    let result = client
+        .read_resource(McpReadResourceRequest {
+            server_id: "docs".to_owned(),
+            resource_uri: "file:///README.md".to_owned(),
+            max_result_bytes: 10,
+        })
+        .await?;
+
+    assert_eq!(result.server_id, "docs");
+    assert_eq!(result.resource_uri, "file:///README.md");
+    assert!(result.returned_bytes <= 10 || result.truncated);
+    assert!(result.content_json.contains("text") || result.content_json.contains("truncated"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fake_mcp_server_invokes_tool_with_bounded_output() -> Result<()> {
+    let client = McpStdioClient::fake_for_test_with_runtime(
+        "docs",
+        vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({ "type": "object" }).to_string(),
+            read_only: true,
+        }],
+        Vec::new(),
+        Vec::new(),
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "search_docs".to_owned(),
+            output_json: serde_json::json!({ "matches": ["abcdef"] }).to_string(),
+        }],
+    );
+    client
+        .initialize(McpInitializeRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+
+    let result = client
+        .invoke_tool(McpInvokeToolRequest {
+            server_id: "docs".to_owned(),
+            raw_tool_name: "search_docs".to_owned(),
+            input_json: serde_json::json!({ "query": "abc" }).to_string(),
+            max_result_bytes: 16,
+        })
+        .await?;
+
+    assert_eq!(result.server_id, "docs");
+    assert_eq!(result.raw_tool_name, "search_docs");
+    assert!(result.returned_bytes <= 16 || result.truncated);
     Ok(())
 }
 
