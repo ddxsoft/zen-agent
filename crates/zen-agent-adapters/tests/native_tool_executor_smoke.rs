@@ -6,6 +6,41 @@ use zen_agent_ports::{
     ToolOutputCompactorPort,
 };
 
+#[test]
+fn native_shell_classifier_detects_interactive_and_long_running_commands() {
+    assert_eq!(
+        zen_agent_adapters::classify_shell_command_for_test("vim Cargo.toml").classification,
+        "interactive_suspected"
+    );
+    assert_eq!(
+        zen_agent_adapters::classify_shell_command_for_test("tail -f app.log").classification,
+        "long_running_suspected"
+    );
+}
+
+#[test]
+fn native_shell_classifier_detects_destructive_and_network_commands() {
+    assert_eq!(
+        zen_agent_adapters::classify_shell_command_for_test("rm -rf target").classification,
+        "destructive_suspected"
+    );
+    assert_eq!(
+        zen_agent_adapters::classify_shell_command_for_test("curl https://example.com")
+            .classification,
+        "network_suspected"
+    );
+}
+
+#[test]
+fn native_shell_classifier_marks_simple_commands_safe() {
+    let classification = zen_agent_adapters::classify_shell_command_for_test("cargo test -q");
+    assert_eq!(classification.classification, "safe_non_interactive");
+    assert_eq!(
+        classification.reason_code,
+        "readiness.shell.safe_non_interactive"
+    );
+}
+
 #[tokio::test]
 async fn native_echo_tool_returns_structured_json_output() -> Result<()> {
     let executor = NativeToolExecutor::for_p4_m3();

@@ -10,6 +10,13 @@ use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPor
 #[derive(Debug, Default, Clone)]
 pub struct NativeToolExecutor;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShellCommandClassification {
+    pub classification: String,
+    pub reason_code: String,
+    pub hint: String,
+}
+
 const MAX_FILE_READ_BYTES: usize = 65_536;
 const MAX_FILE_WRITE_BYTES: usize = 65_536;
 const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
@@ -36,6 +43,90 @@ impl NativeToolExecutor {
     pub fn for_p4_m3() -> Self {
         Self
     }
+}
+
+pub fn classify_shell_command(command: &str) -> ShellCommandClassification {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return shell_classification(
+            "unknown",
+            "readiness.shell.unknown",
+            "Provide a non-empty shell command before execution.",
+        );
+    }
+
+    let lower = trimmed.to_ascii_lowercase();
+    if contains_any_token(
+        &lower,
+        &["vim", "nano", "less", "more", "ssh", "python", "node", "irb", "ghci", "psql"],
+    ) {
+        return shell_classification(
+            "interactive_suspected",
+            "readiness.shell.interactive_suspected",
+            "Use a non-interactive command or pass explicit flags/input.",
+        );
+    }
+    if lower.contains("tail -f")
+        || starts_with_any_token(&lower, &["watch", "sleep", "start-sleep"])
+    {
+        return shell_classification(
+            "long_running_suspected",
+            "readiness.shell.long_running_suspected",
+            "Use a bounded command or add an explicit timeout/limit.",
+        );
+    }
+    if lower.contains("rm -rf")
+        || lower.contains("remove-item -recurse")
+        || lower.contains("del /s")
+        || starts_with_any_token(&lower, &["format", "mkfs"])
+    {
+        return shell_classification(
+            "destructive_suspected",
+            "readiness.shell.destructive_suspected",
+            "Review destructive filesystem effects before requesting approval.",
+        );
+    }
+    if starts_with_any_token(&lower, &["curl", "wget", "invoke-webrequest", "scp"])
+        || lower.contains("git clone")
+        || lower.contains("npm install")
+        || lower.contains("cargo install")
+    {
+        return shell_classification(
+            "network_suspected",
+            "readiness.shell.network_suspected",
+            "Network commands may require policy or sandbox review.",
+        );
+    }
+
+    shell_classification(
+        "safe_non_interactive",
+        "readiness.shell.safe_non_interactive",
+        "Command appears non-interactive; normal approval and sandbox policy still apply.",
+    )
+}
+
+fn shell_classification(
+    classification: &str,
+    reason_code: &str,
+    hint: &str,
+) -> ShellCommandClassification {
+    ShellCommandClassification {
+        classification: classification.to_owned(),
+        reason_code: reason_code.to_owned(),
+        hint: hint.to_owned(),
+    }
+}
+
+fn contains_any_token(command: &str, tokens: &[&str]) -> bool {
+    tokens.iter().any(|token| starts_with_token(command, token) || command.contains(&format!(" {token} ")))
+}
+
+fn starts_with_any_token(command: &str, tokens: &[&str]) -> bool {
+    tokens.iter().any(|token| starts_with_token(command, token))
+}
+
+fn starts_with_token(command: &str, token: &str) -> bool {
+    command == token || command.starts_with(&format!("{token} "))
 }
 
 #[derive(Debug, Deserialize)]

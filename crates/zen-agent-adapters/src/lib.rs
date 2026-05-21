@@ -20,8 +20,9 @@ pub use policy::{
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
-    LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor,
+    classify_shell_command as classify_shell_command_for_test, BuiltinToolOutputCompactor,
+    CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
+    NativeAndLegacyToolExecutor, NativeToolExecutor, ShellCommandClassification,
     StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
