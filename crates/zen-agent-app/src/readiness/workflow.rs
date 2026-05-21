@@ -43,6 +43,21 @@ pub struct ToolReadinessInput {
     pub hidden_reason_codes: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillReadinessInput {
+    pub requested_skill_names: Vec<String>,
+    pub attached_skill_names: Vec<String>,
+    pub skipped: Vec<SkillReadinessSkip>,
+    pub missing_skill_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillReadinessSkip {
+    pub skill_name: String,
+    pub reason_code: String,
+    pub reason: String,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -192,6 +207,59 @@ pub fn build_tool_readiness_check(input: ToolReadinessInput) -> ReadinessCheckSn
             "requested_tool_visible": input.requested_tool_visible,
             "requested_tool_conflicted": input.requested_tool_conflicted,
             "hidden_reason_codes": input.hidden_reason_codes,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_skill_readiness_check(input: SkillReadinessInput) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if !input.missing_skill_names.is_empty() {
+        (
+            ReadinessState::Blocked,
+            "readiness.skills.requested_skill_missing",
+            "one or more requested skills were not found",
+            Some("Install, import, or remove the missing requested skill.".to_owned()),
+        )
+    } else if !input.skipped.is_empty() && !input.requested_skill_names.is_empty() {
+        (
+            ReadinessState::Blocked,
+            "readiness.skills.requested_skill_not_attachable",
+            "one or more requested skills cannot attach",
+            Some("Fix skill setup/readiness or remove the requested skill.".to_owned()),
+        )
+    } else if input.requested_skill_names.is_empty() {
+        (
+            ReadinessState::Ready,
+            "readiness.skills.none_requested",
+            "no explicit skills requested",
+            None,
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.skills.ready",
+            "requested skills are attachable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "skills.requested",
+        ReadinessCheckCategory::Skills,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "requested_skill_count": input.requested_skill_names.len(),
+            "requested_skill_names": input.requested_skill_names,
+            "attached_count": input.attached_skill_names.len(),
+            "attached_skill_names": input.attached_skill_names,
+            "skipped": input.skipped.iter().map(|skip| serde_json::json!({
+                "skill_name": skip.skill_name,
+                "reason_code": skip.reason_code,
+                "reason": skip.reason,
+            })).collect::<Vec<_>>(),
+            "missing_skill_names": input.missing_skill_names,
         }),
         next_action,
     )

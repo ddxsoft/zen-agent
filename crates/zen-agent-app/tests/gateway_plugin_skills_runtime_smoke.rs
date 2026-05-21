@@ -396,6 +396,91 @@ SECRET_VALUE_MUST_NOT_LEAK body should not load.
 }
 
 #[tokio::test]
+async fn readiness_reports_requested_attachable_skill_ready_without_model_call() -> Result<()> {
+    let fixture = SkillPackageFixture::new("readiness-skill-ready")?;
+    fixture.write_skill(
+        "ready",
+        r#"---
+name: skill.ready
+description: Ready skill.
+version: 1.0.0
+category: test
+---
+READY_SKILL_BODY_SHOULD_NOT_LOAD_IN_READINESS
+"#,
+    )?;
+    let model = TestRecordingChatModel::default();
+    let service = fixture.build_service(model.clone()).await?;
+    let started = service.start_session().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            skill_names: vec!["skill.ready".to_owned()],
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let skill = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.requested")
+        .expect("skill check");
+    assert_eq!(skill.state, "ready");
+    assert_eq!(skill.reason_code, "readiness.skills.ready");
+    assert!(skill.evidence_json.contains("\"requested_skill_count\":1"));
+    assert!(skill.evidence_json.contains("\"attached_count\":1"));
+    assert!(!skill
+        .evidence_json
+        .contains("READY_SKILL_BODY_SHOULD_NOT_LOAD_IN_READINESS"));
+    assert!(model.captured_messages().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_setup_needed_requested_skill_without_secret_values() -> Result<()> {
+    let fixture = SkillPackageFixture::new("readiness-skill-setup")?;
+    fixture.write_skill(
+        "needs-secret",
+        r#"---
+name: skill.needs-secret
+description: Needs setup.
+version: 1.0.0
+category: setup
+required_config:
+  - secrets.api_key
+---
+SECRET_VALUE_MUST_NOT_LEAK
+"#,
+    )?;
+    let model = TestRecordingChatModel::default();
+    let service = fixture.build_service(model.clone()).await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            skill_names: vec!["skill.needs-secret".to_owned()],
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let skill = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.requested")
+        .expect("skill check");
+    assert_eq!(skill.state, "blocked");
+    assert_eq!(
+        skill.reason_code,
+        "readiness.skills.requested_skill_not_attachable"
+    );
+    assert!(skill.evidence_json.contains("setup_needed"));
+    assert!(skill.evidence_json.contains("secrets.api_key"));
+    assert!(!skill.evidence_json.contains("SECRET_VALUE_MUST_NOT_LEAK"));
+    assert!(model.captured_messages().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn disabled_skill_remains_visible_but_is_not_attached() -> Result<()> {
     let fixture = SkillPackageFixture::new("disabled")?;
     fixture.write_skill(

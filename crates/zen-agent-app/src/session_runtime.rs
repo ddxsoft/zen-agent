@@ -123,8 +123,9 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_provider_readiness_check,
-            build_readiness_snapshot, build_tool_readiness_check, BasicReadinessInput,
-            ProviderReadinessInput, ReadinessBuildInput, ToolReadinessInput,
+            build_readiness_snapshot, build_skill_readiness_check, build_tool_readiness_check,
+            BasicReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
+            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::client_safe_relative_path,
@@ -797,6 +798,10 @@ where
             requested_tool_conflicted,
             hidden_reason_codes,
         }));
+        let skill_input = self
+            .resolve_skill_readiness(&workspace_id, &request.skill_names)
+            .await?;
+        checks.push(build_skill_readiness_check(skill_input));
 
         build_readiness_snapshot(ReadinessBuildInput {
             workspace_id,
@@ -4857,6 +4862,58 @@ where
             env,
         )
         .await
+    }
+
+    async fn resolve_skill_readiness(
+        &self,
+        workspace_id: &str,
+        skill_names: &[String],
+    ) -> Result<SkillReadinessInput> {
+        let mut missing_skill_names = Vec::new();
+        let mut present_skill_names = Vec::new();
+        for skill_name in skill_names {
+            if self
+                .extension_catalog
+                .get_skill_package(skill_name)
+                .await?
+                .is_some()
+            {
+                present_skill_names.push(skill_name.clone());
+            } else {
+                missing_skill_names.push(skill_name.clone());
+            }
+        }
+
+        let resolution = if present_skill_names.is_empty() {
+            SkillAttachmentResolution::default()
+        } else {
+            self.resolve_skill_attachments(workspace_id, &present_skill_names)
+                .await?
+        };
+
+        Ok(SkillReadinessInput {
+            requested_skill_names: skill_names.to_vec(),
+            attached_skill_names: resolution
+                .attached
+                .iter()
+                .filter(|attachment| {
+                    present_skill_names
+                        .iter()
+                        .any(|name| name == &attachment.skill_name)
+                })
+                .map(|attachment| attachment.skill_name.clone())
+                .collect(),
+            skipped: resolution
+                .skipped
+                .into_iter()
+                .map(|skip| SkillReadinessSkip {
+                    skill_name: skip.skill_name,
+                    reason_code: skip.reason_code,
+                    reason: skip.reason,
+                })
+                .collect(),
+            missing_skill_names,
+        })
     }
 
     async fn submit_prompt_for_session(

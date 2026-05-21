@@ -285,6 +285,32 @@ fn readiness_tool_check_blocks_requested_conflicted_tool() {
 }
 
 #[tokio::test]
+async fn readiness_blocks_missing_requested_skill_without_returning_transport_error() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            skill_names: vec!["skill.missing".to_owned()],
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let skill = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.requested")
+        .expect("skill check");
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(skill.state, "blocked");
+    assert_eq!(
+        skill.reason_code,
+        "readiness.skills.requested_skill_missing"
+    );
+    assert!(skill.evidence_json.contains("skill.missing"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service
