@@ -496,3 +496,46 @@ fn v0_5_3_m8_docs_freeze_release_closure_operator_limits_rollback_and_v0_6_entry
     assert!(design.contains("v0.5.3` release closure freezes proactive diagnostics"));
     assert!(design.contains("M7 defer boundary"));
 }
+
+#[test]
+fn v0_6_0_m4_docs_freeze_release_closure_operator_limits_rollback_and_matrix() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-rollback-boundary.md");
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(
+        milestones.contains("### V0.6.0-M4：Release closure, operator docs, and rollback boundary")
+    );
+    assert!(milestones.contains(
+        "2026-05-20-zen-agent-v0.6.0-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+
+    assert!(matrix.contains("| `v0.6.0` | backend dispatch foundation | `V0.6.0-M1`"));
+    assert!(matrix.contains("| `v0.6.0` | read-only filesystem list/glob tools | `V0.6.0-M2`"));
+    assert!(matrix
+        .contains("| `v0.6.0` | native filesystem grep and large output boundary | `V0.6.0-M3`"));
+    assert!(matrix.contains("| `v0.6.0` | release closure, operator docs, known limitations, and rollback boundary | `V0.6.0-M4`"));
+    assert!(matrix.contains("covered | M4 release closure frozen on 2026-05-20"));
+
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("tools: registered=8 visible=8 conflicts=0"));
+    assert!(operator.contains("tool_compaction: rule=json_field_prune"));
+    assert!(limitations.contains("no MCP stdio tool source"));
+    assert!(rollback.contains("native.fs.write approval requirements"));
+    assert!(hermes.contains("workspace file list"));
+    assert!(hermes.contains("workspace file glob"));
+    assert!(hermes.contains("workspace text grep"));
+    assert!(hermes.contains("No Hermes parity claim"));
+}

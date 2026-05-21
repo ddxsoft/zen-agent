@@ -1131,6 +1131,60 @@ fn v0_5_3_release_closure_links_proactive_runtime_evidence_limitations_and_rollb
     assert!(rollback.contains("Preserve During Rollback"));
 }
 
+#[test]
+fn v0_6_0_release_closure_links_backend_filesystem_boundary_limitations_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-development-milestones.md",
+    );
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-design.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-rollback-boundary.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    for milestone in ["V0.6.0-M1", "V0.6.0-M2", "V0.6.0-M3", "V0.6.0-M4"] {
+        assert!(closure.contains(milestone), "missing {milestone}");
+    }
+    for term in [
+        "backend-aware dispatch",
+        "native.fs.list",
+        "native.fs.glob",
+        "native.fs.grep",
+        "large output boundary",
+        "filesystem_grep_summary",
+        "JsonFieldPrune",
+        "registered=8",
+    ] {
+        assert!(closure.contains(term), "missing {term}");
+    }
+    assert!(closure.contains("## Deferred Capabilities"));
+    assert!(closure.contains("## v0.6.1 Entry Criteria"));
+
+    assert!(milestones.contains("2026-05-20-zen-agent-v0.6.0-release-closure.md"));
+    assert!(milestones.contains("2026-05-20-zen-agent-v0.6.0-operator-guide.md"));
+    assert!(milestones.contains("2026-05-20-zen-agent-v0.6.0-known-limitations.md"));
+    assert!(milestones.contains("2026-05-20-zen-agent-v0.6.0-rollback-boundary.md"));
+    assert!(milestones.contains("**状态：** 已实现。2026-05-20"));
+
+    assert!(design.contains("v0.6.0` release closure freezes backend dispatch"));
+    assert!(operator.contains("native.fs.grep"));
+    assert!(operator.contains("returned_bytes"));
+    assert!(operator.contains("GetSessionDiagnostics"));
+    assert!(limitations.contains("no write/patch/git mutation"));
+    assert!(limitations.contains("no artifact store productization"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("tool output projections"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
