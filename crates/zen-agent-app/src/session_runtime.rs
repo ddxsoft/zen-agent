@@ -123,8 +123,9 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_provider_readiness_check,
-            build_readiness_snapshot, build_skill_readiness_check, build_tool_readiness_check,
-            BasicReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
+            build_prompt_context_readiness_check, build_readiness_snapshot,
+            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
+            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
             SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
         },
     },
@@ -798,10 +799,19 @@ where
             requested_tool_conflicted,
             hidden_reason_codes,
         }));
-        let skill_input = self
-            .resolve_skill_readiness(&workspace_id, &request.skill_names)
+        let (skill_input, skill_resolution_for_prompt) = self
+            .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
             .await?;
         checks.push(build_skill_readiness_check(skill_input));
+        let prompt_input = self
+            .estimate_prompt_context_for_readiness(
+                session.as_ref(),
+                &workspace_id,
+                request.prompt_text.as_deref(),
+                &skill_resolution_for_prompt,
+            )
+            .await?;
+        checks.push(build_prompt_context_readiness_check(prompt_input));
 
         build_readiness_snapshot(ReadinessBuildInput {
             workspace_id,
@@ -4864,11 +4874,11 @@ where
         .await
     }
 
-    async fn resolve_skill_readiness(
+    async fn resolve_skill_readiness_with_resolution(
         &self,
         workspace_id: &str,
         skill_names: &[String],
-    ) -> Result<SkillReadinessInput> {
+    ) -> Result<(SkillReadinessInput, SkillAttachmentResolution)> {
         let mut missing_skill_names = Vec::new();
         let mut present_skill_names = Vec::new();
         for skill_name in skill_names {
@@ -4891,7 +4901,7 @@ where
                 .await?
         };
 
-        Ok(SkillReadinessInput {
+        let input = SkillReadinessInput {
             requested_skill_names: skill_names.to_vec(),
             attached_skill_names: resolution
                 .attached
@@ -4905,14 +4915,161 @@ where
                 .collect(),
             skipped: resolution
                 .skipped
-                .into_iter()
+                .iter()
                 .map(|skip| SkillReadinessSkip {
-                    skill_name: skip.skill_name,
-                    reason_code: skip.reason_code,
-                    reason: skip.reason,
+                    skill_name: skip.skill_name.clone(),
+                    reason_code: skip.reason_code.clone(),
+                    reason: skip.reason.clone(),
                 })
                 .collect(),
             missing_skill_names,
+        };
+        let resolution_for_prompt = if input.missing_skill_names.is_empty() {
+            resolution
+        } else {
+            SkillAttachmentResolution::default()
+        };
+        Ok((input, resolution_for_prompt))
+    }
+
+    async fn estimate_prompt_context_for_readiness(
+        &self,
+        session: Option<&SessionRecord>,
+        workspace_id: &str,
+        prompt_text: Option<&str>,
+        skill_resolution: &SkillAttachmentResolution,
+    ) -> Result<PromptContextReadinessInput> {
+        let prompt_text = prompt_text.unwrap_or_default();
+        let (
+            replay_events,
+            compressed_block,
+            used_compressed_projection,
+            through_sequence_no,
+            source_first,
+            source_last,
+            compression_reason,
+            recovery_base_note,
+        ) = if let Some(session) = session {
+            let prompt_context = load_or_rebuild_session_prompt_context(
+                &session.session_id,
+                workspace_id,
+                &self.runtime_event_store,
+                &self.context_projection_store,
+                &ContextCompressionPolicy::for_p4_m2(),
+            )
+            .await?;
+            let used_compressed_projection = prompt_context.compressed_block.is_some();
+            let replay_events = self
+                .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+                .await?;
+            let recovery_note = build_recovery_note(
+                &prompt_context,
+                MemoryRuntimeState::Skipped.as_note_str(),
+                0,
+                "readiness_estimate",
+                None,
+            );
+            (
+                replay_events,
+                prompt_context.compressed_block,
+                used_compressed_projection,
+                prompt_context.through_sequence_no,
+                prompt_context.source_first_sequence_no,
+                prompt_context.source_last_sequence_no,
+                prompt_context.compression_reason,
+                recovery_note,
+            )
+        } else {
+            (
+                Vec::new(),
+                None,
+                false,
+                None,
+                None,
+                None,
+                None,
+                "projection=none memory_recall=skipped memory_recall_count=0 memory_recall_note=no_session".to_owned(),
+            )
+        };
+
+        let memories = match session {
+            Some(session) => self
+                .memory_store
+                .list_memories_for_context(workspace_id, Some(&session.session_id))
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let (profile_facts, profile_context_state, profile_context_note) = match self
+            .profile_fact_store
+            .list_active_profile_facts_for_context(workspace_id, 16)
+            .await
+        {
+            Ok(profile_facts) if profile_facts.is_empty() => (
+                profile_facts,
+                "skipped".to_owned(),
+                "no_profile_facts".to_owned(),
+            ),
+            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
+            Err(_) => (
+                Vec::new(),
+                "degraded".to_owned(),
+                "fallback_without_profile".to_owned(),
+            ),
+        };
+        let skill_blocks = skill_resolution
+            .attached
+            .iter()
+            .flat_map(|attachment| attachment.blocks.clone())
+            .collect::<Vec<_>>();
+        let skill_index = load_skill_index_entries(&self.extension_catalog).await;
+        let memory_evidence_chunks = match session {
+            Some(session) => self
+                .retrieve_memory_evidence_for_prompt(session, 8)
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let mut recovery_note = recovery_base_note;
+        recovery_note.push_str(" profile_context=");
+        recovery_note.push_str(&profile_context_state);
+        recovery_note.push_str(" profile_facts=");
+        recovery_note.push_str(&profile_facts.len().to_string());
+        recovery_note.push_str(" profile_context_note=");
+        recovery_note.push_str(&profile_context_note);
+
+        let (_, mut trace) = assemble_turn_messages_with_trace(
+            workspace_id,
+            &memories,
+            &memory_evidence_chunks,
+            &profile_facts,
+            &skill_blocks,
+            &skill_index,
+            None,
+            compressed_block.as_deref(),
+            &replay_events,
+            prompt_text,
+            used_compressed_projection,
+            through_sequence_no,
+            source_first,
+            source_last,
+            compression_reason.as_deref(),
+            recovery_note,
+        )?;
+        trace.profile_context_state = profile_context_state.to_ascii_uppercase();
+
+        Ok(PromptContextReadinessInput {
+            used_context_units: trace.used_context_units,
+            max_context_units: trace.max_context_units,
+            pressure_state: trace.pressure_state,
+            memory_count: trace.memory_count,
+            profile_fact_count: trace.profile_fact_count,
+            skill_block_count: trace.skill_block_count,
+            replay_event_count: trace.replay_event_count,
+            used_compressed_projection: trace.used_compressed_projection,
+            projection_through_sequence_no: trace.projection_through_sequence_no,
+            profile_context_state: trace.profile_context_state,
+            recovery_note: trace.recovery_note,
         })
     }
 

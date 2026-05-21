@@ -58,6 +58,21 @@ pub struct SkillReadinessSkip {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptContextReadinessInput {
+    pub used_context_units: u32,
+    pub max_context_units: u32,
+    pub pressure_state: String,
+    pub memory_count: usize,
+    pub profile_fact_count: usize,
+    pub skill_block_count: usize,
+    pub replay_event_count: usize,
+    pub used_compressed_projection: bool,
+    pub projection_through_sequence_no: Option<i64>,
+    pub profile_context_state: String,
+    pub recovery_note: String,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -260,6 +275,59 @@ pub fn build_skill_readiness_check(input: SkillReadinessInput) -> ReadinessCheck
                 "reason": skip.reason,
             })).collect::<Vec<_>>(),
             "missing_skill_names": input.missing_skill_names,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_prompt_context_readiness_check(
+    input: PromptContextReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = match input.pressure_state.as_str() {
+        "CRITICAL" if !input.used_compressed_projection => (
+            ReadinessState::Blocked,
+            "readiness.prompt_context.pressure_critical",
+            "prompt/context pressure is critical and no compressed projection is active",
+            Some("Shorten the prompt or start a new session before execution.".to_owned()),
+        ),
+        "CRITICAL" => (
+            ReadinessState::Warning,
+            "readiness.prompt_context.pressure_critical_with_projection",
+            "prompt/context pressure is critical but a compressed projection is active",
+            Some("Inspect context projection quality before execution.".to_owned()),
+        ),
+        "WARN" => (
+            ReadinessState::Warning,
+            "readiness.prompt_context.pressure_warn",
+            "prompt/context pressure is elevated",
+            Some("Consider shortening the prompt or reducing attached context.".to_owned()),
+        ),
+        _ => (
+            ReadinessState::Ready,
+            "readiness.prompt_context.ok",
+            "prompt/context pressure is acceptable",
+            None,
+        ),
+    };
+
+    readiness_check(
+        "prompt.context",
+        ReadinessCheckCategory::Prompt,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "used_context_units": input.used_context_units,
+            "max_context_units": input.max_context_units,
+            "pressure_state": input.pressure_state,
+            "memory_count": input.memory_count,
+            "profile_fact_count": input.profile_fact_count,
+            "skill_block_count": input.skill_block_count,
+            "replay_event_count": input.replay_event_count,
+            "used_compressed_projection": input.used_compressed_projection,
+            "projection_through_sequence_no": input.projection_through_sequence_no,
+            "profile_context_state": input.profile_context_state,
+            "recovery_note": input.recovery_note,
         }),
         next_action,
     )

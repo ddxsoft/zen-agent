@@ -311,6 +311,82 @@ async fn readiness_blocks_missing_requested_skill_without_returning_transport_er
 }
 
 #[tokio::test]
+async fn readiness_reports_prompt_context_for_no_session_prompt_without_events() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some("hello prompt readiness".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let prompt = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context check");
+    assert_eq!(prompt.category, "prompt");
+    assert_eq!(prompt.state, "ready");
+    assert_eq!(prompt.reason_code, "readiness.prompt_context.ok");
+    assert!(prompt.evidence_json.contains("\"pressure_state\":\"OK\""));
+    assert!(prompt.evidence_json.contains("\"replay_event_count\":0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_warns_when_prompt_context_pressure_is_warn() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let long_prompt = "w".repeat(23_000);
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some(long_prompt),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let prompt = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context check");
+    assert_eq!(prompt.state, "warning");
+    assert_eq!(
+        prompt.reason_code,
+        "readiness.prompt_context.pressure_warn"
+    );
+    assert!(prompt.evidence_json.contains("\"pressure_state\":\"WARN\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_blocks_when_prompt_context_pressure_is_critical_without_recovery() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let critical_prompt = "c".repeat(30_000);
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            prompt_text: Some(critical_prompt),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let prompt = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context check");
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(prompt.state, "blocked");
+    assert_eq!(
+        prompt.reason_code,
+        "readiness.prompt_context.pressure_critical"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service
