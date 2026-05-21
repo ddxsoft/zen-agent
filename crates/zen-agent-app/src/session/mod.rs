@@ -4,6 +4,7 @@ pub mod service;
 pub mod snapshot;
 
 pub mod workflow {
+    pub mod compression;
     pub mod replay;
     pub mod resume_interrupt;
     pub mod skill_attachment;

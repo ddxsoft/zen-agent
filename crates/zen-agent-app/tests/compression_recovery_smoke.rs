@@ -5,8 +5,9 @@ use uuid::Uuid;
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, SessionContextProjectionRecord, SessionId,
-    ToolOutputContextProjectionRecord,
+    AssistantTurnCompletedPayload, CompactionCheckpointRecord, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload,
+    ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -104,6 +105,42 @@ impl ContextProjectionStorePort for FailingProjectionStore {
     ) -> Result<Option<CompactionCheckpointRecord>> {
         Ok(None)
     }
+}
+
+#[test]
+fn microcompact_workflow_summarizes_repeated_tool_noise_with_source_range() -> Result<()> {
+    let events = repeated_tool_noise_events_for_test()?;
+    let decision = zen_agent_app::build_microcompact_decision_for_test(&events)?
+        .expect("microcompact decision");
+
+    assert_eq!(decision.layer.as_str(), "microcompact");
+    assert_eq!(decision.source_sequence_start, 2);
+    assert_eq!(decision.source_sequence_end, 7);
+    assert!(decision.summary_text.contains("MICROCOMPACT CHECKPOINT"));
+    assert!(decision.summary_text.contains("repeated_tool_noise"));
+    assert!(decision.input_bytes > decision.output_bytes);
+    assert!(decision.input_units > decision.output_units);
+    assert!(decision.retained_fact_count >= 1);
+    assert!(decision.dropped_noise_count >= 1);
+    Ok(())
+}
+
+#[test]
+fn session_checkpoint_workflow_extracts_task_facts_without_profile_write() -> Result<()> {
+    let events = task_fact_events_for_test()?;
+    let decision = zen_agent_app::build_session_memory_checkpoint_decision_for_test(&events)?
+        .expect("session checkpoint decision");
+
+    assert_eq!(decision.layer.as_str(), "session_memory_checkpoint");
+    assert!(decision.summary_text.contains("SESSION MEMORY CHECKPOINT"));
+    assert!(decision.summary_text.contains("current_task_goal"));
+    assert!(decision.summary_text.contains("completed_steps"));
+    assert_eq!(
+        decision.retention_policy,
+        "retain_task_facts_constraints_decisions"
+    );
+    assert_eq!(decision.dropped_policy, "drop_repeated_low_fact_context");
+    Ok(())
 }
 
 #[tokio::test]
@@ -391,4 +428,103 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn repeated_tool_noise_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
+    let session_id = SessionId(Uuid::new_v4());
+    let mut events = vec![runtime_event(
+        &session_id,
+        1,
+        RuntimeEventKind::SessionStarted,
+        "{}".to_owned(),
+    )];
+
+    for sequence_no in 2..=7 {
+        events.push(runtime_event(
+            &session_id,
+            sequence_no,
+            RuntimeEventKind::ToolCallCompleted,
+            serde_json::to_string(&ToolCallCompletedPayload {
+                tool_call_id: format!("tool-{sequence_no}"),
+                task_id: format!("task-{sequence_no}"),
+                tool_name: "native.echo".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                output_json: serde_json::json!({
+                    "contract_kind": "tool_succeeded",
+                    "truncated": true,
+                    "stdout": "repeated_tool_noise repeated_tool_noise repeated_tool_noise repeated_tool_noise",
+                    "summary": "repeated_tool_noise"
+                })
+                .to_string(),
+            })?,
+        ));
+    }
+
+    Ok(events)
+}
+
+fn task_fact_events_for_test() -> Result<Vec<RuntimeEventRecord>> {
+    let session_id = SessionId(Uuid::new_v4());
+    Ok(vec![
+        runtime_event(
+            &session_id,
+            1,
+            RuntimeEventKind::SessionStarted,
+            "{}".to_owned(),
+        ),
+        runtime_event(
+            &session_id,
+            2,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text: "current_task_goal: implement M2 checkpoint workflow; constraint: do not write profile memory".to_owned(),
+            })?,
+        ),
+        runtime_event(
+            &session_id,
+            3,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text:
+                    "completed_steps: wrote failing tests and kept checkpoint summaries bounded"
+                        .to_owned(),
+            })?,
+        ),
+        runtime_event(
+            &session_id,
+            4,
+            RuntimeEventKind::UserPromptSubmitted,
+            serde_json::to_string(&UserPromptSubmittedPayload {
+                prompt_text:
+                    "decision: persist source-linked evidence only, no long-term memory/profile write"
+                        .to_owned(),
+            })?,
+        ),
+        runtime_event(
+            &session_id,
+            5,
+            RuntimeEventKind::AssistantTurnCompleted,
+            serde_json::to_string(&AssistantTurnCompletedPayload {
+                assistant_text:
+                    "completed_steps: implementation remains in session workflow compression module"
+                        .to_owned(),
+            })?,
+        ),
+    ])
+}
+
+fn runtime_event(
+    session_id: &SessionId,
+    sequence_no: i64,
+    event_kind: RuntimeEventKind,
+    payload_json: String,
+) -> RuntimeEventRecord {
+    RuntimeEventRecord {
+        event_id: RuntimeEventId(Uuid::new_v4()),
+        session_id: session_id.clone(),
+        sequence_no,
+        event_kind,
+        payload_json,
+        recorded_at: time::OffsetDateTime::now_utc(),
+    }
 }

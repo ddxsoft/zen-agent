@@ -1,0 +1,315 @@
+use anyhow::Result;
+use zen_agent_domain::{
+    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, ToolCallCompletedPayload, UserPromptSubmittedPayload,
+};
+
+const MAX_SUMMARY_BYTES: usize = 2 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressionWorkflowDecision {
+    pub layer: CompressionLayer,
+    pub trigger_reason: String,
+    pub source_sequence_start: i64,
+    pub source_sequence_end: i64,
+    pub input_bytes: usize,
+    pub output_bytes: usize,
+    pub input_units: usize,
+    pub output_units: usize,
+    pub retained_fact_count: usize,
+    pub dropped_noise_count: usize,
+    pub retention_policy: String,
+    pub dropped_policy: String,
+    pub summary_text: String,
+}
+
+pub fn build_microcompact_decision(
+    events: &[RuntimeEventRecord],
+) -> Result<Option<CompressionWorkflowDecision>> {
+    let mut tool_events = Vec::new();
+    let mut truncated_count = 0usize;
+    let mut repeated_noise_count = 0usize;
+
+    for event in events {
+        if event.event_kind != RuntimeEventKind::ToolCallCompleted {
+            continue;
+        }
+
+        let payload: ToolCallCompletedPayload = serde_json::from_str(&event.payload_json)?;
+        let normalized = normalize_noise_text(&payload.output_json);
+        if output_has_truncation_evidence(&payload.output_json) {
+            truncated_count += 1;
+        }
+        if normalized.contains("repeated_tool_noise")
+            || normalized.matches("noise").count() >= 3
+            || normalized.matches("diagnostic").count() >= 3
+        {
+            repeated_noise_count += 1;
+        }
+        tool_events.push((event, payload, normalized));
+    }
+
+    if tool_events.is_empty() || (truncated_count == 0 && repeated_noise_count < 2) {
+        return Ok(None);
+    }
+
+    let source_sequence_start = tool_events
+        .first()
+        .map(|(event, _, _)| event.sequence_no)
+        .unwrap_or(1);
+    let source_sequence_end = tool_events
+        .last()
+        .map(|(event, _, _)| event.sequence_no)
+        .unwrap_or(source_sequence_start);
+    let input_bytes = payload_bytes_for_range(events, source_sequence_start, source_sequence_end);
+    let retained_fact_count = tool_events
+        .iter()
+        .map(|(_, payload, _)| payload.tool_name.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        .max(1);
+    let dropped_noise_count = truncated_count.max(repeated_noise_count).max(1);
+    let trigger_reason = if truncated_count > 0 {
+        "truncated_tool_output"
+    } else {
+        "repeated_tool_noise"
+    };
+    let summary_text = bounded_summary(format!(
+        "MICROCOMPACT CHECKPOINT\n- layer=microcompact\n- trigger_reason={trigger_reason}\n- source_range={source_sequence_start}..{source_sequence_end}\n- retained_facts=tool_names:{}\n- dropped_noise=repeated_tool_noise count={dropped_noise_count}",
+        tool_events
+            .iter()
+            .map(|(_, payload, _)| payload.tool_name.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(",")
+    ));
+
+    Ok(Some(decision(
+        CompressionLayer::Microcompact,
+        trigger_reason,
+        source_sequence_start,
+        source_sequence_end,
+        input_bytes,
+        retained_fact_count,
+        dropped_noise_count,
+        "retain_tool_outcomes_and_compaction_evidence",
+        "drop_repeated_tool_noise",
+        summary_text,
+    )))
+}
+
+pub fn build_session_memory_checkpoint_decision(
+    events: &[RuntimeEventRecord],
+) -> Result<Option<CompressionWorkflowDecision>> {
+    let mut turn_events = Vec::new();
+    let mut facts = Vec::new();
+
+    for event in events {
+        match event.event_kind {
+            RuntimeEventKind::UserPromptSubmitted => {
+                let payload: UserPromptSubmittedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                collect_task_facts(&payload.prompt_text, &mut facts);
+                turn_events.push((event.sequence_no, payload.prompt_text));
+            }
+            RuntimeEventKind::AssistantTurnCompleted => {
+                let payload: AssistantTurnCompletedPayload =
+                    serde_json::from_str(&event.payload_json)?;
+                collect_task_facts(&payload.assistant_text, &mut facts);
+                turn_events.push((event.sequence_no, payload.assistant_text));
+            }
+            _ => {}
+        }
+    }
+
+    if turn_events.len() < 2 && facts.is_empty() {
+        return Ok(None);
+    }
+
+    let source_sequence_start = turn_events
+        .first()
+        .map(|(sequence_no, _)| *sequence_no)
+        .unwrap_or(1);
+    let source_sequence_end = turn_events
+        .last()
+        .map(|(sequence_no, _)| *sequence_no)
+        .unwrap_or(source_sequence_start);
+    let input_bytes = payload_bytes_for_range(events, source_sequence_start, source_sequence_end);
+    if facts.is_empty() {
+        facts.push("current_task_goal: continue current session task".to_owned());
+        facts.push("completed_steps: prior turns available in source range".to_owned());
+    }
+    facts.sort();
+    facts.dedup();
+
+    let summary_text = bounded_summary(format!(
+        "SESSION MEMORY CHECKPOINT\n- layer=session_memory_checkpoint\n- source_range={source_sequence_start}..{source_sequence_end}\n- current_task_goal={}\n- completed_steps={}\n- retained_fact_count={}",
+        fact_value(&facts, "current_task_goal").unwrap_or("continue current session task"),
+        fact_value(&facts, "completed_steps").unwrap_or("prior turns available in source range"),
+        facts.len()
+    ));
+
+    Ok(Some(decision(
+        CompressionLayer::SessionMemoryCheckpoint,
+        "task_fact_checkpoint",
+        source_sequence_start,
+        source_sequence_end,
+        input_bytes,
+        facts.len().max(1),
+        turn_events.len().saturating_sub(facts.len()).max(1),
+        "retain_task_facts_constraints_decisions",
+        "drop_repeated_low_fact_context",
+        summary_text,
+    )))
+}
+
+pub fn checkpoint_record_from_decision(
+    session_id: SessionId,
+    decision: &CompressionWorkflowDecision,
+    source_projection_id: Option<String>,
+) -> Result<CompactionCheckpointRecord> {
+    CompactionCheckpointRecord::new(
+        session_id,
+        decision.layer,
+        decision.trigger_reason.clone(),
+        decision.source_sequence_start,
+        decision.source_sequence_end,
+        decision.input_bytes,
+        decision.output_bytes,
+        decision.input_units,
+        decision.output_units,
+        decision.retention_policy.clone(),
+        decision.dropped_policy.clone(),
+        source_projection_id,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decision(
+    layer: CompressionLayer,
+    trigger_reason: impl Into<String>,
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+    input_bytes: usize,
+    retained_fact_count: usize,
+    dropped_noise_count: usize,
+    retention_policy: impl Into<String>,
+    dropped_policy: impl Into<String>,
+    summary_text: String,
+) -> CompressionWorkflowDecision {
+    let input_bytes = input_bytes.max(summary_text.len() + 1);
+    let output_bytes = summary_text.len().min(input_bytes.saturating_sub(1));
+    let input_units = approximate_units(input_bytes).max(approximate_units(output_bytes) + 1);
+    let output_units = approximate_units(output_bytes);
+
+    CompressionWorkflowDecision {
+        layer,
+        trigger_reason: trigger_reason.into(),
+        source_sequence_start,
+        source_sequence_end,
+        input_bytes,
+        output_bytes,
+        input_units,
+        output_units,
+        retained_fact_count,
+        dropped_noise_count,
+        retention_policy: retention_policy.into(),
+        dropped_policy: dropped_policy.into(),
+        summary_text,
+    }
+}
+
+fn output_has_truncation_evidence(output_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(output_json)
+        .ok()
+        .map(|value| {
+            value
+                .get("truncated")
+                .and_then(|flag| flag.as_bool())
+                .unwrap_or(false)
+                || value
+                    .get("stdout_truncated")
+                    .and_then(|flag| flag.as_bool())
+                    .unwrap_or(false)
+                || value
+                    .get("stderr_truncated")
+                    .and_then(|flag| flag.as_bool())
+                    .unwrap_or(false)
+        })
+        .unwrap_or_else(|| output_json.contains("truncated"))
+}
+
+fn normalize_noise_text(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+}
+
+fn collect_task_facts(text: &str, facts: &mut Vec<String>) {
+    for key in [
+        "current_task_goal",
+        "completed_steps",
+        "constraint",
+        "constraints",
+        "decision",
+    ] {
+        if let Some(value) = extract_labeled_value(text, key) {
+            facts.push(format!("{key}: {value}"));
+        }
+    }
+}
+
+fn extract_labeled_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let start = text.find(key)?;
+    let after_key = &text[start + key.len()..];
+    let value = after_key.strip_prefix(':')?.trim();
+    let end = value.find(';').unwrap_or(value.len());
+    let value = value[..end].trim();
+    (!value.is_empty()).then_some(value)
+}
+
+fn fact_value<'a>(facts: &'a [String], key: &str) -> Option<&'a str> {
+    facts
+        .iter()
+        .find_map(|fact| fact.strip_prefix(&format!("{key}: ")))
+}
+
+fn payload_bytes_for_range(
+    events: &[RuntimeEventRecord],
+    source_sequence_start: i64,
+    source_sequence_end: i64,
+) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            event.sequence_no >= source_sequence_start && event.sequence_no <= source_sequence_end
+        })
+        .map(|event| event.payload_json.len())
+        .sum::<usize>()
+        .max(1)
+}
+
+fn approximate_units(bytes: usize) -> usize {
+    (bytes / 4).max(1)
+}
+
+fn bounded_summary(summary: String) -> String {
+    if summary.len() <= MAX_SUMMARY_BYTES {
+        return summary;
+    }
+
+    let mut end = MAX_SUMMARY_BYTES;
+    while !summary.is_char_boundary(end) {
+        end -= 1;
+    }
+    summary[..end].to_owned()
+}

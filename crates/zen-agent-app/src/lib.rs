@@ -107,6 +107,12 @@ pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
+pub use session::workflow::compression::{
+    build_microcompact_decision as build_microcompact_decision_for_test,
+    build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
+    checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
+    CompressionWorkflowDecision,
+};
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use session::workflow::submit_prompt::render_channel_prompt_evidence;
 pub use session_runtime::SessionRuntimeAppService;
