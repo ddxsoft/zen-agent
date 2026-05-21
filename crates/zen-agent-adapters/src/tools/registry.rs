@@ -288,6 +288,17 @@ impl StaticToolRegistry {
             ]),
         }
     }
+
+    pub fn for_v0_6_2_m2_with_mcp_sources(mcp_sources: Vec<ToolRegistrySource>) -> Self {
+        let mut sources = vec![
+            StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+            LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+        ];
+        sources.extend(mcp_sources);
+        Self {
+            inner: CompositeToolRegistry::from_sources(sources),
+        }
+    }
 }
 
 impl Default for StaticToolRegistry {

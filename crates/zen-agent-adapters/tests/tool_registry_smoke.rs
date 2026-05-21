@@ -438,3 +438,59 @@ async fn static_registry_compatibility_wrapper_uses_composite_sources() -> Resul
     assert_eq!(legacy[0].name, "legacy.echo");
     Ok(())
 }
+
+#[tokio::test]
+async fn composite_registry_merges_mcp_source_with_static_sources() -> Result<()> {
+    let mcp = ToolRegistrySource {
+        source_name: "mcp:docs".to_owned(),
+        tools: vec![ToolSpec::native(
+            "mcp.docs.search_docs",
+            "Search docs",
+            ToolInputSchema::object(vec![("query".to_owned(), "json".to_owned())]),
+        )
+        .with_backend(ToolBackend::McpStdio)
+        .with_category(ToolCategory::Integration)
+        .with_permission_level(ToolPermissionLevel::Read)
+        .with_toolset("mcp:docs")
+        .with_required_sandbox_capabilities(vec!["mcp_stdio".to_owned()])],
+    };
+    let registry = StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![mcp]);
+
+    let tools = registry.list_tools(ToolSpecQuery::all()).await?;
+
+    assert_eq!(tools.len(), 9);
+    assert!(tools.iter().any(|tool| tool.name == "mcp.docs.search_docs"));
+    assert!(registry.list_conflicts().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_conflicts_hide_duplicate_mcp_tools() -> Result<()> {
+    let mcp_a = ToolRegistrySource {
+        source_name: "mcp:a".to_owned(),
+        tools: vec![ToolSpec::native(
+            "mcp.shared.search",
+            "Search",
+            ToolInputSchema::object(Vec::new()),
+        )],
+    };
+    let mcp_b = ToolRegistrySource {
+        source_name: "mcp:b".to_owned(),
+        tools: vec![ToolSpec::native(
+            "mcp.shared.search",
+            "Search duplicate",
+            ToolInputSchema::object(Vec::new()),
+        )],
+    };
+    let registry = StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![mcp_a, mcp_b]);
+
+    assert!(registry.get_tool("mcp.shared.search").await?.is_none());
+    let conflicts = registry.list_conflicts().await?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].tool_name, "mcp.shared.search");
+    assert_eq!(
+        conflicts[0].source_names,
+        vec!["mcp:a".to_owned(), "mcp:b".to_owned()]
+    );
+    Ok(())
+}
