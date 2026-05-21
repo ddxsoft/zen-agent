@@ -1219,6 +1219,46 @@ message GetTaskDiagnosticsReply {
   optional DraftFollowUpResumeSnapshot draft_follow_up_resume = 11;
 }
 
+message GetReadinessRequest {
+  optional string session_id = 1;
+  string prompt_text = 2;
+  repeated string skill_names = 3;
+  string shell_command = 4;
+  string path = 5;
+}
+
+message ReadinessCheckSnapshot {
+  string check_id = 1;
+  string category = 2;
+  string state = 3;
+  string reason_code = 4;
+  string message = 5;
+  string evidence_json = 6;
+  optional string next_action = 7;
+}
+
+message ReadinessSummarySnapshot {
+  uint32 ready_count = 1;
+  uint32 warning_count = 2;
+  uint32 blocked_count = 3;
+}
+
+message ReadinessSnapshot {
+  string snapshot_id = 1;
+  string generated_at = 2;
+  string workspace_id = 3;
+  optional string session_id = 4;
+  string overall_state = 5;
+  repeated ReadinessCheckSnapshot checks = 6;
+  optional ReadinessSummarySnapshot summary = 7;
+  repeated string next_actions = 8;
+  string side_effects = 9;
+}
+
+message GetReadinessReply {
+  optional ReadinessSnapshot snapshot = 1;
+}
+
 message ListCompatibilityRequest {}
 
 message CompatibilityEntry {
@@ -1934,4 +1974,5 @@ service DiagnosticsControl {
   rpc GetSessionDiagnostics(GetSessionDiagnosticsRequest) returns (GetSessionDiagnosticsReply);
   rpc GetTaskDiagnostics(GetTaskDiagnosticsRequest) returns (GetTaskDiagnosticsReply);
   rpc GetAggregatedDiagnostics(GetAggregatedDiagnosticsRequest) returns (GetAggregatedDiagnosticsReply);
+  rpc GetReadiness(GetReadinessRequest) returns (GetReadinessReply);
 }

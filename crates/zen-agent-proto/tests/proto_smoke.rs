@@ -12,28 +12,29 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest,
-    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
-    GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
-    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
-    InterruptSessionRequest, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
-    LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
+    GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply,
+    GetReadinessRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
+    GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
+    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
+    HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
+    InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
+    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
     ListLearningIntentsReply, ListLearningIntentsRequest, ListMemoryEvidenceReply,
     ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
-    ProfileFactSnapshot, ProviderStatusSnapshot, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SetSkillPackageStateReply,
-    SetSkillPackageStateRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, TaskSnapshot, ViewSkillPackageFileReply, ViewSkillPackageFileRequest,
-    WatchSessionEventsReply, WatchSessionEventsRequest, WatchTaskEventsReply,
+    ProfileFactSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
+    ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
+    ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    ScheduledAutomationRunSnapshot, SetSkillPackageStateReply, SetSkillPackageStateRequest,
+    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
+    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -972,6 +973,52 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
 
     assert_eq!(reply.tool_diagnostics.unwrap().registered_tool_count, 8);
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
+}
+
+#[test]
+fn proto_exposes_v0_6_1_m3_readiness_contract() {
+    let request = GetReadinessRequest {
+        session_id: Some("session-1".to_owned()),
+        prompt_text: "tool:native.shell.run".to_owned(),
+        skill_names: vec!["skill.safe-execution".to_owned()],
+        shell_command: "vim Cargo.toml".to_owned(),
+        path: ".env".to_owned(),
+    };
+    let summary = ReadinessSummarySnapshot {
+        ready_count: 1,
+        warning_count: 1,
+        blocked_count: 1,
+    };
+    let check = ReadinessCheckSnapshot {
+        check_id: "path.safety".to_owned(),
+        category: "path".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "readiness.path.sensitive_path".to_owned(),
+        message: "path preview targets a sensitive path".to_owned(),
+        evidence_json: r#"{"normalized_path_hint":".env"}"#.to_owned(),
+        next_action: Some("Choose a non-sensitive workspace path before execution.".to_owned()),
+    };
+    let snapshot = ReadinessSnapshot {
+        snapshot_id: "snapshot-1".to_owned(),
+        generated_at: "2026-05-21T00:00:00Z".to_owned(),
+        workspace_id: "default".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        overall_state: "blocked".to_owned(),
+        checks: vec![check],
+        summary: Some(summary),
+        next_actions: vec!["Choose a non-sensitive workspace path before execution.".to_owned()],
+        side_effects: "none".to_owned(),
+    };
+    let reply = GetReadinessReply {
+        snapshot: Some(snapshot),
+    };
+
+    assert_eq!(request.session_id.as_deref(), Some("session-1"));
+    assert_eq!(request.skill_names, vec!["skill.safe-execution".to_owned()]);
+    let snapshot = reply.snapshot.expect("snapshot");
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(snapshot.checks[0].evidence_json, r#"{"normalized_path_hint":".env"}"#);
+    assert_eq!(snapshot.side_effects, "none");
 }
 
 #[test]

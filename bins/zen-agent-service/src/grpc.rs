@@ -69,13 +69,14 @@ use zen_agent_proto::control::{
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
     GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply, GetProfileFactRequest,
-    GetProviderStatusReply, GetProviderStatusRequest, GetScheduleIntentReply,
-    GetScheduleIntentRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
-    GetSessionReply, GetSessionRequest, GetSessionShellReply, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
-    GetSkillCandidateRequest, GetStewardshipGoalReply, GetStewardshipGoalRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetTaskRequest,
-    GetVersionReply, GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
+    GetScheduleIntentReply, GetScheduleIntentRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellReply,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
+    GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
+    GetTaskRequest, GetVersionReply, GetVersionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
     ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
     ImportSkillPackageRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
@@ -103,16 +104,19 @@ use zen_agent_proto::control::{
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
     PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot, RebindChannelThreadReply, RebindChannelThreadRequest,
-    RejectChannelBindingReply, RejectChannelBindingRequest, RememberedApprovalDecisionSnapshot,
-    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
-    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
-    ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest, ResumeSessionReply,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RuntimeEventSnapshot,
+    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ReadinessSnapshot as ProtoReadinessSnapshot,
+    ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
+    RebindChannelThreadRequest, RejectChannelBindingReply, RejectChannelBindingRequest,
+    RememberedApprovalDecisionSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
+    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply,
+    RespondApprovalRequest, ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest,
+    ResumeSessionReply, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
+    ReviewSkillCandidateRequest, RevokeDelegationScopeReply, RevokeDelegationScopeRequest,
+    RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
@@ -2630,6 +2634,28 @@ impl TaskControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl DiagnosticsControl for ControlPlaneGrpc {
+    async fn get_readiness(
+        &self,
+        request: tonic::Request<GetReadinessRequest>,
+    ) -> Result<tonic::Response<GetReadinessReply>, tonic::Status> {
+        let request = request.into_inner();
+        let snapshot = self
+            .session_runtime
+            .get_readiness(zen_agent_app::ReadinessRequest {
+                session_id: request.session_id,
+                prompt_text: optional_non_empty(request.prompt_text),
+                skill_names: request.skill_names,
+                shell_command: optional_non_empty(request.shell_command),
+                path: optional_non_empty(request.path),
+            })
+            .await
+            .map_err(map_session_runtime_error)?;
+
+        Ok(tonic::Response::new(GetReadinessReply {
+            snapshot: Some(map_readiness_snapshot(snapshot)),
+        }))
+    }
+
     async fn get_session_diagnostics(
         &self,
         request: tonic::Request<GetSessionDiagnosticsRequest>,
@@ -3516,6 +3542,48 @@ fn map_aggregated_diagnostics_snapshot(
             .into_iter()
             .map(map_goal_memory_link_snapshot)
             .collect(),
+    }
+}
+
+fn map_readiness_snapshot(snapshot: zen_agent_app::ReadinessSnapshot) -> ProtoReadinessSnapshot {
+    ProtoReadinessSnapshot {
+        snapshot_id: snapshot.snapshot_id,
+        generated_at: snapshot.generated_at,
+        workspace_id: snapshot.workspace_id,
+        session_id: snapshot.session_id,
+        overall_state: snapshot.overall_state,
+        checks: snapshot
+            .checks
+            .into_iter()
+            .map(map_readiness_check_snapshot)
+            .collect(),
+        summary: Some(map_readiness_summary_snapshot(snapshot.summary)),
+        next_actions: snapshot.next_actions,
+        side_effects: snapshot.side_effects,
+    }
+}
+
+fn map_readiness_check_snapshot(
+    check: zen_agent_app::ReadinessCheckSnapshot,
+) -> ProtoReadinessCheckSnapshot {
+    ProtoReadinessCheckSnapshot {
+        check_id: check.check_id,
+        category: check.category,
+        state: check.state,
+        reason_code: check.reason_code,
+        message: check.message,
+        evidence_json: check.evidence_json,
+        next_action: check.next_action,
+    }
+}
+
+fn map_readiness_summary_snapshot(
+    summary: zen_agent_app::ReadinessSummarySnapshot,
+) -> ProtoReadinessSummarySnapshot {
+    ProtoReadinessSummarySnapshot {
+        ready_count: summary.ready_count,
+        warning_count: summary.warning_count,
+        blocked_count: summary.blocked_count,
     }
 }
 

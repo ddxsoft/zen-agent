@@ -21,7 +21,7 @@ use zen_agent_proto::control::{
     task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelTaskRequest,
     DisableProfileFactRequest, ExplainProfileFactRequest, ExplainSkillPackageRequest,
     ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest, GetProfileFactRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectSkillPackageRequest, InterruptSessionRequest, ListExtensionsRequest,
@@ -2637,6 +2637,38 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
             reply.recovery_projection_state
         )
     );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let reply = diagnostics
+        .get_readiness(GetReadinessRequest {
+            session_id: None,
+            prompt_text: "tool:native.shell.run".to_owned(),
+            skill_names: vec![],
+            shell_command: "vim Cargo.toml".to_owned(),
+            path: ".env".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    let snapshot = reply.snapshot.expect("readiness snapshot");
+    assert_eq!(snapshot.side_effects, "none");
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "shell.path_hardening"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.reason_code == "readiness.path.sensitive_path"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
