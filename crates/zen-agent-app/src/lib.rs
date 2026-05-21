@@ -5,6 +5,7 @@ mod compatibility;
 mod extensions;
 mod learning;
 mod memory;
+mod mcp;
 mod readiness;
 mod service_shell;
 mod session;
@@ -82,6 +83,8 @@ pub use learning::snapshot::{
     SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
+pub use mcp::snapshot::McpResourceReadSnapshot;
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
@@ -1027,7 +1030,7 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
         store.clone(),
         store.clone(),
         StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![catalog.source]),
-        NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(mcp_client),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(mcp_client.clone()),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),
         StubChatModel::default(),
@@ -1045,7 +1048,8 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
         store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
-    ))
+    )
+    .with_mcp_client(mcp_client))
 }
 
 pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(

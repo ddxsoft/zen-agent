@@ -57,7 +57,7 @@ use zen_agent_ports::{
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
-    PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
+    McpClientPort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
     StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
@@ -118,6 +118,8 @@ use crate::{
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
+    mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest},
+    mcp::snapshot::McpResourceReadSnapshot,
     memory::workflow::retrieval::CapturedMessagesPort,
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
@@ -397,6 +399,18 @@ struct ToolCompactionDiagnostics {
     degraded_reason: Option<String>,
 }
 
+#[derive(Clone, Default)]
+struct OptionalMcpClient(Option<Arc<dyn McpClientPort>>);
+
+impl std::fmt::Debug for OptionalMcpClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalMcpClient")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -451,6 +465,7 @@ pub struct SessionRuntimeAppService<
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
+    mcp_client: OptionalMcpClient,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -516,7 +531,13 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             workspace_root,
             session_tool_budget_limit,
             skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
+            mcp_client: OptionalMcpClient::default(),
         }
+    }
+
+    pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
+        self.mcp_client = OptionalMcpClient(Some(mcp_client));
+        self
     }
 
     pub(crate) fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
@@ -588,6 +609,18 @@ where
             visible_resolution,
             conflicts,
         ))
+    }
+
+    pub async fn read_mcp_resource_for_test(
+        &self,
+        request: ReadMcpResourceRequest,
+    ) -> Result<McpResourceReadSnapshot> {
+        let mcp_client = self
+            .mcp_client
+            .0
+            .clone()
+            .ok_or_else(|| anyhow!("MCP client is not configured"))?;
+        read_mcp_resource(mcp_client, request).await
     }
 
     async fn resolve_visible_tools_for_prompt_mode(
