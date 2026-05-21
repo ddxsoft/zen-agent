@@ -1300,6 +1300,63 @@ fn v0_6_1_5_release_closure_links_compression_retry_limits_and_rollback() {
     assert!(rollback.contains("retry attempt evidence"));
 }
 
+#[test]
+fn v0_6_2_release_closure_links_mcp_pilot_limits_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.2/2026-05-21-zen-agent-v0.6.2-release-closure.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.2/2026-05-21-zen-agent-v0.6.2-development-milestones.md",
+    );
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.2/2026-05-21-zen-agent-v0.6.2-design.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-rollback-boundary.md");
+
+    assert!(closure.contains("## Closed Release Contract"));
+    assert!(closure.contains("## Milestone Evidence"));
+    for milestone in ["V0.6.2-M1", "V0.6.2-M2", "V0.6.2-M3", "V0.6.2-M4"] {
+        assert!(closure.contains(milestone), "missing {milestone}");
+    }
+    for term in [
+        "MCP stdio read-only tool source pilot",
+        "mcp.static_config",
+        "normalized MCP catalog",
+        "CompositeToolRegistry",
+        "mcp_resource_read",
+        "mcp_tool_output",
+        "ToolExecutorPort",
+        "side_effects=none",
+        "No Hermes parity claim",
+    ] {
+        assert!(closure.contains(term), "missing {term}");
+    }
+    assert!(closure.contains("## Deferred Capabilities"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(closure.contains("v0.6.3 Entry Criteria"));
+
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.2-release-closure.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.2-operator-guide.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.2-known-limitations.md"));
+    assert!(milestones.contains("2026-05-21-zen-agent-v0.6.2-rollback-boundary.md"));
+
+    assert!(design.contains("MCP Stdio Read-only Tool Source Pilot"));
+    assert!(operator.contains("mcp: servers="));
+    assert!(operator.contains("zen readiness --json"));
+    assert!(operator.contains("GetSessionDiagnostics"));
+    assert!(limitations.contains("no credential pool"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no HTTP/SSE"));
+    assert!(limitations.contains("no write/patch/git mutation"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("MCP invoke audit evidence"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

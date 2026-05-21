@@ -619,3 +619,43 @@ fn v0_6_1_5_m4_docs_freeze_compression_operator_limits_rollback_and_matrix() {
     assert!(hermes.contains("long-session compression layering"));
     assert!(hermes.contains("No Hermes parity claim"));
 }
+
+#[test]
+fn v0_6_2_m4_docs_freeze_mcp_pilot_operator_limits_rollback_and_matrix() {
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.2/2026-05-21-zen-agent-v0.6.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.2/2026-05-21-zen-agent-v0.6.2-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.2-rollback-boundary.md");
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(
+        milestones.contains("### V0.6.2-M4：Release closure, operator docs, and rollback boundary")
+    );
+    assert!(milestones.contains(
+        "2026-05-21-zen-agent-v0.6.2-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+
+    assert!(matrix.contains("| `v0.6.2` | MCP stdio config and static readiness foundation | `V0.6.2-M1`"));
+    assert!(matrix.contains("| `v0.6.2` | MCP stdio catalog normalization and composite registry source | `V0.6.2-M2`"));
+    assert!(matrix.contains("| `v0.6.2` | MCP resource read, tool invoke audit, and operator diagnostics surface | `V0.6.2-M3`"));
+    assert!(matrix.contains("| `v0.6.2` | release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.2-M4`"));
+
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("MCP Readiness Evidence"));
+    assert!(operator.contains("MCP Diagnostics Evidence"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no plugin-provided tools"));
+    assert!(rollback.contains("MCP resource read evidence"));
+    assert!(hermes.contains("MCP stdio read-only tool source pilot"));
+    assert!(hermes.contains("No Hermes parity claim"));
+}
