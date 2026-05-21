@@ -40,6 +40,7 @@ pub struct McpConnectionStatus {
 pub struct McpToolDescriptor {
     pub name: String,
     pub description: String,
+    pub input_schema_json: String,
     pub read_only: bool,
 }
 

@@ -1,0 +1,136 @@
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use zen_agent_domain::McpConnectionState;
+use zen_agent_ports::{
+    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
+    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
+    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+};
+
+const MAX_MCP_FRAME_BYTES: usize = 128 * 1024;
+
+pub fn encode_mcp_json_rpc_frame(value: &serde_json::Value) -> Result<Vec<u8>> {
+    let body = serde_json::to_vec(value)?;
+    if body.len() > MAX_MCP_FRAME_BYTES {
+        return Err(anyhow!("MCP frame exceeds {} bytes", MAX_MCP_FRAME_BYTES));
+    }
+    let mut frame = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+    frame.extend(body);
+    Ok(frame)
+}
+
+pub fn decode_mcp_json_rpc_frame(frame: &[u8]) -> Result<serde_json::Value> {
+    let split = frame
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| anyhow!("missing MCP frame header terminator"))?;
+    let header = std::str::from_utf8(&frame[..split])?;
+    let content_length = header
+        .lines()
+        .find_map(|line| line.strip_prefix("Content-Length: "))
+        .ok_or_else(|| anyhow!("missing MCP Content-Length header"))?
+        .parse::<usize>()?;
+    if content_length > MAX_MCP_FRAME_BYTES {
+        return Err(anyhow!("MCP frame exceeds {} bytes", MAX_MCP_FRAME_BYTES));
+    }
+    let body_start = split + 4;
+    let body_end = body_start + content_length;
+    if frame.len() < body_end {
+        return Err(anyhow!("incomplete MCP frame body"));
+    }
+    Ok(serde_json::from_slice(&frame[body_start..body_end])?)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpStdioServerConfig {
+    pub server_id: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub working_dir: Option<PathBuf>,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct McpStdioClient {
+    configs: Arc<BTreeMap<String, McpStdioServerConfig>>,
+    statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
+}
+
+impl McpStdioClient {
+    pub fn new(configs: Vec<McpStdioServerConfig>) -> Self {
+        Self {
+            configs: Arc::new(
+                configs
+                    .into_iter()
+                    .map(|config| (config.server_id.clone(), config))
+                    .collect(),
+            ),
+            statuses: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    fn configured_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
+        if !self.configs.contains_key(server_id) {
+            return Err(anyhow!("unknown MCP server: {server_id}"));
+        }
+        Ok(self
+            .statuses
+            .lock()
+            .expect("mcp status mutex")
+            .get(server_id)
+            .cloned()
+            .unwrap_or_else(|| McpConnectionStatus {
+                server_id: server_id.to_owned(),
+                state: McpConnectionState::NotStarted.as_str().to_owned(),
+                message: "not initialized".to_owned(),
+            }))
+    }
+}
+
+#[async_trait]
+impl McpClientPort for McpStdioClient {
+    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
+        self.configured_status(&request.server_id)
+    }
+
+    async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
+        let _ = self.configured_status(&request.server_id)?;
+        Err(anyhow!("MCP list_tools stdio protocol is not implemented yet"))
+    }
+
+    async fn list_resources(
+        &self,
+        request: McpListResourcesRequest,
+    ) -> Result<Vec<McpResourceDescriptor>> {
+        let _ = self.configured_status(&request.server_id)?;
+        Err(anyhow!(
+            "MCP list_resources stdio protocol is not implemented yet"
+        ))
+    }
+
+    async fn read_resource(
+        &self,
+        _request: McpReadResourceRequest,
+    ) -> Result<McpReadResourceResult> {
+        Err(anyhow!("MCP read_resource is deferred to v0.6.2 M3"))
+    }
+
+    async fn invoke_tool(&self, _request: McpInvokeToolRequest) -> Result<McpInvokeToolResult> {
+        Err(anyhow!("MCP invoke_tool is deferred to v0.6.2 M3"))
+    }
+
+    async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
+        self.configured_status(server_id)
+    }
+
+    async fn close(&self, server_id: &str) -> Result<()> {
+        let _ = self.configured_status(server_id)?;
+        Ok(())
+    }
+}

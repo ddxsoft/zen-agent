@@ -3,6 +3,7 @@ mod compatibility;
 mod extensions;
 mod llm;
 mod mcp_config;
+mod mcp_stdio;
 mod policy;
 mod tools;
 
@@ -18,6 +19,9 @@ pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
+};
+pub use mcp_stdio::{
+    decode_mcp_json_rpc_frame, encode_mcp_json_rpc_frame, McpStdioClient, McpStdioServerConfig,
 };
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
