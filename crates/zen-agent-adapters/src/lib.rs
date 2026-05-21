@@ -2,6 +2,7 @@ mod channels;
 mod compatibility;
 mod extensions;
 mod llm;
+mod mcp_catalog;
 mod mcp_config;
 mod mcp_stdio;
 mod policy;
@@ -17,6 +18,9 @@ pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
+pub use mcp_catalog::{
+    normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
+};
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
 };
