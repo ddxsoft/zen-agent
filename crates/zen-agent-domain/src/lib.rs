@@ -13,6 +13,7 @@ mod memory;
 mod policy;
 mod profile;
 mod provider_error;
+mod readiness;
 mod runtime_event;
 mod sandbox;
 mod session;
@@ -86,6 +87,7 @@ pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
 pub use provider_error::NormalizedProviderError;
+pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequiredPayload, ApprovalResolvedPayload, AssistantDeltaPayload,
