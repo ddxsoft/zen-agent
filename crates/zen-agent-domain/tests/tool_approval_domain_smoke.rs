@@ -1,6 +1,7 @@
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, SessionId,
+    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
     ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
@@ -158,6 +159,55 @@ fn compression_layer_vocabulary_serializes_stably() {
         CompressionLayer::ReactiveRetryCompaction.as_str(),
         "reactive_retry_compaction"
     );
+}
+
+#[test]
+fn normalized_provider_error_classifies_prompt_too_long() {
+    let error = NormalizedProviderError::prompt_too_long("maximum context length exceeded");
+
+    assert_eq!(error.category, "prompt_too_long");
+    assert!(error.message.contains("maximum context length exceeded"));
+    assert!(error.operator_note.contains("compression checkpoint"));
+}
+
+#[test]
+fn provider_error_message_classifier_detects_context_length_variants() {
+    assert!(NormalizedProviderError::is_prompt_too_long_message(
+        "This model's maximum context length is 8192 tokens"
+    ));
+    assert!(NormalizedProviderError::is_prompt_too_long_message(
+        "context_length_exceeded"
+    ));
+    assert!(NormalizedProviderError::is_prompt_too_long_message(
+        "prompt is too long"
+    ));
+    assert!(!NormalizedProviderError::is_prompt_too_long_message(
+        "provider timeout"
+    ));
+}
+
+#[test]
+fn reactive_retry_runtime_event_payload_carries_bounded_attempt_evidence() {
+    assert_eq!(
+        RuntimeEventKind::ReactiveRetryAttemptRecorded.as_str(),
+        "ReactiveRetryAttemptRecorded"
+    );
+
+    let payload = ReactiveRetryAttemptRecordedPayload {
+        task_id: "task-1".to_owned(),
+        retry_attempt_id: "retry-1".to_owned(),
+        trigger_error: "prompt_too_long".to_owned(),
+        before_checkpoint_id: Some("checkpoint-before".to_owned()),
+        after_checkpoint_id: Some("checkpoint-after".to_owned()),
+        attempt_no: 1,
+        result_state: "succeeded".to_owned(),
+        input_units_before: 9000,
+        input_units_after: 4200,
+    };
+
+    assert_eq!(payload.attempt_no, 1);
+    assert!(payload.input_units_before > payload.input_units_after);
+    assert_eq!(payload.result_state, "succeeded");
 }
 
 #[test]

@@ -57,6 +57,16 @@ impl NormalizedProviderError {
         }
     }
 
+    pub fn prompt_too_long(message: impl Into<String>) -> Self {
+        Self {
+            category: "prompt_too_long".to_owned(),
+            message: message.into(),
+            operator_note:
+                "Prompt/context exceeded provider limits; use compression checkpoint evidence before retry."
+                    .to_owned(),
+        }
+    }
+
     pub fn unknown(message: impl Into<String>) -> Self {
         Self {
             category: "unknown_provider_error".to_owned(),
@@ -65,6 +75,16 @@ impl NormalizedProviderError {
                 "Inspect provider logs and runtime event payload_json for the original error."
                     .to_owned(),
         }
+    }
+
+    pub fn is_prompt_too_long_message(message: &str) -> bool {
+        let lower = message.to_ascii_lowercase();
+        lower.contains("maximum context length")
+            || lower.contains("context_length_exceeded")
+            || lower.contains("context length")
+            || lower.contains("prompt is too long")
+            || lower.contains("too many tokens")
+            || lower.contains("tokens exceeded")
     }
 }
 

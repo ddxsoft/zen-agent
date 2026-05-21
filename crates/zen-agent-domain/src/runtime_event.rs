@@ -41,6 +41,7 @@ pub enum RuntimeEventKind {
     BackgroundJobStarted,
     BackgroundJobCompleted,
     ProviderErrorClassified,
+    ReactiveRetryAttemptRecorded,
 }
 
 impl RuntimeEventKind {
@@ -78,6 +79,7 @@ impl RuntimeEventKind {
             Self::BackgroundJobStarted => "BackgroundJobStarted",
             Self::BackgroundJobCompleted => "BackgroundJobCompleted",
             Self::ProviderErrorClassified => "ProviderErrorClassified",
+            Self::ReactiveRetryAttemptRecorded => "ReactiveRetryAttemptRecorded",
         }
     }
 }
@@ -394,6 +396,19 @@ pub struct ProviderErrorClassifiedPayload {
     pub message: String,
     #[serde(default)]
     pub operator_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactiveRetryAttemptRecordedPayload {
+    pub task_id: String,
+    pub retry_attempt_id: String,
+    pub trigger_error: String,
+    pub before_checkpoint_id: Option<String>,
+    pub after_checkpoint_id: Option<String>,
+    pub attempt_no: u32,
+    pub result_state: String,
+    pub input_units_before: u32,
+    pub input_units_after: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

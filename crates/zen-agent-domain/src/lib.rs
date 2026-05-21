@@ -98,11 +98,11 @@ pub use runtime_event::{
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload,
     GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
     PolicyDecisionRecordedPayload, PromptGuardVerdictRecordedPayload,
-    ProviderErrorClassifiedPayload, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, SessionInterruptedPayload, SessionResumedPayload,
-    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallRequestedPayload, ToolCallStartedPayload,
-    UserPromptSubmittedPayload,
+    ProviderErrorClassifiedPayload, ReactiveRetryAttemptRecordedPayload, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload, SessionInterruptedPayload,
+    SessionResumedPayload, SkillContextAttachedPayload, SkillContextSkippedPayload,
+    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRequestedPayload,
+    ToolCallStartedPayload, UserPromptSubmittedPayload,
 };
 pub use sandbox::{SandboxCapability, SandboxProfile};
 pub use session::{SessionId, SessionLifecycleState, SessionRecord};
