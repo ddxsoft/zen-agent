@@ -2,6 +2,7 @@ mod channels;
 mod compatibility;
 mod extensions;
 mod llm;
+mod mcp_config;
 mod policy;
 mod tools;
 
@@ -15,6 +16,9 @@ pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
+pub use mcp_config::{
+    load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
+};
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };

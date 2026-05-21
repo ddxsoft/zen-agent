@@ -31,6 +31,9 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
         match backend {
             ToolBackend::NativeBuiltin => self.native.execute_tool(request).await,
             ToolBackend::LegacyCompat => self.legacy.execute_tool(request).await,
+            ToolBackend::McpStdio => Err(anyhow!(
+                "mcp stdio backend is not executable by native/legacy executor in v0.6.2 M1"
+            )),
         }
     }
 }
