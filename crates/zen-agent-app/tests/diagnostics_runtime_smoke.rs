@@ -1400,6 +1400,7 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
     let diagnostics = zen_agent_app::build_latest_compaction_checkpoint_diagnostics_for_test(
         &store,
         &session.session_id,
+        Some(9),
     )
     .await?;
 
@@ -1412,6 +1413,8 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
         diagnostics.trigger_reason.as_deref(),
         Some("threshold_warn")
     );
+    assert_eq!(diagnostics.checkpoint_gap, Some(6));
+    assert!(diagnostics.microcompact_available);
     Ok(())
 }
 

@@ -114,7 +114,10 @@ pub use session::workflow::compression::{
     CompressionWorkflowDecision,
 };
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
-pub use session::workflow::submit_prompt::render_channel_prompt_evidence;
+pub use session::workflow::submit_prompt::{
+    assemble_turn_messages_with_compression_context_for_test, render_channel_prompt_evidence,
+    CompressionPromptContext,
+};
 pub use session_runtime::SessionRuntimeAppService;
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,

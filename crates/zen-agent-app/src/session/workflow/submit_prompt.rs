@@ -32,6 +32,25 @@ pub struct PromptAssemblyTrace {
     pub recovery_note: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompressionPromptContext<'a> {
+    pub compressed_context: Option<&'a str>,
+    pub checkpoint_block: Option<&'a str>,
+    pub checkpoint_layer: Option<&'a str>,
+    pub checkpoint_source_range: Option<(i64, i64)>,
+}
+
+impl<'a> CompressionPromptContext<'a> {
+    pub fn compressed_only(compressed_context: Option<&'a str>) -> Self {
+        Self {
+            compressed_context,
+            checkpoint_block: None,
+            checkpoint_layer: None,
+            checkpoint_source_range: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryPromptInputs<'a> {
     pub projection_source: &'a str,
@@ -90,6 +109,7 @@ pub fn assemble_turn_messages(
     replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
 ) -> Result<Vec<ModelMessage>> {
+    let compression_context = CompressionPromptContext::compressed_only(compressed_context);
     let (mut messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
@@ -98,7 +118,7 @@ pub fn assemble_turn_messages(
         skill_blocks,
         skill_index,
         channel_evidence,
-        compressed_context,
+        compression_context,
         replay_events,
         false,
         None,
@@ -122,7 +142,7 @@ pub fn assemble_turn_messages_with_trace(
     skill_blocks: &[SkillContextBlock],
     skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
-    compressed_context: Option<&str>,
+    compression_context: CompressionPromptContext<'_>,
     replay_events: &[RuntimeEventRecord],
     new_prompt: &str,
     used_compressed_projection: bool,
@@ -140,7 +160,7 @@ pub fn assemble_turn_messages_with_trace(
         skill_blocks,
         skill_index,
         channel_evidence,
-        compressed_context,
+        compression_context,
         replay_events,
         used_compressed_projection,
         projection_through_sequence_no,
@@ -159,6 +179,37 @@ pub fn assemble_turn_messages_with_trace(
     Ok((messages, trace))
 }
 
+pub fn assemble_turn_messages_with_compression_context_for_test(
+    workspace_id: &str,
+    compression_context: CompressionPromptContext<'_>,
+    new_prompt: &str,
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    recovery_note: String,
+) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
+    assemble_turn_messages_with_trace(
+        workspace_id,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        None,
+        compression_context,
+        &[],
+        new_prompt,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        recovery_note,
+    )
+}
+
 #[allow(dead_code)]
 pub fn assemble_replay_messages(
     workspace_id: &str,
@@ -171,6 +222,7 @@ pub fn assemble_replay_messages(
     compressed_context: Option<&str>,
     replay_events: &[RuntimeEventRecord],
 ) -> Result<Vec<ModelMessage>> {
+    let compression_context = CompressionPromptContext::compressed_only(compressed_context);
     let (messages, _) = assemble_replay_messages_with_trace(
         workspace_id,
         memories,
@@ -179,7 +231,7 @@ pub fn assemble_replay_messages(
         skill_blocks,
         skill_index,
         channel_evidence,
-        compressed_context,
+        compression_context,
         replay_events,
         false,
         None,
@@ -203,7 +255,7 @@ pub fn assemble_replay_messages_with_trace(
     skill_blocks: &[SkillContextBlock],
     skill_index: &[SkillIndexEntry],
     channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
-    compressed_context: Option<&str>,
+    compression_context: CompressionPromptContext<'_>,
     replay_events: &[RuntimeEventRecord],
     used_compressed_projection: bool,
     projection_through_sequence_no: Option<i64>,
@@ -222,15 +274,16 @@ pub fn assemble_replay_messages_with_trace(
     system.push_str(&render_available_skill_index(skill_index));
     system.push_str(&render_channel_prompt_evidence(channel_evidence));
     system.push_str(&render_memory_evidence_summary(memory_evidence_chunks));
-    if let Some(block) = compressed_context {
+    if let Some(block) = compression_context.compressed_context {
         system.push_str("\n\n");
         system.push_str(block);
     }
+    system.push_str(&render_checkpoint_context(compression_context));
     system.push_str(&render_self_improvement_policy());
     system.push_str(&render_recovery_inputs(&RecoveryPromptInputs {
         projection_source: if used_compressed_projection {
             "persisted"
-        } else if compressed_context.is_some() {
+        } else if compression_context.compressed_context.is_some() {
             "rebuilt"
         } else {
             "none"
@@ -319,6 +372,22 @@ pub fn assemble_replay_messages_with_trace(
     ))
 }
 
+fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
+    let Some(block) = context.checkpoint_block else {
+        return String::new();
+    };
+
+    let mut rendered = "COMPRESSION CHECKPOINT CONTEXT\n".to_owned();
+    if let Some(layer) = context.checkpoint_layer {
+        rendered.push_str(&format!("- layer={layer}\n"));
+    }
+    if let Some((first, last)) = context.checkpoint_source_range {
+        rendered.push_str(&format!("- source_range={first}..{last}\n"));
+    }
+    rendered.push_str(block);
+    format!("\n\n{}", bounded_prompt_block(rendered, 2 * 1024))
+}
+
 fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
     if profile_facts.is_empty() {
         return String::new();
@@ -338,6 +407,18 @@ fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     format!("\n\nACTIVE PROFILE FACTS\n{lines}")
+}
+
+fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
+    if block.len() <= max_bytes {
+        return block;
+    }
+
+    let mut end = max_bytes;
+    while !block.is_char_boundary(end) {
+        end -= 1;
+    }
+    block[..end].to_owned()
 }
 
 fn render_self_improvement_policy() -> String {

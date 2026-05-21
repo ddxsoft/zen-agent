@@ -139,7 +139,8 @@ use crate::{
     },
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace, PromptAssemblyTrace,
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        CompressionPromptContext, PromptAssemblyTrace,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -5027,6 +5028,9 @@ where
             source_first,
             source_last,
             compression_reason,
+            checkpoint_block,
+            checkpoint_layer,
+            checkpoint_source_range,
             recovery_base_note,
         ) = if let Some(session) = session {
             let prompt_context = load_or_rebuild_session_prompt_context(
@@ -5056,6 +5060,9 @@ where
                 prompt_context.source_first_sequence_no,
                 prompt_context.source_last_sequence_no,
                 prompt_context.compression_reason,
+                prompt_context.checkpoint_block,
+                prompt_context.checkpoint_layer,
+                prompt_context.checkpoint_source_range,
                 recovery_note,
             )
         } else {
@@ -5063,6 +5070,9 @@ where
                 Vec::new(),
                 None,
                 false,
+                None,
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -5125,7 +5135,12 @@ where
             &skill_blocks,
             &skill_index,
             None,
-            compressed_block.as_deref(),
+            CompressionPromptContext {
+                compressed_context: compressed_block.as_deref(),
+                checkpoint_block: checkpoint_block.as_deref(),
+                checkpoint_layer: checkpoint_layer.as_deref(),
+                checkpoint_source_range,
+            },
             &replay_events,
             prompt_text,
             used_compressed_projection,
@@ -5563,7 +5578,12 @@ where
             &skill_blocks,
             &skill_index,
             channel_evidence_snapshot.as_ref(),
-            prompt_context.compressed_block.as_deref(),
+            CompressionPromptContext {
+                compressed_context: prompt_context.compressed_block.as_deref(),
+                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
+                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
+                checkpoint_source_range: prompt_context.checkpoint_source_range,
+            },
             &replay_events,
             &prompt_text,
             prompt_context.compressed_block.is_some(),
@@ -9399,7 +9419,12 @@ where
                             &[],
                             &[],
                             None,
-                            prompt_context.compressed_block.as_deref(),
+                            CompressionPromptContext {
+                                compressed_context: prompt_context.compressed_block.as_deref(),
+                                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
+                                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
+                                checkpoint_source_range: prompt_context.checkpoint_source_range,
+                            },
                             &replay_events,
                             prompt_context.compressed_block.is_some(),
                             prompt_context.through_sequence_no,
@@ -11432,6 +11457,16 @@ fn build_recovery_note(
             prompt_context.projection_source, memory_recall_state
         ),
     };
+    if let Some(layer) = prompt_context.checkpoint_layer.as_deref() {
+        note.push_str(" checkpoint=");
+        note.push_str(layer);
+        if let Some((first, last)) = prompt_context.checkpoint_source_range {
+            note.push_str(" source_range=");
+            note.push_str(&first.to_string());
+            note.push_str("..");
+            note.push_str(&last.to_string());
+        }
+    }
     note.push_str(" memory_recall_count=");
     note.push_str(&memory_recall_count.to_string());
     note.push_str(" memory_recall_note=");

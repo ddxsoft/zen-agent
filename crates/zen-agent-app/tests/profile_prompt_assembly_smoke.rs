@@ -1,5 +1,34 @@
 use anyhow::Result;
-use zen_agent_app::{CreateFollowUpRequest, CreateStewardshipGoalRequest};
+use zen_agent_app::{
+    assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
+    CreateFollowUpRequest, CreateStewardshipGoalRequest,
+};
+
+#[test]
+fn prompt_assembly_renders_bounded_checkpoint_context_and_recovery_note() -> Result<()> {
+    let checkpoint_block = "MICROCOMPACT CHECKPOINT\n- layer=microcompact\n- source_range=2..8\n- retained=2 dropped=5";
+    let (messages, trace) = assemble_turn_messages_with_compression_context_for_test(
+        "default",
+        CompressionPromptContext {
+            compressed_context: Some("COMPRESSED CONTEXT"),
+            checkpoint_block: Some(checkpoint_block),
+            checkpoint_layer: Some("microcompact"),
+            checkpoint_source_range: Some((2, 8)),
+        },
+        "continue",
+        true,
+        Some(8),
+        Some(2),
+        Some(8),
+        Some("threshold_exceeded"),
+        "projection=persisted checkpoint=microcompact source_range=2..8".to_owned(),
+    )?;
+
+    assert!(messages[0].content.contains("COMPRESSION CHECKPOINT CONTEXT"));
+    assert!(messages[0].content.contains("MICROCOMPACT CHECKPOINT"));
+    assert!(trace.recovery_note.contains("checkpoint=microcompact"));
+    Ok(())
+}
 
 #[tokio::test]
 async fn active_profile_facts_are_injected_into_system_context() -> Result<()> {
