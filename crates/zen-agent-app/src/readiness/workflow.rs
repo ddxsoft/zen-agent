@@ -73,6 +73,18 @@ pub struct PromptContextReadinessInput {
     pub recovery_note: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicySandboxBudgetReadinessInput {
+    pub session_id: Option<String>,
+    pub requested_tool_name: Option<String>,
+    pub requested_tool_requires_approval: bool,
+    pub requested_tool_missing_sandbox_capabilities: Vec<String>,
+    pub approval_required_tool_names: Vec<String>,
+    pub consumed_tool_units: Option<u32>,
+    pub max_tool_units: Option<u32>,
+    pub estimated_tool_units: u32,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -328,6 +340,80 @@ pub fn build_prompt_context_readiness_check(
             "projection_through_sequence_no": input.projection_through_sequence_no,
             "profile_context_state": input.profile_context_state,
             "recovery_note": input.recovery_note,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_policy_sandbox_budget_readiness_check(
+    input: PolicySandboxBudgetReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let budget_exhausted = input
+        .consumed_tool_units
+        .zip(input.max_tool_units)
+        .is_some_and(|(consumed, max)| consumed.saturating_add(input.estimated_tool_units) > max);
+
+    let (state, reason_code, message, next_action) =
+        if !input
+            .requested_tool_missing_sandbox_capabilities
+            .is_empty()
+        {
+            (
+                ReadinessState::Blocked,
+                "readiness.sandbox.missing_capability",
+                "requested tool requires sandbox capabilities that are not available",
+                Some(
+                    "Adjust sandbox profile/capabilities or choose a different tool.".to_owned(),
+                ),
+            )
+        } else if budget_exhausted {
+            (
+                ReadinessState::Blocked,
+                "readiness.budget.exhausted",
+                "session tool budget is exhausted for the requested tool",
+                Some("Start a new session or increase the session tool budget.".to_owned()),
+            )
+        } else if input.requested_tool_requires_approval {
+            (
+                ReadinessState::Warning,
+                "readiness.policy.approval_required",
+                "requested tool will require operator approval before execution",
+                Some(
+                    "Prepare to approve the requested tool or choose a read-only alternative."
+                        .to_owned(),
+                ),
+            )
+        } else if !input.approval_required_tool_names.is_empty() {
+            (
+                ReadinessState::Warning,
+                "readiness.policy.approval_tools_visible",
+                "some visible tools require approval if selected later",
+                Some("Review approval requirements before executing write or shell tools.".to_owned()),
+            )
+        } else {
+            (
+                ReadinessState::Ready,
+                "readiness.policy_sandbox_budget.ready",
+                "policy, sandbox, and budget readiness evidence is acceptable",
+                None,
+            )
+        };
+
+    readiness_check(
+        "policy.sandbox_budget",
+        ReadinessCheckCategory::Policy,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "session_id": input.session_id,
+            "requested_tool_name": input.requested_tool_name,
+            "requested_tool_requires_approval": input.requested_tool_requires_approval,
+            "requested_tool_missing_sandbox_capabilities": input.requested_tool_missing_sandbox_capabilities,
+            "approval_required_tool_names": input.approval_required_tool_names,
+            "consumed_tool_units": input.consumed_tool_units,
+            "max_tool_units": input.max_tool_units,
+            "estimated_tool_units": input.estimated_tool_units,
         }),
         next_action,
     )

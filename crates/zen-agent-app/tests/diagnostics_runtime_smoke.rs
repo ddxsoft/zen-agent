@@ -386,6 +386,25 @@ async fn readiness_blocks_when_prompt_context_pressure_is_critical_without_recov
     Ok(())
 }
 
+#[test]
+fn readiness_policy_check_blocks_missing_required_sandbox_capability() {
+    let check = zen_agent_app::build_policy_sandbox_budget_readiness_check_for_test(
+        zen_agent_app::PolicySandboxBudgetReadinessInput {
+            session_id: Some("session-1".to_owned()),
+            requested_tool_name: Some("native.fs.read".to_owned()),
+            requested_tool_requires_approval: false,
+            requested_tool_missing_sandbox_capabilities: vec!["workspace_read".to_owned()],
+            approval_required_tool_names: vec![],
+            consumed_tool_units: Some(0),
+            max_tool_units: Some(16),
+            estimated_tool_units: 1,
+        },
+    );
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "readiness.sandbox.missing_capability");
+}
+
 #[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;

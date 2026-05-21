@@ -123,10 +123,11 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_provider_readiness_check,
-            build_prompt_context_readiness_check, build_readiness_snapshot,
-            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
-            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
+            build_readiness_snapshot, build_skill_readiness_check, build_tool_readiness_check,
+            BasicReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+            ProviderReadinessInput, ReadinessBuildInput, SkillReadinessInput, SkillReadinessSkip,
+            ToolReadinessInput,
         },
     },
     session::diagnostics::client_safe_relative_path,
@@ -794,7 +795,7 @@ where
             visible_tool_count: tool_diagnostics.visible_tool_count,
             conflict_count: tool_diagnostics.conflict_count,
             toolsets: tool_diagnostics.toolsets.clone(),
-            requested_tool_name,
+            requested_tool_name: requested_tool_name.clone(),
             requested_tool_visible,
             requested_tool_conflicted,
             hidden_reason_codes,
@@ -812,6 +813,50 @@ where
             )
             .await?;
         checks.push(build_prompt_context_readiness_check(prompt_input));
+        let requested_tool = requested_tool_name.as_ref().and_then(|name| {
+            tool_diagnostics
+                .tools
+                .iter()
+                .find(|tool| tool.name == *name)
+        });
+        let requested_tool_requires_approval = requested_tool
+            .map(|tool| tool.requires_approval_hint)
+            .unwrap_or(false);
+        let requested_tool_missing_sandbox_capabilities = requested_tool
+            .filter(|tool| !tool.model_visible && tool.visibility_reason_code == "FILTERED_SANDBOX")
+            .map(|tool| tool.required_sandbox_capabilities.clone())
+            .unwrap_or_default();
+        let approval_required_tool_names = tool_diagnostics
+            .tools
+            .iter()
+            .filter(|tool| tool.model_visible && tool.requires_approval_hint)
+            .map(|tool| tool.name.clone())
+            .collect::<Vec<_>>();
+        let budget = match (session.as_ref(), request.session_id.as_ref()) {
+            (Some(_), Some(session_id)) => {
+                let usage = self
+                    .budget_ledger
+                    .get_budget_usage(BudgetUsageQuery::session(session_id))
+                    .await?;
+                (
+                    Some(usage.consumed_tool_units),
+                    Some(self.session_tool_budget_limit.max_tool_units),
+                )
+            }
+            _ => (None, None),
+        };
+        checks.push(build_policy_sandbox_budget_readiness_check(
+            PolicySandboxBudgetReadinessInput {
+                session_id: request.session_id.clone(),
+                requested_tool_name: requested_tool_name.clone(),
+                requested_tool_requires_approval,
+                requested_tool_missing_sandbox_capabilities,
+                approval_required_tool_names,
+                consumed_tool_units: budget.0,
+                max_tool_units: budget.1,
+                estimated_tool_units: requested_tool.map(|_| 1).unwrap_or(0),
+            },
+        ));
 
         build_readiness_snapshot(ReadinessBuildInput {
             workspace_id,

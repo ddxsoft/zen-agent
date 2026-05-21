@@ -228,6 +228,77 @@ async fn budget_exhaustion_fails_before_tool_execution() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn readiness_warns_for_execute_tool_approval_without_creating_approval() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let before_approvals = service.task().list_remembered_approvals().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            prompt_text: Some("tool:native.shell.run {\"command\":\"echo hello\"}".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let after_approvals = service.task().list_remembered_approvals().await?;
+    let policy = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "policy.sandbox_budget")
+        .expect("policy readiness check");
+    assert_eq!(policy.state, "warning");
+    assert_eq!(policy.reason_code, "readiness.policy.approval_required");
+    assert!(policy
+        .evidence_json
+        .contains("\"requested_tool_name\":\"native.shell.run\""));
+    assert_eq!(before_approvals.len(), after_approvals.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_blocks_when_session_tool_budget_is_exhausted_without_charging_budget(
+) -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(1).await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"first\"}".to_owned(),
+        )
+        .await?;
+    let before_budget = service
+        .get_session_budget_usage(started.session_id.clone())
+        .await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            prompt_text: Some("tool:native.echo {\"text\":\"second\"}".to_owned()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+
+    let after_budget = service
+        .get_session_budget_usage(started.session_id.clone())
+        .await?;
+    let policy = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "policy.sandbox_budget")
+        .expect("policy readiness check");
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(policy.state, "blocked");
+    assert_eq!(policy.reason_code, "readiness.budget.exhausted");
+    assert_eq!(
+        before_budget.consumed_tool_units,
+        after_budget.consumed_tool_units
+    );
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
