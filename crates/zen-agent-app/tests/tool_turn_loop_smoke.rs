@@ -531,37 +531,43 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
 }
 
 #[tokio::test]
-async fn mcp_tool_execution_still_fails_closed_until_m3_dispatch() -> Result<()> {
-    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
-        server_id: "docs".to_owned(),
-        display_name: "Docs".to_owned(),
-        enabled: true,
-        connection_state: "ready".to_owned(),
-        tools: vec![zen_agent_ports::McpToolDescriptor {
-            name: "search_docs".to_owned(),
-            description: "Search docs".to_owned(),
-            input_schema_json: "{}".to_owned(),
-            read_only: true,
-        }],
-        resources: Vec::new(),
-    })?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
-        unique_workspace("mcp-fail-closed")?,
-        vec![catalog.source],
+async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
+        unique_workspace("mcp-runtime")?,
     )
     .await?;
     let started = service.start_session().await?;
 
-    let error = service
+    let reply = service
         .submit_prompt(
-            started.session_id,
+            started.session_id.clone(),
             "tool:mcp.docs.search_docs {\"query\":\"hello\"}".to_owned(),
         )
-        .await
-        .expect_err("MCP execution is M3");
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
 
-    assert!(error
-        .to_string()
-        .contains("policy rejected tool: mcp.docs.search_docs"));
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "mcp.docs.search_docs");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert!(tool_calls[0]
+        .output_json
+        .as_deref()
+        .unwrap_or_default()
+        .contains("\"contract_kind\":\"mcp_tool_output\""));
+    let kinds = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect::<Vec<_>>();
+    assert!(kinds.contains(&"PolicyDecisionRecorded"));
+    assert!(kinds.contains(&"SandboxProfileSelected"));
+    assert!(kinds.contains(&"ToolCallCompleted"));
+    assert!(kinds.contains(&"BudgetCharged"));
     Ok(())
 }

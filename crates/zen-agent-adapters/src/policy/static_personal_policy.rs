@@ -39,6 +39,9 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "legacy.echo" => {
                 PolicyDecision::require_approval(&request.tool_name, "legacy compatibility tool")
             }
+            tool_name if tool_name.starts_with("mcp.") => {
+                PolicyDecision::allow(&request.tool_name, "read-only MCP stdio tool")
+            }
             "echo" => PolicyDecision::deny(
                 &request.tool_name,
                 "tool alias retired in p5-m4; use tool:native.echo or tool:legacy.echo",

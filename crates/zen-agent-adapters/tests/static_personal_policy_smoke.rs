@@ -28,9 +28,13 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     let unknown = evaluator
         .evaluate_tool_request(test_request("unknown.tool"))
         .await?;
+    let mcp = evaluator
+        .evaluate_tool_request(test_request("mcp.docs.search_docs"))
+        .await?;
 
     assert_eq!(native.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(fs_read.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(mcp.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(fs_write.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(shell.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(legacy.outcome, PolicyDecisionOutcome::RequireApproval);
@@ -39,6 +43,7 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(unknown.outcome, PolicyDecisionOutcome::Deny);
     assert_eq!(native.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
     assert_eq!(fs_read.sandbox_profile_name, "WORKSPACE_READ");
+    assert_eq!(mcp.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
     assert_eq!(fs_write.sandbox_profile_name, "WORKSPACE_WRITE");
     assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
     Ok(())

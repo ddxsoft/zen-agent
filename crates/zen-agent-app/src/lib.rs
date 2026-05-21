@@ -21,9 +21,11 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, NativeAndLegacyToolExecutor,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
-    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    normalize_mcp_catalog, BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
+    FakeMcpResourceContent, FakeMcpToolOutput, McpCatalogInput, McpStdioClient,
+    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
+    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -38,7 +40,8 @@ use zen_agent_domain::{
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
     AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, MemoryEvidenceStorePort,
-    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
+    McpClientPort, MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort,
+    StewardshipStorePort,
 };
 
 pub use app::runtime::ZenAgentApp;
@@ -935,6 +938,96 @@ pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
         store.clone(),
         StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(mcp_sources),
         NativeAndLegacyToolExecutor::for_p4_m3(),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    ))
+}
+
+pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
+    workspace_root: PathBuf,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-runtime-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let tool = zen_agent_ports::McpToolDescriptor {
+        name: "search_docs".to_owned(),
+        description: "Search docs".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string" } }
+        })
+        .to_string(),
+        read_only: true,
+    };
+    let resource = zen_agent_ports::McpResourceDescriptor {
+        uri: "file:///README.md".to_owned(),
+        name: "Readme".to_owned(),
+        content_type: Some("text/markdown".to_owned()),
+    };
+    let catalog = normalize_mcp_catalog(McpCatalogInput {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        tools: vec![tool.clone()],
+        resources: vec![resource.clone()],
+    })?;
+    let mcp_client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "docs",
+        vec![tool],
+        vec![resource],
+        vec![FakeMcpResourceContent {
+            uri: "file:///README.md".to_owned(),
+            content_json: serde_json::json!({
+                "contents": [{ "uri": "file:///README.md", "text": "hello from docs" }]
+            })
+            .to_string(),
+        }],
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "search_docs".to_owned(),
+            output_json: serde_json::json!({
+                "matches": [{ "title": "Readme", "snippet": "hello from docs" }]
+            })
+            .to_string(),
+        }],
+    ));
+    mcp_client
+        .initialize(zen_agent_ports::McpInitializeRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![catalog.source]),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(mcp_client),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),
         StubChatModel::default(),
