@@ -108,10 +108,12 @@ pub use session::snapshot::{
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
 pub use session::workflow::compression::{
+    build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
     build_microcompact_decision as build_microcompact_decision_for_test,
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
+    checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
-    CompressionWorkflowDecision,
+    CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
 };
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
 pub use session::workflow::submit_prompt::{

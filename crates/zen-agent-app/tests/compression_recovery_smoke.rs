@@ -199,6 +199,31 @@ fn session_checkpoint_workflow_extracts_task_facts_without_profile_write() -> Re
     Ok(())
 }
 
+#[test]
+fn reactive_retry_decision_uses_latest_checkpoint_and_bounds_units() -> Result<()> {
+    let checkpoint = zen_agent_app::checkpoint_record_from_decision_for_test(
+        SessionId(Uuid::new_v4()),
+        &reactive_retry_source_decision_for_test(),
+        Some("projection-1".to_owned()),
+    )?;
+
+    let decision = zen_agent_app::build_reactive_retry_compaction_decision_for_test(
+        "task-1",
+        "maximum context length exceeded",
+        Some(&checkpoint),
+        9000,
+        4200,
+    )?;
+
+    assert_eq!(decision.layer.as_str(), "reactive_retry_compaction");
+    assert_eq!(decision.attempt_no, 1);
+    assert_eq!(decision.result_state, "prepared");
+    assert!(decision.input_units_before > decision.input_units_after);
+    assert!(decision.summary_text.contains("REACTIVE RETRY COMPACTION"));
+    assert!(!decision.summary_text.contains("raw transcript"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn replay_rebuild_persists_microcompact_checkpoint_evidence() -> Result<()> {
     let db_url = temp_sqlite_database_url("v0615-m2-microcompact-checkpoint-evidence");
@@ -674,5 +699,23 @@ fn runtime_event(
         event_kind,
         payload_json,
         recorded_at: time::OffsetDateTime::now_utc(),
+    }
+}
+
+fn reactive_retry_source_decision_for_test() -> zen_agent_app::CompressionWorkflowDecision {
+    zen_agent_app::CompressionWorkflowDecision {
+        layer: zen_agent_domain::CompressionLayer::Microcompact,
+        trigger_reason: "truncated_tool_output".to_owned(),
+        source_sequence_start: 2,
+        source_sequence_end: 8,
+        input_bytes: 4096,
+        output_bytes: 1024,
+        input_units: 1000,
+        output_units: 250,
+        retained_fact_count: 2,
+        dropped_noise_count: 5,
+        retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+        dropped_policy: "drop_repeated_tool_noise".to_owned(),
+        summary_text: "MICROCOMPACT CHECKPOINT\n- retained bounded facts".to_owned(),
     }
 }

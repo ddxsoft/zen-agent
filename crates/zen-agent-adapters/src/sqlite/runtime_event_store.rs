@@ -137,6 +137,7 @@ fn parse_event_kind(value: &str) -> Result<RuntimeEventKind> {
         "BackgroundJobStarted" => Ok(RuntimeEventKind::BackgroundJobStarted),
         "BackgroundJobCompleted" => Ok(RuntimeEventKind::BackgroundJobCompleted),
         "ProviderErrorClassified" => Ok(RuntimeEventKind::ProviderErrorClassified),
+        "ReactiveRetryAttemptRecorded" => Ok(RuntimeEventKind::ReactiveRetryAttemptRecorded),
         _ => Err(anyhow!("unknown event_kind: {value}")),
     }
 }

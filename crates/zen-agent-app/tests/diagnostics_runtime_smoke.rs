@@ -1552,10 +1552,62 @@ enum FailureMode {
 }
 
 #[derive(Debug, Clone)]
+struct PromptTooLongThenSuccessModel {
+    calls: Arc<AtomicUsize>,
+    fail_on_call: usize,
+}
+
+impl PromptTooLongThenSuccessModel {
+    fn new(fail_on_call: usize) -> Self {
+        Self {
+            calls: Arc::new(AtomicUsize::new(0)),
+            fail_on_call,
+        }
+    }
+
+    fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Debug, Clone)]
 struct FailingMetadataTestModel {
     provider: String,
     model: String,
     failure_mode: FailureMode,
+}
+
+#[async_trait]
+impl ChatModelPort for PromptTooLongThenSuccessModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        let call_no = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call_no == self.fail_on_call {
+            return Err(zen_agent_domain::NormalizedProviderError::prompt_too_long(
+                "maximum context length exceeded",
+            )
+            .into());
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("retry-ok"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "test-provider".to_owned(),
+            model: "retry-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
+        }
+    }
 }
 
 #[async_trait]
@@ -1627,6 +1679,50 @@ impl ChatModelPort for MetadataTestModel {
     fn max_context_units(&self) -> Option<u32> {
         self.max_context_units
     }
+}
+
+#[tokio::test]
+async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval_side_effects(
+) -> Result<()> {
+    let db_url = temp_db_url("m3-reactive-retry");
+    let model = PromptTooLongThenSuccessModel::new(7);
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        model.clone(),
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn} repeated context"))
+            .await?;
+    }
+
+    let result = service
+        .submit_prompt(started.session_id.clone(), "continue".to_owned())
+        .await?;
+    let diagnostics = service.inspect_session(started.session_id, 0, 128).await?;
+
+    assert_eq!(result.task_lifecycle_state, "COMPLETED");
+    assert_eq!(model.call_count(), 8);
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ProviderErrorClassified"
+            && event.payload_json.contains("prompt_too_long")
+    }));
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ReactiveRetryAttemptRecorded"
+            && event.payload_json.contains("\"attempt_no\":1")
+            && event.payload_json.contains("\"result_state\":\"succeeded\"")
+    }));
+    assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
+    assert!(diagnostics.latest_retry_attempt_id.is_some());
+    assert_eq!(
+        diagnostics.latest_checkpoint_layer.as_deref(),
+        Some("reactive_retry_compaction")
+    );
+    assert!(diagnostics.latest_approval.is_none());
+    Ok(())
 }
 
 #[tokio::test]

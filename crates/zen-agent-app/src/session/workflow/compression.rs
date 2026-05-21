@@ -1,4 +1,5 @@
 use anyhow::Result;
+use uuid::Uuid;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer, RuntimeEventKind,
     RuntimeEventRecord, SessionId, ToolCallCompletedPayload, UserPromptSubmittedPayload,
@@ -20,6 +21,19 @@ pub struct CompressionWorkflowDecision {
     pub dropped_noise_count: usize,
     pub retention_policy: String,
     pub dropped_policy: String,
+    pub summary_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactiveRetryCompactionDecision {
+    pub layer: CompressionLayer,
+    pub retry_attempt_id: String,
+    pub trigger_error: String,
+    pub before_checkpoint_id: Option<String>,
+    pub attempt_no: u32,
+    pub result_state: String,
+    pub input_units_before: u32,
+    pub input_units_after: u32,
     pub summary_text: String,
 }
 
@@ -164,6 +178,74 @@ pub fn build_session_memory_checkpoint_decision(
     )))
 }
 
+pub fn build_reactive_retry_compaction_decision(
+    task_id: &str,
+    trigger_error: &str,
+    latest_checkpoint: Option<&CompactionCheckpointRecord>,
+    input_units_before: u32,
+    input_units_after: u32,
+) -> Result<ReactiveRetryCompactionDecision> {
+    let input_units_before = input_units_before.max(1);
+    let input_units_after = input_units_after.min(input_units_before).max(1);
+    let before_checkpoint_id = latest_checkpoint
+        .as_ref()
+        .map(|checkpoint| checkpoint.evidence.checkpoint_id.0.to_string());
+    let source_range = latest_checkpoint
+        .as_ref()
+        .map(|checkpoint| {
+            format!(
+                "{}..{}",
+                checkpoint.evidence.source_sequence_start, checkpoint.evidence.source_sequence_end
+            )
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    let summary_text = bounded_summary(format!(
+        "REACTIVE RETRY COMPACTION\n- layer=reactive_retry_compaction\n- task_id={task_id}\n- trigger_error={}\n- source_range={source_range}\n- input_units_before={input_units_before}\n- input_units_after={input_units_after}",
+        sanitize_bounded_line(trigger_error)
+    ));
+
+    Ok(ReactiveRetryCompactionDecision {
+        layer: CompressionLayer::ReactiveRetryCompaction,
+        retry_attempt_id: Uuid::new_v4().to_string(),
+        trigger_error: sanitize_bounded_line(trigger_error),
+        before_checkpoint_id,
+        attempt_no: 1,
+        result_state: "prepared".to_owned(),
+        input_units_before,
+        input_units_after,
+        summary_text,
+    })
+}
+
+pub fn checkpoint_record_from_reactive_retry_decision(
+    session_id: SessionId,
+    decision: &ReactiveRetryCompactionDecision,
+    source_range: Option<(i64, i64)>,
+) -> Result<CompactionCheckpointRecord> {
+    let (source_sequence_start, source_sequence_end) = source_range.unwrap_or((1, 1));
+    let input_units = decision.input_units_before.max(1) as usize;
+    let output_units = decision.input_units_after.min(decision.input_units_before).max(1) as usize;
+    let input_bytes = (input_units * 4).max(decision.summary_text.len() + 1);
+    let output_bytes = (output_units * 4)
+        .min(input_bytes.saturating_sub(1))
+        .max(1);
+    CompactionCheckpointRecord::new(
+        session_id,
+        decision.layer,
+        decision.trigger_error.clone(),
+        source_sequence_start,
+        source_sequence_end,
+        input_bytes,
+        output_bytes,
+        input_units,
+        output_units,
+        "retain_checkpoint_context_for_single_retry",
+        "drop_redundant_prompt_context_for_retry",
+        None,
+        Some(decision.retry_attempt_id.clone()),
+    )
+}
+
 pub fn checkpoint_record_from_decision(
     session_id: SessionId,
     decision: &CompressionWorkflowDecision,
@@ -251,6 +333,14 @@ fn normalize_noise_text(value: &str) -> String {
                 ' '
             }
         })
+        .collect::<String>()
+}
+
+fn sanitize_bounded_line(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| !ch.is_control() || *ch == ' ')
+        .take(256)
         .collect::<String>()
 }
 
