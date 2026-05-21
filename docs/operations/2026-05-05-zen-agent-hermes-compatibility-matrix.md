@@ -12,6 +12,9 @@
 | `tool:legacy.echo` | explicit compatibility bridge | Retained compat | 仅在 native path 不适用时使用，且要求 approval | `crates/zen-agent-adapters/src/tools/legacy_tool_compatibility_executor.rs` |
 | workspace file read | `native.fs.read` | Supported baseline | Approval-free read-only workspace access; boundary checked | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
 | workspace file write | `native.fs.write` | Supported baseline | Approval required; workspace boundary checked | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
+| workspace file list | `native.fs.list` | Supported read-only baseline in v0.6.0 | Use bounded workspace-relative listing; no mutation | `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
+| workspace file glob | `native.fs.glob` | Supported read-only baseline in v0.6.0 | Use bounded workspace-relative glob matching; no mutation | `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
+| workspace text grep | `native.fs.grep` | Supported read-only baseline in v0.6.0 | Use literal bounded grep with `filesystem_grep_summary`; no regex or mutation | `crates/zen-agent-adapters/tests/native_filesystem_tools_smoke.rs` |
 | terminal command | `native.shell.run` | Supported baseline | Approval required; bounded non-interactive shell from workspace root | `crates/zen-agent-adapters/src/tools/native_tool_executor.rs` |
 | unified streaming | service-owned `WatchSessionEvents` + `AssistantDelta` runtime events | Narrow replacement | Clients consume gRPC event stream with cursor; no direct provider subscription | `crates/zen-agent-domain/src/runtime_event.rs` |
 | interactive CLI/TUI | `zen-agent-cli` streaming/watch/model/approval commands + `zen-agent-tui` chat control surface | Narrow replacement | Use thin control-plane clients; service owns runtime truth | `bins/zen-agent-cli/tests/cli_smoke.rs` |
@@ -45,4 +48,6 @@
 - `v0.3` 只声明 personal local runtime subset，不声明 Hermes v0.3 parity
 - `v0.4` 只声明 local learning runtime subset，不声明 Hermes parity 或 multi-platform assistant parity
 - `v0.5` 只声明 bounded multi-channel ingress、active stewardship 和 safe autonomy baseline，不声明 browser/voice/ACP/MCP 或 unrestricted autonomy parity
+- `v0.6.0` adds read-only filesystem list/glob/grep and backend-aware dispatch. No Hermes parity claim is made.
+- `v0.6.0` does not support `native.fs.edit`, `native.fs.patch`, `native.git.*`, MCP tools, plugin tools, or skill executable tools.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目
