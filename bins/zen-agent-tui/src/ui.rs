@@ -1077,7 +1077,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {} | compression: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -1124,6 +1124,7 @@ pub fn draw_session_diagnostics_dashboard(
                 (Some(recovery), None) => recovery.to_owned(),
                 _ => String::new(),
             },
+            format_compression_retry_surface(snapshot),
             format_explainability_summary(
                 snapshot.latest_failure_chain.as_deref(),
                 snapshot.latest_stuck_reason.as_deref(),
@@ -2440,6 +2441,20 @@ fn format_latest_tool_outcome(snapshot: &SessionDiagnosticsSnapshot) -> String {
         snapshot.latest_tool_not_executed,
         snapshot.latest_tool_message
     )
+}
+
+fn format_compression_retry_surface(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    let mut parts = Vec::new();
+    if let Some(layer) = snapshot.latest_checkpoint_layer.as_deref() {
+        parts.push(format!("checkpoint={layer}"));
+    }
+    if let Some(gap) = snapshot.latest_checkpoint_gap {
+        parts.push(format!("gap={gap}"));
+    }
+    if let Some(state) = snapshot.latest_retry_state.as_deref() {
+        parts.push(format!("retry={state}"));
+    }
+    parts.join(" ")
 }
 
 fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {

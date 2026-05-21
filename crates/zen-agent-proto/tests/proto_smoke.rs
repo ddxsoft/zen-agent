@@ -529,6 +529,28 @@ fn proto_exposes_m3_context_memory_recovery_diagnostics_contract() {
 }
 
 #[test]
+fn proto_exposes_m3_compression_retry_diagnostics_contract() {
+    let diagnostics = GetSessionDiagnosticsReply {
+        latest_checkpoint_id: "checkpoint-1".to_owned(),
+        latest_checkpoint_layer: "microcompact".to_owned(),
+        latest_checkpoint_trigger_reason: "truncated_tool_output".to_owned(),
+        latest_checkpoint_gap: 3,
+        microcompact_available: true,
+        reactive_retry_available: true,
+        latest_retry_attempt_id: "retry-1".to_owned(),
+        latest_retry_state: "succeeded".to_owned(),
+        latest_retry_trigger_error: "prompt_too_long".to_owned(),
+        latest_retry_input_units_before: 9000,
+        latest_retry_input_units_after: 4200,
+        ..Default::default()
+    };
+
+    assert_eq!(diagnostics.latest_checkpoint_layer, "microcompact");
+    assert!(diagnostics.reactive_retry_available);
+    assert_eq!(diagnostics.latest_retry_state, "succeeded");
+}
+
+#[test]
 fn proto_exposes_m4_latest_tool_outcome_diagnostics_contract() {
     let reply = GetSessionDiagnosticsReply {
         latest_tool_name: "native.fs.write".to_owned(),

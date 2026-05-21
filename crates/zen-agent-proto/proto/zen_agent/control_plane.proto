@@ -1197,6 +1197,17 @@ message GetSessionDiagnosticsReply {
   string latest_budget_tool_toolset = 79;
   string latest_budget_tool_source = 80;
   string latest_budget_default_compaction_rule = 81;
+  string latest_checkpoint_id = 82;
+  string latest_checkpoint_layer = 83;
+  string latest_checkpoint_trigger_reason = 84;
+  int64 latest_checkpoint_gap = 85;
+  bool microcompact_available = 86;
+  bool reactive_retry_available = 87;
+  string latest_retry_attempt_id = 88;
+  string latest_retry_state = 89;
+  string latest_retry_trigger_error = 90;
+  uint32 latest_retry_input_units_before = 91;
+  uint32 latest_retry_input_units_after = 92;
 }
 
 message GetTaskDiagnosticsRequest {

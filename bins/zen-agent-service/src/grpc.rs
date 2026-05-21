@@ -2805,6 +2805,23 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_budget_default_compaction_rule: snapshot
                 .latest_budget_default_compaction_rule
                 .unwrap_or_default(),
+            latest_checkpoint_id: snapshot.latest_checkpoint_id.unwrap_or_default(),
+            latest_checkpoint_layer: snapshot.latest_checkpoint_layer.unwrap_or_default(),
+            latest_checkpoint_trigger_reason: snapshot
+                .latest_checkpoint_trigger_reason
+                .unwrap_or_default(),
+            latest_checkpoint_gap: snapshot.latest_checkpoint_gap.unwrap_or_default(),
+            microcompact_available: snapshot.microcompact_available.unwrap_or_default(),
+            reactive_retry_available: snapshot.reactive_retry_available.unwrap_or_default(),
+            latest_retry_attempt_id: snapshot.latest_retry_attempt_id.unwrap_or_default(),
+            latest_retry_state: snapshot.latest_retry_state.unwrap_or_default(),
+            latest_retry_trigger_error: snapshot.latest_retry_trigger_error.unwrap_or_default(),
+            latest_retry_input_units_before: snapshot
+                .latest_retry_input_units_before
+                .unwrap_or_default(),
+            latest_retry_input_units_after: snapshot
+                .latest_retry_input_units_after
+                .unwrap_or_default(),
         }))
     }
 

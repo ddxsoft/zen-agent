@@ -162,10 +162,7 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         }
         _ => String::new(),
     };
-    let compression = snapshot
-        .latest_compression_summary
-        .clone()
-        .unwrap_or_default();
+    let compression = format_compression_retry_surface(snapshot);
     let provider_error = match (
         snapshot.latest_provider_error_category.as_deref(),
         snapshot.latest_provider_error_provider.as_deref(),
@@ -258,6 +255,27 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
         }
     }
     lines.join("\n") + "\n"
+}
+
+fn format_compression_retry_surface(snapshot: &client::SessionDiagnosticsSnapshot) -> String {
+    let mut parts = Vec::new();
+    if let Some(layer) = snapshot.latest_checkpoint_layer.as_deref() {
+        parts.push(format!("checkpoint={layer}"));
+    }
+    if let Some(gap) = snapshot.latest_checkpoint_gap {
+        parts.push(format!("gap={gap}"));
+    }
+    if let Some(state) = snapshot.latest_retry_state.as_deref() {
+        parts.push(format!("retry={state}"));
+    }
+    if parts.is_empty() {
+        snapshot
+            .latest_compression_summary
+            .clone()
+            .unwrap_or_default()
+    } else {
+        parts.join(" ")
+    }
 }
 
 pub fn format_profile_facts(facts: &[client::ProfileFactSnapshot]) -> String {

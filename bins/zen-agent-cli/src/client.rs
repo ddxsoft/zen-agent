@@ -251,6 +251,17 @@ pub struct SessionDiagnosticsSnapshot {
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
+    pub latest_checkpoint_id: Option<String>,
+    pub latest_checkpoint_layer: Option<String>,
+    pub latest_checkpoint_trigger_reason: Option<String>,
+    pub latest_checkpoint_gap: Option<i64>,
+    pub microcompact_available: Option<bool>,
+    pub reactive_retry_available: Option<bool>,
+    pub latest_retry_attempt_id: Option<String>,
+    pub latest_retry_state: Option<String>,
+    pub latest_retry_trigger_error: Option<String>,
+    pub latest_retry_input_units_before: Option<u32>,
+    pub latest_retry_input_units_after: Option<u32>,
     pub latest_provider_error_category: Option<String>,
     pub latest_provider_error_message: Option<String>,
     pub latest_provider_error_provider: Option<String>,
@@ -337,6 +348,17 @@ impl SessionDiagnosticsSnapshot {
             memory_write_state: None,
             recovery_projection_state: None,
             latest_compression_summary: None,
+            latest_checkpoint_id: None,
+            latest_checkpoint_layer: None,
+            latest_checkpoint_trigger_reason: None,
+            latest_checkpoint_gap: None,
+            microcompact_available: None,
+            reactive_retry_available: None,
+            latest_retry_attempt_id: None,
+            latest_retry_state: None,
+            latest_retry_trigger_error: None,
+            latest_retry_input_units_before: None,
+            latest_retry_input_units_after: None,
             latest_provider_error_category: None,
             latest_provider_error_message: None,
             latest_provider_error_provider: None,
@@ -2632,6 +2654,17 @@ pub async fn get_session_diagnostics(
         memory_write_state: non_empty(reply.memory_write_state),
         recovery_projection_state: non_empty(reply.recovery_projection_state),
         latest_compression_summary: non_empty(reply.latest_compression_summary),
+        latest_checkpoint_id: non_empty(reply.latest_checkpoint_id),
+        latest_checkpoint_layer: non_empty(reply.latest_checkpoint_layer),
+        latest_checkpoint_trigger_reason: non_empty(reply.latest_checkpoint_trigger_reason),
+        latest_checkpoint_gap: non_zero_i64(reply.latest_checkpoint_gap),
+        microcompact_available: Some(reply.microcompact_available),
+        reactive_retry_available: Some(reply.reactive_retry_available),
+        latest_retry_attempt_id: non_empty(reply.latest_retry_attempt_id),
+        latest_retry_state: non_empty(reply.latest_retry_state),
+        latest_retry_trigger_error: non_empty(reply.latest_retry_trigger_error),
+        latest_retry_input_units_before: non_zero(reply.latest_retry_input_units_before),
+        latest_retry_input_units_after: non_zero(reply.latest_retry_input_units_after),
         latest_provider_error_category: non_empty(reply.latest_provider_error_category),
         latest_provider_error_message: non_empty(reply.latest_provider_error_message),
         latest_provider_error_provider: non_empty(reply.latest_provider_error_provider),
@@ -4081,6 +4114,14 @@ fn non_empty(value: String) -> Option<String> {
 }
 
 fn non_zero(value: u32) -> Option<u32> {
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn non_zero_i64(value: i64) -> Option<i64> {
     if value == 0 {
         None
     } else {

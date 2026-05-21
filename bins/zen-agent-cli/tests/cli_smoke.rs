@@ -857,6 +857,22 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 }
 
 #[test]
+fn cli_diagnostics_formats_compression_retry_surface() {
+    let rendered =
+        zen_agent_cli::format_diagnostics(&zen_agent_cli::client::SessionDiagnosticsSnapshot {
+            latest_checkpoint_layer: Some("microcompact".to_owned()),
+            latest_checkpoint_gap: Some(3),
+            latest_retry_state: Some("succeeded".to_owned()),
+            ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+        });
+
+    assert!(rendered.contains("compression:"));
+    assert!(rendered.contains("checkpoint=microcompact"));
+    assert!(rendered.contains("gap=3"));
+    assert!(rendered.contains("retry=succeeded"));
+}
+
+#[test]
 fn cli_status_formats_m4_tool_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_cli::client::ToolDiagnosticsSnapshot {

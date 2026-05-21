@@ -21,6 +21,7 @@ zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 
 [dev-dependencies]
+async-trait.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 uuid.workspace = true

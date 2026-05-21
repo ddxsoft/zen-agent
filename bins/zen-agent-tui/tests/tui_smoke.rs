@@ -648,6 +648,23 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
 }
 
 #[test]
+fn tui_session_diagnostics_renders_compression_retry_surface() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        latest_checkpoint_layer: Some("microcompact".to_owned()),
+        latest_checkpoint_gap: Some(3),
+        latest_retry_state: Some("succeeded".to_owned()),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("compression:"));
+    assert!(rendered.contains("checkpoint=microcompact"));
+    assert!(rendered.contains("gap=3"));
+    assert!(rendered.contains("retry=succeeded"));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_m4_tool_catalog() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {

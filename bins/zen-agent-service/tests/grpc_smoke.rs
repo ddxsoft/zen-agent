@@ -1,4 +1,9 @@
 use anyhow::Result;
+use async_trait::async_trait;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -7,6 +12,10 @@ use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
     ChannelBindingReviewRequest, ChannelIngressRequest,
 };
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 use zen_agent_proto::control::{
     approval_control_client::ApprovalControlClient, channel_control_client::ChannelControlClient,
     compatibility_control_client::CompatibilityControlClient,
@@ -2644,6 +2653,40 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_session_diagnostics_maps_compression_retry_surface() -> Result<()> {
+    let (endpoint, config, shutdown_tx, server_task) = spawn_test_server_with_config().await?;
+    let service = build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+        &config.database_url,
+        config.workspace_root.clone(),
+        PromptTooLongThenSuccessModel::new(1),
+    )
+    .await?;
+    let started = service.start_session().await?;
+    service
+        .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
+        .await?;
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 64,
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.latest_checkpoint_layer, "reactive_retry_compaction");
+    assert!(reply.reactive_retry_available);
+    assert_eq!(reply.latest_retry_state, "succeeded");
+    assert!(reply.latest_retry_input_units_before >= reply.latest_retry_input_units_after);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
@@ -3714,6 +3757,54 @@ async fn submit_prompt_and_return_task(
         .await?
         .into_inner();
     Ok(reply.task_id)
+}
+
+#[derive(Debug, Clone)]
+struct PromptTooLongThenSuccessModel {
+    calls: Arc<AtomicUsize>,
+    fail_on_call: usize,
+}
+
+impl PromptTooLongThenSuccessModel {
+    fn new(fail_on_call: usize) -> Self {
+        Self {
+            calls: Arc::new(AtomicUsize::new(0)),
+            fail_on_call,
+        }
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for PromptTooLongThenSuccessModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        let call_no = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call_no == self.fail_on_call {
+            return Err(zen_agent_domain::NormalizedProviderError::prompt_too_long(
+                "maximum context length exceeded",
+            )
+            .into());
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("grpc-retry-ok"),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "test-provider".to_owned(),
+            model: "retry-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
+        }
+    }
 }
 
 fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -> Result<()> {
