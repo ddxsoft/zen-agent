@@ -560,6 +560,8 @@ async fn mcp_tool_execution_still_fails_closed_until_m3_dispatch() -> Result<()>
         .await
         .expect_err("MCP execution is M3");
 
-    assert!(error.to_string().contains("mcp stdio backend"));
+    assert!(error
+        .to_string()
+        .contains("policy rejected tool: mcp.docs.search_docs"));
     Ok(())
 }
