@@ -19,6 +19,7 @@ impl ToolExecutionMode {
 pub enum ToolBackend {
     NativeBuiltin,
     LegacyCompat,
+    McpStdio,
 }
 
 impl ToolBackend {
@@ -26,6 +27,7 @@ impl ToolBackend {
         match self {
             Self::NativeBuiltin => "native_builtin",
             Self::LegacyCompat => "legacy_compat",
+            Self::McpStdio => "mcp_stdio",
         }
     }
 }

@@ -10,6 +10,7 @@ mod gateway;
 mod learning;
 mod llm;
 mod memory;
+mod mcp;
 mod policy;
 mod profile;
 mod provider_error;
@@ -80,6 +81,7 @@ pub use memory::{
     MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
     MemoryRecord, MemoryRuntimeState, MemoryScope,
 };
+pub use mcp::{McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport};
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,

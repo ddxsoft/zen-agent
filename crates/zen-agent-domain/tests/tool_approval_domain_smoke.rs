@@ -1,9 +1,10 @@
 use uuid::Uuid;
 use zen_agent_domain::{
-    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, SessionId,
-    NormalizedProviderError, ReactiveRetryAttemptRecordedPayload, RuntimeEventKind,
+    ApprovalRequestState, CompactionCheckpointRecord, CompressionLayer, McpConnectionState,
+    McpReadOnlyMode, McpServerId, McpTransport, NormalizedProviderError,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, SessionId, ToolBackend,
     ToolCallLifecycleState, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
+    ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome, ToolSource,
 };
 
 #[test]
@@ -159,6 +160,42 @@ fn compression_layer_vocabulary_serializes_stably() {
         CompressionLayer::ReactiveRetryCompaction.as_str(),
         "reactive_retry_compaction"
     );
+}
+
+#[test]
+fn mcp_vocabulary_string_values_are_stable() {
+    assert_eq!(McpTransport::Stdio.as_str(), "stdio");
+    assert_eq!(McpConnectionState::NotStarted.as_str(), "not_started");
+    assert_eq!(McpConnectionState::Ready.as_str(), "ready");
+    assert_eq!(McpConnectionState::Degraded.as_str(), "degraded");
+    assert_eq!(McpConnectionState::Blocked.as_str(), "blocked");
+    assert_eq!(McpReadOnlyMode::ReadOnly.as_str(), "read_only");
+    assert_eq!(McpReadOnlyMode::Blocked.as_str(), "blocked");
+}
+
+#[test]
+fn mcp_normalized_names_are_stable_and_bounded() -> anyhow::Result<()> {
+    let server_id = McpServerId::new("docs-server")?;
+    assert_eq!(server_id.as_str(), "docs-server");
+    assert_eq!(server_id.source_name(), "mcp:docs-server");
+    assert_eq!(
+        server_id.normalized_tool_name("search_docs")?,
+        "mcp.docs-server.search_docs"
+    );
+    assert_eq!(
+        server_id.normalized_resource_uri("file:///README.md")?,
+        "mcp://docs-server/file:///README.md"
+    );
+
+    let invalid = McpServerId::new("../secret").expect_err("invalid id");
+    assert!(invalid.to_string().contains("server_id"));
+    Ok(())
+}
+
+#[test]
+fn mcp_tool_source_and_backend_strings_are_stable() {
+    assert_eq!(ToolSource::Mcp.as_str(), "mcp");
+    assert_eq!(ToolBackend::McpStdio.as_str(), "mcp_stdio");
 }
 
 #[test]
