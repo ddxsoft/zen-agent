@@ -184,6 +184,45 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
 }
 
 #[tokio::test]
+async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evidence() -> Result<()>
+{
+    let db_url = temp_db_url("m3-readiness-compression-evidence");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn} repeated context"))
+            .await?;
+    }
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            prompt_text: Some("continue".to_owned()),
+            ..Default::default()
+        })
+        .await?;
+
+    let prompt = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "prompt.context")
+        .expect("prompt context check");
+    let evidence: serde_json::Value = serde_json::from_str(&prompt.evidence_json)?;
+
+    assert!(evidence["compression_layer"].as_str().is_some());
+    assert!(evidence["latest_checkpoint_id"].as_str().is_some());
+    assert!(evidence["checkpoint_gap"].as_i64().is_some());
+    assert!(evidence["microcompact_available"].as_bool().is_some());
+    assert_eq!(evidence["reactive_retry_available"], true);
+    assert!(evidence["input_units"].as_u64().is_some());
+    assert!(evidence["projected_output_units"].as_u64().is_some());
+    assert_eq!(snapshot.side_effects, "none");
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_shell_classifier_warning() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
@@ -1717,10 +1756,21 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
     }));
     assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
     assert!(diagnostics.latest_retry_attempt_id.is_some());
+    assert!(diagnostics.latest_checkpoint_id.is_some());
     assert_eq!(
         diagnostics.latest_checkpoint_layer.as_deref(),
         Some("reactive_retry_compaction")
     );
+    assert!(diagnostics.latest_checkpoint_gap.unwrap_or_default() >= 0);
+    assert!(
+        diagnostics.latest_retry_input_units_before.unwrap()
+            >= diagnostics.latest_retry_input_units_after.unwrap()
+    );
+    assert!(!diagnostics
+        .latest_compression_summary
+        .as_deref()
+        .unwrap_or("")
+        .contains("raw transcript"));
     assert!(diagnostics.latest_approval.is_none());
     Ok(())
 }

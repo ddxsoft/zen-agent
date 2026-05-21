@@ -1,8 +1,9 @@
 use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer, RuntimeEventKind,
-    RuntimeEventRecord, SessionId, ToolCallCompletedPayload, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer, ModelMessage,
+    ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId,
+    ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
 
 const MAX_SUMMARY_BYTES: usize = 2 * 1024;
@@ -35,6 +36,22 @@ pub struct ReactiveRetryCompactionDecision {
     pub input_units_before: u32,
     pub input_units_after: u32,
     pub summary_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedReactiveRetryCompaction {
+    pub checkpoint: CompactionCheckpointRecord,
+    pub prepared_payload: ReactiveRetryAttemptRecordedPayload,
+    pub retry_messages: Vec<ModelMessage>,
+}
+
+impl PreparedReactiveRetryCompaction {
+    pub fn result_payload(&self, result_state: &str) -> ReactiveRetryAttemptRecordedPayload {
+        ReactiveRetryAttemptRecordedPayload {
+            result_state: result_state.to_owned(),
+            ..self.prepared_payload.clone()
+        }
+    }
 }
 
 pub fn build_microcompact_decision(
@@ -224,11 +241,12 @@ pub fn checkpoint_record_from_reactive_retry_decision(
 ) -> Result<CompactionCheckpointRecord> {
     let (source_sequence_start, source_sequence_end) = source_range.unwrap_or((1, 1));
     let input_units = decision.input_units_before.max(1) as usize;
-    let output_units = decision.input_units_after.min(decision.input_units_before).max(1) as usize;
+    let output_units = decision
+        .input_units_after
+        .min(decision.input_units_before)
+        .max(1) as usize;
     let input_bytes = (input_units * 4).max(decision.summary_text.len() + 1);
-    let output_bytes = (output_units * 4)
-        .min(input_bytes.saturating_sub(1))
-        .max(1);
+    let output_bytes = (output_units * 4).min(input_bytes.saturating_sub(1)).max(1);
     CompactionCheckpointRecord::new(
         session_id,
         decision.layer,
@@ -244,6 +262,55 @@ pub fn checkpoint_record_from_reactive_retry_decision(
         None,
         Some(decision.retry_attempt_id.clone()),
     )
+}
+
+pub fn prepare_reactive_retry_compaction(
+    session_id: SessionId,
+    task_id: &str,
+    trigger_error: &str,
+    latest_checkpoint: Option<&CompactionCheckpointRecord>,
+    messages: &[ModelMessage],
+) -> Result<PreparedReactiveRetryCompaction> {
+    let input_units_before = estimate_model_message_units(messages);
+    let input_units_after = input_units_before
+        .saturating_mul(60)
+        .checked_div(100)
+        .unwrap_or(1)
+        .max(1);
+    let decision = build_reactive_retry_compaction_decision(
+        task_id,
+        trigger_error,
+        latest_checkpoint,
+        input_units_before,
+        input_units_after,
+    )?;
+    let source_range = latest_checkpoint.as_ref().map(|checkpoint| {
+        (
+            checkpoint.evidence.source_sequence_start,
+            checkpoint.evidence.source_sequence_end,
+        )
+    });
+    let checkpoint =
+        checkpoint_record_from_reactive_retry_decision(session_id, &decision, source_range)?;
+    let after_checkpoint_id = checkpoint.evidence.checkpoint_id.0.to_string();
+    let mut retry_messages = messages.to_vec();
+    if let Some(system_message) = retry_messages.first_mut() {
+        system_message.content.push_str("\n\n");
+        system_message.content.push_str(&decision.summary_text);
+    } else {
+        retry_messages.push(ModelMessage::system(decision.summary_text.clone()));
+    }
+
+    Ok(PreparedReactiveRetryCompaction {
+        checkpoint,
+        prepared_payload: reactive_retry_attempt_payload(
+            task_id,
+            &decision,
+            Some(after_checkpoint_id),
+            "prepared",
+        ),
+        retry_messages,
+    })
 }
 
 pub fn checkpoint_record_from_decision(
@@ -266,6 +333,33 @@ pub fn checkpoint_record_from_decision(
         source_projection_id,
         None,
     )
+}
+
+fn reactive_retry_attempt_payload(
+    task_id: &str,
+    decision: &ReactiveRetryCompactionDecision,
+    after_checkpoint_id: Option<String>,
+    result_state: &str,
+) -> ReactiveRetryAttemptRecordedPayload {
+    ReactiveRetryAttemptRecordedPayload {
+        task_id: task_id.to_owned(),
+        retry_attempt_id: decision.retry_attempt_id.clone(),
+        trigger_error: decision.trigger_error.clone(),
+        before_checkpoint_id: decision.before_checkpoint_id.clone(),
+        after_checkpoint_id,
+        attempt_no: decision.attempt_no,
+        result_state: result_state.to_owned(),
+        input_units_before: decision.input_units_before,
+        input_units_after: decision.input_units_after,
+    }
+}
+
+fn estimate_model_message_units(messages: &[ModelMessage]) -> u32 {
+    messages
+        .iter()
+        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
+        .sum::<u32>()
+        .max(1)
 }
 
 #[allow(clippy::too_many_arguments)]

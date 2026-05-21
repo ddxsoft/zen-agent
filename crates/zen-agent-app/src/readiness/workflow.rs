@@ -71,6 +71,14 @@ pub struct PromptContextReadinessInput {
     pub projection_through_sequence_no: Option<i64>,
     pub profile_context_state: String,
     pub recovery_note: String,
+    pub compression_layer: Option<String>,
+    pub latest_checkpoint_id: Option<String>,
+    pub checkpoint_gap: Option<i64>,
+    pub microcompact_available: bool,
+    pub reactive_retry_available: bool,
+    pub latest_retry_state: Option<String>,
+    pub input_units: u32,
+    pub projected_output_units: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,6 +361,14 @@ pub fn build_prompt_context_readiness_check(
             "projection_through_sequence_no": input.projection_through_sequence_no,
             "profile_context_state": input.profile_context_state,
             "recovery_note": input.recovery_note,
+            "compression_layer": input.compression_layer,
+            "latest_checkpoint_id": input.latest_checkpoint_id,
+            "checkpoint_gap": input.checkpoint_gap,
+            "microcompact_available": input.microcompact_available,
+            "reactive_retry_available": input.reactive_retry_available,
+            "latest_retry_state": input.latest_retry_state,
+            "input_units": input.input_units,
+            "projected_output_units": input.projected_output_units,
         }),
         next_action,
     )

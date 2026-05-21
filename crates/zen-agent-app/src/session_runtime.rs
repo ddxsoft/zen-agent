@@ -35,7 +35,7 @@ use zen_agent_domain::{
     PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
     ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ReactiveRetryAttemptRecordedPayload, SandboxProfileSelectedPayload,
+    RuntimeEventRecord, SandboxProfileSelectedPayload,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction, ScheduledAutomationRun,
     ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
     SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
@@ -132,12 +132,11 @@ use crate::{
         },
     },
     session::diagnostics::{
-        build_latest_compaction_checkpoint_diagnostics, client_safe_relative_path,
+        build_latest_compaction_checkpoint_diagnostics,
+        build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
+        latest_reactive_retry_attempt_payload,
     },
-    session::workflow::compression::{
-        build_reactive_retry_compaction_decision,
-        checkpoint_record_from_reactive_retry_decision,
-    },
+    session::workflow::compression::prepare_reactive_retry_compaction,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
         build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
@@ -5037,6 +5036,7 @@ where
             checkpoint_block,
             checkpoint_layer,
             checkpoint_source_range,
+            latest_sequence_no,
             recovery_base_note,
         ) = if let Some(session) = session {
             let prompt_context = load_or_rebuild_session_prompt_context(
@@ -5069,6 +5069,7 @@ where
                 prompt_context.checkpoint_block,
                 prompt_context.checkpoint_layer,
                 prompt_context.checkpoint_source_range,
+                Some(prompt_context.latest_sequence_no),
                 recovery_note,
             )
         } else {
@@ -5076,6 +5077,7 @@ where
                 Vec::new(),
                 None,
                 false,
+                None,
                 None,
                 None,
                 None,
@@ -5157,6 +5159,30 @@ where
             recovery_note,
         )?;
         trace.profile_context_state = profile_context_state.to_ascii_uppercase();
+        let checkpoint_diagnostics = match session {
+            Some(session) => build_latest_compaction_checkpoint_diagnostics(
+                &self.context_projection_store,
+                &session.session_id,
+                latest_sequence_no,
+            )
+            .await
+            .ok(),
+            None => None,
+        };
+        let latest_retry_attempt = match session {
+            Some(session) => self
+                .runtime_event_store
+                .list_session_events(&session.session_id)
+                .await
+                .ok()
+                .and_then(|events| latest_reactive_retry_attempt_payload(&events)),
+            None => None,
+        };
+        let compression_evidence = build_prompt_context_compression_readiness_evidence(
+            checkpoint_diagnostics.as_ref(),
+            latest_retry_attempt.as_ref(),
+            checkpoint_layer,
+        );
 
         Ok(PromptContextReadinessInput {
             used_context_units: trace.used_context_units,
@@ -5170,6 +5196,16 @@ where
             projection_through_sequence_no: trace.projection_through_sequence_no,
             profile_context_state: trace.profile_context_state,
             recovery_note: trace.recovery_note,
+            compression_layer: compression_evidence.compression_layer,
+            latest_checkpoint_id: compression_evidence.latest_checkpoint_id,
+            checkpoint_gap: compression_evidence.checkpoint_gap,
+            microcompact_available: compression_evidence.microcompact_available,
+            reactive_retry_available: compression_evidence.reactive_retry_available,
+            latest_retry_state: compression_evidence.latest_retry_state,
+            input_units: trace.used_context_units,
+            projected_output_units: trace
+                .max_context_units
+                .saturating_sub(trace.used_context_units),
         })
     }
 
@@ -5871,61 +5907,24 @@ where
                             .await
                             .ok()
                             .flatten();
-                        let input_units_before = estimate_model_message_units(&messages);
-                        let input_units_after = input_units_before
-                            .saturating_mul(60)
-                            .checked_div(100)
-                            .unwrap_or(1)
-                            .max(1);
-                        let retry_decision = build_reactive_retry_compaction_decision(
+                        let prepared_retry = prepare_reactive_retry_compaction(
+                            session.session_id.clone(),
                             &executing_task.task_id.0.to_string(),
                             &normalized.message,
                             latest_checkpoint.as_ref(),
-                            input_units_before,
-                            input_units_after,
+                            &messages,
                         )?;
-                        let source_range = latest_checkpoint.as_ref().map(|checkpoint| {
-                            (
-                                checkpoint.evidence.source_sequence_start,
-                                checkpoint.evidence.source_sequence_end,
-                            )
-                        });
-                        let retry_checkpoint = checkpoint_record_from_reactive_retry_decision(
-                            session.session_id.clone(),
-                            &retry_decision,
-                            source_range,
-                        )?;
-                        let after_checkpoint_id =
-                            retry_checkpoint.evidence.checkpoint_id.0.to_string();
                         let _ = self
                             .context_projection_store
-                            .insert_compaction_checkpoint(retry_checkpoint)
+                            .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
                             .await;
                         self.append_runtime_event(
                             &session.session_id,
                             &mut next_sequence_no,
                             RuntimeEventKind::ReactiveRetryAttemptRecorded,
-                            serde_json::to_string(&ReactiveRetryAttemptRecordedPayload {
-                                task_id: executing_task.task_id.0.to_string(),
-                                retry_attempt_id: retry_decision.retry_attempt_id.clone(),
-                                trigger_error: retry_decision.trigger_error.clone(),
-                                before_checkpoint_id: retry_decision.before_checkpoint_id.clone(),
-                                after_checkpoint_id: Some(after_checkpoint_id.clone()),
-                                attempt_no: retry_decision.attempt_no,
-                                result_state: retry_decision.result_state.clone(),
-                                input_units_before: retry_decision.input_units_before,
-                                input_units_after: retry_decision.input_units_after,
-                            })?,
+                            serde_json::to_string(&prepared_retry.prepared_payload)?,
                         )
                         .await?;
-                        let mut retry_messages = messages.clone();
-                        if let Some(system_message) = retry_messages.first_mut() {
-                            system_message.content.push_str("\n\n");
-                            system_message.content.push_str(&retry_decision.summary_text);
-                        } else {
-                            retry_messages
-                                .push(ModelMessage::system(retry_decision.summary_text.clone()));
-                        }
                         self.append_runtime_event(
                             &session.session_id,
                             &mut next_sequence_no,
@@ -5949,7 +5948,7 @@ where
                         match self
                             .chat_model
                             .complete(ChatCompletionRequest {
-                                messages: retry_messages,
+                                messages: prepared_retry.retry_messages.clone(),
                                 tools,
                             })
                             .await
@@ -5959,19 +5958,9 @@ where
                                     &session.session_id,
                                     &mut next_sequence_no,
                                     RuntimeEventKind::ReactiveRetryAttemptRecorded,
-                                    serde_json::to_string(&ReactiveRetryAttemptRecordedPayload {
-                                        task_id: executing_task.task_id.0.to_string(),
-                                        retry_attempt_id: retry_decision.retry_attempt_id.clone(),
-                                        trigger_error: retry_decision.trigger_error.clone(),
-                                        before_checkpoint_id: retry_decision
-                                            .before_checkpoint_id
-                                            .clone(),
-                                        after_checkpoint_id: Some(after_checkpoint_id),
-                                        attempt_no: retry_decision.attempt_no,
-                                        result_state: "succeeded".to_owned(),
-                                        input_units_before: retry_decision.input_units_before,
-                                        input_units_after: retry_decision.input_units_after,
-                                    })?,
+                                    serde_json::to_string(
+                                        &prepared_retry.result_payload("succeeded"),
+                                    )?,
                                 )
                                 .await?;
                                 completion
@@ -5996,17 +5985,9 @@ where
                                     &session.session_id,
                                     &mut next_sequence_no,
                                     RuntimeEventKind::ReactiveRetryAttemptRecorded,
-                                    serde_json::to_string(&ReactiveRetryAttemptRecordedPayload {
-                                        task_id: executing_task.task_id.0.to_string(),
-                                        retry_attempt_id: retry_decision.retry_attempt_id,
-                                        trigger_error: retry_decision.trigger_error,
-                                        before_checkpoint_id: retry_decision.before_checkpoint_id,
-                                        after_checkpoint_id: Some(after_checkpoint_id),
-                                        attempt_no: retry_decision.attempt_no,
-                                        result_state: "failed".to_owned(),
-                                        input_units_before: retry_decision.input_units_before,
-                                        input_units_after: retry_decision.input_units_after,
-                                    })?,
+                                    serde_json::to_string(
+                                        &prepared_retry.result_payload("failed"),
+                                    )?,
                                 )
                                 .await?;
                                 let _ = self
@@ -6021,15 +6002,15 @@ where
                             }
                         }
                     } else {
-                    let _ = self
-                        .transition_task(
-                            executing_task,
-                            TaskLifecycleState::Failed,
-                            "model completion failed",
-                            task_events,
-                        )
-                        .await;
-                    return Err(error);
+                        let _ = self
+                            .transition_task(
+                                executing_task,
+                                TaskLifecycleState::Failed,
+                                "model completion failed",
+                                task_events,
+                            )
+                            .await;
+                        return Err(error);
                     }
                 }
             };
@@ -11670,14 +11651,6 @@ fn build_recovery_note(
     note
 }
 
-fn estimate_model_message_units(messages: &[ModelMessage]) -> u32 {
-    messages
-        .iter()
-        .map(|message| ((message.content.chars().count() + 3) / 4) as u32)
-        .sum::<u32>()
-        .max(1)
-}
-
 fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     let lower = message.to_ascii_lowercase();
     if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
@@ -11747,18 +11720,6 @@ fn latest_provider_error_payload(
         .find(|event| event.event_kind == RuntimeEventKind::ProviderErrorClassified)
         .and_then(|event| {
             serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
-        })
-}
-
-fn latest_reactive_retry_attempt_payload(
-    events: &[RuntimeEventRecord],
-) -> Option<ReactiveRetryAttemptRecordedPayload> {
-    events
-        .iter()
-        .rev()
-        .find(|event| event.event_kind == RuntimeEventKind::ReactiveRetryAttemptRecorded)
-        .and_then(|event| {
-            serde_json::from_str::<ReactiveRetryAttemptRecordedPayload>(&event.payload_json).ok()
         })
 }
 
