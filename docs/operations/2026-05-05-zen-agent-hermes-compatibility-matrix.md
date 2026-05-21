@@ -23,6 +23,8 @@
 | interactive CLI/TUI | `zen-agent-cli` streaming/watch/model/approval commands + `zen-agent-tui` chat control surface | Narrow replacement | Use thin control-plane clients; service owns runtime truth | `bins/zen-agent-cli/tests/cli_smoke.rs` |
 | provider router | minimal `ProviderControl` profile/model switching | Narrow replacement | Use `models`, `provider-status`, `switch-model`; no full router/fallback matrix | `bins/zen-agent-service/tests/provider_profile_smoke.rs` |
 | memory improvements | local context pressure, memory, compression, recovery diagnostics | Narrow replacement | Inspect session diagnostics; no external memory provider | `crates/zen-agent-app/tests/compression_recovery_smoke.rs` |
+| long-session compression layering | service-owned microcompact + session memory checkpoint + compaction checkpoint evidence | Narrow local replacement in v0.6.1.5 | Inspect readiness/diagnostics checkpoint evidence; do not treat summaries as source-of-truth replacement | `crates/zen-agent-app/tests/compression_recovery_smoke.rs`; `docs/operations/2026-05-21-zen-agent-v0.6.1.5-m2-microcompact-session-checkpoint-notes.md` |
+| prompt-too-long retry evidence | service-owned `reactive_retry_compaction` + diagnostics retry fields | Narrow local replacement in v0.6.1.5 | Inspect retry state and checkpoint linkage; no client-side retry truth reconstruction | `crates/zen-agent-app/tests/diagnostics_runtime_smoke.rs`; `bins/zen-agent-service/tests/grpc_smoke.rs`; `docs/operations/2026-05-21-zen-agent-v0.6.1.5-m3-reactive-retry-operator-surface-notes.md` |
 | smart approvals | local approval safety context + remembered approvals | Narrow replacement | Inspect approval safety, approve/deny, optionally remember/revoke local pattern | `crates/zen-agent-app/tests/tool_approval_runtime_smoke.rs` |
 | persistent shell | local non-interactive `native.shell.run` with approval and env redaction | Partial local replacement | No persistent shell backend, SSH, Docker, Modal, or Daytona | `crates/zen-agent-adapters/tests/native_tool_executor_smoke.rs` |
 | local skills hub / dynamic skill registry | `.zen-agent/skills` + `<workspace>/skills` prompt-context descriptors | Narrow replacement | 只支持 filesystem-backed discovery 和 `prompt --skill` 注入；不支持 marketplace/sync | `crates/zen-agent-adapters/src/extensions/filesystem_skill_catalog.rs` |
@@ -55,5 +57,7 @@
 - `v0.6.0` does not support `native.fs.edit`, `native.fs.patch`, `native.git.*`, MCP tools, plugin tools, or skill executable tools.
 - `v0.6.1` adds dry-run readiness, operator JSON readiness, and shell/path hardening. No Hermes parity claim is made.
 - `v0.6.1` does not support MCP, credential pool, plugin-provided tools, executable skill tools, write/patch/git mutation, or long-session microcompact.
+- `v0.6.1.5` adds long-session compression layering, checkpoint evidence, and bounded prompt-too-long retry evidence. No Hermes parity claim is made.
+- `v0.6.1.5` does not support MCP, credential pool, provider profile workflow, plugin-provided tools, executable skill tools, write/patch/git mutation, hooks, subagents, browser, voice, image, or vision tools.
 - No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目
