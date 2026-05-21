@@ -11,6 +11,7 @@ mod extension_catalog;
 mod gateway_binding_store;
 mod learning_store;
 mod memory_store;
+mod mcp_client;
 mod policy;
 mod profile_store;
 mod runtime_event_store;
@@ -46,6 +47,11 @@ pub use extension_catalog::{
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
 pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
+pub use mcp_client::{
+    McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
+    McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
+    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use runtime_event_store::RuntimeEventStorePort;

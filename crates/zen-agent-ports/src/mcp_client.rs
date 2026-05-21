@@ -1,0 +1,87 @@
+use anyhow::Result;
+use async_trait::async_trait;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpInitializeRequest {
+    pub server_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpListToolsRequest {
+    pub server_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpListResourcesRequest {
+    pub server_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpReadResourceRequest {
+    pub server_id: String,
+    pub resource_uri: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpInvokeToolRequest {
+    pub server_id: String,
+    pub raw_tool_name: String,
+    pub input_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpConnectionStatus {
+    pub server_id: String,
+    pub state: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolDescriptor {
+    pub name: String,
+    pub description: String,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpResourceDescriptor {
+    pub uri: String,
+    pub name: String,
+    pub content_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpReadResourceResult {
+    pub content_json: String,
+    pub original_bytes: usize,
+    pub returned_bytes: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpInvokeToolResult {
+    pub output_json: String,
+    pub original_bytes: usize,
+    pub returned_bytes: usize,
+    pub truncated: bool,
+}
+
+#[async_trait]
+pub trait McpClientPort: Send + Sync {
+    async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus>;
+
+    async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>>;
+
+    async fn list_resources(
+        &self,
+        request: McpListResourcesRequest,
+    ) -> Result<Vec<McpResourceDescriptor>>;
+
+    async fn read_resource(&self, request: McpReadResourceRequest) -> Result<McpReadResourceResult>;
+
+    async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult>;
+
+    async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus>;
+
+    async fn close(&self, server_id: &str) -> Result<()>;
+}
