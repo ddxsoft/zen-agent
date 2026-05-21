@@ -60,6 +60,19 @@ pub struct McpStdioServerConfig {
 pub struct McpStdioClient {
     configs: Arc<BTreeMap<String, McpStdioServerConfig>>,
     statuses: Arc<Mutex<BTreeMap<String, McpConnectionStatus>>>,
+    mode: Arc<McpClientMode>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct FakeMcpCatalog {
+    tools: Vec<McpToolDescriptor>,
+    resources: Vec<McpResourceDescriptor>,
+}
+
+#[derive(Debug, Clone)]
+enum McpClientMode {
+    Stdio,
+    Fake(BTreeMap<String, FakeMcpCatalog>),
 }
 
 impl McpStdioClient {
@@ -72,6 +85,29 @@ impl McpStdioClient {
                     .collect(),
             ),
             statuses: Arc::new(Mutex::new(BTreeMap::new())),
+            mode: Arc::new(McpClientMode::Stdio),
+        }
+    }
+
+    pub fn fake_for_test(
+        server_id: impl Into<String>,
+        tools: Vec<McpToolDescriptor>,
+        resources: Vec<McpResourceDescriptor>,
+    ) -> Self {
+        let server_id = server_id.into();
+        let config = McpStdioServerConfig {
+            server_id: server_id.clone(),
+            command: "<fake>".to_owned(),
+            args: Vec::new(),
+            working_dir: None,
+            timeout_secs: 1,
+        };
+        let mut catalogs = BTreeMap::new();
+        catalogs.insert(server_id, FakeMcpCatalog { tools, resources });
+        Self {
+            configs: Arc::new([(config.server_id.clone(), config)].into_iter().collect()),
+            statuses: Arc::new(Mutex::new(BTreeMap::new())),
+            mode: Arc::new(McpClientMode::Fake(catalogs)),
         }
     }
 
@@ -96,11 +132,33 @@ impl McpStdioClient {
 #[async_trait]
 impl McpClientPort for McpStdioClient {
     async fn initialize(&self, request: McpInitializeRequest) -> Result<McpConnectionStatus> {
+        let _ = self.configured_status(&request.server_id)?;
+        if matches!(self.mode.as_ref(), McpClientMode::Fake(_)) {
+            let status = McpConnectionStatus {
+                server_id: request.server_id.clone(),
+                state: McpConnectionState::Ready.as_str().to_owned(),
+                message: "fake MCP server initialized".to_owned(),
+            };
+            self.statuses
+                .lock()
+                .expect("mcp status mutex")
+                .insert(request.server_id, status.clone());
+            return Ok(status);
+        }
         self.configured_status(&request.server_id)
     }
 
     async fn list_tools(&self, request: McpListToolsRequest) -> Result<Vec<McpToolDescriptor>> {
-        let _ = self.configured_status(&request.server_id)?;
+        let status = self.configured_status(&request.server_id)?;
+        if let McpClientMode::Fake(catalogs) = self.mode.as_ref() {
+            if status.state != McpConnectionState::Ready.as_str() {
+                return Err(anyhow!("MCP server is not initialized"));
+            }
+            return Ok(catalogs
+                .get(&request.server_id)
+                .map(|catalog| catalog.tools.clone())
+                .unwrap_or_default());
+        }
         Err(anyhow!("MCP list_tools stdio protocol is not implemented yet"))
     }
 
@@ -108,7 +166,16 @@ impl McpClientPort for McpStdioClient {
         &self,
         request: McpListResourcesRequest,
     ) -> Result<Vec<McpResourceDescriptor>> {
-        let _ = self.configured_status(&request.server_id)?;
+        let status = self.configured_status(&request.server_id)?;
+        if let McpClientMode::Fake(catalogs) = self.mode.as_ref() {
+            if status.state != McpConnectionState::Ready.as_str() {
+                return Err(anyhow!("MCP server is not initialized"));
+            }
+            return Ok(catalogs
+                .get(&request.server_id)
+                .map(|catalog| catalog.resources.clone())
+                .unwrap_or_default());
+        }
         Err(anyhow!(
             "MCP list_resources stdio protocol is not implemented yet"
         ))

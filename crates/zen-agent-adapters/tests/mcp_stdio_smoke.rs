@@ -1,7 +1,10 @@
 use anyhow::Result;
 use zen_agent_adapters::{McpStdioClient, McpStdioServerConfig};
 use zen_agent_domain::McpConnectionState;
-use zen_agent_ports::{McpClientPort, McpInitializeRequest};
+use zen_agent_ports::{
+    McpClientPort, McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest,
+    McpResourceDescriptor, McpToolDescriptor,
+};
 
 #[tokio::test]
 async fn mcp_stdio_client_reports_not_started_before_initialize() -> Result<()> {
@@ -58,4 +61,48 @@ fn mcp_stdio_rejects_oversized_frames() {
         .expect_err("oversized MCP frame should fail");
 
     assert!(error.to_string().contains("MCP frame exceeds"));
+}
+
+#[tokio::test]
+async fn mcp_stdio_fake_transport_initializes_and_lists_catalog() -> Result<()> {
+    let client = McpStdioClient::fake_for_test(
+        "docs",
+        vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({
+                "type": "object",
+                "required": ["query"]
+            })
+            .to_string(),
+            read_only: true,
+        }],
+        vec![McpResourceDescriptor {
+            uri: "file:///README.md".to_owned(),
+            name: "Readme".to_owned(),
+            content_type: Some("text/markdown".to_owned()),
+        }],
+    );
+
+    let status = client
+        .initialize(McpInitializeRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+    let tools = client
+        .list_tools(McpListToolsRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+    let resources = client
+        .list_resources(McpListResourcesRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?;
+
+    assert_eq!(status.state, "ready");
+    assert_eq!(tools[0].name, "search_docs");
+    assert_eq!(tools[0].read_only, true);
+    assert_eq!(resources[0].uri, "file:///README.md");
+    Ok(())
 }
