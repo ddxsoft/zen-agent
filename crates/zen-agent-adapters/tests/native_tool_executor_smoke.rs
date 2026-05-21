@@ -229,17 +229,28 @@ async fn native_shell_run_times_out_with_bounded_error() -> Result<()> {
         "sleep 10"
     };
 
-    let error = NativeToolExecutor::for_p4_m3()
+    let result = NativeToolExecutor::for_p4_m3()
         .execute_tool(ToolExecutionRequest {
             tool_name: "native.shell.run".to_owned(),
             input_json: serde_json::json!({ "command": command }).to_string(),
             context: test_context_with_root(&workspace, SandboxProfile::workspace_shell()),
             backend: Some(ToolBackend::NativeBuiltin),
         })
-        .await
-        .expect_err("timeout should fail");
+        .await?;
 
-    assert!(error.to_string().contains("timed out"));
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["exit_code"], -1);
+    assert_eq!(output["timed_out"], true);
+    assert_eq!(output["timeout_secs"], 8);
+    assert!(output["elapsed_ms"].as_u64().unwrap() >= 1);
+    assert!(output["stdout"].as_str().unwrap().len() <= 65_536);
+    assert!(output["stderr"].as_str().unwrap().len() <= 65_536);
+    assert_eq!(output["kill_status"], "killed_after_timeout");
+    assert_eq!(output["shell_classification"], "long_running_suspected");
+    assert_eq!(
+        output["shell_reason_code"],
+        "readiness.shell.long_running_suspected"
+    );
     Ok(())
 }
 

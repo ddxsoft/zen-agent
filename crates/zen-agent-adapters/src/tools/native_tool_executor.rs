@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use zen_agent_domain::SandboxCapability;
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
@@ -65,7 +66,9 @@ pub fn classify_shell_command(command: &str) -> ShellCommandClassification {
     let lower = trimmed.to_ascii_lowercase();
     if contains_any_token(
         &lower,
-        &["vim", "nano", "less", "more", "ssh", "python", "node", "irb", "ghci", "psql"],
+        &[
+            "vim", "nano", "less", "more", "ssh", "python", "node", "irb", "ghci", "psql",
+        ],
     ) {
         return shell_classification(
             "interactive_suspected",
@@ -140,11 +143,7 @@ pub fn classify_workspace_path(path: &str) -> PathSafetyClassification {
             )
         })
     {
-        return path_classification(
-            "blocked",
-            "readiness.path.workspace_boundary",
-            &normalized,
-        );
+        return path_classification("blocked", "readiness.path.workspace_boundary", &normalized);
     }
 
     if is_sensitive_workspace_path(&normalized) {
@@ -196,7 +195,11 @@ fn ensure_safe_glob_pattern(pattern: &str) -> Result<()> {
     Ok(())
 }
 
-fn path_classification(state: &str, reason_code: &str, normalized_path_hint: &str) -> PathSafetyClassification {
+fn path_classification(
+    state: &str,
+    reason_code: &str,
+    normalized_path_hint: &str,
+) -> PathSafetyClassification {
     PathSafetyClassification {
         state: state.to_owned(),
         reason_code: reason_code.to_owned(),
@@ -219,7 +222,9 @@ fn is_sensitive_workspace_path(normalized_path: &str) -> bool {
 }
 
 fn contains_any_token(command: &str, tokens: &[&str]) -> bool {
-    tokens.iter().any(|token| starts_with_token(command, token) || command.contains(&format!(" {token} ")))
+    tokens
+        .iter()
+        .any(|token| starts_with_token(command, token) || command.contains(&format!(" {token} ")))
 }
 
 fn starts_with_any_token(command: &str, tokens: &[&str]) -> bool {
@@ -1132,6 +1137,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                 if command_text.is_empty() {
                     return Err(anyhow!("command is required"));
                 }
+                let shell_classification = classify_shell_command(command_text);
 
                 let mut command = if cfg!(windows) {
                     let mut command = tokio::process::Command::new("powershell");
@@ -1144,6 +1150,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                 };
                 command.current_dir(&request.context.workspace_root);
                 command.kill_on_drop(true);
+                command.stdout(Stdio::piped());
+                command.stderr(Stdio::piped());
                 let mut redacted_env_count = 0_u32;
                 for (name, _) in std::env::vars() {
                     if should_redact_env_var(&name) {
@@ -1152,12 +1160,35 @@ impl ToolExecutorPort for NativeToolExecutor {
                     }
                 }
 
-                let output = tokio::time::timeout(
+                let started_at = std::time::Instant::now();
+                let child = command.spawn()?;
+                let output = match tokio::time::timeout(
                     std::time::Duration::from_secs(MAX_SHELL_EXECUTION_SECS),
-                    command.output(),
+                    child.wait_with_output(),
                 )
                 .await
-                .map_err(|_| anyhow!("native.shell.run timed out"))??;
+                {
+                    Ok(output) => output?,
+                    Err(_) => {
+                        return Ok(ToolExecutionResult {
+                            output_json: serde_json::json!({
+                                "exit_code": -1,
+                                "stdout": "",
+                                "stderr": "",
+                                "stdout_truncated": false,
+                                "stderr_truncated": false,
+                                "redacted_env_count": redacted_env_count,
+                                "timed_out": true,
+                                "timeout_secs": MAX_SHELL_EXECUTION_SECS,
+                                "elapsed_ms": started_at.elapsed().as_millis() as u64,
+                                "kill_status": "killed_after_timeout",
+                                "shell_classification": shell_classification.classification,
+                                "shell_reason_code": shell_classification.reason_code,
+                            })
+                            .to_string(),
+                        });
+                    }
+                };
 
                 let (stdout, stdout_truncated) = truncate_output(&output.stdout);
                 let (stderr, stderr_truncated) = truncate_output(&output.stderr);
@@ -1170,6 +1201,12 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "stdout_truncated": stdout_truncated,
                         "stderr_truncated": stderr_truncated,
                         "redacted_env_count": redacted_env_count,
+                        "timed_out": false,
+                        "timeout_secs": MAX_SHELL_EXECUTION_SECS,
+                        "elapsed_ms": started_at.elapsed().as_millis() as u64,
+                        "kill_status": "not_needed",
+                        "shell_classification": shell_classification.classification,
+                        "shell_reason_code": shell_classification.reason_code,
                     })
                     .to_string(),
                 })
