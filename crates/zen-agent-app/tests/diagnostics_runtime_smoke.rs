@@ -62,6 +62,55 @@ fn readiness_snapshot_builder_marks_missing_requested_session_blocked() -> anyho
 }
 
 #[tokio::test]
+async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
+) -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let before_session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session before readiness");
+    let before_tasks = service.task().list_tasks().await?;
+    let before_budget = service
+        .get_session_budget_usage(started.session_id.clone())
+        .await?;
+    let before_approvals = service.task().list_remembered_approvals().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            prompt_text: Some("tool:native.shell.run {\"command\":\"echo hello\"}".to_owned()),
+            skill_names: vec!["skill.safe-execution".to_owned()],
+        })
+        .await?;
+
+    let after_session = service
+        .get_session(started.session_id.clone())
+        .await?
+        .expect("session after readiness");
+    let after_tasks = service.task().list_tasks().await?;
+    let after_budget = service
+        .get_session_budget_usage(started.session_id.clone())
+        .await?;
+    let after_approvals = service.task().list_remembered_approvals().await?;
+
+    assert_eq!(snapshot.side_effects, "none");
+    assert_eq!(
+        before_session.runtime_event_count,
+        after_session.runtime_event_count
+    );
+    assert_eq!(before_session.last_event_type, after_session.last_event_type);
+    assert_eq!(before_tasks.len(), after_tasks.len());
+    assert_eq!(
+        before_budget.consumed_tool_units,
+        after_budget.consumed_tool_units
+    );
+    assert_eq!(before_approvals.len(), after_approvals.len());
+    Ok(())
+}
+
+#[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     service
