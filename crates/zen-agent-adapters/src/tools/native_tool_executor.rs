@@ -17,6 +17,13 @@ pub struct ShellCommandClassification {
     pub hint: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PathSafetyClassification {
+    pub state: String,
+    pub reason_code: String,
+    pub normalized_path_hint: String,
+}
+
 const MAX_FILE_READ_BYTES: usize = 65_536;
 const MAX_FILE_WRITE_BYTES: usize = 65_536;
 const MAX_SHELL_OUTPUT_BYTES: usize = 65_536;
@@ -115,6 +122,100 @@ fn shell_classification(
         reason_code: reason_code.to_owned(),
         hint: hint.to_owned(),
     }
+}
+
+pub fn classify_workspace_path(path: &str) -> PathSafetyClassification {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return path_classification("blocked", "readiness.path.empty", "");
+    }
+
+    let normalized = trimmed.replace('\\', "/");
+    let path = Path::new(trimmed);
+    if path.is_absolute()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return path_classification(
+            "blocked",
+            "readiness.path.workspace_boundary",
+            &normalized,
+        );
+    }
+
+    if is_sensitive_workspace_path(&normalized) {
+        return path_classification("blocked", "readiness.path.sensitive_path", &normalized);
+    }
+
+    path_classification("ready", "readiness.path.ready", &normalized)
+}
+
+pub fn classify_glob_pattern(pattern: &str) -> PathSafetyClassification {
+    match validate_glob_pattern(pattern) {
+        Ok(()) => path_classification("ready", "readiness.path.ready", &pattern.replace('\\', "/")),
+        Err(_) => path_classification(
+            "blocked",
+            "readiness.path.invalid_glob",
+            &pattern.replace('\\', "/"),
+        ),
+    }
+}
+
+fn ensure_safe_workspace_path(path: &str) -> Result<()> {
+    let classified = classify_workspace_path(path);
+    if classified.state == "blocked" {
+        let message = match classified.reason_code.as_str() {
+            "readiness.path.workspace_boundary" => {
+                format!("workspace boundary violation ({})", classified.reason_code)
+            }
+            "readiness.path.sensitive_path" => {
+                format!("sensitive path blocked ({})", classified.reason_code)
+            }
+            _ => classified.reason_code,
+        };
+        return Err(anyhow!(message));
+    }
+    Ok(())
+}
+
+fn ensure_safe_glob_pattern(pattern: &str) -> Result<()> {
+    let classified = classify_glob_pattern(pattern);
+    if classified.state == "blocked" {
+        let message = match classified.reason_code.as_str() {
+            "readiness.path.invalid_glob" => {
+                format!("invalid glob pattern ({})", classified.reason_code)
+            }
+            _ => classified.reason_code,
+        };
+        return Err(anyhow!(message));
+    }
+    Ok(())
+}
+
+fn path_classification(state: &str, reason_code: &str, normalized_path_hint: &str) -> PathSafetyClassification {
+    PathSafetyClassification {
+        state: state.to_owned(),
+        reason_code: reason_code.to_owned(),
+        normalized_path_hint: normalized_path_hint.to_owned(),
+    }
+}
+
+fn is_sensitive_workspace_path(normalized_path: &str) -> bool {
+    let lower = normalized_path.to_ascii_lowercase();
+    let file_name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    lower == ".env"
+        || lower.starts_with(".env.")
+        || lower.starts_with(".ssh/")
+        || lower.contains("/.ssh/")
+        || matches!(
+            file_name,
+            "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token"
+        )
+        || file_name.starts_with("secrets.")
 }
 
 fn contains_any_token(command: &str, tokens: &[&str]) -> bool {
@@ -768,6 +869,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("sandbox missing FilesystemRead"));
                 }
                 let input: FsReadInput = serde_json::from_str(&request.input_json)?;
+                ensure_safe_workspace_path(&input.path)?;
                 let path =
                     resolve_workspace_path(&request.context.workspace_root, &input.path, false)?;
                 let metadata = fs::metadata(&path)?;
@@ -804,6 +906,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     return Err(anyhow!("sandbox missing FilesystemWrite"));
                 }
                 let input: FsWriteInput = serde_json::from_str(&request.input_json)?;
+                ensure_safe_workspace_path(&input.path)?;
                 if input.content.len() > MAX_FILE_WRITE_BYTES {
                     return Err(anyhow!("write exceeds byte limit"));
                 }
@@ -835,6 +938,7 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.fs.list" => {
                 ensure_filesystem_read(&request)?;
                 let input: FsListInput = serde_json::from_str(&request.input_json)?;
+                ensure_safe_workspace_path(&input.path)?;
                 let root = workspace_root_canonical(&request.context.workspace_root)?;
                 let path =
                     resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
@@ -884,7 +988,8 @@ impl ToolExecutorPort for NativeToolExecutor {
             "native.fs.glob" => {
                 ensure_filesystem_read(&request)?;
                 let input: FsGlobInput = serde_json::from_str(&request.input_json)?;
-                validate_glob_pattern(&input.pattern)?;
+                ensure_safe_workspace_path(&input.path)?;
+                ensure_safe_glob_pattern(&input.pattern)?;
                 let root = workspace_root_canonical(&request.context.workspace_root)?;
                 let path =
                     resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;
@@ -937,7 +1042,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                 ensure_filesystem_read(&request)?;
                 let input: FsGrepInput = serde_json::from_str(&request.input_json)?;
                 validate_grep_query(&input.query)?;
-                validate_glob_pattern(&input.include)?;
+                ensure_safe_workspace_path(&input.path)?;
+                ensure_safe_glob_pattern(&input.include)?;
                 let root = workspace_root_canonical(&request.context.workspace_root)?;
                 let path =
                     resolve_existing_workspace_path(&request.context.workspace_root, &input.path)?;

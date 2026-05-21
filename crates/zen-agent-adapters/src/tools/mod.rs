@@ -8,7 +8,8 @@ mod stub_tool_executor;
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_tool_executor::{
-    classify_shell_command, NativeToolExecutor, ShellCommandClassification,
+    classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,
+    PathSafetyClassification, ShellCommandClassification,
 };
 pub use output_compactor::BuiltinToolOutputCompactor;
 pub use registry::{

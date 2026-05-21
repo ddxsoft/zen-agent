@@ -3,6 +3,29 @@ use zen_agent_adapters::NativeToolExecutor;
 use zen_agent_domain::{SandboxProfile, ToolBackend};
 use zen_agent_ports::{ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort};
 
+#[test]
+fn native_path_classifier_blocks_sensitive_paths() {
+    let classified = zen_agent_adapters::classify_workspace_path_for_test(".env");
+    assert_eq!(classified.state, "blocked");
+    assert_eq!(classified.reason_code, "readiness.path.sensitive_path");
+
+    let classified = zen_agent_adapters::classify_workspace_path_for_test(".ssh/id_rsa");
+    assert_eq!(classified.state, "blocked");
+    assert_eq!(classified.reason_code, "readiness.path.sensitive_path");
+}
+
+#[test]
+fn native_path_classifier_reports_workspace_boundary_and_invalid_glob() {
+    assert_eq!(
+        zen_agent_adapters::classify_workspace_path_for_test("../outside").reason_code,
+        "readiness.path.workspace_boundary"
+    );
+    assert_eq!(
+        zen_agent_adapters::classify_glob_pattern_for_test("../*.rs").reason_code,
+        "readiness.path.invalid_glob"
+    );
+}
+
 fn assert_bounded_output(output: &serde_json::Value, expected_rule: &str) {
     assert_eq!(output["max_result_bytes"], 64 * 1024);
     assert_eq!(output["summary_rule"], expected_rule);

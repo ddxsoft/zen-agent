@@ -20,10 +20,13 @@ pub use policy::{
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    classify_shell_command as classify_shell_command_for_test, BuiltinToolOutputCompactor,
+    classify_glob_pattern as classify_glob_pattern_for_test,
+    classify_shell_command as classify_shell_command_for_test,
+    classify_workspace_path as classify_workspace_path_for_test, BuiltinToolOutputCompactor,
     CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
-    NativeAndLegacyToolExecutor, NativeToolExecutor, ShellCommandClassification,
-    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    NativeAndLegacyToolExecutor, NativeToolExecutor, PathSafetyClassification,
+    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
+    ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {
