@@ -1,4 +1,5 @@
 mod legacy_tool_compatibility_executor;
+mod mcp_tool_executor;
 mod native_and_legacy_tool_executor;
 mod native_tool_executor;
 mod output_compactor;
@@ -6,6 +7,7 @@ mod registry;
 mod stub_tool_executor;
 
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
+pub use mcp_tool_executor::McpToolExecutor;
 pub use native_and_legacy_tool_executor::NativeAndLegacyToolExecutor;
 pub use native_tool_executor::{
     classify_glob_pattern, classify_shell_command, classify_workspace_path, NativeToolExecutor,

@@ -37,7 +37,8 @@ pub use tools::{
     classify_shell_command, classify_shell_command as classify_shell_command_for_test,
     classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
     BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
-    LegacyToolCompatibilityExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor,
+    LegacyToolCompatibilityExecutor, McpToolExecutor, NativeAndLegacyToolExecutor,
+    NativeToolExecutor,
     PathSafetyClassification, ShellCommandClassification, StaticNativeToolRegistry,
     StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };

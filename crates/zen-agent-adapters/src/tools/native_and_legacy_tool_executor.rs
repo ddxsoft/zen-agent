@@ -1,14 +1,19 @@
+use std::sync::Arc;
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::ToolBackend;
-use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+use zen_agent_ports::{
+    McpClientPort, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
+};
 
-use super::{LegacyToolCompatibilityExecutor, NativeToolExecutor};
+use super::{LegacyToolCompatibilityExecutor, McpToolExecutor, NativeToolExecutor};
 
 #[derive(Debug, Default, Clone)]
 pub struct NativeAndLegacyToolExecutor {
     native: NativeToolExecutor,
     legacy: LegacyToolCompatibilityExecutor,
+    mcp: Option<McpToolExecutor>,
 }
 
 impl NativeAndLegacyToolExecutor {
@@ -16,6 +21,15 @@ impl NativeAndLegacyToolExecutor {
         Self {
             native: NativeToolExecutor::for_p4_m3(),
             legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
+            mcp: None,
+        }
+    }
+
+    pub fn for_p4_m3_with_mcp_client(mcp_client: Arc<dyn McpClientPort>) -> Self {
+        Self {
+            native: NativeToolExecutor::for_p4_m3(),
+            legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
+            mcp: Some(McpToolExecutor::new(mcp_client)),
         }
     }
 }
@@ -31,9 +45,12 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
         match backend {
             ToolBackend::NativeBuiltin => self.native.execute_tool(request).await,
             ToolBackend::LegacyCompat => self.legacy.execute_tool(request).await,
-            ToolBackend::McpStdio => Err(anyhow!(
-                "mcp stdio backend is not executable by native/legacy executor in v0.6.2 M1"
-            )),
+            ToolBackend::McpStdio => self
+                .mcp
+                .as_ref()
+                .ok_or_else(|| anyhow!("mcp stdio backend is not configured"))?
+                .execute_tool(request)
+                .await,
         }
     }
 }
