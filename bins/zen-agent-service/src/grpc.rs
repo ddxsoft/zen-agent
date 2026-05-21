@@ -116,7 +116,8 @@ use zen_agent_proto::control::{
     ReviewSkillCandidateRequest, RevokeDelegationScopeReply, RevokeDelegationScopeRequest,
     RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    RuntimeEventSnapshot,
+    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot, RuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
@@ -3927,6 +3928,49 @@ fn map_tool_diagnostics_snapshot(
                 reason: conflict.reason,
             })
             .collect(),
+        mcp_runtime: snapshot.mcp_runtime.map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_mcp_runtime_diagnostics_snapshot(
+    snapshot: zen_agent_app::McpRuntimeDiagnosticsSnapshot,
+) -> McpRuntimeDiagnosticsSnapshot {
+    McpRuntimeDiagnosticsSnapshot {
+        configured_server_count: snapshot.configured_server_count,
+        active_connection_count: snapshot.active_connection_count,
+        degraded_connection_count: snapshot.degraded_connection_count,
+        conflict_count: snapshot.conflict_count,
+        servers: snapshot
+            .servers
+            .into_iter()
+            .map(|server| McpServerDiagnosticsSnapshot {
+                server_id: server.server_id,
+                connection_state: server.connection_state,
+                tool_count: server.tool_count,
+                resource_count: server.resource_count,
+            })
+            .collect(),
+        latest_resource_read: snapshot.latest_resource_read.map(|read| {
+            McpResourceReadOutcomeSnapshot {
+                server_id: read.server_id,
+                normalized_resource_uri: read.normalized_resource_uri,
+                outcome: read.outcome,
+                returned_bytes: read.returned_bytes,
+                truncated: read.truncated,
+                reason_code: read.reason_code,
+            }
+        }),
+        latest_tool_invoke: snapshot.latest_tool_invoke.map(|invoke| {
+            McpToolInvokeOutcomeSnapshot {
+                server_id: invoke.server_id,
+                normalized_tool_name: invoke.normalized_tool_name,
+                raw_tool_name: invoke.raw_tool_name,
+                outcome: invoke.outcome,
+                returned_bytes: invoke.returned_bytes,
+                truncated: invoke.truncated,
+                reason_code: invoke.reason_code,
+            }
+        }),
     }
 }
 

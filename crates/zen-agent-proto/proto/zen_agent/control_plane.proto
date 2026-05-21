@@ -688,6 +688,42 @@ message ToolDiagnosticsEntrySnapshot {
   string visibility_reason = 17;
 }
 
+message McpServerDiagnosticsSnapshot {
+  string server_id = 1;
+  string connection_state = 2;
+  uint32 tool_count = 3;
+  uint32 resource_count = 4;
+}
+
+message McpResourceReadOutcomeSnapshot {
+  string server_id = 1;
+  string normalized_resource_uri = 2;
+  string outcome = 3;
+  uint32 returned_bytes = 4;
+  bool truncated = 5;
+  string reason_code = 6;
+}
+
+message McpToolInvokeOutcomeSnapshot {
+  string server_id = 1;
+  string normalized_tool_name = 2;
+  string raw_tool_name = 3;
+  string outcome = 4;
+  uint32 returned_bytes = 5;
+  bool truncated = 6;
+  string reason_code = 7;
+}
+
+message McpRuntimeDiagnosticsSnapshot {
+  uint32 configured_server_count = 1;
+  uint32 active_connection_count = 2;
+  uint32 degraded_connection_count = 3;
+  uint32 conflict_count = 4;
+  repeated McpServerDiagnosticsSnapshot servers = 5;
+  optional McpResourceReadOutcomeSnapshot latest_resource_read = 6;
+  optional McpToolInvokeOutcomeSnapshot latest_tool_invoke = 7;
+}
+
 message ToolDiagnosticsSnapshot {
   uint32 registered_tool_count = 1;
   uint32 visible_tool_count = 2;
@@ -695,6 +731,7 @@ message ToolDiagnosticsSnapshot {
   repeated string toolsets = 4;
   repeated ToolDiagnosticsEntrySnapshot tools = 5;
   repeated ToolRegistryConflictSnapshot conflicts = 6;
+  optional McpRuntimeDiagnosticsSnapshot mcp_runtime = 7;
 }
 
 message ApprovalRequestSnapshot {

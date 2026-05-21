@@ -2461,17 +2461,31 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
     let Some(tool_diagnostics) = &snapshot.tool_diagnostics else {
         return String::new();
     };
+    let mcp_summary = tool_diagnostics.mcp_runtime.as_ref().map(|mcp| {
+        format!(
+            " | mcp: servers={} active={} degraded={} conflicts={}",
+            mcp.configured_server_count,
+            mcp.active_connection_count,
+            mcp.degraded_connection_count,
+            mcp.conflict_count
+        )
+    });
     let mut lines = vec![format!(
         "registered={} visible={} conflicts={}",
         tool_diagnostics.registered_tool_count,
         tool_diagnostics.visible_tool_count,
         tool_diagnostics.conflict_count
-    )];
-    if !tool_diagnostics.toolsets.is_empty() {
-        lines.push(format!(
-            "toolsets: {}",
-            tool_diagnostics.toolsets.join(", ")
-        ));
+    ) + mcp_summary.as_deref().unwrap_or("")];
+    if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+        lines.extend(mcp.servers.iter().map(|server| {
+            format!(
+                "mcp.server {} state={} tools={} resources={}",
+                server.server_id,
+                server.connection_state,
+                server.tool_count,
+                server.resource_count
+            )
+        }));
     }
     lines.extend(tool_diagnostics.tools.iter().map(|tool| {
         format!(
@@ -2479,6 +2493,23 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             tool.name, tool.permission_level, tool.toolset, tool.visibility_reason_code
         )
     }));
+    if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+        if let Some(invoke) = &mcp.latest_tool_invoke {
+            lines.push(format!(
+                "mcp.latest_tool_invoke {} outcome={} returned={} truncated={}",
+                invoke.normalized_tool_name,
+                invoke.outcome,
+                invoke.returned_bytes,
+                invoke.truncated
+            ));
+        }
+    }
+    if !tool_diagnostics.toolsets.is_empty() {
+        lines.push(format!(
+            "toolsets: {}",
+            tool_diagnostics.toolsets.join(", ")
+        ));
+    }
     lines.join("\n")
 }
 

@@ -57,6 +57,10 @@ use zen_agent_proto::control::{
     ListTasksRequest, ListWatchTriggersRequest, ManualResumeFollowUpRequest,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
+    McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
+    McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
+    McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
     ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
@@ -455,6 +459,47 @@ pub struct ToolDiagnosticsSnapshot {
     pub toolsets: Vec<String>,
     pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
     pub conflicts: Vec<ToolRegistryConflictSnapshot>,
+    pub mcp_runtime: Option<McpRuntimeDiagnosticsSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerDiagnosticsSnapshot {
+    pub server_id: String,
+    pub connection_state: String,
+    pub tool_count: u32,
+    pub resource_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpResourceReadOutcomeSnapshot {
+    pub server_id: String,
+    pub normalized_resource_uri: String,
+    pub outcome: String,
+    pub returned_bytes: u32,
+    pub truncated: bool,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolInvokeOutcomeSnapshot {
+    pub server_id: String,
+    pub normalized_tool_name: String,
+    pub raw_tool_name: String,
+    pub outcome: String,
+    pub returned_bytes: u32,
+    pub truncated: bool,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRuntimeDiagnosticsSnapshot {
+    pub configured_server_count: u32,
+    pub active_connection_count: u32,
+    pub degraded_connection_count: u32,
+    pub conflict_count: u32,
+    pub servers: Vec<McpServerDiagnosticsSnapshot>,
+    pub latest_resource_read: Option<McpResourceReadOutcomeSnapshot>,
+    pub latest_tool_invoke: Option<McpToolInvokeOutcomeSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3684,6 +3729,67 @@ fn map_tool_diagnostics_snapshot(
             .into_iter()
             .map(map_tool_registry_conflict_snapshot)
             .collect(),
+        mcp_runtime: snapshot.mcp_runtime.map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_mcp_runtime_diagnostics_snapshot(
+    snapshot: ProtoMcpRuntimeDiagnosticsSnapshot,
+) -> McpRuntimeDiagnosticsSnapshot {
+    McpRuntimeDiagnosticsSnapshot {
+        configured_server_count: snapshot.configured_server_count,
+        active_connection_count: snapshot.active_connection_count,
+        degraded_connection_count: snapshot.degraded_connection_count,
+        conflict_count: snapshot.conflict_count,
+        servers: snapshot
+            .servers
+            .into_iter()
+            .map(map_mcp_server_diagnostics_snapshot)
+            .collect(),
+        latest_resource_read: snapshot
+            .latest_resource_read
+            .map(map_mcp_resource_read_outcome_snapshot),
+        latest_tool_invoke: snapshot
+            .latest_tool_invoke
+            .map(map_mcp_tool_invoke_outcome_snapshot),
+    }
+}
+
+fn map_mcp_server_diagnostics_snapshot(
+    snapshot: ProtoMcpServerDiagnosticsSnapshot,
+) -> McpServerDiagnosticsSnapshot {
+    McpServerDiagnosticsSnapshot {
+        server_id: snapshot.server_id,
+        connection_state: snapshot.connection_state,
+        tool_count: snapshot.tool_count,
+        resource_count: snapshot.resource_count,
+    }
+}
+
+fn map_mcp_resource_read_outcome_snapshot(
+    snapshot: ProtoMcpResourceReadOutcomeSnapshot,
+) -> McpResourceReadOutcomeSnapshot {
+    McpResourceReadOutcomeSnapshot {
+        server_id: snapshot.server_id,
+        normalized_resource_uri: snapshot.normalized_resource_uri,
+        outcome: snapshot.outcome,
+        returned_bytes: snapshot.returned_bytes,
+        truncated: snapshot.truncated,
+        reason_code: snapshot.reason_code,
+    }
+}
+
+fn map_mcp_tool_invoke_outcome_snapshot(
+    snapshot: ProtoMcpToolInvokeOutcomeSnapshot,
+) -> McpToolInvokeOutcomeSnapshot {
+    McpToolInvokeOutcomeSnapshot {
+        server_id: snapshot.server_id,
+        normalized_tool_name: snapshot.normalized_tool_name,
+        raw_tool_name: snapshot.raw_tool_name,
+        outcome: snapshot.outcome,
+        returned_bytes: snapshot.returned_bytes,
+        truncated: snapshot.truncated,
+        reason_code: snapshot.reason_code,
     }
 }
 

@@ -84,7 +84,10 @@ pub use learning::snapshot::{
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
-pub use mcp::snapshot::McpResourceReadSnapshot;
+pub use mcp::snapshot::{
+    McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
+};
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };

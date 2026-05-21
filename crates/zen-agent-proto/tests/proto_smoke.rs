@@ -983,6 +983,28 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
             visibility_reason: "tool is model-visible".to_owned(),
         }],
         conflicts: vec![],
+        mcp_runtime: Some(zen_agent_proto::control::McpRuntimeDiagnosticsSnapshot {
+            configured_server_count: 1,
+            active_connection_count: 1,
+            degraded_connection_count: 0,
+            conflict_count: 0,
+            servers: vec![zen_agent_proto::control::McpServerDiagnosticsSnapshot {
+                server_id: "docs".to_owned(),
+                connection_state: "catalog_visible".to_owned(),
+                tool_count: 1,
+                resource_count: 0,
+            }],
+            latest_resource_read: None,
+            latest_tool_invoke: Some(zen_agent_proto::control::McpToolInvokeOutcomeSnapshot {
+                server_id: "docs".to_owned(),
+                normalized_tool_name: "mcp.docs.search_docs".to_owned(),
+                raw_tool_name: "search_docs".to_owned(),
+                outcome: "SUCCEEDED".to_owned(),
+                returned_bytes: 128,
+                truncated: false,
+                reason_code: "mcp.tool_invoke.succeeded".to_owned(),
+            }),
+        }),
     };
 
     let reply = zen_agent_proto::control::GetSessionDiagnosticsReply {
@@ -993,7 +1015,16 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
         ..Default::default()
     };
 
-    assert_eq!(reply.tool_diagnostics.unwrap().registered_tool_count, 8);
+    let tool_diagnostics = reply.tool_diagnostics.unwrap();
+    assert_eq!(tool_diagnostics.registered_tool_count, 8);
+    assert_eq!(
+        tool_diagnostics
+            .mcp_runtime
+            .expect("mcp runtime")
+            .servers[0]
+            .server_id,
+        "docs"
+    );
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
 }
 

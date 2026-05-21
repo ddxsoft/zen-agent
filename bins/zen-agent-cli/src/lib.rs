@@ -241,6 +241,39 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
                 tool_diagnostics.toolsets.join(", ")
             ));
         }
+        if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+            lines.push(format!(
+                "mcp: servers={} active={} degraded={} conflicts={}",
+                mcp.configured_server_count,
+                mcp.active_connection_count,
+                mcp.degraded_connection_count,
+                mcp.conflict_count
+            ));
+            for server in &mcp.servers {
+                lines.push(format!(
+                    "mcp.server {} state={} tools={} resources={}",
+                    server.server_id,
+                    server.connection_state,
+                    server.tool_count,
+                    server.resource_count
+                ));
+            }
+            if let Some(read) = &mcp.latest_resource_read {
+                lines.push(format!(
+                    "mcp.latest_resource_read {} outcome={} returned={} truncated={}",
+                    read.server_id, read.outcome, read.returned_bytes, read.truncated
+                ));
+            }
+            if let Some(invoke) = &mcp.latest_tool_invoke {
+                lines.push(format!(
+                    "mcp.latest_tool_invoke {} outcome={} returned={} truncated={}",
+                    invoke.normalized_tool_name,
+                    invoke.outcome,
+                    invoke.returned_bytes,
+                    invoke.truncated
+                ));
+            }
+        }
         for tool in &tool_diagnostics.tools {
             lines.push(format!(
                 "tool: {} source={} category={} permission={} toolset={} availability={} visibility={}",

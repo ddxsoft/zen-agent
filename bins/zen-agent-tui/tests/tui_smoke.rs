@@ -697,16 +697,40 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 visibility_reason: "tool is model-visible".to_owned(),
             }],
             conflicts: vec![],
+            mcp_runtime: Some(zen_agent_tui::client::McpRuntimeDiagnosticsSnapshot {
+                configured_server_count: 1,
+                active_connection_count: 1,
+                degraded_connection_count: 0,
+                conflict_count: 0,
+                servers: vec![zen_agent_tui::client::McpServerDiagnosticsSnapshot {
+                    server_id: "docs".to_owned(),
+                    connection_state: "catalog_visible".to_owned(),
+                    tool_count: 1,
+                    resource_count: 0,
+                }],
+                latest_resource_read: None,
+                latest_tool_invoke: Some(zen_agent_tui::client::McpToolInvokeOutcomeSnapshot {
+                    server_id: "docs".to_owned(),
+                    normalized_tool_name: "mcp.docs.search_docs".to_owned(),
+                    raw_tool_name: "search_docs".to_owned(),
+                    outcome: "SUCCEEDED".to_owned(),
+                    returned_bytes: 128,
+                    truncated: false,
+                    reason_code: "mcp.tool_invoke.succeeded".to_owned(),
+                }),
+            }),
         }),
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
-    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 34);
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 80);
 
     assert!(rendered.contains("Tool Catalog"));
     assert!(rendered.contains("registered=8"));
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("visibility=VISIBLE"));
+    assert!(rendered.contains("mcp: servers=1 active=1 degraded=0 conflicts=0"));
+    assert!(rendered.contains("mcp.server docs state=catalog_visible tools=1 resources=0"));
 }
 
 #[test]
