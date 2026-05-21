@@ -2,15 +2,24 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompressionTriggerReason, ProjectionLifecycleSource,
-    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
-    ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole, UserPromptSubmittedPayload,
+    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionTriggerReason,
+    ProjectionLifecycleSource, RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord,
+    SessionId, ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
+
+use super::compression::{
+    build_microcompact_decision, build_session_memory_checkpoint_decision,
+    checkpoint_record_from_decision,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPromptContext {
     pub compressed_block: Option<String>,
+    pub checkpoint_block: Option<String>,
+    pub checkpoint_layer: Option<String>,
+    pub checkpoint_source_range: Option<(i64, i64)>,
     pub replay_events: Vec<RuntimeEventRecord>,
     pub through_sequence_no: Option<i64>,
     pub latest_sequence_no: i64,
@@ -120,6 +129,11 @@ where
             let replay_events = event_store
                 .list_session_events_after(session_id, projection.through_sequence_no)
                 .await?;
+            let checkpoint = projection_store
+                .get_latest_compaction_checkpoint(session_id)
+                .await
+                .ok()
+                .flatten();
             let latest_sequence_no = replay_events
                 .last()
                 .map(|event| event.sequence_no)
@@ -127,6 +141,16 @@ where
 
             return Ok(SessionPromptContext {
                 compressed_block: Some(projection.compressed_transcript),
+                checkpoint_block: checkpoint.as_ref().map(render_checkpoint_block),
+                checkpoint_layer: checkpoint
+                    .as_ref()
+                    .map(|record| record.evidence.layer.as_str().to_owned()),
+                checkpoint_source_range: checkpoint.as_ref().map(|record| {
+                    (
+                        record.evidence.source_sequence_start,
+                        record.evidence.source_sequence_end,
+                    )
+                }),
                 replay_events,
                 through_sequence_no: Some(projection.through_sequence_no),
                 latest_sequence_no,
@@ -148,6 +172,9 @@ where
 
             return Ok(SessionPromptContext {
                 compressed_block: None,
+                checkpoint_block: None,
+                checkpoint_layer: None,
+                checkpoint_source_range: None,
                 replay_events: prior_events,
                 through_sequence_no: None,
                 latest_sequence_no,
@@ -169,12 +196,13 @@ where
         .map(|event| event.sequence_no)
         .unwrap_or(0);
 
+    let mut source_projection_id = None;
     if let (Some(through_sequence_no), Some(compressed_transcript)) = (
         decision.through_sequence_no,
         decision.compressed_block.clone(),
     ) {
         let now = OffsetDateTime::now_utc();
-        projection_store
+        let projection = projection_store
             .upsert_latest_session_projection(SessionContextProjectionRecord::new_for_compression(
                 session_id.clone(),
                 workspace_id.to_owned(),
@@ -192,6 +220,33 @@ where
                 now,
             ))
             .await?;
+        source_projection_id = Some(projection.projection_id.0.to_string());
+    }
+
+    let checkpoint_decision = match build_microcompact_decision(&prior_events)? {
+        Some(decision) => Some(decision),
+        None => build_session_memory_checkpoint_decision(&prior_events)?,
+    };
+    let checkpoint_block = checkpoint_decision
+        .as_ref()
+        .map(|decision| decision.summary_text.clone());
+    let checkpoint_layer = checkpoint_decision
+        .as_ref()
+        .map(|decision| decision.layer.as_str().to_owned());
+    let checkpoint_source_range = checkpoint_decision
+        .as_ref()
+        .map(|decision| (decision.source_sequence_start, decision.source_sequence_end));
+
+    if let Some(checkpoint_decision) = checkpoint_decision.as_ref() {
+        if let Ok(checkpoint) = checkpoint_record_from_decision(
+            session_id.clone(),
+            checkpoint_decision,
+            source_projection_id,
+        ) {
+            let _ = projection_store
+                .insert_compaction_checkpoint(checkpoint)
+                .await;
+        }
     }
 
     let replay_events = match decision.through_sequence_no {
@@ -205,6 +260,9 @@ where
     let has_compressed_block = decision.compressed_block.is_some();
     Ok(SessionPromptContext {
         compressed_block: decision.compressed_block,
+        checkpoint_block,
+        checkpoint_layer,
+        checkpoint_source_range,
         replay_events,
         through_sequence_no: decision.through_sequence_no,
         latest_sequence_no,
@@ -246,4 +304,18 @@ fn partial_tool_output_summary(output_json: &str) -> Option<String> {
         })
         .to_string()
     })
+}
+
+fn render_checkpoint_block(record: &CompactionCheckpointRecord) -> String {
+    format!(
+        "COMPRESSION CHECKPOINT\n- layer={}\n- trigger_reason={}\n- source_range={}..{}\n- input_bytes={}\n- output_bytes={}\n- retention_policy={}\n- dropped_policy={}",
+        record.evidence.layer.as_str(),
+        record.evidence.trigger_reason,
+        record.evidence.source_sequence_start,
+        record.evidence.source_sequence_end,
+        record.evidence.input_bytes,
+        record.evidence.output_bytes,
+        record.evidence.retention_policy,
+        record.evidence.dropped_policy
+    )
 }

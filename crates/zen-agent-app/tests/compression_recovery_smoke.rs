@@ -17,6 +17,17 @@ struct EmptyProjectionStore;
 #[derive(Debug, Clone, Default)]
 struct FailingProjectionStore;
 
+#[derive(Debug, Clone)]
+struct RebuildOnlySqliteProjectionStore {
+    inner: SqliteRuntimeStateStore,
+}
+
+impl RebuildOnlySqliteProjectionStore {
+    fn new(inner: SqliteRuntimeStateStore) -> Self {
+        Self { inner }
+    }
+}
+
 #[async_trait]
 impl ContextProjectionStorePort for EmptyProjectionStore {
     async fn upsert_latest_session_projection(
@@ -107,6 +118,51 @@ impl ContextProjectionStorePort for FailingProjectionStore {
     }
 }
 
+#[async_trait]
+impl ContextProjectionStorePort for RebuildOnlySqliteProjectionStore {
+    async fn upsert_latest_session_projection(
+        &self,
+        projection: SessionContextProjectionRecord,
+    ) -> Result<SessionContextProjectionRecord> {
+        self.inner.upsert_latest_session_projection(projection).await
+    }
+
+    async fn get_latest_session_projection(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<SessionContextProjectionRecord>> {
+        Ok(None)
+    }
+
+    async fn insert_tool_output_projection(
+        &self,
+        projection: ToolOutputContextProjectionRecord,
+    ) -> Result<ToolOutputContextProjectionRecord> {
+        self.inner.insert_tool_output_projection(projection).await
+    }
+
+    async fn get_tool_output_projection(
+        &self,
+        tool_call_id: &str,
+    ) -> Result<Option<ToolOutputContextProjectionRecord>> {
+        self.inner.get_tool_output_projection(tool_call_id).await
+    }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        self.inner.insert_compaction_checkpoint(checkpoint).await
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        self.inner.get_latest_compaction_checkpoint(session_id).await
+    }
+}
+
 #[test]
 fn microcompact_workflow_summarizes_repeated_tool_noise_with_source_range() -> Result<()> {
     let events = repeated_tool_noise_events_for_test()?;
@@ -140,6 +196,98 @@ fn session_checkpoint_workflow_extracts_task_facts_without_profile_write() -> Re
         "retain_task_facts_constraints_decisions"
     );
     assert_eq!(decision.dropped_policy, "drop_repeated_low_fact_context");
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_rebuild_persists_microcompact_checkpoint_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v0615-m2-microcompact-checkpoint-evidence");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(
+                started.session_id.clone(),
+                format!(
+                    "tool:native.echo {{\"text\":\"noise-{turn} noise-{turn} noise-{turn}\"}}"
+                ),
+            )
+            .await?;
+    }
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let projection_store = RebuildOnlySqliteProjectionStore::new(store.clone());
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let prompt_context = zen_agent_app::load_or_rebuild_session_prompt_context(
+        &session_id,
+        &started.workspace_id,
+        &store,
+        &projection_store,
+        &ContextCompressionPolicy::for_p4_m2(),
+    )
+    .await?;
+    let checkpoint = store
+        .get_latest_compaction_checkpoint(&session_id)
+        .await?
+        .expect("checkpoint");
+
+    assert!(prompt_context
+        .checkpoint_block
+        .as_deref()
+        .unwrap_or("")
+        .contains("MICROCOMPACT CHECKPOINT"));
+    assert_eq!(checkpoint.evidence.layer.as_str(), "microcompact");
+    assert!(checkpoint.evidence.source_sequence_end >= checkpoint.evidence.source_sequence_start);
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_rebuild_persists_session_memory_checkpoint_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("v0615-m2-session-checkpoint-evidence");
+    let service = zen_agent_app::build_memory_aware_test_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "current_task_goal: finish M2 replay checkpoint evidence; constraint: no profile write"
+                .to_owned(),
+        )
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "completed_steps: added deterministic session checkpoint test".to_owned(),
+        )
+        .await?;
+
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let projection_store = RebuildOnlySqliteProjectionStore::new(store.clone());
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let prompt_context = zen_agent_app::load_or_rebuild_session_prompt_context(
+        &session_id,
+        &started.workspace_id,
+        &store,
+        &projection_store,
+        &ContextCompressionPolicy::for_p4_m2(),
+    )
+    .await?;
+    let checkpoint = store
+        .get_latest_compaction_checkpoint(&session_id)
+        .await?
+        .expect("checkpoint");
+
+    assert!(prompt_context
+        .checkpoint_block
+        .as_deref()
+        .unwrap_or("")
+        .contains("SESSION MEMORY CHECKPOINT"));
+    assert_eq!(
+        checkpoint.evidence.layer.as_str(),
+        "session_memory_checkpoint"
+    );
+    assert!(checkpoint.evidence.source_sequence_end >= checkpoint.evidence.source_sequence_start);
     Ok(())
 }
 
