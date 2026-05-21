@@ -84,14 +84,16 @@ pub use readiness::snapshot::{
 };
 pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
+    build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
     build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
+    build_shell_readiness_check as build_shell_readiness_check_for_test,
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
-    readiness_check as readiness_check_for_test, BasicReadinessInput, ReadinessBuildInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, SkillReadinessInput,
-    SkillReadinessSkip, ToolReadinessInput,
+    readiness_check as readiness_check_for_test, BasicReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ReadinessBuildInput,
+    ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

@@ -63,8 +63,8 @@ fn readiness_snapshot_builder_marks_missing_requested_session_blocked() -> anyho
 
 #[test]
 fn readiness_snapshot_builder_aggregates_warning_and_blocked_checks() -> anyhow::Result<()> {
-    let snapshot = zen_agent_app::build_readiness_snapshot_for_test(
-        zen_agent_app::ReadinessBuildInput {
+    let snapshot =
+        zen_agent_app::build_readiness_snapshot_for_test(zen_agent_app::ReadinessBuildInput {
             workspace_id: "default".to_owned(),
             session_id: Some("session-1".to_owned()),
             checks: vec![
@@ -75,7 +75,10 @@ fn readiness_snapshot_builder_aggregates_warning_and_blocked_checks() -> anyhow:
                     "readiness.provider.streaming_unsupported",
                     "streaming is unsupported",
                     serde_json::json!({"streaming_state":"unsupported"}),
-                    Some("Continue without streaming or choose a streaming-capable model.".to_owned()),
+                    Some(
+                        "Continue without streaming or choose a streaming-capable model."
+                            .to_owned(),
+                    ),
                 ),
                 zen_agent_app::readiness_check_for_test(
                     "policy.sandbox_budget",
@@ -87,8 +90,7 @@ fn readiness_snapshot_builder_aggregates_warning_and_blocked_checks() -> anyhow:
                     Some("Start a new session or increase the session tool budget.".to_owned()),
                 ),
             ],
-        },
-    )?;
+        })?;
 
     assert_eq!(snapshot.overall_state, "blocked");
     assert_eq!(snapshot.summary.ready_count, 0);
@@ -125,6 +127,7 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
             session_id: Some(started.session_id.clone()),
             prompt_text: Some("tool:native.shell.run {\"command\":\"echo hello\"}".to_owned()),
             skill_names: vec!["skill.safe-execution".to_owned()],
+            ..zen_agent_app::ReadinessRequest::default()
         })
         .await?;
 
@@ -163,13 +166,59 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
         before_session.runtime_event_count,
         after_session.runtime_event_count
     );
-    assert_eq!(before_session.last_event_type, after_session.last_event_type);
+    assert_eq!(
+        before_session.last_event_type,
+        after_session.last_event_type
+    );
     assert_eq!(before_tasks.len(), after_tasks.len());
     assert_eq!(
         before_budget.consumed_tool_units,
         after_budget.consumed_tool_units
     );
     assert_eq!(before_approvals.len(), after_approvals.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_shell_classifier_warning() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            shell_command: Some("vim Cargo.toml".to_owned()),
+            ..Default::default()
+        })
+        .await?;
+
+    let shell = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "shell.path_hardening")
+        .expect("shell readiness check");
+    assert_eq!(shell.state, "warning");
+    assert_eq!(shell.reason_code, "readiness.shell.interactive_suspected");
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_blocks_sensitive_path_preview_without_side_effects() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let snapshot = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            path: Some(".env".to_owned()),
+            ..Default::default()
+        })
+        .await?;
+
+    let path = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "path.safety")
+        .expect("path readiness check");
+    assert_eq!(path.state, "blocked");
+    assert_eq!(path.reason_code, "readiness.path.sensitive_path");
+    assert_eq!(snapshot.side_effects, "none");
     Ok(())
 }
 
@@ -208,7 +257,9 @@ async fn readiness_reports_provider_capabilities_without_calling_model() -> Resu
     assert_eq!(provider.category, "provider");
     assert_eq!(provider.state, "ready");
     assert_eq!(provider.reason_code, "readiness.provider.ready");
-    assert!(provider.evidence_json.contains("\"provider\":\"test-provider\""));
+    assert!(provider
+        .evidence_json
+        .contains("\"provider\":\"test-provider\""));
     assert!(provider.evidence_json.contains("\"model\":\"test-model\""));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     Ok(())
@@ -284,8 +335,8 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
 
 #[test]
 fn readiness_tool_check_blocks_requested_conflicted_tool() {
-    let check = zen_agent_app::build_tool_readiness_check_for_test(
-        zen_agent_app::ToolReadinessInput {
+    let check =
+        zen_agent_app::build_tool_readiness_check_for_test(zen_agent_app::ToolReadinessInput {
             registered_tool_count: 1,
             visible_tool_count: 0,
             conflict_count: 1,
@@ -294,8 +345,7 @@ fn readiness_tool_check_blocks_requested_conflicted_tool() {
             requested_tool_visible: false,
             requested_tool_conflicted: true,
             hidden_reason_codes: vec!["CONFLICT".to_owned()],
-        },
-    );
+        });
 
     assert_eq!(check.state, "blocked");
     assert_eq!(
@@ -305,7 +355,8 @@ fn readiness_tool_check_blocks_requested_conflicted_tool() {
 }
 
 #[tokio::test]
-async fn readiness_blocks_missing_requested_skill_without_returning_transport_error() -> Result<()> {
+async fn readiness_blocks_missing_requested_skill_without_returning_transport_error() -> Result<()>
+{
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
     let snapshot = service
@@ -372,16 +423,14 @@ async fn readiness_warns_when_prompt_context_pressure_is_warn() -> Result<()> {
         .find(|check| check.check_id == "prompt.context")
         .expect("prompt context check");
     assert_eq!(prompt.state, "warning");
-    assert_eq!(
-        prompt.reason_code,
-        "readiness.prompt_context.pressure_warn"
-    );
+    assert_eq!(prompt.reason_code, "readiness.prompt_context.pressure_warn");
     assert!(prompt.evidence_json.contains("\"pressure_state\":\"WARN\""));
     Ok(())
 }
 
 #[tokio::test]
-async fn readiness_blocks_when_prompt_context_pressure_is_critical_without_recovery() -> Result<()> {
+async fn readiness_blocks_when_prompt_context_pressure_is_critical_without_recovery() -> Result<()>
+{
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let critical_prompt = "c".repeat(30_000);
 

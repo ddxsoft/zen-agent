@@ -85,6 +85,22 @@ pub struct PolicySandboxBudgetReadinessInput {
     pub estimated_tool_units: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellReadinessInput {
+    pub classification: Option<String>,
+    pub reason_code: Option<String>,
+    pub hint: Option<String>,
+    pub command_preview_present: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathReadinessInput {
+    pub state: Option<String>,
+    pub reason_code: Option<String>,
+    pub normalized_path_hint: Option<String>,
+    pub path_preview_present: bool,
+}
+
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
     let check = foundation_check(&input)?;
     build_readiness_snapshot(ReadinessBuildInput {
@@ -138,33 +154,30 @@ pub fn readiness_check(
 }
 
 pub fn build_provider_readiness_check(input: ProviderReadinessInput) -> ReadinessCheckSnapshot {
-    let (state, reason_code, message, next_action) =
-        if input.tool_prompt_requested && input.tool_calls_state != "supported" {
-            (
-                ReadinessState::Blocked,
-                "readiness.provider.tool_calls_unsupported",
-                "active model does not support tool calls required by the requested prompt",
-                Some(
-                    "Choose a model with tool-call support or remove the tool request.".to_owned(),
-                ),
-            )
-        } else if input.streaming_state == "unsupported" {
-            (
-                ReadinessState::Warning,
-                "readiness.provider.streaming_unsupported",
-                "active provider does not support streaming",
-                Some(
-                    "Continue without streaming or choose a streaming-capable model.".to_owned(),
-                ),
-            )
-        } else {
-            (
-                ReadinessState::Ready,
-                "readiness.provider.ready",
-                "active provider and model capabilities are readable",
-                None,
-            )
-        };
+    let (state, reason_code, message, next_action) = if input.tool_prompt_requested
+        && input.tool_calls_state != "supported"
+    {
+        (
+            ReadinessState::Blocked,
+            "readiness.provider.tool_calls_unsupported",
+            "active model does not support tool calls required by the requested prompt",
+            Some("Choose a model with tool-call support or remove the tool request.".to_owned()),
+        )
+    } else if input.streaming_state == "unsupported" {
+        (
+            ReadinessState::Warning,
+            "readiness.provider.streaming_unsupported",
+            "active provider does not support streaming",
+            Some("Continue without streaming or choose a streaming-capable model.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.provider.ready",
+            "active provider and model capabilities are readable",
+            None,
+        )
+    };
 
     readiness_check(
         "provider.capabilities",
@@ -353,51 +366,48 @@ pub fn build_policy_sandbox_budget_readiness_check(
         .zip(input.max_tool_units)
         .is_some_and(|(consumed, max)| consumed.saturating_add(input.estimated_tool_units) > max);
 
-    let (state, reason_code, message, next_action) =
-        if !input
-            .requested_tool_missing_sandbox_capabilities
-            .is_empty()
-        {
-            (
-                ReadinessState::Blocked,
-                "readiness.sandbox.missing_capability",
-                "requested tool requires sandbox capabilities that are not available",
-                Some(
-                    "Adjust sandbox profile/capabilities or choose a different tool.".to_owned(),
-                ),
-            )
-        } else if budget_exhausted {
-            (
-                ReadinessState::Blocked,
-                "readiness.budget.exhausted",
-                "session tool budget is exhausted for the requested tool",
-                Some("Start a new session or increase the session tool budget.".to_owned()),
-            )
-        } else if input.requested_tool_requires_approval {
-            (
-                ReadinessState::Warning,
-                "readiness.policy.approval_required",
-                "requested tool will require operator approval before execution",
-                Some(
-                    "Prepare to approve the requested tool or choose a read-only alternative."
-                        .to_owned(),
-                ),
-            )
-        } else if !input.approval_required_tool_names.is_empty() {
-            (
-                ReadinessState::Warning,
-                "readiness.policy.approval_tools_visible",
-                "some visible tools require approval if selected later",
-                Some("Review approval requirements before executing write or shell tools.".to_owned()),
-            )
-        } else {
-            (
-                ReadinessState::Ready,
-                "readiness.policy_sandbox_budget.ready",
-                "policy, sandbox, and budget readiness evidence is acceptable",
-                None,
-            )
-        };
+    let (state, reason_code, message, next_action) = if !input
+        .requested_tool_missing_sandbox_capabilities
+        .is_empty()
+    {
+        (
+            ReadinessState::Blocked,
+            "readiness.sandbox.missing_capability",
+            "requested tool requires sandbox capabilities that are not available",
+            Some("Adjust sandbox profile/capabilities or choose a different tool.".to_owned()),
+        )
+    } else if budget_exhausted {
+        (
+            ReadinessState::Blocked,
+            "readiness.budget.exhausted",
+            "session tool budget is exhausted for the requested tool",
+            Some("Start a new session or increase the session tool budget.".to_owned()),
+        )
+    } else if input.requested_tool_requires_approval {
+        (
+            ReadinessState::Warning,
+            "readiness.policy.approval_required",
+            "requested tool will require operator approval before execution",
+            Some(
+                "Prepare to approve the requested tool or choose a read-only alternative."
+                    .to_owned(),
+            ),
+        )
+    } else if !input.approval_required_tool_names.is_empty() {
+        (
+            ReadinessState::Warning,
+            "readiness.policy.approval_tools_visible",
+            "some visible tools require approval if selected later",
+            Some("Review approval requirements before executing write or shell tools.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.policy_sandbox_budget.ready",
+            "policy, sandbox, and budget readiness evidence is acceptable",
+            None,
+        )
+    };
 
     readiness_check(
         "policy.sandbox_budget",
@@ -414,6 +424,86 @@ pub fn build_policy_sandbox_budget_readiness_check(
             "consumed_tool_units": input.consumed_tool_units,
             "max_tool_units": input.max_tool_units,
             "estimated_tool_units": input.estimated_tool_units,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_shell_readiness_check(input: ShellReadinessInput) -> ReadinessCheckSnapshot {
+    let classification = input
+        .classification
+        .unwrap_or_else(|| "not_requested".to_owned());
+    let reason_code = input
+        .reason_code
+        .unwrap_or_else(|| "readiness.shell.no_preview".to_owned());
+    let hint = input.hint.unwrap_or_default();
+    let (state, message, next_action) = match classification.as_str() {
+        "safe_non_interactive" | "not_requested" => (
+            ReadinessState::Ready,
+            "shell readiness preview is acceptable",
+            None,
+        ),
+        _ => (
+            ReadinessState::Warning,
+            "shell command preview requires operator attention",
+            Some(hint.clone()),
+        ),
+    };
+
+    readiness_check(
+        "shell.path_hardening",
+        ReadinessCheckCategory::Shell,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "command_preview_present": input.command_preview_present,
+            "classification": classification,
+            "hint": hint,
+        }),
+        next_action.filter(|action| !action.is_empty()),
+    )
+}
+
+pub fn build_path_readiness_check(input: PathReadinessInput) -> ReadinessCheckSnapshot {
+    let path_state = input.state.unwrap_or_else(|| "ready".to_owned());
+    let reason_code = input
+        .reason_code
+        .unwrap_or_else(|| "readiness.path.no_preview".to_owned());
+    let normalized_path_hint = input.normalized_path_hint.unwrap_or_default();
+    let (state, message, next_action) = match reason_code.as_str() {
+        "readiness.path.sensitive_path" => (
+            ReadinessState::Blocked,
+            "path preview targets a sensitive path",
+            Some("Choose a non-sensitive workspace path before execution.".to_owned()),
+        ),
+        "readiness.path.workspace_boundary" | "readiness.path.invalid_glob" => (
+            ReadinessState::Blocked,
+            "path preview violates workspace/path policy",
+            Some("Use a workspace-relative path that stays inside the workspace.".to_owned()),
+        ),
+        _ if path_state == "blocked" => (
+            ReadinessState::Blocked,
+            "path preview is blocked",
+            Some("Use a valid workspace-relative path before execution.".to_owned()),
+        ),
+        _ => (
+            ReadinessState::Ready,
+            "path readiness preview is acceptable",
+            None,
+        ),
+    };
+
+    readiness_check(
+        "path.safety",
+        ReadinessCheckCategory::Path,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "path_preview_present": input.path_preview_present,
+            "path_state": path_state,
+            "normalized_path_hint": normalized_path_hint,
         }),
         next_action,
     )

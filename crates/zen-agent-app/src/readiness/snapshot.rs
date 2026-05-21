@@ -3,6 +3,8 @@ pub struct ReadinessRequest {
     pub session_id: Option<String>,
     pub prompt_text: Option<String>,
     pub skill_names: Vec<String>,
+    pub shell_command: Option<String>,
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

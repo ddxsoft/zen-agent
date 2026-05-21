@@ -4,8 +4,8 @@ use std::{path::PathBuf, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmailChannelAdapter,
-    FeishuChannelAdapter,
+    classify_shell_command, classify_workspace_path, BuiltinPromptInjectionGuard,
+    BuiltinToolOutputCompactor, EmailChannelAdapter, FeishuChannelAdapter,
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
@@ -122,12 +122,13 @@ use crate::{
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
-            build_basic_readiness_snapshot, build_provider_readiness_check,
+            build_basic_readiness_snapshot, build_path_readiness_check,
             build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
-            build_readiness_snapshot, build_skill_readiness_check, build_tool_readiness_check,
-            BasicReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-            ProviderReadinessInput, ReadinessBuildInput, SkillReadinessInput, SkillReadinessSkip,
-            ToolReadinessInput,
+            build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
+            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
+            PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
+            SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::client_safe_relative_path,
@@ -857,6 +858,38 @@ where
                 estimated_tool_units: requested_tool.map(|_| 1).unwrap_or(0),
             },
         ));
+        let shell_classification = request
+            .shell_command
+            .as_deref()
+            .map(classify_shell_command);
+        checks.push(build_shell_readiness_check(ShellReadinessInput {
+            classification: shell_classification
+                .as_ref()
+                .map(|classification| classification.classification.clone()),
+            reason_code: shell_classification
+                .as_ref()
+                .map(|classification| classification.reason_code.clone()),
+            hint: shell_classification
+                .as_ref()
+                .map(|classification| classification.hint.clone()),
+            command_preview_present: request.shell_command.is_some(),
+        }));
+        let path_classification = request
+            .path
+            .as_deref()
+            .map(classify_workspace_path);
+        checks.push(build_path_readiness_check(PathReadinessInput {
+            state: path_classification
+                .as_ref()
+                .map(|classification| classification.state.clone()),
+            reason_code: path_classification
+                .as_ref()
+                .map(|classification| classification.reason_code.clone()),
+            normalized_path_hint: path_classification
+                .as_ref()
+                .map(|classification| classification.normalized_path_hint.clone()),
+            path_preview_present: request.path.is_some(),
+        }));
 
         build_readiness_snapshot(ReadinessBuildInput {
             workspace_id,
