@@ -1,22 +1,18 @@
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
-    autonomy::service::AutonomyAppService,
-    channel::service::ChannelAppService,
-    extensions::service::ExtensionsAppService,
-    learning::service::LearningAppService,
-    memory::service::MemoryAppService,
-    session::service::SessionAppService,
-    session_runtime::SessionRuntimeAppService,
-    stewardship::service::StewardshipAppService,
+    autonomy::service::AutonomyAppService, channel::service::ChannelAppService,
+    extensions::service::ExtensionsAppService, learning::service::LearningAppService,
+    memory::service::MemoryAppService, session::service::SessionAppService,
+    session_runtime::SessionRuntimeAppService, stewardship::service::StewardshipAppService,
     task::service::TaskAppService,
 };
 
@@ -39,7 +35,32 @@ impl<Runtime> ZenAgentApp<Runtime> {
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ZenAgentApp<SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>>
+    ZenAgentApp<
+        SessionRuntimeAppService<
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
+        >,
+    >
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -101,8 +122,31 @@ where
 
     pub fn stewardship(
         &self,
-    ) -> StewardshipAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    ) -> StewardshipAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
         self.runtime.stewardship()
     }
 
@@ -115,8 +159,31 @@ where
 
     pub fn extensions(
         &self,
-    ) -> ExtensionsAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    ) -> ExtensionsAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
         self.runtime.extensions()
     }
 

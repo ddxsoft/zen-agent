@@ -4,7 +4,9 @@ use zen_agent_domain::BackgroundJobRecord;
 
 use crate::{shared::time::format_rfc3339, task::snapshot::BackgroundJobSnapshot};
 
-pub(crate) fn build_background_job_snapshot(job: &BackgroundJobRecord) -> Result<BackgroundJobSnapshot> {
+pub(crate) fn build_background_job_snapshot(
+    job: &BackgroundJobRecord,
+) -> Result<BackgroundJobSnapshot> {
     Ok(BackgroundJobSnapshot {
         background_job_id: job.background_job_id.0.to_string(),
         task_id: job.task_id.0.to_string(),

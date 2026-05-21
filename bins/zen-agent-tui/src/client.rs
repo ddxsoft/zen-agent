@@ -57,8 +57,8 @@ use zen_agent_proto::control::{
     TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
-    ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot,
-    WatchSessionEventsRequest, WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot, WatchSessionEventsRequest,
+    WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

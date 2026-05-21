@@ -1,9 +1,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sqlx::Row;
-use zen_agent_domain::{
-    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
-};
+use zen_agent_domain::{SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId};
 use zen_agent_ports::SkillPackageStateStorePort;
 
 use super::session_store::{format_timestamp, parse_timestamp};

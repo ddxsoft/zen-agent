@@ -23,7 +23,10 @@ async fn tool_prompt_persists_policy_gated_approval_before_tool_activity() -> Re
         .get_task(reply.task_id.clone())
         .await?
         .expect("task should exist");
-    let tool_calls = service.task().list_task_tool_calls(reply.task_id.clone()).await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(task.lifecycle_state, "WAITING_APPROVAL");

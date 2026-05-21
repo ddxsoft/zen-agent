@@ -131,14 +131,12 @@ mod tests {
 
     #[test]
     fn tool_diagnostics_projects_metadata_and_conflicts() {
-        let registered = vec![
-            tool("native.fs.read")
-                .with_category(ToolCategory::Filesystem)
-                .with_permission_level(ToolPermissionLevel::Read)
-                .with_toolset("filesystem")
-                .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
-                .with_requires_approval_hint(false),
-        ];
+        let registered = vec![tool("native.fs.read")
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("filesystem")
+            .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+            .with_requires_approval_hint(false)];
         let resolution = resolve_visible_tools(
             registered.clone(),
             VisibleToolResolverContext {

@@ -2,27 +2,70 @@ use anyhow::Result;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
     learning::snapshot::{
         ExperienceRecordSnapshot, LearningIntentSnapshot, ProfileFactSnapshot,
-        SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-        SkillPackageExportSnapshot,
+        SkillCandidateSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
     },
     session_runtime::SessionRuntimeAppService,
 };
 
 #[derive(Clone, Copy)]
-pub struct LearningAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct LearningAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -54,7 +97,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -142,7 +206,9 @@ where
         profile_fact_id: String,
         reason: String,
     ) -> Result<Option<ProfileFactSnapshot>> {
-        self.runtime.disable_profile_fact(profile_fact_id, reason).await
+        self.runtime
+            .disable_profile_fact(profile_fact_id, reason)
+            .await
     }
 
     pub async fn reset_profile_facts(&self) -> Result<u64> {
@@ -226,7 +292,9 @@ where
         &self,
         skill_registry_entry_id: String,
     ) -> Result<Option<SkillRegistryEntrySnapshot>> {
-        self.runtime.get_skill_registry_entry(skill_registry_entry_id).await
+        self.runtime
+            .get_skill_registry_entry(skill_registry_entry_id)
+            .await
     }
 
     pub async fn activate_skill_version(

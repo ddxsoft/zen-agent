@@ -1,16 +1,14 @@
 use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
-use zen_agent_domain::{
-    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
-};
+use zen_agent_domain::{SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -37,10 +35,54 @@ use crate::{
 const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
 
 #[derive(Clone, Copy)]
-pub struct ExtensionsAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct ExtensionsAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -72,7 +114,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -155,7 +218,10 @@ where
             .await
     }
 
-    pub async fn enable_skill_package(&self, skill_name: String) -> Result<SkillPackageStateSnapshot> {
+    pub async fn enable_skill_package(
+        &self,
+        skill_name: String,
+    ) -> Result<SkillPackageStateSnapshot> {
         self.set_skill_package_state(skill_name, SkillPackageRuntimeState::Enabled, None)
             .await
     }
@@ -179,9 +245,11 @@ where
         };
         let (attach_decision, reason_code, reason) =
             match evaluate_skill_package_attachment(package.clone(), &env, &policy) {
-                SkillAttachmentDecision::Attach(_) => {
-                    ("attachable".to_owned(), "attachable".to_owned(), "skill package is attachable".to_owned())
-                }
+                SkillAttachmentDecision::Attach(_) => (
+                    "attachable".to_owned(),
+                    "attachable".to_owned(),
+                    "skill package is attachable".to_owned(),
+                ),
                 SkillAttachmentDecision::Skip(skipped) => {
                     ("skipped".to_owned(), skipped.reason_code, skipped.reason)
                 }
@@ -278,8 +346,31 @@ where
 {
     pub fn extensions(
         &self,
-    ) -> ExtensionsAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    ) -> ExtensionsAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
         ExtensionsAppService::new(self)
     }
 }

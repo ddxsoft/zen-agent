@@ -101,10 +101,7 @@ pub(crate) fn parse_approval_input_field(input_json: &str, field_name: &str) -> 
         })
 }
 
-pub(crate) fn build_operator_explanation(
-    tool_name: &str,
-    sandbox_profile_name: &str,
-) -> String {
+pub(crate) fn build_operator_explanation(tool_name: &str, sandbox_profile_name: &str) -> String {
     match tool_name {
         "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
         "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),

@@ -45,7 +45,10 @@ Use workspace evidence before guessing.
         inspected.required_environment_variables,
         vec!["ZEN_AGENT_TEST_READY".to_owned()]
     );
-    assert_eq!(inspected.linked_files[0].relative_path, "references/guide.md");
+    assert_eq!(
+        inspected.linked_files[0].relative_path,
+        "references/guide.md"
+    );
 
     let skill_md = service
         .extensions()
@@ -110,7 +113,10 @@ DISABLED_BODY_SHOULD_NOT_LOAD
 
     service
         .extensions()
-        .disable_skill_package("skill.disabled".to_owned(), Some("operator test".to_owned()))
+        .disable_skill_package(
+            "skill.disabled".to_owned(),
+            Some("operator test".to_owned()),
+        )
         .await?;
     let submitted = service
         .submit_gateway_prompt(
@@ -132,7 +138,9 @@ DISABLED_BODY_SHOULD_NOT_LOAD
         .iter()
         .find(|event| event.event_kind == "SkillContextSkipped")
         .expect("skill skipped event");
-    assert!(skipped.payload_json.contains("\"reason_code\":\"disabled\""));
+    assert!(skipped
+        .payload_json
+        .contains("\"reason_code\":\"disabled\""));
     Ok(())
 }
 

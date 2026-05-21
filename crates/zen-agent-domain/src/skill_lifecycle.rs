@@ -100,7 +100,13 @@ impl SkillFilesystemProvenance {
         }
         match self.kind {
             SkillFilesystemProvenanceKind::ImportedPackage => {
-                if self.source_package_path.as_deref().unwrap_or("").trim().is_empty() {
+                if self
+                    .source_package_path
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+                {
                     return Err(anyhow!(
                         "imported skill filesystem provenance requires source_package_path"
                     ));

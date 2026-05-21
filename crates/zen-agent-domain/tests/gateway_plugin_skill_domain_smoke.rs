@@ -234,7 +234,10 @@ fn skill_package_management_contract_tracks_state_and_bounded_file_view() {
 
     assert_eq!(enabled.runtime_state, SkillPackageRuntimeState::Enabled);
     assert_eq!(disabled.runtime_state, SkillPackageRuntimeState::Disabled);
-    assert_eq!(disabled.disabled_reason.as_deref(), Some("operator disabled"));
+    assert_eq!(
+        disabled.disabled_reason.as_deref(),
+        Some("operator disabled")
+    );
     assert_eq!(view.relative_path, "SKILL.md");
     assert!(!view.truncated);
 }

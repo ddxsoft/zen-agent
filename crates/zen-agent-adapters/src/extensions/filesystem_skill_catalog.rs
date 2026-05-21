@@ -7,8 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use zen_agent_domain::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 use zen_agent_ports::{
@@ -533,7 +533,9 @@ impl FilesystemSkillCatalog {
             return Err(anyhow!("skill package file path cannot be empty"));
         }
         if relative_path.contains('\\') || relative_path.contains(':') {
-            return Err(anyhow!("skill package file path must be a relative slash path"));
+            return Err(anyhow!(
+                "skill package file path must be a relative slash path"
+            ));
         }
         let path = Path::new(relative_path);
         if path.is_absolute() {
@@ -585,7 +587,9 @@ impl FilesystemSkillCatalog {
             if std::fs::symlink_metadata(&current).is_ok() {
                 let canonical = current.canonicalize()?;
                 if !canonical.starts_with(&root_canonical) {
-                    return Err(anyhow!("skill package export directory escapes skills root"));
+                    return Err(anyhow!(
+                        "skill package export directory escapes skills root"
+                    ));
                 }
             } else {
                 break;
@@ -610,7 +614,9 @@ impl FilesystemSkillCatalog {
         let size_bytes = std::fs::metadata(file_path)?.len();
         let mut file = std::fs::File::open(file_path)?;
         let mut bytes = Vec::new();
-        file.by_ref().take(max_bytes.saturating_add(1)).read_to_end(&mut bytes)?;
+        file.by_ref()
+            .take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
         let truncated = bytes.len() as u64 > max_bytes;
         if truncated {
             bytes.truncate(max_bytes as usize);
@@ -699,10 +705,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
     ) -> Result<SkillPackageExportDescriptor> {
         let relative_dir = Self::validate_export_package_dir(&request.package_dir)?;
         std::fs::create_dir_all(&self.workspace_skills_dir)?;
-        Self::ensure_existing_ancestors_stay_under_root(
-            &self.workspace_skills_dir,
-            &relative_dir,
-        )?;
+        Self::ensure_existing_ancestors_stay_under_root(&self.workspace_skills_dir, &relative_dir)?;
 
         let target_dir = self.workspace_skills_dir.join(&relative_dir);
         let overwritten = target_dir.exists();
@@ -717,7 +720,9 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         let root_canonical = self.workspace_skills_dir.canonicalize()?;
         let target_canonical = target_dir.canonicalize()?;
         if !target_canonical.starts_with(&root_canonical) {
-            return Err(anyhow!("skill package export directory escapes skills root"));
+            return Err(anyhow!(
+                "skill package export directory escapes skills root"
+            ));
         }
         let skill_md_path = target_dir.join("SKILL.md");
         std::fs::write(&skill_md_path, request.skill_md)?;

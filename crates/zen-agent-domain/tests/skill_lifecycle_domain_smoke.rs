@@ -1,10 +1,9 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance,
-    SkillFilesystemProvenanceKind, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-    SkillVersionRolloutState,
+    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 
 #[test]
@@ -97,7 +96,9 @@ fn skill_version_accepts_imported_filesystem_provenance() {
         updated_at: now,
     };
 
-    version.validate().expect("imported provenance should be valid");
+    version
+        .validate()
+        .expect("imported provenance should be valid");
 }
 
 #[test]

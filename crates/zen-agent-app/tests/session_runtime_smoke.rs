@@ -68,7 +68,10 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
         .await?
         .expect("session after readiness");
 
-    assert_eq!(snapshot.session_id.as_deref(), Some(started.session_id.as_str()));
+    assert_eq!(
+        snapshot.session_id.as_deref(),
+        Some(started.session_id.as_str())
+    );
     assert_eq!(snapshot.workspace_id, started.workspace_id);
     assert!(snapshot.checks.iter().any(|check| {
         check.check_id == "foundation.snapshot"
@@ -97,7 +100,10 @@ async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::
         })
         .await?;
 
-    assert_eq!(snapshot.session_id.as_deref(), Some(missing_session_id.as_str()));
+    assert_eq!(
+        snapshot.session_id.as_deref(),
+        Some(missing_session_id.as_str())
+    );
     assert_eq!(snapshot.workspace_id, "default");
     assert_eq!(snapshot.overall_state, "blocked");
     assert_eq!(

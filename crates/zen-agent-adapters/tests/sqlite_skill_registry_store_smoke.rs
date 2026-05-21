@@ -3,10 +3,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance,
-    SkillFilesystemProvenanceKind, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-    SkillVersionRolloutState,
+    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 use zen_agent_ports::SkillRegistryStorePort;
 
@@ -141,7 +140,10 @@ async fn sqlite_skill_registry_store_roundtrips_filesystem_provenance() -> Resul
         .expect("version should exist");
     assert_eq!(loaded.filesystem_provenance, version.filesystem_provenance);
     let versions = store.list_skill_versions(&entry_id).await?;
-    assert_eq!(versions[0].filesystem_provenance, version.filesystem_provenance);
+    assert_eq!(
+        versions[0].filesystem_provenance,
+        version.filesystem_provenance
+    );
     Ok(())
 }
 

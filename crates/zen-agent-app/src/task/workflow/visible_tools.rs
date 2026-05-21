@@ -216,7 +216,10 @@ mod tests {
         assert_eq!(resolution.visible_tools.len(), 1);
         assert_eq!(resolution.visible_tools[0].name, "native.echo");
         assert_eq!(resolution.decisions[0].reason_code, VISIBLE);
-        assert_eq!(resolution.would_be_visible_without_model_capability_count, 1);
+        assert_eq!(
+            resolution.would_be_visible_without_model_capability_count,
+            1
+        );
     }
 
     #[test]
@@ -228,7 +231,10 @@ mod tests {
 
         assert!(resolution.visible_tools.is_empty());
         assert_eq!(resolution.decisions[0].reason_code, FILTERED_SCOPE);
-        assert_eq!(resolution.would_be_visible_without_model_capability_count, 0);
+        assert_eq!(
+            resolution.would_be_visible_without_model_capability_count,
+            0
+        );
     }
 
     #[test]
@@ -243,7 +249,10 @@ mod tests {
 
         assert!(resolution.visible_tools.is_empty());
         assert_eq!(resolution.decisions[0].reason_code, FILTERED_PROMPT_MODE);
-        assert_eq!(resolution.would_be_visible_without_model_capability_count, 0);
+        assert_eq!(
+            resolution.would_be_visible_without_model_capability_count,
+            0
+        );
     }
 
     #[test]
@@ -257,8 +266,14 @@ mod tests {
         );
 
         assert!(resolution.visible_tools.is_empty());
-        assert_eq!(resolution.decisions[0].reason_code, FILTERED_MODEL_UNSUPPORTED);
-        assert_eq!(resolution.would_be_visible_without_model_capability_count, 1);
+        assert_eq!(
+            resolution.decisions[0].reason_code,
+            FILTERED_MODEL_UNSUPPORTED
+        );
+        assert_eq!(
+            resolution.would_be_visible_without_model_capability_count,
+            1
+        );
     }
 
     #[test]
@@ -321,11 +336,9 @@ mod tests {
     #[test]
     fn resolver_filters_missing_sandbox_capabilities() {
         let resolution = resolve_visible_tools(
-            vec![
-                tool("native.fs.read")
-                    .with_toolset("filesystem")
-                    .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()]),
-            ],
+            vec![tool("native.fs.read")
+                .with_toolset("filesystem")
+                .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])],
             VisibleToolResolverContext::default(),
         );
 
@@ -336,11 +349,9 @@ mod tests {
     #[test]
     fn resolver_allows_matching_sandbox_capabilities() {
         let resolution = resolve_visible_tools(
-            vec![
-                tool("native.fs.read")
-                    .with_toolset("filesystem")
-                    .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()]),
-            ],
+            vec![tool("native.fs.read")
+                .with_toolset("filesystem")
+                .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])],
             VisibleToolResolverContext {
                 sandbox_capabilities: vec!["workspace_read".to_owned()],
                 ..VisibleToolResolverContext::default()

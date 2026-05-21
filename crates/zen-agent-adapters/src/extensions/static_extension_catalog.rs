@@ -2,8 +2,8 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageFileViewDescriptor, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
 };
 use zen_agent_ports::{

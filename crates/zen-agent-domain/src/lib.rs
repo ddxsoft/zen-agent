@@ -133,8 +133,8 @@ pub use tool_call::{
     ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{
-    ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
-    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField,
+    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 

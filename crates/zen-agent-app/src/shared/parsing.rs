@@ -14,9 +14,7 @@ pub fn parse_profile_fact_state_value(value: &str) -> Result<ProfileFactState> {
     }
 }
 
-pub fn parse_learning_intent_review_state_value(
-    value: &str,
-) -> Result<LearningIntentReviewState> {
+pub fn parse_learning_intent_review_state_value(value: &str) -> Result<LearningIntentReviewState> {
     match value {
         "PENDING_REVIEW" => Ok(LearningIntentReviewState::PendingReview),
         "APPROVED" => Ok(LearningIntentReviewState::Approved),
@@ -49,9 +47,7 @@ pub fn parse_skill_candidate_state_value(value: &str) -> Result<SkillCandidateSt
     }
 }
 
-pub fn parse_skill_registry_entry_state_value(
-    value: &str,
-) -> Result<SkillRegistryEntryState> {
+pub fn parse_skill_registry_entry_state_value(value: &str) -> Result<SkillRegistryEntryState> {
     match value {
         "ACTIVE" => Ok(SkillRegistryEntryState::Active),
         "DISABLED" => Ok(SkillRegistryEntryState::Disabled),

@@ -1153,11 +1153,8 @@ pub fn draw_session_diagnostics_dashboard(
 
     if show_tool_catalog {
         frame.render_widget(
-            Paragraph::new(format_tool_diagnostics(snapshot)).block(
-                Block::default()
-                    .title("Tool Catalog")
-                    .borders(Borders::ALL),
-            ),
+            Paragraph::new(format_tool_diagnostics(snapshot))
+                .block(Block::default().title("Tool Catalog").borders(Borders::ALL)),
             areas[2],
         );
     }
@@ -2456,7 +2453,10 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         tool_diagnostics.conflict_count
     )];
     if !tool_diagnostics.toolsets.is_empty() {
-        lines.push(format!("toolsets: {}", tool_diagnostics.toolsets.join(", ")));
+        lines.push(format!(
+            "toolsets: {}",
+            tool_diagnostics.toolsets.join(", ")
+        ));
     }
     lines.extend(tool_diagnostics.tools.iter().map(|tool| {
         format!(

@@ -284,21 +284,9 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
-    ensure_column(
-        pool,
-        "skill_versions",
-        "filesystem_provenance_kind",
-        "TEXT",
-    )
-    .await?;
+    ensure_column(pool, "skill_versions", "filesystem_provenance_kind", "TEXT").await?;
     ensure_column(pool, "skill_versions", "filesystem_package_name", "TEXT").await?;
-    ensure_column(
-        pool,
-        "skill_versions",
-        "filesystem_package_version",
-        "TEXT",
-    )
-    .await?;
+    ensure_column(pool, "skill_versions", "filesystem_package_version", "TEXT").await?;
     ensure_column(pool, "skill_versions", "filesystem_package_path", "TEXT").await?;
     ensure_column(pool, "skill_versions", "filesystem_operator_note", "TEXT").await?;
     ensure_column(pool, "skill_versions", "filesystem_recorded_at", "TEXT").await?;

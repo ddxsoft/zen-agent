@@ -2,11 +2,11 @@ use anyhow::Result;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -19,10 +19,54 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct AutonomyAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct AutonomyAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -54,7 +98,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -74,7 +139,9 @@ where
         &self,
         workspace_id: &str,
     ) -> Result<AutonomyLevelSnapshot> {
-        self.runtime.get_workspace_autonomy_level(workspace_id).await
+        self.runtime
+            .get_workspace_autonomy_level(workspace_id)
+            .await
     }
 
     pub async fn grant_delegation_scope(

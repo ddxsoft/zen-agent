@@ -1139,9 +1139,8 @@ fn v0_6_0_release_closure_links_backend_filesystem_boundary_limitations_and_roll
     let milestones = read_workspace_file(
         "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-development-milestones.md",
     );
-    let design = read_workspace_file(
-        "docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-design.md",
-    );
+    let design =
+        read_workspace_file("docs/architecture/v0.6/v0.6.0/2026-05-20-zen-agent-v0.6.0-design.md");
     let operator =
         read_workspace_file("docs/operations/2026-05-20-zen-agent-v0.6.0-operator-guide.md");
     let limitations =

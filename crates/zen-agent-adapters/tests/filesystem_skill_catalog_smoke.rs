@@ -636,7 +636,8 @@ Main body.
 }
 
 #[tokio::test]
-async fn filesystem_skill_catalog_exports_generated_skill_md_under_workspace_skills() -> Result<()> {
+async fn filesystem_skill_catalog_exports_generated_skill_md_under_workspace_skills() -> Result<()>
+{
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     let workspace_dir = temp.path().join("skills");
@@ -654,7 +655,10 @@ async fn filesystem_skill_catalog_exports_generated_skill_md_under_workspace_ski
         .await?;
 
     assert_eq!(export.package_dir, "exported/skill.package.planner");
-    assert_eq!(export.skill_md_relative_path, "exported/skill.package.planner/SKILL.md");
+    assert_eq!(
+        export.skill_md_relative_path,
+        "exported/skill.package.planner/SKILL.md"
+    );
     assert!(!export.overwritten);
     assert_eq!(
         std::fs::read_to_string(
@@ -780,7 +784,12 @@ async fn filesystem_skill_catalog_export_conflict_requires_overwrite() -> Result
         .await?;
     assert!(export.overwritten);
     assert_eq!(
-        std::fs::read_to_string(workspace_dir.join("exported").join("planner").join("SKILL.md"))?,
+        std::fs::read_to_string(
+            workspace_dir
+                .join("exported")
+                .join("planner")
+                .join("SKILL.md")
+        )?,
         "new"
     );
     Ok(())

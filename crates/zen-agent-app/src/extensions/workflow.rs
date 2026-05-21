@@ -7,8 +7,8 @@ use zen_agent_domain::{
 
 use crate::{
     extensions::snapshot::{
-        SkillPackageInspectSnapshot, SkillPackageLinkedFileSnapshot,
-        SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+        SkillPackageInspectSnapshot, SkillPackageLinkedFileSnapshot, SkillPackageStateSnapshot,
+        SkillPackageSummarySnapshot,
     },
     shared::time::format_rfc3339,
 };
@@ -115,7 +115,9 @@ pub(crate) fn build_skill_package_inspect_snapshot(
     }
 }
 
-pub(crate) fn runtime_state_from_snapshot(state: &SkillPackageStateSnapshot) -> SkillPackageRuntimeState {
+pub(crate) fn runtime_state_from_snapshot(
+    state: &SkillPackageStateSnapshot,
+) -> SkillPackageRuntimeState {
     match state.runtime_state.as_str() {
         "disabled" => SkillPackageRuntimeState::Disabled,
         _ => SkillPackageRuntimeState::Enabled,

@@ -82,7 +82,10 @@ pub(crate) fn derive_skill_registry_stable_name(candidate: &SkillCandidate) -> S
     format!("skill.lifecycle.{}", source.replace(':', "."))
 }
 
-pub(crate) fn derive_skill_version_content_hash(candidate: &SkillCandidate, version: u32) -> String {
+pub(crate) fn derive_skill_version_content_hash(
+    candidate: &SkillCandidate,
+    version: u32,
+) -> String {
     format!(
         "candidate:{}:v{}:{}",
         candidate.skill_candidate_id.0,

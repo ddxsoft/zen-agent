@@ -2,30 +2,73 @@ use anyhow::Result;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
     channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
     channel::snapshot::{
-        ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot,
-        ChannelDeliveryTickResult, ChannelIdentityBindingSnapshot,
-        ChannelIngressDiagnosticSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
+        ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
+        ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
+        ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
         QueuedChannelDeliverySnapshot,
     },
     session_runtime::SessionRuntimeAppService,
 };
 
 #[derive(Clone, Copy)]
-pub struct ChannelAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct ChannelAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -57,7 +100,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -75,10 +139,7 @@ where
         self.runtime.enable_channel_by_adapter_id(adapter_id).await
     }
 
-    pub async fn disable_channel_by_adapter_id(
-        &self,
-        adapter_id: &str,
-    ) -> Result<ChannelSnapshot> {
+    pub async fn disable_channel_by_adapter_id(&self, adapter_id: &str) -> Result<ChannelSnapshot> {
         self.runtime.disable_channel_by_adapter_id(adapter_id).await
     }
 
@@ -95,7 +156,9 @@ where
         cursor: Option<String>,
         limit: usize,
     ) -> Result<ChannelTransportPollSnapshot> {
-        self.runtime.poll_channel_transport(adapter_id, cursor, limit).await
+        self.runtime
+            .poll_channel_transport(adapter_id, cursor, limit)
+            .await
     }
 
     pub async fn submit_channel_ingress(
@@ -159,13 +222,7 @@ where
         operator_id: String,
     ) -> Result<Option<ChannelThreadBindingSnapshot>> {
         self.runtime
-            .rebind_channel_thread(
-                binding_id,
-                session_id,
-                workspace_id,
-                reason,
-                operator_id,
-            )
+            .rebind_channel_thread(binding_id, session_id, workspace_id, reason, operator_id)
             .await
     }
 
@@ -173,9 +230,7 @@ where
         &self,
         adapter_id: Option<&str>,
     ) -> Result<Vec<ChannelThreadBindingSnapshot>> {
-        self.runtime
-            .list_channel_thread_bindings(adapter_id)
-            .await
+        self.runtime.list_channel_thread_bindings(adapter_id).await
     }
 
     pub async fn list_channel_binding_decisions(

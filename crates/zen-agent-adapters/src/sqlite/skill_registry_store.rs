@@ -4,10 +4,9 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance,
-    SkillFilesystemProvenanceKind, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
-    SkillVersionRolloutState,
+    SkillCandidateId, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 use zen_agent_ports::SkillRegistryStorePort;
 

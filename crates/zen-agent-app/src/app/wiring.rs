@@ -3,16 +3,14 @@ use std::path::PathBuf;
 use zen_agent_ports::{ChatModelPort, ExtensionCatalogPort};
 
 use crate::{
-    app::runtime::ZenAgentApp,
-    build_sqlite_backed_app_service,
+    app::runtime::ZenAgentApp, build_sqlite_backed_app_service,
     build_sqlite_backed_app_service_with_database_url,
     build_sqlite_backed_app_service_with_database_url_and_chat_model,
     build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model,
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     build_sqlite_backed_app_service_with_session_tool_budget,
-    build_sqlite_backed_app_service_with_workspace_root,
-    ConfiguredSqliteSessionRuntimeAppService, ConfiguredSqliteSessionRuntimeAppServiceWithCatalog,
-    SqliteSessionRuntimeAppService,
+    build_sqlite_backed_app_service_with_workspace_root, ConfiguredSqliteSessionRuntimeAppService,
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, SqliteSessionRuntimeAppService,
 };
 
 pub type SqliteZenAgentApp = ZenAgentApp<SqliteSessionRuntimeAppService>;

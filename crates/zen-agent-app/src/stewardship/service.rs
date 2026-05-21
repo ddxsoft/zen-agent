@@ -4,11 +4,11 @@ use anyhow::Result;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutorPort, ToolRegistryPort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -28,10 +28,54 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub struct StewardshipAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-{
+pub struct StewardshipAppService<
+    'a,
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+> {
     runtime: &'a SessionRuntimeAppService<
-        S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
     >,
 }
 
@@ -63,7 +107,28 @@ where
 {
     pub fn new(
         runtime: &'a SessionRuntimeAppService<
-            S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U,
+            S,
+            E,
+            T,
+            TE,
+            TC,
+            AR,
+            BJ,
+            N,
+            P,
+            R,
+            X,
+            M,
+            Y,
+            Z,
+            Q,
+            K,
+            H,
+            I,
+            J,
+            L,
+            G,
+            U,
         >,
     ) -> Self {
         Self { runtime }
@@ -84,7 +149,10 @@ where
         self.runtime.list_stewardship_goals(state, limit).await
     }
 
-    pub async fn get_stewardship_goal(&self, goal_id: &str) -> Result<Option<StewardshipGoalSnapshot>> {
+    pub async fn get_stewardship_goal(
+        &self,
+        goal_id: &str,
+    ) -> Result<Option<StewardshipGoalSnapshot>> {
         self.runtime.get_stewardship_goal(goal_id).await
     }
 
@@ -93,10 +161,15 @@ where
         goal_id: &str,
         close_reason: String,
     ) -> Result<Option<StewardshipGoalSnapshot>> {
-        self.runtime.close_stewardship_goal(goal_id, close_reason).await
+        self.runtime
+            .close_stewardship_goal(goal_id, close_reason)
+            .await
     }
 
-    pub async fn create_follow_up(&self, request: CreateFollowUpRequest) -> Result<FollowUpTaskSnapshot> {
+    pub async fn create_follow_up(
+        &self,
+        request: CreateFollowUpRequest,
+    ) -> Result<FollowUpTaskSnapshot> {
         self.runtime.create_follow_up(request).await
     }
 
@@ -160,7 +233,10 @@ where
         self.runtime.list_follow_ups_for_goal(goal_id, limit).await
     }
 
-    pub async fn get_follow_up(&self, follow_up_task_id: &str) -> Result<Option<FollowUpTaskSnapshot>> {
+    pub async fn get_follow_up(
+        &self,
+        follow_up_task_id: &str,
+    ) -> Result<Option<FollowUpTaskSnapshot>> {
         self.runtime.get_follow_up(follow_up_task_id).await
     }
 
@@ -191,10 +267,15 @@ where
         goal_id: &str,
         limit: usize,
     ) -> Result<Vec<WatchTriggerSnapshot>> {
-        self.runtime.list_watch_triggers_for_goal(goal_id, limit).await
+        self.runtime
+            .list_watch_triggers_for_goal(goal_id, limit)
+            .await
     }
 
-    pub async fn get_watch_trigger(&self, watch_trigger_id: &str) -> Result<Option<WatchTriggerSnapshot>> {
+    pub async fn get_watch_trigger(
+        &self,
+        watch_trigger_id: &str,
+    ) -> Result<Option<WatchTriggerSnapshot>> {
         self.runtime.get_watch_trigger(watch_trigger_id).await
     }
 
@@ -231,7 +312,9 @@ where
         &self,
         request: ExecuteScheduledAutomationRunsRequest,
     ) -> Result<ScheduledAutomationTickResult> {
-        self.runtime.execute_scheduled_automation_runs(request).await
+        self.runtime
+            .execute_scheduled_automation_runs(request)
+            .await
     }
 
     pub async fn manual_resume_follow_up(
@@ -346,8 +429,31 @@ where
 {
     pub fn stewardship(
         &self,
-    ) -> StewardshipAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    ) -> StewardshipAppService<
+        '_,
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    > {
         StewardshipAppService::new(self)
     }
 }

@@ -47,12 +47,13 @@ async fn approval_denied_candidate_is_high_risk_and_review_only() -> Result<()> 
         )
         .await?;
     let approval_id = result.approval_request_id.expect("approval request");
-    app.task().respond_approval(
-        approval_id,
-        "deny".to_owned(),
-        "Do not deploy that".to_owned(),
-    )
-    .await?;
+    app.task()
+        .respond_approval(
+            approval_id,
+            "deny".to_owned(),
+            "Do not deploy that".to_owned(),
+        )
+        .await?;
 
     let candidates = app.learning().list_skill_candidates(None, 20).await?;
     assert!(candidates.iter().any(|candidate| {
