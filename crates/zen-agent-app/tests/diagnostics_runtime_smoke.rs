@@ -139,6 +139,26 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
     let after_approvals = service.task().list_remembered_approvals().await?;
 
     assert_eq!(snapshot.side_effects, "none");
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "provider.capabilities"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "tools.visibility"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "skills.requested"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "prompt.context"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "policy.sandbox_budget"));
     assert_eq!(
         before_session.runtime_event_count,
         after_session.runtime_event_count

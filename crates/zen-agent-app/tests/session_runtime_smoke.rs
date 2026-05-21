@@ -36,10 +36,12 @@ async fn readiness_dry_run_returns_basic_snapshot_without_session() -> anyhow::R
 
     assert_eq!(snapshot.workspace_id, "default");
     assert_eq!(snapshot.session_id, None);
-    assert_eq!(snapshot.overall_state, "ready");
     assert_eq!(snapshot.side_effects, "none");
-    assert_eq!(snapshot.summary.ready_count, 1);
-    assert_eq!(snapshot.checks[0].reason_code, "readiness.foundation.ready");
+    assert!(snapshot.checks.iter().any(|check| {
+        check.check_id == "foundation.snapshot"
+            && check.state == "ready"
+            && check.reason_code == "readiness.foundation.ready"
+    }));
     Ok(())
 }
 
@@ -68,11 +70,11 @@ async fn readiness_dry_run_loads_existing_session_without_changing_lifecycle() -
 
     assert_eq!(snapshot.session_id.as_deref(), Some(started.session_id.as_str()));
     assert_eq!(snapshot.workspace_id, started.workspace_id);
-    assert_eq!(snapshot.overall_state, "ready");
-    assert_eq!(
-        snapshot.checks[0].reason_code,
-        "readiness.foundation.session_loaded"
-    );
+    assert!(snapshot.checks.iter().any(|check| {
+        check.check_id == "foundation.snapshot"
+            && check.state == "ready"
+            && check.reason_code == "readiness.foundation.session_loaded"
+    }));
     assert_eq!(before.lifecycle_state, after.lifecycle_state);
     assert_eq!(before.runtime_event_count, after.runtime_event_count);
     assert_eq!(before.latest_task_id, after.latest_task_id);
