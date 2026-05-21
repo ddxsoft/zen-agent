@@ -12,6 +12,55 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, StewardshipStorePort};
 
+use zen_agent_app::{
+    build_basic_readiness_snapshot_for_test, BasicReadinessInput, ReadinessCheckSnapshot,
+};
+
+#[test]
+fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<()> {
+    let snapshot = build_basic_readiness_snapshot_for_test(BasicReadinessInput {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        session_found: None,
+    })?;
+
+    let first_check: &ReadinessCheckSnapshot = &snapshot.checks[0];
+
+    assert_eq!(snapshot.workspace_id, "default");
+    assert_eq!(snapshot.session_id, None);
+    assert_eq!(snapshot.overall_state, "ready");
+    assert_eq!(snapshot.side_effects, "none");
+    assert_eq!(snapshot.summary.ready_count, 1);
+    assert_eq!(snapshot.summary.warning_count, 0);
+    assert_eq!(snapshot.summary.blocked_count, 0);
+    assert_eq!(first_check.check_id, "foundation.snapshot");
+    assert_eq!(first_check.category, "diagnostics");
+    assert_eq!(first_check.state, "ready");
+    assert_eq!(first_check.reason_code, "readiness.foundation.ready");
+    Ok(())
+}
+
+#[test]
+fn readiness_snapshot_builder_marks_missing_requested_session_blocked() -> anyhow::Result<()> {
+    let snapshot = build_basic_readiness_snapshot_for_test(BasicReadinessInput {
+        workspace_id: "default".to_owned(),
+        session_id: Some("00000000-0000-0000-0000-000000000000".to_owned()),
+        session_found: Some(false),
+    })?;
+
+    assert_eq!(snapshot.overall_state, "blocked");
+    assert_eq!(snapshot.summary.blocked_count, 1);
+    assert_eq!(
+        snapshot.checks[0].reason_code,
+        "readiness.foundation.session_not_found"
+    );
+    assert_eq!(
+        snapshot.next_actions,
+        vec!["Start a session or pass an existing session_id.".to_owned()]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn aggregated_diagnostics_reports_recurring_trigger_gate_and_next_due() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;

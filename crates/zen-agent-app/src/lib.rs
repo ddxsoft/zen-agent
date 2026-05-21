@@ -5,6 +5,7 @@ mod compatibility;
 mod extensions;
 mod learning;
 mod memory;
+mod readiness;
 mod service_shell;
 mod session;
 mod session_runtime;
@@ -78,6 +79,12 @@ pub use learning::snapshot::{
     SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use readiness::snapshot::{
+    ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
+};
+pub use readiness::workflow::{
+    build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test, BasicReadinessInput,
+};
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
 };
