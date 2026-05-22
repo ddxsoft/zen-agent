@@ -51,6 +51,36 @@ pub struct ProviderProfileReadinessInput {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalSourceTrustReadinessSourceInput {
+    pub source_kind: String,
+    pub source_id: String,
+    pub trust_policy_ref: Option<String>,
+    pub readiness_state: String,
+    pub allowed_credential_scopes: Vec<String>,
+    pub requested_credential_scope: Option<String>,
+    pub allowed_transports: Vec<String>,
+    pub requested_transport: Option<String>,
+    pub allow_network_egress: bool,
+    pub allow_local_process: bool,
+    pub secret_injection_mode: String,
+    pub diagnostics_visibility: String,
+    pub approval_requirement_override: Option<String>,
+    pub redaction_policy_ref: Option<String>,
+    pub reason_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExternalSourceTrustReadinessInput {
+    pub source_count: usize,
+    pub trusted_count: usize,
+    pub needs_review_count: usize,
+    pub blocked_count: usize,
+    pub missing_policy_count: usize,
+    pub reason_codes: Vec<String>,
+    pub sources: Vec<ExternalSourceTrustReadinessSourceInput>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CredentialReadinessReferenceInput {
     pub credential_ref: String,
     pub kind: String,
@@ -332,6 +362,68 @@ pub fn build_provider_profile_readiness_check(
             "auto_compact_threshold": input.auto_compact_threshold,
             "readiness_state": input.readiness_state,
             "reason_codes": input.reason_codes,
+            "side_effects": "none",
+        }),
+        next_action,
+    )
+}
+
+pub fn build_external_source_trust_readiness_check(
+    input: ExternalSourceTrustReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.external_source_trust.blocked",
+            "one or more external sources are blocked by trust policy",
+            Some("Review trust policy before enabling credential-backed sources.".to_owned()),
+        )
+    } else if input.needs_review_count > 0 || input.missing_policy_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.external_source_trust.review_needed",
+            "one or more external sources need trust policy review",
+            Some("Add or review external source trust policy entries.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.external_source_trust.ready",
+            "external source trust policy evidence is acceptable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "external_source_trust.policy",
+        ReadinessCheckCategory::Policy,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "source_count": input.source_count,
+            "trusted_count": input.trusted_count,
+            "needs_review_count": input.needs_review_count,
+            "blocked_count": input.blocked_count,
+            "missing_policy_count": input.missing_policy_count,
+            "reason_codes": input.reason_codes,
+            "sources": input.sources.iter().map(|source| serde_json::json!({
+                "source_kind": source.source_kind,
+                "source_id": source.source_id,
+                "trust_policy_ref": source.trust_policy_ref,
+                "readiness_state": source.readiness_state,
+                "allowed_credential_scopes": source.allowed_credential_scopes,
+                "requested_credential_scope": source.requested_credential_scope,
+                "allowed_transports": source.allowed_transports,
+                "requested_transport": source.requested_transport,
+                "allow_network_egress": source.allow_network_egress,
+                "allow_local_process": source.allow_local_process,
+                "secret_injection_mode": source.secret_injection_mode,
+                "diagnostics_visibility": source.diagnostics_visibility,
+                "approval_requirement_override": source.approval_requirement_override,
+                "redaction_policy_ref": source.redaction_policy_ref,
+                "reason_code": source.reason_code,
+            })).collect::<Vec<_>>(),
             "side_effects": "none",
         }),
         next_action,

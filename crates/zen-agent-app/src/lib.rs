@@ -3,6 +3,7 @@ mod autonomy;
 mod channel;
 mod compatibility;
 mod extensions;
+mod external_source_trust;
 mod learning;
 mod memory;
 mod mcp;
@@ -77,6 +78,10 @@ pub use compatibility::{
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
 };
+pub use external_source_trust::{
+    build_external_source_trust_policy_snapshot, build_trust_readiness_source,
+    ExternalSourceTrustPolicySnapshot, ExternalSourceTrustRequirement,
+};
 pub use learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
@@ -96,6 +101,7 @@ pub use readiness::snapshot::{
 pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
+    build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
     build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
@@ -106,10 +112,11 @@ pub use readiness::workflow::{
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
-    CredentialReadinessReferenceInput, McpStaticReadinessInput, PathReadinessInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-    ProviderProfileReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
-    SkillReadinessSkip, ToolReadinessInput,
+    CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
+    ExternalSourceTrustReadinessSourceInput, McpStaticReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
+    ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
+    ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

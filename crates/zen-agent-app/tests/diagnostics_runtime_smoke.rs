@@ -195,6 +195,81 @@ fn credential_readiness_is_ready_when_no_references_are_configured() {
 }
 
 #[test]
+fn external_source_trust_readiness_blocks_missing_policy_for_credential_scope() {
+    let check = zen_agent_app::build_external_source_trust_readiness_check_for_test(
+        zen_agent_app::ExternalSourceTrustReadinessInput {
+            source_count: 1,
+            trusted_count: 0,
+            needs_review_count: 0,
+            blocked_count: 1,
+            missing_policy_count: 1,
+            reason_codes: vec!["external_source_trust.missing_policy".to_owned()],
+            sources: vec![zen_agent_app::ExternalSourceTrustReadinessSourceInput {
+                source_kind: "provider".to_owned(),
+                source_id: "provider.default".to_owned(),
+                trust_policy_ref: None,
+                readiness_state: "blocked".to_owned(),
+                allowed_credential_scopes: vec![],
+                requested_credential_scope: Some("provider".to_owned()),
+                allowed_transports: vec![],
+                requested_transport: Some("local".to_owned()),
+                allow_network_egress: false,
+                allow_local_process: false,
+                secret_injection_mode: "none".to_owned(),
+                diagnostics_visibility: "redacted_summary".to_owned(),
+                approval_requirement_override: None,
+                redaction_policy_ref: None,
+                reason_code: Some("external_source_trust.missing_policy".to_owned()),
+            }],
+        },
+    );
+
+    assert_eq!(check.check_id, "external_source_trust.policy");
+    assert_eq!(check.category, "policy");
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "readiness.external_source_trust.blocked");
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(check.evidence_json.contains("provider.default"));
+}
+
+#[test]
+fn external_source_trust_readiness_reports_trusted_sources_without_secret_values() {
+    let check = zen_agent_app::build_external_source_trust_readiness_check_for_test(
+        zen_agent_app::ExternalSourceTrustReadinessInput {
+            source_count: 1,
+            trusted_count: 1,
+            needs_review_count: 0,
+            blocked_count: 0,
+            missing_policy_count: 0,
+            reason_codes: vec![],
+            sources: vec![zen_agent_app::ExternalSourceTrustReadinessSourceInput {
+                source_kind: "mcp".to_owned(),
+                source_id: "mcp.docs".to_owned(),
+                trust_policy_ref: Some("mcp.docs".to_owned()),
+                readiness_state: "trusted".to_owned(),
+                allowed_credential_scopes: vec!["mcp".to_owned()],
+                requested_credential_scope: Some("mcp".to_owned()),
+                allowed_transports: vec!["stdio".to_owned()],
+                requested_transport: Some("stdio".to_owned()),
+                allow_network_egress: false,
+                allow_local_process: true,
+                secret_injection_mode: "env_reference_only".to_owned(),
+                diagnostics_visibility: "redacted_summary".to_owned(),
+                approval_requirement_override: Some("default".to_owned()),
+                redaction_policy_ref: Some("default-redaction".to_owned()),
+                reason_code: None,
+            }],
+        },
+    );
+
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "readiness.external_source_trust.ready");
+    assert!(check.evidence_json.contains("mcp.docs"));
+    assert!(check.evidence_json.contains("redacted_summary"));
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+}
+
+#[test]
 fn credential_readiness_evidence_lists_redacted_metadata_references() {
     let check = zen_agent_app::build_credential_readiness_check_for_test(
         zen_agent_app::CredentialReadinessInput {
