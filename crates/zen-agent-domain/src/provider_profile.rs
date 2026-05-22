@@ -1,0 +1,270 @@
+use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::CredentialReference;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderProfileId(pub Uuid);
+
+impl ProviderProfileId {
+    pub fn new_for_test(value: &str) -> Result<Self> {
+        Ok(Self(Uuid::parse_str(value)?))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderProfileName(String);
+
+impl ProviderProfileName {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > 96
+            || !value
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+        {
+            return Err(anyhow!(
+                "provider profile name must be 1-96 ASCII alnum, dash, underscore, or dot characters"
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderApiFormat {
+    Stub,
+    OpenAiCompatible,
+}
+
+impl ProviderApiFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stub => "stub",
+            Self::OpenAiCompatible => "openai_compatible",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderAuthSource {
+    None,
+    CredentialRef,
+}
+
+impl ProviderAuthSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::CredentialRef => "credential_ref",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderProfileReadinessState {
+    Ready,
+    Warning,
+    Blocked,
+}
+
+impl ProviderProfileReadinessState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Warning => "warning",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderModelDescriptor {
+    pub model: String,
+    pub display_name: String,
+    pub max_context_units: Option<u32>,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+}
+
+impl ProviderModelDescriptor {
+    pub fn new(
+        model: impl Into<String>,
+        display_name: impl Into<String>,
+        max_context_units: Option<u32>,
+        supports_tools: bool,
+        supports_streaming: bool,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            display_name: display_name.into(),
+            max_context_units,
+            supports_tools,
+            supports_streaming,
+            tool_calls_state: if supports_tools {
+                "supported"
+            } else {
+                "unsupported"
+            }
+            .to_owned(),
+            tool_calls_unsupported_reason: (!supports_tools)
+                .then(|| "model_unsupported".to_owned()),
+            streaming_state: if supports_streaming {
+                "supported"
+            } else {
+                "unsupported"
+            }
+            .to_owned(),
+            streaming_unsupported_reason: (!supports_streaming)
+                .then(|| "model_unsupported".to_owned()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderProfile {
+    pub profile_id: ProviderProfileId,
+    pub profile_name: ProviderProfileName,
+    pub provider: String,
+    pub api_format: ProviderApiFormat,
+    pub auth_source: ProviderAuthSource,
+    pub credential_ref: Option<CredentialReference>,
+    pub base_url: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub default_model: String,
+    pub active_model: String,
+    pub allowed_models: Vec<ProviderModelDescriptor>,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub max_context_units: u32,
+    pub auto_compact_threshold: u32,
+    pub readiness_state: ProviderProfileReadinessState,
+    pub trust_policy_ref: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl ProviderProfile {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        profile_id: ProviderProfileId,
+        profile_name: ProviderProfileName,
+        provider: String,
+        api_format: ProviderApiFormat,
+        auth_source: ProviderAuthSource,
+        credential_ref: Option<CredentialReference>,
+        base_url: Option<String>,
+        default_model: String,
+        active_model: String,
+        allowed_models: Vec<ProviderModelDescriptor>,
+        tool_calls_state: String,
+        tool_calls_unsupported_reason: Option<String>,
+        streaming_state: String,
+        streaming_unsupported_reason: Option<String>,
+        max_context_units: u32,
+        auto_compact_threshold: u32,
+        readiness_state: ProviderProfileReadinessState,
+        trust_policy_ref: Option<String>,
+    ) -> Result<Self> {
+        let now = OffsetDateTime::now_utc();
+        let profile = Self {
+            profile_id,
+            profile_name,
+            provider,
+            api_format,
+            auth_source,
+            credential_ref,
+            base_url_host_summary: base_url.as_deref().and_then(host_summary),
+            base_url,
+            default_model,
+            active_model,
+            allowed_models,
+            tool_calls_state,
+            tool_calls_unsupported_reason,
+            streaming_state,
+            streaming_unsupported_reason,
+            max_context_units,
+            auto_compact_threshold,
+            readiness_state,
+            trust_policy_ref,
+            created_at: now,
+            updated_at: now,
+        };
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.provider.trim().is_empty() {
+            return Err(anyhow!("provider must not be empty"));
+        }
+        if self.allowed_models.is_empty() {
+            return Err(anyhow!(
+                "provider profile must include at least one allowed model"
+            ));
+        }
+        if !self
+            .allowed_models
+            .iter()
+            .any(|model| model.model == self.default_model)
+        {
+            return Err(anyhow!("default model must be present in allowed models"));
+        }
+        if !self
+            .allowed_models
+            .iter()
+            .any(|model| model.model == self.active_model)
+        {
+            return Err(anyhow!("active model must be present in allowed models"));
+        }
+        if self.max_context_units == 0 {
+            return Err(anyhow!("max_context_units must be greater than 0"));
+        }
+        if self.auto_compact_threshold == 0
+            || self.auto_compact_threshold >= self.max_context_units
+        {
+            return Err(anyhow!(
+                "auto_compact_threshold must be greater than 0 and less than max_context_units"
+            ));
+        }
+        if self.auth_source == ProviderAuthSource::CredentialRef && self.credential_ref.is_none() {
+            return Err(anyhow!(
+                "credential_ref is required when auth_source is credential_ref"
+            ));
+        }
+        if self.auth_source == ProviderAuthSource::None && self.credential_ref.is_some() {
+            return Err(anyhow!("credential_ref must be absent when auth_source is none"));
+        }
+        Ok(())
+    }
+
+    pub fn active_model_descriptor(&self) -> Option<&ProviderModelDescriptor> {
+        self.allowed_models
+            .iter()
+            .find(|model| model.model == self.active_model)
+    }
+}
+
+fn host_summary(value: &str) -> Option<String> {
+    value
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(value)
+        .split('/')
+        .next()
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+}

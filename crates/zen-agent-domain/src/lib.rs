@@ -14,6 +14,7 @@ mod memory;
 mod mcp;
 mod policy;
 mod profile;
+mod provider_profile;
 mod provider_error;
 mod readiness;
 mod runtime_event;
@@ -93,6 +94,10 @@ pub use policy::{
 };
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
+};
+pub use provider_profile::{
+    ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor, ProviderProfile,
+    ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
 };
 pub use provider_error::NormalizedProviderError;
 pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
