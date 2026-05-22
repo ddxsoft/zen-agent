@@ -1525,6 +1525,33 @@ fn tui_renders_provider_profile_summary() {
 }
 
 #[test]
+fn tui_renders_external_source_trust_policy_without_secret_values() {
+    let rendered = zen_agent_tui::ui::render_external_source_trust_for_test(&[
+        zen_agent_tui::client::ExternalSourceTrustPolicySnapshot {
+            source_kind: "provider".to_owned(),
+            source_id: "provider.default".to_owned(),
+            allowed_credential_scopes: vec!["provider".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["local".to_owned()],
+            allow_network_egress: false,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            approval_requirement_override: None,
+            redaction_policy_ref: Some("default-redaction".to_owned()),
+            readiness_state: "trusted".to_owned(),
+        },
+    ]);
+
+    assert!(rendered.contains("provider.default"));
+    assert!(rendered.contains("trusted"));
+    assert!(rendered.contains("env_reference_only"));
+    assert!(rendered.contains("redacted_summary"));
+    assert!(!rendered.contains("sk-live-secret"));
+    assert!(!rendered.contains("secret_value"));
+}
+
+#[test]
 fn tui_renders_provider_status_with_normalized_capability_metadata() {
     let rendered = zen_agent_tui::ui::render_provider_status_for_test(
         &zen_agent_tui::client::ProviderStatusSnapshot {

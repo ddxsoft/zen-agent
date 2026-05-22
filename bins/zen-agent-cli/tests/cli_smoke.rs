@@ -68,6 +68,33 @@ fn cli_formats_provider_profile_list_without_secret_values() {
     assert!(!rendered.contains("sk-live-secret"));
 }
 
+#[test]
+fn cli_formats_trust_policy_list_without_secret_values() {
+    let rendered = zen_agent_cli::format_external_source_trust_policies(&[
+        zen_agent_cli::client::ExternalSourceTrustPolicySnapshot {
+            source_kind: "provider".to_owned(),
+            source_id: "provider.default".to_owned(),
+            allowed_credential_scopes: vec!["provider".to_owned()],
+            allowed_tool_permission_levels: vec!["read".to_owned()],
+            allowed_transports: vec!["local".to_owned()],
+            allow_network_egress: false,
+            allow_local_process: false,
+            secret_injection_mode: "env_reference_only".to_owned(),
+            diagnostics_visibility: "redacted_summary".to_owned(),
+            approval_requirement_override: None,
+            redaction_policy_ref: Some("default-redaction".to_owned()),
+            readiness_state: "trusted".to_owned(),
+        },
+    ]);
+
+    assert!(rendered.contains("source_id: provider.default"));
+    assert!(rendered.contains("readiness_state: trusted"));
+    assert!(rendered.contains("diagnostics_visibility: redacted_summary"));
+    assert!(rendered.contains("secret_injection_mode: env_reference_only"));
+    assert!(!rendered.contains("sk-live-secret"));
+    assert!(!rendered.contains("secret_value"));
+}
+
 #[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

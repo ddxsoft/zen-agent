@@ -16,6 +16,7 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot,
+    ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
@@ -28,8 +29,9 @@ use zen_agent_proto::control::{
     ListAutonomyAuditEventsRequest, ListChannelBindingDecisionsRequest, ListChannelBindingsRequest,
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
-    ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMemoryEvidenceRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
+    ListExternalSourceTrustPoliciesRequest, ListFollowUpsRequest, ListGoalMemoryLinksRequest,
+    ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
+    ListProviderProfilesRequest,
     ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
     ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
@@ -581,6 +583,22 @@ pub struct ProviderProfileSnapshot {
     pub auto_compact_threshold: u32,
     pub readiness_state: String,
     pub trust_policy_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSourceTrustPolicySnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub allowed_credential_scopes: Vec<String>,
+    pub allowed_tool_permission_levels: Vec<String>,
+    pub allowed_transports: Vec<String>,
+    pub allow_network_egress: bool,
+    pub allow_local_process: bool,
+    pub secret_injection_mode: String,
+    pub diagnostics_visibility: String,
+    pub approval_requirement_override: Option<String>,
+    pub redaction_policy_ref: Option<String>,
+    pub readiness_state: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1267,6 +1285,21 @@ pub async fn fetch_provider_profiles(
             .map(map_provider_profile_snapshot)
             .collect(),
     ))
+}
+
+pub async fn fetch_external_source_trust_policies(
+    endpoint: String,
+) -> Result<Vec<ExternalSourceTrustPolicySnapshot>> {
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let reply = diagnostics
+        .list_external_source_trust_policies(ListExternalSourceTrustPoliciesRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .policies
+        .into_iter()
+        .map(map_external_source_trust_policy_snapshot)
+        .collect())
 }
 
 pub async fn fetch_channels(endpoint: String) -> Result<Vec<ChannelSnapshot>> {
@@ -2144,6 +2177,25 @@ fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> Provi
         auto_compact_threshold: profile.auto_compact_threshold,
         readiness_state: profile.readiness_state,
         trust_policy_ref: profile.trust_policy_ref,
+    }
+}
+
+fn map_external_source_trust_policy_snapshot(
+    policy: ProtoExternalSourceTrustPolicySnapshot,
+) -> ExternalSourceTrustPolicySnapshot {
+    ExternalSourceTrustPolicySnapshot {
+        source_kind: policy.source_kind,
+        source_id: policy.source_id,
+        allowed_credential_scopes: policy.allowed_credential_scopes,
+        allowed_tool_permission_levels: policy.allowed_tool_permission_levels,
+        allowed_transports: policy.allowed_transports,
+        allow_network_egress: policy.allow_network_egress,
+        allow_local_process: policy.allow_local_process,
+        secret_injection_mode: policy.secret_injection_mode,
+        diagnostics_visibility: policy.diagnostics_visibility,
+        approval_requirement_override: policy.approval_requirement_override,
+        redaction_policy_ref: policy.redaction_policy_ref,
+        readiness_state: policy.readiness_state,
     }
 }
 

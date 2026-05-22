@@ -32,8 +32,9 @@ use zen_agent_domain::{
     SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyStorePort,
-    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
+    ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
+    ExternalSourceTrustPolicyStorePort, ProviderProfileStorePort, SwitchActiveModelRequest,
+    SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
@@ -59,6 +60,7 @@ use zen_agent_proto::control::{
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
     ExportSkillPackageReply, ExportSkillPackageRequest,
+    ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
     GetFollowUpReply, GetFollowUpRequest, GetProfileFactReply, GetProfileFactRequest,
@@ -84,10 +86,12 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsReply, ListChannelThreadBindingsRequest, ListChannelsReply,
     ListChannelsRequest, ListCompatibilityReply, ListCompatibilityRequest,
     ListDelegationScopesReply, ListDelegationScopesRequest, ListExtensionsReply,
-    ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
-    ListGoalMemoryLinksRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
+    ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
+    ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
+    ListLearningIntentsRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
+    ListProviderProfilesReply,
     ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
     ListScheduleIntentsReply, ListScheduleIntentsRequest, ListScheduledAutomationRunsReply,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
@@ -2776,6 +2780,24 @@ impl TaskControl for ControlPlaneGrpc {
 
 #[tonic::async_trait]
 impl DiagnosticsControl for ControlPlaneGrpc {
+    async fn list_external_source_trust_policies(
+        &self,
+        _request: tonic::Request<ListExternalSourceTrustPoliciesRequest>,
+    ) -> Result<tonic::Response<ListExternalSourceTrustPoliciesReply>, tonic::Status> {
+        let policies = self
+            .provider_profiles
+            .list_trust_policies(ExternalSourceTrustPolicyQuery::default())
+            .await
+            .map_err(internal_error)?;
+
+        Ok(tonic::Response::new(ListExternalSourceTrustPoliciesReply {
+            policies: policies
+                .iter()
+                .map(map_external_source_trust_policy_snapshot)
+                .collect(),
+        }))
+    }
+
     async fn get_readiness(
         &self,
         request: tonic::Request<GetReadinessRequest>,
@@ -4113,6 +4135,26 @@ fn map_readiness_summary_snapshot(
         ready_count: summary.ready_count,
         warning_count: summary.warning_count,
         blocked_count: summary.blocked_count,
+    }
+}
+
+fn map_external_source_trust_policy_snapshot(
+    policy: &ExternalSourceTrustPolicy,
+) -> ProtoExternalSourceTrustPolicySnapshot {
+    let snapshot = zen_agent_app::build_external_source_trust_policy_snapshot(policy);
+    ProtoExternalSourceTrustPolicySnapshot {
+        source_kind: snapshot.source_kind,
+        source_id: snapshot.source_id,
+        allowed_credential_scopes: snapshot.allowed_credential_scopes,
+        allowed_tool_permission_levels: snapshot.allowed_tool_permission_levels,
+        allowed_transports: snapshot.allowed_transports,
+        allow_network_egress: snapshot.allow_network_egress,
+        allow_local_process: snapshot.allow_local_process,
+        secret_injection_mode: snapshot.secret_injection_mode,
+        diagnostics_visibility: snapshot.diagnostics_visibility,
+        approval_requirement_override: snapshot.approval_requirement_override,
+        redaction_policy_ref: snapshot.redaction_policy_ref,
+        readiness_state: snapshot.readiness_state,
     }
 }
 

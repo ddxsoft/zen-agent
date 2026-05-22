@@ -4,8 +4,9 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
     CreateProviderProfileRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSessionDiagnosticsRequest, ListModelsRequest, ListProviderProfilesRequest,
-    StartSessionRequest, SubmitPromptRequest, SwitchModelRequest, SwitchProviderProfileRequest,
+    GetSessionDiagnosticsRequest, ListExternalSourceTrustPoliciesRequest, ListModelsRequest,
+    ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest, SwitchModelRequest,
+    SwitchProviderProfileRequest,
     diagnostics_control_client::DiagnosticsControlClient,
     provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
 };
@@ -349,6 +350,32 @@ async fn readiness_reports_provider_profile_trust_policy_state() -> Result<()> {
     assert!(provider_profile.evidence_json.contains("trust_policy_ref"));
     assert!(trust.evidence_json.contains("provider.default"));
     assert!(trust.evidence_json.contains("\"side_effects\":\"none\""));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn trust_policy_operator_surface_lists_service_owned_provider_policy() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let policies = diagnostics
+        .list_external_source_trust_policies(ListExternalSourceTrustPoliciesRequest {})
+        .await?
+        .into_inner()
+        .policies;
+    let provider = policies
+        .iter()
+        .find(|policy| policy.source_id == "provider.default")
+        .expect("provider trust policy");
+
+    assert_eq!(provider.source_kind, "provider");
+    assert_eq!(provider.readiness_state, "trusted");
+    assert_eq!(provider.diagnostics_visibility, "redacted_summary");
+    assert_eq!(provider.secret_injection_mode, "env_reference_only");
+    assert!(!format!("{provider:?}").contains("sk-live-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

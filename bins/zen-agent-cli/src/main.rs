@@ -46,6 +46,7 @@ pub(crate) enum Command {
     Models,
     ProviderStatus,
     ProviderProfiles,
+    ExternalSourceTrust,
     Readiness {
         #[arg(long = "session")]
         session_id: Option<String>,
@@ -1363,6 +1364,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_provider_profiles_command(endpoint).await?
+            );
+        }
+        Command::ExternalSourceTrust => {
+            print!(
+                "{}",
+                zen_agent_cli::run_external_source_trust_command(endpoint).await?
             );
         }
         Command::Readiness {

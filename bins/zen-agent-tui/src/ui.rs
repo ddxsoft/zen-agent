@@ -18,9 +18,9 @@ use crate::client::{
     ChannelBindingDecisionSnapshot, ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
-    DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
-    LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot, ProviderProfileSnapshot,
-    ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
+    DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
+    FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
     SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
     WatchTriggerSnapshot,
@@ -1973,6 +1973,49 @@ pub fn render_provider_profiles_for_test(
             )
         })
         .expect("draw provider profiles");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_external_source_trust_for_test(
+    policies: &[ExternalSourceTrustPolicySnapshot],
+) -> String {
+    let backend = TestBackend::new(120, 18);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let lines = policies
+                .iter()
+                .map(|policy| {
+                    format!(
+                        concat!(
+                            "{}:{} readiness={} scopes={} transports={} secret_injection={} diagnostics={} redaction={}"
+                        ),
+                        policy.source_kind,
+                        policy.source_id,
+                        policy.readiness_state,
+                        policy.allowed_credential_scopes.join(","),
+                        policy.allowed_transports.join(","),
+                        policy.secret_injection_mode,
+                        policy.diagnostics_visibility,
+                        policy.redaction_policy_ref.clone().unwrap_or_default(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            frame.render_widget(
+                Paragraph::new(lines.join("\n"))
+                    .block(Block::default().title("External Source Trust").borders(Borders::ALL))
+                    .wrap(Wrap { trim: false }),
+                frame.area(),
+            )
+        })
+        .expect("draw external source trust");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

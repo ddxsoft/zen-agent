@@ -677,6 +677,48 @@ pub fn format_provider_profiles(
     lines.join("\n")
 }
 
+pub fn format_external_source_trust_policies(
+    policies: &[client::ExternalSourceTrustPolicySnapshot],
+) -> String {
+    policies
+        .iter()
+        .map(|policy| {
+            format!(
+                concat!(
+                    "source_kind: {source_kind}\n",
+                    "source_id: {source_id}\n",
+                    "readiness_state: {readiness_state}\n",
+                    "allowed_credential_scopes: {credential_scopes}\n",
+                    "allowed_tool_permission_levels: {tool_permissions}\n",
+                    "allowed_transports: {transports}\n",
+                    "allow_network_egress: {allow_network_egress}\n",
+                    "allow_local_process: {allow_local_process}\n",
+                    "secret_injection_mode: {secret_injection_mode}\n",
+                    "diagnostics_visibility: {diagnostics_visibility}\n",
+                    "approval_requirement_override: {approval_requirement_override}\n",
+                    "redaction_policy_ref: {redaction_policy_ref}\n"
+                ),
+                source_kind = policy.source_kind,
+                source_id = policy.source_id,
+                readiness_state = policy.readiness_state,
+                credential_scopes = policy.allowed_credential_scopes.join(","),
+                tool_permissions = policy.allowed_tool_permission_levels.join(","),
+                transports = policy.allowed_transports.join(","),
+                allow_network_egress = policy.allow_network_egress,
+                allow_local_process = policy.allow_local_process,
+                secret_injection_mode = policy.secret_injection_mode,
+                diagnostics_visibility = policy.diagnostics_visibility,
+                approval_requirement_override = policy
+                    .approval_requirement_override
+                    .clone()
+                    .unwrap_or_default(),
+                redaction_policy_ref = policy.redaction_policy_ref.clone().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_channels(channels: &[client::ChannelSnapshot]) -> String {
     channels
         .iter()
@@ -2457,6 +2499,11 @@ pub async fn run_switch_model_command(endpoint: String, model: String) -> Result
 pub async fn run_provider_profiles_command(endpoint: String) -> Result<String> {
     let (active_profile_name, profiles) = client::list_provider_profiles(endpoint).await?;
     Ok(format_provider_profiles(&active_profile_name, &profiles))
+}
+
+pub async fn run_external_source_trust_command(endpoint: String) -> Result<String> {
+    let policies = client::list_external_source_trust_policies(endpoint).await?;
+    Ok(format_external_source_trust_policies(&policies))
 }
 
 pub async fn run_switch_provider_profile_command(

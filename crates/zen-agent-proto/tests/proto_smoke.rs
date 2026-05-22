@@ -12,19 +12,20 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply,
-    GetReadinessRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
-    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
-    GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
-    GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
+    ExternalSourceTrustPolicySnapshot, GetProfileFactReply, GetProviderStatusReply,
+    GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetSessionDiagnosticsReply,
+    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
+    GetSkillCandidateRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
+    GetVersionRequest, HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
     InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
     LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
     ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProviderProfilesReply, ListScheduledAutomationRunsReply,
-    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply, MemoryEvidenceChunkSnapshot,
+    ListExternalSourceTrustPoliciesReply, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
+    MemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot,
     ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
     ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
@@ -86,6 +87,30 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
         zen_agent_proto::PROTO_BOUNDARY_PHASE,
         "p5-m1-extension-ingress"
     );
+}
+
+#[test]
+fn trust_policy_proto_snapshots_are_constructible() {
+    let policy = ExternalSourceTrustPolicySnapshot {
+        source_kind: "provider".to_owned(),
+        source_id: "provider.default".to_owned(),
+        allowed_credential_scopes: vec!["provider".to_owned()],
+        allowed_tool_permission_levels: vec!["read".to_owned()],
+        allowed_transports: vec!["local".to_owned()],
+        allow_network_egress: false,
+        allow_local_process: false,
+        secret_injection_mode: "env_reference_only".to_owned(),
+        diagnostics_visibility: "redacted_summary".to_owned(),
+        approval_requirement_override: None,
+        redaction_policy_ref: Some("default-redaction".to_owned()),
+        readiness_state: "trusted".to_owned(),
+    };
+    let reply = ListExternalSourceTrustPoliciesReply {
+        policies: vec![policy],
+    };
+
+    assert_eq!(reply.policies[0].source_id, "provider.default");
+    assert_eq!(reply.policies[0].readiness_state, "trusted");
 }
 
 #[test]
