@@ -32,6 +32,25 @@ pub struct ProviderReadinessInput {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderProfileReadinessInput {
+    pub active_profile_name: Option<String>,
+    pub provider: Option<String>,
+    pub api_format: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub credential_ref: Option<String>,
+    pub credential_state: Option<String>,
+    pub default_model: Option<String>,
+    pub active_model: Option<String>,
+    pub allowed_model_count: usize,
+    pub tool_calls_state: String,
+    pub streaming_state: String,
+    pub max_context_units: Option<u32>,
+    pub auto_compact_threshold: Option<u32>,
+    pub readiness_state: String,
+    pub reason_codes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CredentialReadinessReferenceInput {
     pub credential_ref: String,
     pub kind: String,
@@ -240,6 +259,80 @@ pub fn build_provider_readiness_check(input: ProviderReadinessInput) -> Readines
             "tool_calls_unsupported_reason": input.tool_calls_unsupported_reason,
             "max_context_units": input.max_context_units,
             "tool_prompt_requested": input.tool_prompt_requested,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_provider_profile_readiness_check(
+    input: ProviderProfileReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.active_profile_name.is_none()
+        || input
+            .reason_codes
+            .iter()
+            .any(|code| code == "provider_profile.missing_active")
+    {
+        (
+            ReadinessState::Blocked,
+            "readiness.provider_profile.missing_active",
+            "no active provider profile is configured",
+            Some("Create or switch to an active provider profile.".to_owned()),
+        )
+    } else if input
+        .reason_codes
+        .iter()
+        .any(|code| code == "provider_profile.invalid_context_threshold")
+    {
+        (
+            ReadinessState::Blocked,
+            "readiness.provider_profile.invalid_context_threshold",
+            "active provider profile has invalid context threshold",
+            Some("Set auto_compact_threshold below max_context_units.".to_owned()),
+        )
+    } else if input
+        .credential_state
+        .as_deref()
+        .is_some_and(|state| matches!(state, "missing" | "invalid" | "disabled"))
+    {
+        (
+            ReadinessState::Blocked,
+            "readiness.provider_profile.credential_blocked",
+            "active provider profile credential is not usable",
+            Some("Fix the credential reference or switch provider profile.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.provider_profile.ready",
+            "active provider profile is readable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "provider_profile.active",
+        ReadinessCheckCategory::Provider,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "active_profile_name": input.active_profile_name,
+            "provider": input.provider,
+            "api_format": input.api_format,
+            "base_url_host_summary": input.base_url_host_summary,
+            "credential_ref": input.credential_ref,
+            "credential_state": input.credential_state,
+            "default_model": input.default_model,
+            "active_model": input.active_model,
+            "allowed_model_count": input.allowed_model_count,
+            "tool_calls_state": input.tool_calls_state,
+            "streaming_state": input.streaming_state,
+            "max_context_units": input.max_context_units,
+            "auto_compact_threshold": input.auto_compact_threshold,
+            "readiness_state": input.readiness_state,
+            "reason_codes": input.reason_codes,
+            "side_effects": "none",
         }),
         next_action,
     )

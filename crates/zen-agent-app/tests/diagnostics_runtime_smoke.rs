@@ -2921,6 +2921,54 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     Ok(root)
 }
 
+#[test]
+fn provider_profile_readiness_reports_active_profile_and_threshold() {
+    let check = zen_agent_app::build_provider_profile_readiness_check_for_test(
+        zen_agent_app::ProviderProfileReadinessInput {
+            active_profile_name: Some("local-stub".to_owned()),
+            provider: Some("stub".to_owned()),
+            api_format: Some("stub".to_owned()),
+            base_url_host_summary: None,
+            credential_ref: None,
+            credential_state: None,
+            default_model: Some("stub".to_owned()),
+            active_model: Some("stub-alt".to_owned()),
+            allowed_model_count: 2,
+            tool_calls_state: "unsupported".to_owned(),
+            streaming_state: "supported".to_owned(),
+            max_context_units: Some(4_000),
+            auto_compact_threshold: Some(3_000),
+            readiness_state: "ready".to_owned(),
+            reason_codes: vec![],
+        },
+    );
+
+    assert_eq!(check.check_id, "provider_profile.active");
+    assert_eq!(check.category, "provider");
+    assert_eq!(check.state, "ready");
+    assert!(check.evidence_json.contains("local-stub"));
+    assert!(check
+        .evidence_json
+        .contains("\"auto_compact_threshold\":3000"));
+}
+
+#[test]
+fn provider_profile_readiness_blocks_missing_or_invalid_active_profile() {
+    let missing = zen_agent_app::build_provider_profile_readiness_check_for_test(
+        zen_agent_app::ProviderProfileReadinessInput {
+            active_profile_name: None,
+            readiness_state: "blocked".to_owned(),
+            reason_codes: vec!["provider_profile.missing_active".to_owned()],
+            ..zen_agent_app::ProviderProfileReadinessInput::default()
+        },
+    );
+    assert_eq!(missing.state, "blocked");
+    assert_eq!(
+        missing.reason_code,
+        "readiness.provider_profile.missing_active"
+    );
+}
+
 struct DiagnosticsSkillPackageFixture {
     root: std::path::PathBuf,
     profile_skills_dir: std::path::PathBuf,

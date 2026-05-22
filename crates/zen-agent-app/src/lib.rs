@@ -6,6 +6,7 @@ mod extensions;
 mod learning;
 mod memory;
 mod mcp;
+mod provider_profile;
 mod readiness;
 mod service_shell;
 mod session;
@@ -88,6 +89,7 @@ pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
 };
+pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
@@ -97,6 +99,7 @@ pub use readiness::workflow::{
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
     build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
+    build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
     build_shell_readiness_check as build_shell_readiness_check_for_test,
@@ -104,8 +107,9 @@ pub use readiness::workflow::{
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, McpStaticReadinessInput, PathReadinessInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ReadinessBuildInput,
-    ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+    ProviderProfileReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
+    SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
