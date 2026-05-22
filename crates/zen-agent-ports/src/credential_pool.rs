@@ -1,20 +1,21 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, CredentialSource, CredentialState,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialLookupRequest {
     pub credential_ref: CredentialReference,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialReadinessQuery {
     pub scope: Option<CredentialScope>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialMetadataSnapshot {
     pub credential_ref: CredentialReference,
     pub kind: CredentialKind,
@@ -28,7 +29,7 @@ pub struct CredentialMetadataSnapshot {
     pub reason_code: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialReadinessSnapshot {
     pub total_count: usize,
     pub configured_count: usize,

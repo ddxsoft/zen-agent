@@ -32,6 +32,20 @@ pub struct ProviderReadinessInput {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CredentialReadinessReferenceInput {
+    pub credential_ref: String,
+    pub kind: String,
+    pub scope: String,
+    pub source: String,
+    pub state: String,
+    pub missing_env_key: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub rotation_hint: Option<String>,
+    pub redaction_marker: String,
+    pub reason_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CredentialReadinessInput {
     pub total_count: usize,
     pub configured_count: usize,
@@ -42,6 +56,7 @@ pub struct CredentialReadinessInput {
     pub missing_env_keys: Vec<String>,
     pub redaction_markers: Vec<String>,
     pub reason_codes: Vec<String>,
+    pub references: Vec<CredentialReadinessReferenceInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +307,18 @@ pub fn build_credential_readiness_check(
             "missing_env_keys": input.missing_env_keys,
             "redaction_markers": input.redaction_markers,
             "reason_codes": input.reason_codes,
+            "references": input.references.iter().map(|item| serde_json::json!({
+                "credential_ref": item.credential_ref,
+                "kind": item.kind,
+                "scope": item.scope,
+                "source": item.source,
+                "state": item.state,
+                "missing_env_key": item.missing_env_key,
+                "last_checked_at": item.last_checked_at,
+                "rotation_hint": item.rotation_hint,
+                "redaction_marker": item.redaction_marker,
+                "reason_code": item.reason_code,
+            })).collect::<Vec<_>>(),
             "side_effects": "none",
         }),
         next_action,

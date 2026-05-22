@@ -161,6 +161,7 @@ fn credential_readiness_reports_missing_env_key_without_secret_value() {
             missing_env_keys: vec!["OPENAI_API_KEY".to_owned()],
             redaction_markers: vec!["redacted".to_owned()],
             reason_codes: vec!["credential.missing_env_key".to_owned()],
+            references: vec![],
         },
     );
 
@@ -181,6 +182,41 @@ fn credential_readiness_is_ready_when_no_references_are_configured() {
     assert_eq!(check.category, "credential");
     assert_eq!(check.state, "ready");
     assert_eq!(check.reason_code, "readiness.credential.none_configured");
+}
+
+#[test]
+fn credential_readiness_evidence_lists_redacted_metadata_references() {
+    let check = zen_agent_app::build_credential_readiness_check_for_test(
+        zen_agent_app::CredentialReadinessInput {
+            total_count: 1,
+            configured_count: 1,
+            missing_count: 0,
+            invalid_count: 0,
+            disabled_count: 0,
+            setup_needed_count: 0,
+            missing_env_keys: vec!["ZEN_AGENT_TEST_API_KEY".to_owned()],
+            redaction_markers: vec!["redacted".to_owned()],
+            reason_codes: vec![],
+            references: vec![zen_agent_app::CredentialReadinessReferenceInput {
+                credential_ref: "provider.openai.default".to_owned(),
+                kind: "api_key".to_owned(),
+                scope: "provider".to_owned(),
+                source: "env".to_owned(),
+                state: "configured".to_owned(),
+                missing_env_key: Some("ZEN_AGENT_TEST_API_KEY".to_owned()),
+                last_checked_at: Some("2026-05-22T00:00:00Z".to_owned()),
+                rotation_hint: Some("not_tracked".to_owned()),
+                redaction_marker: "redacted".to_owned(),
+                reason_code: None,
+            }],
+        },
+    );
+
+    assert_eq!(check.check_id, "credential.metadata");
+    assert!(check.evidence_json.contains("provider.openai.default"));
+    assert!(check.evidence_json.contains("ZEN_AGENT_TEST_API_KEY"));
+    assert!(check.evidence_json.contains("redacted"));
+    assert!(!check.evidence_json.contains("sk-m2-secret-value"));
 }
 
 #[tokio::test]
