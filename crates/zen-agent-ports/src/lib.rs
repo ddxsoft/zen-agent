@@ -15,6 +15,7 @@ mod memory_store;
 mod mcp_client;
 mod policy;
 mod profile_store;
+mod provider_profile_store;
 mod runtime_event_store;
 mod sandbox_profile;
 mod session_store;
@@ -59,6 +60,9 @@ pub use mcp_client::{
 };
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
+pub use provider_profile_store::{
+    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
+};
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::SessionStorePort;
