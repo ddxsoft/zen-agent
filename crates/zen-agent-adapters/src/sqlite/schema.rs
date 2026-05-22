@@ -181,6 +181,47 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS provider_profiles (
+            profile_id TEXT PRIMARY KEY,
+            profile_name TEXT NOT NULL UNIQUE,
+            provider TEXT NOT NULL,
+            api_format TEXT NOT NULL,
+            auth_source TEXT NOT NULL,
+            credential_ref TEXT,
+            base_url TEXT,
+            base_url_host_summary TEXT,
+            default_model TEXT NOT NULL,
+            active_model TEXT NOT NULL,
+            allowed_models_json TEXT NOT NULL,
+            tool_calls_state TEXT NOT NULL,
+            tool_calls_unsupported_reason TEXT,
+            streaming_state TEXT NOT NULL,
+            streaming_unsupported_reason TEXT,
+            max_context_units INTEGER NOT NULL,
+            auto_compact_threshold INTEGER NOT NULL,
+            readiness_state TEXT NOT NULL,
+            trust_policy_ref TEXT,
+            is_active INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_profiles_single_active
+        ON provider_profiles(is_active)
+        WHERE is_active = 1;
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS skill_candidates (
             skill_candidate_id TEXT PRIMARY KEY,
             dedupe_key TEXT NOT NULL UNIQUE,
