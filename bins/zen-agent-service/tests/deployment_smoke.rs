@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::{Duration, sleep};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     session_control_client::SessionControlClient, GetSessionDiagnosticsRequest,
@@ -19,6 +20,7 @@ async fn local_profile_bootstrap_allows_service_cli_and_tui_to_share_one_deploym
     let addr = reserve_local_addr().await?;
     write_profile_endpoints(&layout, addr)?;
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+    wait_for_service_ready(addr).await?;
 
     let cli =
         zen_agent_cli::run_status_command_with_profile(None, Some(profile_dir.clone())).await?;
@@ -44,6 +46,7 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
         write_profile_endpoints(&layout, addr)?;
         let endpoint = format!("http://{addr}");
         let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+        wait_for_service_ready(addr).await?;
 
         let mut session = SessionControlClient::connect(endpoint.clone()).await?;
         let started = session
@@ -75,6 +78,7 @@ async fn local_profile_database_persists_runtime_state_across_restart() -> Resul
     write_profile_endpoints(&layout, restart_addr)?;
     let restart_endpoint = format!("http://{restart_addr}");
     let (shutdown_tx, server) = spawn_profile_service(&layout.profile_dir).await?;
+    wait_for_service_ready(restart_addr).await?;
 
     let cli = zen_agent_cli::run_transcript_command_with_profile(
         None,
@@ -140,6 +144,22 @@ async fn spawn_profile_service(
 async fn reserve_local_addr() -> Result<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     Ok(listener.local_addr()?)
+}
+
+async fn wait_for_service_ready(addr: SocketAddr) -> Result<()> {
+    let endpoint = format!("http://{addr}");
+    let mut last_error = None;
+    for _ in 0..40 {
+        match SessionControlClient::connect(endpoint.clone()).await {
+            Ok(_) => return Ok(()),
+            Err(error) => last_error = Some(error),
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    Err(last_error
+        .map(anyhow::Error::from)
+        .unwrap_or_else(|| anyhow::anyhow!("service did not become ready")))
 }
 
 fn write_profile_endpoints(

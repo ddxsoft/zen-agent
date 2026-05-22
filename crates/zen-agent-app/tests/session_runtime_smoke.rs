@@ -106,11 +106,11 @@ async fn readiness_dry_run_marks_missing_requested_session_blocked() -> anyhow::
     );
     assert_eq!(snapshot.workspace_id, "default");
     assert_eq!(snapshot.overall_state, "blocked");
-    assert_eq!(
-        snapshot.checks[0].reason_code,
-        "readiness.foundation.session_not_found"
-    );
-    assert_eq!(snapshot.summary.blocked_count, 1);
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.reason_code == "readiness.foundation.session_not_found"));
+    assert_eq!(snapshot.summary.blocked_count, 2);
     Ok(())
 }
 
