@@ -15,8 +15,10 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    FilesystemSkillCatalog, OpenAiCompatibleChatModel, StaticCompatibilityCatalog, StubChatModel,
+    CredentialDefinition, FilesystemSkillCatalog, LocalCredentialPool, OpenAiCompatibleChatModel,
+    StaticCompatibilityCatalog, StubChatModel,
 };
+use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope};
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
@@ -256,9 +258,7 @@ impl ControlPlaneGrpc {
             inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
             status: Arc::new(RwLock::new(config.chat_model.provider_status())),
         };
-        Ok(Self {
-            shell: ServiceShellAppService::for_phase4_ready(),
-            session_runtime:
+        let session_runtime =
                 build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &config.database_url,
                     config.workspace_root.clone(),
@@ -268,7 +268,12 @@ impl ControlPlaneGrpc {
                         config.workspace_root.join("skills"),
                     ),
                 )
-                .await?,
+                .await?
+                .with_credential_pool(Arc::new(credential_pool_from_config(config)?));
+
+        Ok(Self {
+            shell: ServiceShellAppService::for_phase4_ready(),
+            session_runtime,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
         })
@@ -3930,6 +3935,19 @@ fn map_tool_diagnostics_snapshot(
             .collect(),
         mcp_runtime: snapshot.mcp_runtime.map(map_mcp_runtime_diagnostics_snapshot),
     }
+}
+
+fn credential_pool_from_config(config: &ResolvedServiceConfig) -> Result<LocalCredentialPool> {
+    let mut definitions = Vec::new();
+    if let ResolvedChatModelConfig::OpenAiCompatible { api_key_env, .. } = &config.chat_model {
+        definitions.push(CredentialDefinition::env(
+            CredentialReference::new("provider.openai-compatible.default")?,
+            CredentialScope::Provider,
+            CredentialKind::ApiKey,
+            api_key_env.clone(),
+        ));
+    }
+    Ok(LocalCredentialPool::new(definitions))
 }
 
 fn map_mcp_runtime_diagnostics_snapshot(

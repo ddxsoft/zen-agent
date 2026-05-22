@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex, MutexGuard,
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -45,6 +45,12 @@ use zen_agent_proto::control::{
     TickChannelTransportDeliveryRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
     WatchTaskEventsRequest,
 };
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn env_lock() -> MutexGuard<'static, ()> {
+    ENV_LOCK.lock().expect("env lock poisoned")
+}
 
 #[tokio::test]
 async fn grpc_health_check_responds_serving() -> Result<()> {
@@ -2719,6 +2725,49 @@ async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_get_readiness_reports_provider_credential_metadata_without_secret() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_M2_PROVIDER_KEY", "sk-m2-grpc-secret");
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_openai_compatible_profile("ZEN_AGENT_TEST_M2_PROVIDER_KEY").await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let reply = diagnostics
+        .get_readiness(GetReadinessRequest {
+            session_id: None,
+            prompt_text: String::new(),
+            skill_names: vec![],
+            shell_command: String::new(),
+            path: String::new(),
+        })
+        .await?
+        .into_inner();
+    let serialized = format!("{reply:?}");
+    let snapshot = reply.snapshot.expect("readiness snapshot");
+    let credential = snapshot
+        .checks
+        .iter()
+        .find(|check| check.check_id == "credential.metadata")
+        .expect("credential check");
+
+    assert_eq!(credential.category, "credential");
+    assert!(credential
+        .evidence_json
+        .contains("provider.openai-compatible.default"));
+    assert!(credential
+        .evidence_json
+        .contains("ZEN_AGENT_TEST_M2_PROVIDER_KEY"));
+    assert!(credential.evidence_json.contains("redacted"));
+    assert!(!credential.evidence_json.contains("sk-m2-grpc-secret"));
+    assert!(!serialized.contains("sk-m2-grpc-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_M2_PROVIDER_KEY");
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;
@@ -3654,6 +3703,49 @@ async fn spawn_profile_service(
         Some(profile_dir.to_path_buf()),
     )?;
     spawn_service_with_resolved_config(config).await
+}
+
+async fn spawn_service_with_openai_compatible_profile(
+    api_key_env: &str,
+) -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!(
+        "zen-agent-grpc-credential-smoke-{}",
+        Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    std::fs::write(
+        &layout.service_config_path,
+        format!(
+            r#"{{
+  "bind_address":"127.0.0.1:50051",
+  "database_url":null,
+  "workspace_root":null,
+  "background_scheduler":{{"enabled":false,"tick_interval_ms":100}},
+  "chat_model":{{
+    "provider":"openai-compatible",
+    "base_url":"http://127.0.0.1:65534/v1",
+    "model":"test-model",
+    "api_key_env":"{api_key_env}",
+    "timeout_secs":30,
+    "capabilities":{{
+      "streaming":false,
+      "tool_calls":true,
+      "max_context_units":8000,
+      "unsupported_feature_reason":null
+    }},
+    "models":[]
+  }}
+}}"#
+        ),
+    )?;
+
+    spawn_profile_service(&layout.profile_dir).await
 }
 
 async fn spawn_service_with_resolved_config(
