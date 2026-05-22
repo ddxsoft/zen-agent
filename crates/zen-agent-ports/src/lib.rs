@@ -13,8 +13,8 @@ mod external_source_trust_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
-mod memory_store;
 mod mcp_client;
+mod memory_store;
 mod policy;
 mod profile_store;
 mod provider_profile_store;
@@ -57,16 +57,19 @@ pub use external_source_trust_store::{
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use hook_registry::{
-    HookEligibilityRequest, HookEligibilitySnapshot, HookLifecycleReadinessQuery,
-    HookLifecycleReadinessSnapshot, HookRegistryPort,
+    HookAuditEventQuery, HookAuditEventSnapshot, HookAuditPort, HookDryRunProjectionSnapshot,
+    HookEligibilityRequest, HookEligibilitySnapshot, HookLifecycleObservationRequest,
+    HookLifecycleObservationSnapshot, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
+    HookLifecycleReadinessSnapshot, HookRegistryPort, SetHookStateRequest,
+    HOOK_AUDIT_QUERY_LIMIT_MAX,
 };
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
-pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use mcp_client::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
+pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use provider_profile_store::{

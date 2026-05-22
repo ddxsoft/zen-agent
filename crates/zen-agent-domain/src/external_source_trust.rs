@@ -44,6 +44,7 @@ pub enum ExternalSourceKind {
     Mcp,
     Plugin,
     Channel,
+    Hook,
 }
 
 impl ExternalSourceKind {
@@ -53,6 +54,7 @@ impl ExternalSourceKind {
             Self::Mcp => "mcp",
             Self::Plugin => "plugin",
             Self::Channel => "channel",
+            Self::Hook => "hook",
         }
     }
 }

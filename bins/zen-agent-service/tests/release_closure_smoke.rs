@@ -1403,6 +1403,48 @@ fn v0_6_3_release_closure_links_credential_profile_trust_limits_and_rollback() {
     ));
 }
 
+#[test]
+fn v0_6_4_release_closure_links_hook_governance_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.4/2026-05-22-zen-agent-v0.6.4-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.4/2026-05-22-zen-agent-v0.6.4-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.4/2026-05-22-zen-agent-v0.6.4-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.4-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.4-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.4-rollback-boundary.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-22-zen-agent-v0.6.4-m4-hook-lifecycle-release-closure-implementation-plan.md"
+    ));
+    assert!(closure.contains("hook lifecycle governance baseline"));
+    assert!(closure.contains("audit-only observation"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(operator.contains("hook.lifecycle"));
+    assert!(operator.contains("hook audit"));
+    assert!(limitations.contains("no hook execution"));
+    assert!(limitations.contains("no plugin tools"));
+    assert!(limitations.contains("no write/patch/git"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no MCP HTTP/SSE"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("hook definitions"));
+    assert!(rollback.contains("hook enabled/disabled state"));
+    assert!(rollback.contains("hook audit-only observations"));
+    assert!(rollback.contains("trust policy rows"));
+    assert!(rollback.contains("redaction guarantees"));
+    assert!(design.contains("Hooks Baseline + Lifecycle Audit/Readiness"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

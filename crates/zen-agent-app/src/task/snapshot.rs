@@ -1,5 +1,5 @@
-use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
 use crate::mcp::snapshot::McpRuntimeDiagnosticsSnapshot;
+use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
 use zen_agent_domain::ApprovalSafetyContext;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

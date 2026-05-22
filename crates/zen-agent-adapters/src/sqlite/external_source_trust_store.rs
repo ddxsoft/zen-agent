@@ -246,6 +246,7 @@ fn parse_source_kind(value: &str) -> Result<ExternalSourceKind> {
         "mcp" => Ok(ExternalSourceKind::Mcp),
         "plugin" => Ok(ExternalSourceKind::Plugin),
         "channel" => Ok(ExternalSourceKind::Channel),
+        "hook" => Ok(ExternalSourceKind::Hook),
         _ => Err(anyhow!("unknown external source kind: {value}")),
     }
 }

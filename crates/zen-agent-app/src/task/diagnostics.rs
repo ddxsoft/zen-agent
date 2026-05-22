@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use zen_agent_domain::ToolSpec;
 use zen_agent_ports::ToolRegistryConflict;
 
+use crate::mcp::diagnostics::build_mcp_runtime_diagnostics_snapshot;
 use crate::task::{
     snapshot::{
         ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
     },
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
-use crate::mcp::diagnostics::build_mcp_runtime_diagnostics_snapshot;
 
 pub(crate) fn build_tool_diagnostics_snapshot(
     registered_tools: Vec<ToolSpec>,
@@ -169,8 +169,9 @@ mod tests {
 
     #[test]
     fn tool_diagnostics_projects_mcp_runtime_summary() {
-        let registered = vec![tool("mcp.docs.search_docs")
-            .with_backend(zen_agent_domain::ToolBackend::McpStdio)];
+        let registered = vec![
+            tool("mcp.docs.search_docs").with_backend(zen_agent_domain::ToolBackend::McpStdio)
+        ];
         let resolution = resolve_visible_tools(
             registered.clone(),
             VisibleToolResolverContext {

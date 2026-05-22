@@ -96,3 +96,61 @@ impl McpReadOnlyMode {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpServerReadinessState {
+    Configured,
+    Disabled,
+    InvalidConfig,
+    SetupNeeded,
+    TrustBlocked,
+    CatalogVisible,
+    Degraded,
+    Conflicted,
+}
+
+impl McpServerReadinessState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Configured => "configured",
+            Self::Disabled => "disabled",
+            Self::InvalidConfig => "invalid_config",
+            Self::SetupNeeded => "setup_needed",
+            Self::TrustBlocked => "trust_blocked",
+            Self::CatalogVisible => "catalog_visible",
+            Self::Degraded => "degraded",
+            Self::Conflicted => "conflicted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpReadinessReasonCode {
+    ConfigDisabled,
+    InvalidShape,
+    InvalidTransport,
+    ReadOnlyRequired,
+    CommandBlocked,
+    TrustMissingPolicy,
+    TrustBlocked,
+    CatalogConflict,
+    CatalogUnavailable,
+    StaticReady,
+}
+
+impl McpReadinessReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigDisabled => "mcp.config.disabled",
+            Self::InvalidShape => "mcp.config.invalid_shape",
+            Self::InvalidTransport => "mcp.config.invalid_transport",
+            Self::ReadOnlyRequired => "mcp.config.read_only_required",
+            Self::CommandBlocked => "mcp.config.command_blocked",
+            Self::TrustMissingPolicy => "mcp.trust.missing_policy",
+            Self::TrustBlocked => "mcp.trust.blocked",
+            Self::CatalogConflict => "mcp.catalog.conflict",
+            Self::CatalogUnavailable => "mcp.catalog.unavailable",
+            Self::StaticReady => "mcp.config.static_ready",
+        }
+    }
+}

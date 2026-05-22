@@ -65,8 +65,54 @@ read_only = false
 
     assert!(report.configs.is_empty());
     assert_eq!(report.errors.len(), 1);
-    assert!(report.errors[0].reason_code.contains("transport"));
+    assert_eq!(report.errors[0].reason_code, "mcp.config.invalid_transport");
     assert!(report.errors[0].message.contains("stdio"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_uses_v0_6_5_read_only_reason_code() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("write.toml"),
+        r#"
+server_id = "write"
+display_name = "Write Server"
+enabled = true
+transport = "stdio"
+command = "node"
+args = []
+timeout_secs = 8
+startup_policy = "manual"
+read_only = false
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(
+        report.errors[0].reason_code,
+        "mcp.config.read_only_required"
+    );
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_uses_invalid_shape_for_malformed_toml() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(mcp_dir.join("broken.toml"), "not = [valid")?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].reason_code, "mcp.config.invalid_shape");
     Ok(())
 }
 

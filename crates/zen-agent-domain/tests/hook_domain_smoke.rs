@@ -2,6 +2,7 @@ use anyhow::Result;
 use zen_agent_domain::{
     CredentialReference, HookActionKind, HookAuditEvent, HookDefinition, HookDryRunMode, HookId,
     HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState,
+    HOOK_AUDIT_EVIDENCE_BYTES_LIMIT,
 };
 
 #[test]
@@ -104,16 +105,73 @@ fn hook_audit_event_is_redaction_safe() -> Result<()> {
         HookId::new_for_test("00000000-0000-0000-0000-000000000643")?,
         HookName::new("audit-compaction")?,
         HookLifecycleEvent::CompactionCheckpoint,
+        HookSourceKind::Service,
+        "service.default".to_owned(),
         HookActionKind::AuditOnly,
         HookState::Enabled,
         HookTrustState::Trusted,
+        Some("policy.default".to_owned()),
         true,
         None,
+        vec![CredentialReference::new("workspace.hook.default")?.redacted()],
+        "default-redaction".to_owned(),
+        vec!["none".to_owned()],
+        128,
     )?;
 
+    assert_eq!(event.source_kind, HookSourceKind::Service);
+    assert_eq!(event.source_id, "service.default");
+    assert_eq!(event.evidence_bytes, 128);
+    assert_eq!(
+        event.credential_ref_summaries,
+        vec!["credential:workspace.hook.default".to_owned()]
+    );
     let serialized = serde_json::to_string(&event)?;
     assert!(serialized.contains("audit-compaction"));
     assert!(serialized.contains("audit_only"));
+    assert!(serialized.contains("default-redaction"));
     assert!(!serialized.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn hook_audit_event_requires_blocked_reason_for_blocked_projection() -> Result<()> {
+    let missing_reason = HookAuditEvent::new(
+        HookId::new_for_test("00000000-0000-0000-0000-000000000654")?,
+        HookName::new("blocked-hook")?,
+        HookLifecycleEvent::UserPromptSubmitted,
+        HookSourceKind::External,
+        "external.untrusted".to_owned(),
+        HookActionKind::AuditOnly,
+        HookState::Enabled,
+        HookTrustState::Blocked,
+        None,
+        true,
+        None,
+        vec![],
+        "default-redaction".to_owned(),
+        vec!["none".to_owned()],
+        0,
+    );
+    assert!(missing_reason.is_err());
+
+    let bounded = HookAuditEvent::new(
+        HookId::new_for_test("00000000-0000-0000-0000-000000000655")?,
+        HookName::new("oversized-hook")?,
+        HookLifecycleEvent::UserPromptSubmitted,
+        HookSourceKind::External,
+        "external.untrusted".to_owned(),
+        HookActionKind::AuditOnly,
+        HookState::Enabled,
+        HookTrustState::Trusted,
+        None,
+        true,
+        None,
+        vec![],
+        "default-redaction".to_owned(),
+        vec!["none".to_owned()],
+        HOOK_AUDIT_EVIDENCE_BYTES_LIMIT + 1,
+    );
+    assert!(bounded.is_err());
     Ok(())
 }

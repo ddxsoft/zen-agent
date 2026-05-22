@@ -1,7 +1,10 @@
 use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
+use zen_agent_domain::{
+    McpReadinessReasonCode, McpServerReadinessState, ReadinessCheckCategory,
+    ReadinessSideEffectMode, ReadinessState,
+};
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
 
@@ -207,6 +210,45 @@ pub struct PathReadinessInput {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServerStaticReadinessInput {
+    pub server_id: String,
+    pub display_name: String,
+    pub state: String,
+    pub reason_code: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub read_only: bool,
+    pub startup_policy: String,
+    pub credential_refs: Vec<String>,
+    pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_resource_uri_prefixes: Vec<String>,
+    pub trust_policy_ref: Option<String>,
+    pub trust_state: String,
+    pub allow_local_process: bool,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServerStaticReadinessConfigInput {
+    pub server_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub read_only: bool,
+    pub startup_policy: String,
+    pub env_keys: Vec<String>,
+    pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_resource_uri_prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServerStaticReadinessErrorInput {
+    pub file_name: String,
+    pub reason_code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpStaticReadinessInput {
     pub config_count: usize,
     pub enabled_count: usize,
@@ -215,6 +257,87 @@ pub struct McpStaticReadinessInput {
     pub server_states: Vec<String>,
     pub next_actions: Vec<String>,
     pub trust_sources: Vec<ExternalSourceTrustReadinessSourceInput>,
+    pub servers: Vec<McpServerStaticReadinessInput>,
+    pub conflict_owners: Vec<String>,
+}
+
+pub fn build_mcp_server_static_readiness_input(
+    config: McpServerStaticReadinessConfigInput,
+    trust: &ExternalSourceTrustReadinessSourceInput,
+) -> McpServerStaticReadinessInput {
+    let trust_blocked = trust.readiness_state == "blocked"
+        || trust.reason_code.as_deref() == Some("external_source_trust.blocked")
+        || trust.reason_code.as_deref() == Some("mcp.trust.blocked");
+    let trust_review =
+        trust.readiness_state == "needs_review" || trust.readiness_state == "unknown";
+    let state = if !config.enabled {
+        McpServerReadinessState::Disabled
+    } else if trust_blocked {
+        McpServerReadinessState::TrustBlocked
+    } else if trust_review {
+        McpServerReadinessState::SetupNeeded
+    } else {
+        McpServerReadinessState::CatalogVisible
+    };
+    let reason_code = if !config.enabled {
+        McpReadinessReasonCode::ConfigDisabled
+    } else if trust_blocked {
+        McpReadinessReasonCode::TrustBlocked
+    } else if trust_review {
+        McpReadinessReasonCode::TrustMissingPolicy
+    } else {
+        McpReadinessReasonCode::StaticReady
+    };
+
+    McpServerStaticReadinessInput {
+        server_id: config.server_id.clone(),
+        display_name: config.display_name,
+        state: state.as_str().to_owned(),
+        reason_code: reason_code.as_str().to_owned(),
+        enabled: config.enabled,
+        transport: config.transport,
+        read_only: config.read_only,
+        startup_policy: config.startup_policy,
+        credential_refs: config
+            .env_keys
+            .iter()
+            .map(|key| format!("env:{key}"))
+            .collect(),
+        allowed_tool_name_prefixes: config.allowed_tool_name_prefixes,
+        allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes,
+        trust_policy_ref: trust.trust_policy_ref.clone(),
+        trust_state: trust.readiness_state.clone(),
+        allow_local_process: trust.allow_local_process,
+        next_action: trust
+            .reason_code
+            .as_ref()
+            .map(|_| format!("Review MCP trust policy for {}.", config.server_id)),
+    }
+}
+
+pub fn build_invalid_mcp_server_static_readiness_input(
+    error: McpServerStaticReadinessErrorInput,
+) -> McpServerStaticReadinessInput {
+    McpServerStaticReadinessInput {
+        server_id: error.file_name.clone(),
+        display_name: error.file_name.clone(),
+        state: McpServerReadinessState::InvalidConfig.as_str().to_owned(),
+        reason_code: error.reason_code,
+        enabled: false,
+        transport: "unknown".to_owned(),
+        read_only: false,
+        startup_policy: "unknown".to_owned(),
+        credential_refs: vec![],
+        allowed_tool_name_prefixes: vec![],
+        allowed_resource_uri_prefixes: vec![],
+        trust_policy_ref: None,
+        trust_state: "unknown".to_owned(),
+        allow_local_process: false,
+        next_action: Some(format!(
+            "Fix invalid MCP config {}: {}",
+            error.file_name, error.message
+        )),
+    }
 }
 
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
@@ -544,52 +667,47 @@ pub fn build_hook_lifecycle_readiness_check(input: HookReadinessInput) -> Readin
         input.supported_lifecycle_events.clone()
     };
 
-    let (state, reason_code, message, next_action) =
-        if input.external_execution_blocked_count > 0 {
-            (
-                ReadinessState::Blocked,
-                "readiness.hook.external_execution_deferred",
-                "one or more hook definitions request execution kinds deferred beyond v0.6.4",
-                Some(
-                    "Keep external hook execution disabled; use audit-only hooks in v0.6.4."
-                        .to_owned(),
-                ),
-            )
-        } else if input.blocked_count > 0 || input.trust_blocked_count > 0 {
-            (
-                ReadinessState::Blocked,
-                "readiness.hook.blocked",
-                "one or more hook definitions are blocked",
-                Some(
-                    "Inspect blocked hook definitions before relying on lifecycle hooks."
-                        .to_owned(),
-                ),
-            )
-        } else if input.setup_needed_count > 0
-            || input.needs_review_count > 0
-            || input.unknown_trust_count > 0
-        {
-            (
-                ReadinessState::Warning,
-                "readiness.hook.review_needed",
-                "one or more hook definitions need setup or trust review",
-                Some("Review hook definitions and trust posture before enabling them.".to_owned()),
-            )
-        } else if input.total_count == 0 {
-            (
-                ReadinessState::Ready,
-                "readiness.hook.none_configured",
-                "no lifecycle hooks are configured",
-                None,
-            )
-        } else {
-            (
-                ReadinessState::Ready,
-                "readiness.hook.ready",
-                "hook lifecycle readiness evidence is readable",
-                None,
-            )
-        };
+    let (state, reason_code, message, next_action) = if input.external_execution_blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.hook.external_execution_deferred",
+            "one or more hook definitions request execution kinds deferred beyond v0.6.4",
+            Some(
+                "Keep external hook execution disabled; use audit-only hooks in v0.6.4.".to_owned(),
+            ),
+        )
+    } else if input.blocked_count > 0 || input.trust_blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.hook.blocked",
+            "one or more hook definitions are blocked",
+            Some("Inspect blocked hook definitions before relying on lifecycle hooks.".to_owned()),
+        )
+    } else if input.setup_needed_count > 0
+        || input.needs_review_count > 0
+        || input.unknown_trust_count > 0
+    {
+        (
+            ReadinessState::Warning,
+            "readiness.hook.review_needed",
+            "one or more hook definitions need setup or trust review",
+            Some("Review hook definitions and trust posture before enabling them.".to_owned()),
+        )
+    } else if input.total_count == 0 {
+        (
+            ReadinessState::Ready,
+            "readiness.hook.none_configured",
+            "no lifecycle hooks are configured",
+            None,
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.hook.ready",
+            "hook lifecycle readiness evidence is readable",
+            None,
+        )
+    };
 
     readiness_check(
         "hook.lifecycle",
@@ -938,11 +1056,26 @@ pub fn build_path_readiness_check(input: PathReadinessInput) -> ReadinessCheckSn
 }
 
 pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> ReadinessCheckSnapshot {
+    let has_trust_blocked = input
+        .servers
+        .iter()
+        .any(|server| server.state == "trust_blocked" || server.reason_code == "mcp.trust.blocked");
+    let has_review_needed = input
+        .servers
+        .iter()
+        .any(|server| server.trust_state == "needs_review" || server.trust_state == "unknown");
     let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
         (
             ReadinessState::Blocked,
             "readiness.mcp.invalid_config",
             "one or more MCP configs are invalid",
+            input.next_actions.first().cloned(),
+        )
+    } else if has_trust_blocked {
+        (
+            ReadinessState::Blocked,
+            "readiness.mcp.trust_blocked",
+            "one or more MCP stdio servers are blocked by trust policy",
             input.next_actions.first().cloned(),
         )
     } else if input.enabled_count == 0 {
@@ -957,6 +1090,13 @@ pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> Readi
             ReadinessState::Warning,
             "readiness.mcp.conflicts_present",
             "MCP config has static conflicts that must be resolved before visibility",
+            input.next_actions.first().cloned(),
+        )
+    } else if has_review_needed {
+        (
+            ReadinessState::Warning,
+            "readiness.mcp.trust_review_needed",
+            "one or more MCP stdio servers need trust policy review",
             input.next_actions.first().cloned(),
         )
     } else {
@@ -982,6 +1122,24 @@ pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> Readi
             "mcp_server_states": input.server_states,
             "mcp_static_check_side_effects": ReadinessSideEffectMode::None.as_str(),
             "mcp_next_actions": input.next_actions,
+            "mcp_servers": input.servers.iter().map(|server| serde_json::json!({
+                "server_id": server.server_id,
+                "display_name": server.display_name,
+                "state": server.state,
+                "reason_code": server.reason_code,
+                "enabled": server.enabled,
+                "transport": server.transport,
+                "read_only": server.read_only,
+                "startup_policy": server.startup_policy,
+                "credential_refs": server.credential_refs,
+                "allowed_tool_name_prefixes": server.allowed_tool_name_prefixes,
+                "allowed_resource_uri_prefixes": server.allowed_resource_uri_prefixes,
+                "trust_policy_ref": server.trust_policy_ref,
+                "trust_state": server.trust_state,
+                "allow_local_process": server.allow_local_process,
+                "next_action": server.next_action,
+            })).collect::<Vec<_>>(),
+            "mcp_conflict_owners": input.conflict_owners,
             "mcp_trust_sources": input.trust_sources.iter().map(|source| serde_json::json!({
                 "source_kind": source.source_kind,
                 "source_id": source.source_id,

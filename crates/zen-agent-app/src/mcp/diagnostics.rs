@@ -72,8 +72,7 @@ mod tests {
         )
         .with_backend(ToolBackend::McpStdio);
 
-        let snapshot =
-            build_mcp_runtime_diagnostics_snapshot(&[tool], &[]).expect("mcp snapshot");
+        let snapshot = build_mcp_runtime_diagnostics_snapshot(&[tool], &[]).expect("mcp snapshot");
 
         assert_eq!(snapshot.configured_server_count, 1);
         assert_eq!(snapshot.active_connection_count, 1);

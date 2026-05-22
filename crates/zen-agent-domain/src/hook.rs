@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use crate::CredentialReference;
 
+pub const HOOK_AUDIT_EVIDENCE_BYTES_LIMIT: u32 = 64 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HookId(pub Uuid);
 
@@ -227,15 +229,26 @@ impl HookDefinition {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookAuditEventId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookAuditEvent {
+    pub audit_event_id: HookAuditEventId,
     pub hook_id: HookId,
     pub hook_name: HookName,
     pub lifecycle_event: HookLifecycleEvent,
+    pub source_kind: HookSourceKind,
+    pub source_id: String,
     pub action_kind: HookActionKind,
     pub state: HookState,
     pub trust_state: HookTrustState,
+    pub trust_policy_ref: Option<String>,
     pub matched: bool,
     pub blocked_reason: Option<String>,
+    pub credential_ref_summaries: Vec<String>,
+    pub redaction_marker: String,
+    pub side_effects: Vec<String>,
+    pub evidence_bytes: u32,
     pub observed_at: OffsetDateTime,
 }
 
@@ -245,26 +258,81 @@ impl HookAuditEvent {
         hook_id: HookId,
         hook_name: HookName,
         lifecycle_event: HookLifecycleEvent,
+        source_kind: HookSourceKind,
+        source_id: String,
         action_kind: HookActionKind,
         state: HookState,
         trust_state: HookTrustState,
+        trust_policy_ref: Option<String>,
         matched: bool,
         blocked_reason: Option<String>,
+        credential_ref_summaries: Vec<String>,
+        redaction_marker: String,
+        mut side_effects: Vec<String>,
+        evidence_bytes: u32,
     ) -> Result<Self> {
         if blocked_reason.as_deref().is_some_and(str::is_empty) {
             return Err(anyhow!(
                 "hook blocked reason must not be empty when present"
             ));
         }
+        validate_safe_identifier("hook source id", &source_id)?;
+        if redaction_marker.is_empty() {
+            return Err(anyhow!("hook redaction marker must not be empty"));
+        }
+        if evidence_bytes > HOOK_AUDIT_EVIDENCE_BYTES_LIMIT {
+            return Err(anyhow!(
+                "hook audit evidence bytes must be less than or equal to {HOOK_AUDIT_EVIDENCE_BYTES_LIMIT}"
+            ));
+        }
+        if credential_ref_summaries
+            .iter()
+            .any(|summary| summary.is_empty() || !summary.starts_with("credential:"))
+        {
+            return Err(anyhow!(
+                "hook audit credential references must be redacted credential summaries"
+            ));
+        }
+        if !action_kind.is_allowed_in_v0_6_4()
+            && !side_effects
+                .iter()
+                .any(|side_effect| side_effect == "hook.action.execution_deferred")
+        {
+            side_effects.push("hook.action.execution_deferred".to_owned());
+        }
+        if side_effects.is_empty() {
+            side_effects.push("none".to_owned());
+        }
+        let eligible = state == HookState::Enabled
+            && trust_state == HookTrustState::Trusted
+            && action_kind.is_allowed_in_v0_6_4()
+            && blocked_reason.is_none();
+        if (state == HookState::Blocked
+            || trust_state == HookTrustState::Blocked
+            || (matched && !eligible))
+            && blocked_reason.is_none()
+        {
+            return Err(anyhow!(
+                "hook blocked reason is required for blocked audit projections"
+            ));
+        }
         Ok(Self {
+            audit_event_id: HookAuditEventId(Uuid::new_v4()),
             hook_id,
             hook_name,
             lifecycle_event,
+            source_kind,
+            source_id,
             action_kind,
             state,
             trust_state,
+            trust_policy_ref,
             matched,
             blocked_reason,
+            credential_ref_summaries,
+            redaction_marker,
+            side_effects,
+            evidence_bytes,
             observed_at: OffsetDateTime::now_utc(),
         })
     }

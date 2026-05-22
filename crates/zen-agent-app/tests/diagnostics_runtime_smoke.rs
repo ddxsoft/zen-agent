@@ -12,12 +12,18 @@ use zen_agent_adapters::{
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
-    CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ModelMessage,
-    SessionId, SessionLifecycleState, SessionRecord,
+    CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ExternalSourceId,
+    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, HookActionKind, HookDefinition, HookDryRunMode, HookId,
+    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ModelMessage,
+    SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort, SessionStorePort,
-    StewardshipStorePort,
+    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
+    ExternalSourceTrustPolicyStorePort, HookAuditEventQuery, HookEligibilityRequest,
+    HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
+    HookRegistryPort, SessionStorePort, StewardshipStorePort,
 };
 
 use zen_agent_app::{
@@ -132,12 +138,11 @@ fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> an
                     enabled_count: 1,
                     invalid_count: 1,
                     conflict_count: 0,
-                    server_states: vec![
-                        "docs:ready_static".to_owned(),
-                        "bad:blocked".to_owned(),
-                    ],
+                    server_states: vec!["docs:ready_static".to_owned(), "bad:blocked".to_owned()],
                     next_actions: vec!["Fix invalid MCP config bad.toml.".to_owned()],
                     trust_sources: vec![],
+                    servers: vec![],
+                    conflict_owners: vec![],
                 },
             )],
         })?;
@@ -157,6 +162,107 @@ fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> an
         .contains("\"mcp_static_check_side_effects\":\"none\""));
     assert_eq!(snapshot.side_effects, "none");
     Ok(())
+}
+
+#[test]
+fn mcp_static_readiness_includes_per_server_state_and_trust_evidence() -> anyhow::Result<()> {
+    let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
+        zen_agent_app::McpStaticReadinessInput {
+            config_count: 1,
+            enabled_count: 1,
+            invalid_count: 0,
+            conflict_count: 0,
+            server_states: vec![],
+            next_actions: vec![],
+            trust_sources: vec![zen_agent_app::ExternalSourceTrustReadinessSourceInput {
+                source_kind: "mcp".to_owned(),
+                source_id: "mcp.docs".to_owned(),
+                trust_policy_ref: Some("trust.mcp.docs".to_owned()),
+                readiness_state: "trusted".to_owned(),
+                allowed_credential_scopes: vec!["mcp".to_owned()],
+                requested_credential_scope: Some("mcp".to_owned()),
+                allowed_transports: vec!["stdio".to_owned()],
+                requested_transport: Some("stdio".to_owned()),
+                allow_network_egress: false,
+                allow_local_process: true,
+                secret_injection_mode: "env_key_reference_only".to_owned(),
+                diagnostics_visibility: "redacted".to_owned(),
+                approval_requirement_override: None,
+                redaction_policy_ref: Some("redact.default".to_owned()),
+                reason_code: None,
+            }],
+            servers: vec![zen_agent_app::McpServerStaticReadinessInput {
+                server_id: "docs".to_owned(),
+                display_name: "Docs".to_owned(),
+                state: "catalog_visible".to_owned(),
+                reason_code: "mcp.config.static_ready".to_owned(),
+                enabled: true,
+                transport: "stdio".to_owned(),
+                read_only: true,
+                startup_policy: "manual".to_owned(),
+                credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+                allowed_tool_name_prefixes: vec!["search_".to_owned()],
+                allowed_resource_uri_prefixes: vec!["file:///".to_owned()],
+                trust_policy_ref: Some("trust.mcp.docs".to_owned()),
+                trust_state: "trusted".to_owned(),
+                allow_local_process: true,
+                next_action: None,
+            }],
+            conflict_owners: vec![],
+        },
+    );
+
+    assert_eq!(check.check_id, "mcp.static_config");
+    assert_eq!(check.reason_code, "readiness.mcp.static_ready");
+    assert!(check.evidence_json.contains("\"mcp_servers\""));
+    assert!(check.evidence_json.contains("\"server_id\":\"docs\""));
+    assert!(check
+        .evidence_json
+        .contains("\"state\":\"catalog_visible\""));
+    assert!(check.evidence_json.contains("\"trust_state\":\"trusted\""));
+    assert!(check.evidence_json.contains("\"read_only\":true"));
+    assert!(check
+        .evidence_json
+        .contains("\"mcp_static_check_side_effects\":\"none\""));
+    assert!(!check.evidence_json.contains("DOCS_TOKEN_VALUE"));
+    Ok(())
+}
+
+#[test]
+fn mcp_static_readiness_blocks_trust_blocked_servers() {
+    let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
+        zen_agent_app::McpStaticReadinessInput {
+            config_count: 1,
+            enabled_count: 1,
+            invalid_count: 0,
+            conflict_count: 0,
+            server_states: vec![],
+            next_actions: vec!["Review MCP trust policy for docs.".to_owned()],
+            trust_sources: vec![],
+            servers: vec![zen_agent_app::McpServerStaticReadinessInput {
+                server_id: "docs".to_owned(),
+                display_name: "Docs".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "mcp.trust.blocked".to_owned(),
+                enabled: true,
+                transport: "stdio".to_owned(),
+                read_only: true,
+                startup_policy: "manual".to_owned(),
+                credential_refs: vec![],
+                allowed_tool_name_prefixes: vec![],
+                allowed_resource_uri_prefixes: vec![],
+                trust_policy_ref: Some("trust.mcp.docs".to_owned()),
+                trust_state: "blocked".to_owned(),
+                allow_local_process: false,
+                next_action: Some("Review MCP trust policy for docs.".to_owned()),
+            }],
+            conflict_owners: vec![],
+        },
+    );
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "readiness.mcp.trust_blocked");
+    assert!(check.evidence_json.contains("mcp.trust.blocked"));
 }
 
 #[test]
@@ -241,6 +347,309 @@ fn hook_lifecycle_readiness_blocks_external_execution_kinds() {
         .evidence_json
         .contains("hook.action.execution_deferred"));
     assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+}
+
+#[test]
+fn hook_diagnostics_redacts_credential_references() -> Result<()> {
+    let definition = hook_definition_for_diagnostics(
+        "00000000-0000-0000-0000-000000000651",
+        "audit-user-prompt",
+        HookLifecycleEvent::UserPromptSubmitted,
+        HookActionKind::AuditOnly,
+        vec![CredentialReference::new("workspace.hook.default")?],
+    )?;
+
+    let diagnostics = zen_agent_app::build_hook_diagnostics_snapshot(vec![definition], None);
+    let serialized = serde_json::to_string(&diagnostics)?;
+
+    assert_eq!(diagnostics.total_count, 1);
+    assert_eq!(diagnostics.side_effects, "none");
+    assert_eq!(diagnostics.redaction_marker, "credential_refs_redacted");
+    assert!(serialized.contains("credential_refs_redacted"));
+    assert!(serialized.contains("credential:workspace.hook.default"));
+    assert!(!serialized.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn hook_diagnostics_app_service_can_disable_enable_and_dry_run() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_db_url("hook-diagnostics-service")).await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000652",
+            "audit-pre-tool",
+            HookLifecycleEvent::PreToolUse,
+            HookActionKind::AuditOnly,
+            vec![],
+        )?)
+        .await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000653",
+            "external-pre-tool",
+            HookLifecycleEvent::PreToolUse,
+            HookActionKind::ExternalCommand,
+            vec![],
+        )?)
+        .await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000654",
+            "audit-post-tool",
+            HookLifecycleEvent::PostToolUse,
+            HookActionKind::AuditOnly,
+            vec![],
+        )?)
+        .await?;
+    let service = zen_agent_app::HookAppService::new(Arc::new(store.clone()));
+
+    let disabled = service
+        .set_hook_enabled(HookName::new("audit-pre-tool")?, false)
+        .await?
+        .expect("disabled hook");
+    assert_eq!(disabled.state, HookState::Disabled);
+    assert_eq!(
+        disabled.blocked_reason.as_deref(),
+        Some("hook.disabled_by_operator")
+    );
+
+    let enabled = service
+        .set_hook_enabled(HookName::new("audit-pre-tool")?, true)
+        .await?
+        .expect("enabled hook");
+    assert_eq!(enabled.state, HookState::Enabled);
+    assert_eq!(enabled.blocked_reason, None);
+
+    let diagnostics = service
+        .dry_run_lifecycle(HookLifecycleEvent::PreToolUse)
+        .await?;
+    let projection = diagnostics
+        .latest_dry_run_projection
+        .as_ref()
+        .expect("dry-run projection");
+    assert_eq!(diagnostics.side_effects, "none");
+    assert_eq!(projection.matched_count, 2);
+    assert_eq!(projection.eligible_count, 1);
+    assert_eq!(projection.blocked_count, 1);
+    assert_eq!(projection.skipped_count, 1);
+    assert_eq!(projection.side_effects, "none");
+
+    let eligibility = store
+        .evaluate_eligibility(HookEligibilityRequest {
+            lifecycle_event: HookLifecycleEvent::PreToolUse,
+            dry_run_mode: HookDryRunMode::InspectOnly,
+        })
+        .await?;
+    assert_eq!(eligibility.len(), 2);
+    assert!(eligibility.iter().any(|item| item.matched));
+    assert!(serde_json::to_string(&diagnostics)?.contains("credential_refs_redacted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn hook_audit_app_service_observes_trust_and_deferred_actions() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_db_url("hook-audit-app-service")).await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000661",
+            "audit-user-prompt",
+            HookLifecycleEvent::UserPromptSubmitted,
+            HookActionKind::AuditOnly,
+            vec![CredentialReference::new("workspace.hook.default")?],
+        )?)
+        .await?;
+    store
+        .upsert_hook_definition(external_hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000662",
+            "missing-policy-hook",
+            HookLifecycleEvent::UserPromptSubmitted,
+            HookActionKind::AuditOnly,
+            vec![],
+        )?)
+        .await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000663",
+            "trusted-deferred-hook",
+            HookLifecycleEvent::UserPromptSubmitted,
+            HookActionKind::ExternalCommand,
+            vec![CredentialReference::new("plugin.hook.default")?],
+        )?)
+        .await?;
+    store
+        .upsert_trust_policy(hook_trust_policy(
+            "00000000-0000-0000-0000-000000000664",
+            "plugin.external",
+            ExternalSourceTrustReadinessState::Trusted,
+            vec![CredentialScope::Plugin],
+        )?)
+        .await?;
+
+    let service = zen_agent_app::HookAppService::new_with_audit_and_trust(
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+        Arc::new(store.clone()),
+    );
+    let observation = service
+        .observe_lifecycle_event(HookLifecycleObservationRequest {
+            lifecycle_event: HookLifecycleEvent::UserPromptSubmitted,
+            dry_run_mode: HookDryRunMode::InspectOnly,
+        })
+        .await?;
+
+    assert_eq!(observation.observed_count, 3);
+    assert_eq!(observation.matched_count, 3);
+    assert_eq!(observation.blocked_count, 2);
+    assert!(observation
+        .side_effects
+        .contains(&"hook.action.execution_deferred".to_owned()));
+    assert!(observation.audit_events.iter().any(|event| {
+        event.hook_name == "missing-policy-hook"
+            && event.trust_state == "blocked"
+            && event.blocked_reason.as_deref() == Some("hook.trust_policy.missing")
+    }));
+    assert!(observation.audit_events.iter().any(|event| {
+        event.hook_name == "trusted-deferred-hook"
+            && event.trust_state == "trusted"
+            && event
+                .blocked_reason
+                .as_deref()
+                .is_some_and(|reason| reason == "hook.action.execution_deferred")
+    }));
+
+    let audit_events = service
+        .list_hook_audit_events(HookAuditEventQuery::new(
+            Some(HookName::new("audit-user-prompt")?),
+            Some(HookLifecycleEvent::UserPromptSubmitted),
+            10,
+        )?)
+        .await?;
+    assert_eq!(audit_events.len(), 1);
+    let serialized = serde_json::to_string(&observation)?;
+    assert!(serialized.contains("credential:workspace.hook.default"));
+    assert!(!serialized.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result<()> {
+    let db_url = temp_db_url("hook-readiness-registry-ready");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000655",
+            "audit-ready-hook",
+            HookLifecycleEvent::UserPromptSubmitted,
+            HookActionKind::AuditOnly,
+            vec![CredentialReference::new("workspace.hook.ready")?],
+        )?)
+        .await?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
+        .await?
+        .with_hook_registry(Arc::new(store));
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let hook = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "hook.lifecycle")
+        .expect("hook readiness check");
+
+    assert_eq!(hook.category, "hook");
+    assert_eq!(hook.state, "ready");
+    assert_eq!(hook.reason_code, "readiness.hook.ready");
+    assert!(hook.evidence_json.contains("\"total_count\":1"));
+    assert!(hook.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(!hook.evidence_json.contains("sk-live-secret"));
+    assert_eq!(readiness.side_effects, "none");
+    Ok(())
+}
+
+#[tokio::test]
+async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -> Result<()> {
+    let db_url = temp_db_url("hook-readiness-registry-blocked");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    store
+        .upsert_hook_definition(hook_definition_for_diagnostics(
+            "00000000-0000-0000-0000-000000000656",
+            "external-blocked-hook",
+            HookLifecycleEvent::PreToolUse,
+            HookActionKind::ExternalCommand,
+            vec![],
+        )?)
+        .await?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
+        .await?
+        .with_hook_registry(Arc::new(store));
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let hook = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "hook.lifecycle")
+        .expect("hook readiness check");
+
+    assert_eq!(hook.category, "hook");
+    assert_eq!(hook.state, "blocked");
+    assert_eq!(
+        hook.reason_code,
+        "readiness.hook.external_execution_deferred"
+    );
+    assert!(hook
+        .evidence_json
+        .contains("hook.action.execution_deferred"));
+    assert!(hook.evidence_json.contains("\"side_effects\":\"none\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_runtime_forwards_hook_lifecycle_events_best_effort() -> Result<()> {
+    let observer = RecordingHookLifecycleObserver::default();
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&temp_db_url(
+        "hook-runtime-observer",
+    ))
+    .await?
+    .with_hook_lifecycle_observer(Arc::new(observer.clone()));
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.echo {\"text\":\"hook lifecycle\"}".to_owned(),
+        )
+        .await?;
+
+    let events = observer.events();
+    assert!(events.contains(&HookLifecycleEvent::UserPromptSubmitted));
+    assert!(events.contains(&HookLifecycleEvent::PreToolUse));
+    assert!(events.contains(&HookLifecycleEvent::PostToolUse));
+    assert!(events.contains(&HookLifecycleEvent::AssistantTurnCompleted));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_runtime_ignores_hook_lifecycle_observer_errors() -> Result<()> {
+    let observer = RecordingHookLifecycleObserver::failing();
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&temp_db_url(
+        "hook-runtime-observer-failing",
+    ))
+    .await?
+    .with_hook_lifecycle_observer(Arc::new(observer.clone()));
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(started.session_id, "hello despite hook failure".to_owned())
+        .await?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert!(observer
+        .events()
+        .contains(&HookLifecycleEvent::UserPromptSubmitted));
+    Ok(())
 }
 
 #[test]
@@ -420,7 +829,9 @@ async fn credential_secret_value_is_absent_from_runtime_events_transcript_and_re
             ..zen_agent_app::ReadinessRequest::default()
         })
         .await?;
-    let diagnostics = service.inspect_session(session.session_id.clone(), 0, 50).await?;
+    let diagnostics = service
+        .inspect_session(session.session_id.clone(), 0, 50)
+        .await?;
     let transcript = service
         .get_session_transcript(session.session_id.clone())
         .await?;
@@ -554,10 +965,71 @@ read_only = true
         .expect("mcp static check exists");
 
     assert_eq!(snapshot.side_effects, "none");
-    assert_eq!(mcp.reason_code, "readiness.mcp.static_ready");
+    assert_eq!(mcp.reason_code, "readiness.mcp.trust_blocked");
     assert!(mcp.evidence_json.contains("\"mcp_config_count\":1"));
     assert!(mcp.evidence_json.contains("\"mcp_enabled_count\":1"));
-    assert!(mcp.evidence_json.contains("docs:ready_static"));
+    assert!(mcp.evidence_json.contains("docs:trust_blocked"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_static_readiness_maps_config_and_trust_to_per_server_evidence() -> Result<()> {
+    let workspace = unique_workspace("mcp-v065-readiness")?;
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+display_name = "Docs Server"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+working_dir = "."
+env_keys = ["DOCS_TOKEN"]
+timeout_secs = 8
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["search_"]
+allowed_resource_uri_prefixes = ["file:///"]
+read_only = true
+"#,
+    )?;
+
+    let database_url = temp_db_url("mcp-v065-readiness");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    store
+        .upsert_trust_policy(mcp_trust_policy(
+            "00000000-0000-0000-0000-000000000671",
+            "mcp.docs",
+            ExternalSourceTrustReadinessState::Trusted,
+        )?)
+        .await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace,
+            StubChatModel,
+        )
+        .await?;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp readiness");
+    assert_eq!(mcp.reason_code, "readiness.mcp.static_ready");
+    assert!(mcp.evidence_json.contains("\"server_id\":\"docs\""));
+    assert!(mcp.evidence_json.contains("\"state\":\"catalog_visible\""));
+    assert!(mcp
+        .evidence_json
+        .contains("\"credential_refs\":[\"env:DOCS_TOKEN\"]"));
+    assert!(mcp.evidence_json.contains("\"transport\":\"stdio\""));
+    assert!(mcp.evidence_json.contains("\"read_only\":true"));
+    assert!(!mcp.evidence_json.contains("DOCS_TOKEN_VALUE"));
     Ok(())
 }
 
@@ -614,8 +1086,7 @@ async fn readiness_includes_hook_lifecycle_check_without_side_effects() -> Resul
 }
 
 #[tokio::test]
-async fn mcp_static_readiness_includes_trust_policy_state_for_configured_sources(
-) -> Result<()> {
+async fn mcp_static_readiness_includes_trust_policy_state_for_configured_sources() -> Result<()> {
     let workspace = unique_workspace("mcp-trust-readiness")?;
     let mcp_dir = workspace.join(".zen-agent").join("mcp");
     std::fs::create_dir_all(&mcp_dir)?;
@@ -651,7 +1122,8 @@ read_only = true
         .find(|check| check.check_id == "external_source_trust.policy")
         .expect("trust readiness");
 
-    assert!(mcp.evidence_json.contains("docs:ready_static"));
+    assert_eq!(mcp.reason_code, "readiness.mcp.trust_blocked");
+    assert!(mcp.evidence_json.contains("docs:trust_blocked"));
     assert!(mcp.evidence_json.contains("mcp.docs"));
     assert!(trust.evidence_json.contains("mcp.docs"));
     assert!(trust.evidence_json.contains("stdio"));
@@ -687,7 +1159,10 @@ async fn readiness_prompt_context_reports_compression_checkpoint_and_retry_evide
 
     for turn in 0..6 {
         service
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn} repeated context"))
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("turn-{turn} repeated context"),
+            )
             .await?;
     }
 
@@ -2229,7 +2704,10 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
 
     for turn in 0..6 {
         service
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn} repeated context"))
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("turn-{turn} repeated context"),
+            )
             .await?;
     }
 
@@ -2247,7 +2725,9 @@ async fn prompt_too_long_triggers_single_reactive_retry_without_tool_or_approval
     assert!(diagnostics.runtime_events.iter().any(|event| {
         event.event_kind == "ReactiveRetryAttemptRecorded"
             && event.payload_json.contains("\"attempt_no\":1")
-            && event.payload_json.contains("\"result_state\":\"succeeded\"")
+            && event
+                .payload_json
+                .contains("\"result_state\":\"succeeded\"")
     }));
     assert_eq!(diagnostics.latest_retry_state.as_deref(), Some("succeeded"));
     assert!(diagnostics.latest_retry_attempt_id.is_some());
@@ -3083,6 +3563,146 @@ fn temp_db_url(name: &str) -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn hook_definition_for_diagnostics(
+    id: &str,
+    name: &str,
+    lifecycle_event: HookLifecycleEvent,
+    action_kind: HookActionKind,
+    credential_refs: Vec<CredentialReference>,
+) -> Result<HookDefinition> {
+    HookDefinition::new(
+        HookId::new_for_test(id)?,
+        HookName::new(name)?,
+        if action_kind == HookActionKind::AuditOnly {
+            HookSourceKind::Service
+        } else {
+            HookSourceKind::Plugin
+        },
+        if action_kind == HookActionKind::AuditOnly {
+            "service.default".to_owned()
+        } else {
+            "plugin.external".to_owned()
+        },
+        vec![lifecycle_event],
+        action_kind,
+        HookState::Enabled,
+        HookTrustState::Trusted,
+        None,
+        credential_refs,
+        None,
+    )
+}
+
+fn external_hook_definition_for_diagnostics(
+    id: &str,
+    name: &str,
+    lifecycle_event: HookLifecycleEvent,
+    action_kind: HookActionKind,
+    credential_refs: Vec<CredentialReference>,
+) -> Result<HookDefinition> {
+    HookDefinition::new(
+        HookId::new_for_test(id)?,
+        HookName::new(name)?,
+        HookSourceKind::Plugin,
+        "plugin.untrusted".to_owned(),
+        vec![lifecycle_event],
+        action_kind,
+        HookState::Enabled,
+        HookTrustState::Trusted,
+        None,
+        credential_refs,
+        None,
+    )
+}
+
+fn hook_trust_policy(
+    id: &str,
+    source_id: &str,
+    readiness_state: ExternalSourceTrustReadinessState,
+    allowed_credential_scopes: Vec<CredentialScope>,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(id)?,
+        ExternalSourceKind::Hook,
+        ExternalSourceId::new(source_id)?,
+        allowed_credential_scopes,
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Local],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        TrustApprovalRequirement::Default,
+        Some("credential_refs_redacted".to_owned()),
+        readiness_state,
+    )
+}
+
+fn mcp_trust_policy(
+    id: &str,
+    source_id: &str,
+    readiness_state: ExternalSourceTrustReadinessState,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(id)?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new(source_id)?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Stdio],
+        false,
+        true,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        TrustApprovalRequirement::Default,
+        Some("credential_refs_redacted".to_owned()),
+        readiness_state,
+    )
+}
+
+#[derive(Clone, Default)]
+struct RecordingHookLifecycleObserver {
+    events: Arc<Mutex<Vec<HookLifecycleEvent>>>,
+    fail: bool,
+}
+
+impl RecordingHookLifecycleObserver {
+    fn failing() -> Self {
+        Self {
+            events: Arc::new(Mutex::new(Vec::new())),
+            fail: true,
+        }
+    }
+
+    fn events(&self) -> Vec<HookLifecycleEvent> {
+        self.events
+            .lock()
+            .expect("hook lifecycle observer lock poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl HookLifecycleObserverPort for RecordingHookLifecycleObserver {
+    async fn observe_lifecycle_event(
+        &self,
+        request: HookLifecycleObservationRequest,
+    ) -> Result<HookLifecycleObservationSnapshot> {
+        self.events
+            .lock()
+            .expect("hook lifecycle observer lock poisoned")
+            .push(request.lifecycle_event);
+        if self.fail {
+            anyhow::bail!("forced hook lifecycle observer failure");
+        }
+        Ok(HookLifecycleObservationSnapshot::from_audit_events(
+            request.lifecycle_event,
+            vec![],
+            0,
+        ))
+    }
 }
 
 async fn create_observe_only_scheduled_automation_goal(

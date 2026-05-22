@@ -131,10 +131,12 @@ fn classify_config_error(message: &str) -> &'static str {
     if message.contains("transport") {
         "mcp.config.invalid_transport"
     } else if message.contains("read_only") {
-        "mcp.config.not_read_only"
+        "mcp.config.read_only_required"
+    } else if message.contains("command") {
+        "mcp.config.command_blocked"
     } else if message.contains("server_id") {
-        "mcp.config.invalid_server_id"
+        "mcp.config.invalid_shape"
     } else {
-        "mcp.config.invalid"
+        "mcp.config.invalid_shape"
     }
 }

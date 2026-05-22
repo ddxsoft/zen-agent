@@ -681,3 +681,38 @@ fn v0_6_3_m4_docs_freeze_credential_profile_trust_operator_limits_rollback_and_m
     assert!(hermes.contains("no OAuth parity"));
     assert!(hermes.contains("no plugin tool parity"));
 }
+
+#[test]
+fn v0_6_4_m4_docs_freeze_hook_governance_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.4/2026-05-22-zen-agent-v0.6.4-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.4/2026-05-22-zen-agent-v0.6.4-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.4-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.4-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.4-rollback-boundary.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("### V0.6.4-M4："));
+    assert!(milestones.contains(
+        "2026-05-22-zen-agent-v0.6.4-m4-hook-lifecycle-release-closure-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.6.4` | hook vocabulary, readiness, governance, registry, diagnostics, audit-only observation, release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.4-M4`"));
+    assert!(hermes.contains("hook lifecycle governance baseline"));
+    assert!(hermes.contains("no hook execution parity"));
+    assert!(hermes.contains("no plugin tool parity"));
+    assert!(hermes.contains("no write/patch/git parity"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("hook.lifecycle"));
+    assert!(limitations.contains("no hook execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+}

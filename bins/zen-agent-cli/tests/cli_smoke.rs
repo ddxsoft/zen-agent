@@ -96,6 +96,48 @@ fn cli_formats_trust_policy_list_without_secret_values() {
 }
 
 #[tokio::test]
+async fn cli_formats_hook_readiness_surface() -> Result<()> {
+    let snapshot = zen_agent_cli::client::ReadinessSnapshot {
+        snapshot_id: "snapshot-hook-1".to_owned(),
+        generated_at: "2026-05-22T00:00:00Z".to_owned(),
+        workspace_id: "default".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        overall_state: "blocked".to_owned(),
+        checks: vec![zen_agent_cli::client::ReadinessCheckSnapshot {
+            check_id: "hook.lifecycle".to_owned(),
+            category: "hook".to_owned(),
+            state: "blocked".to_owned(),
+            reason_code: "readiness.hook.external_execution_deferred".to_owned(),
+            message: "hook lifecycle readiness reports deferred external execution".to_owned(),
+            evidence_json: r#"{"side_effects":"none","dry_run_mode":"inspect_only"}"#.to_owned(),
+            next_action: Some(
+                "Use audit_only hooks or keep external action kinds deferred.".to_owned(),
+            ),
+        }],
+        summary: zen_agent_cli::client::ReadinessSummarySnapshot {
+            ready_count: 0,
+            warning_count: 0,
+            blocked_count: 1,
+        },
+        next_actions: vec![
+            "Use audit_only hooks or keep external action kinds deferred.".to_owned(),
+        ],
+        side_effects: "none".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_readiness(&snapshot);
+    let rendered_json = zen_agent_cli::format_readiness_json(&snapshot)?;
+
+    assert!(rendered.contains("hook.lifecycle"));
+    assert!(rendered.contains("readiness.hook.external_execution_deferred"));
+    assert!(rendered.contains("next_actions:"));
+    assert!(rendered_json.contains("\"check_id\": \"hook.lifecycle\""));
+    assert!(rendered_json.contains("\"category\": \"hook\""));
+    assert!(rendered_json.contains("inspect_only"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn status_command_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
 

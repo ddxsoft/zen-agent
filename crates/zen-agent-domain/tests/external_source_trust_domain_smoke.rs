@@ -11,6 +11,7 @@ fn external_source_trust_vocabulary_string_values_are_stable() {
     assert_eq!(ExternalSourceKind::Mcp.as_str(), "mcp");
     assert_eq!(ExternalSourceKind::Plugin.as_str(), "plugin");
     assert_eq!(ExternalSourceKind::Channel.as_str(), "channel");
+    assert_eq!(ExternalSourceKind::Hook.as_str(), "hook");
     assert_eq!(SourceTransport::Stdio.as_str(), "stdio");
     assert_eq!(SourceTransport::Http.as_str(), "http");
     assert_eq!(SecretInjectionMode::None.as_str(), "none");
@@ -26,6 +27,30 @@ fn external_source_trust_vocabulary_string_values_are_stable() {
         ExternalSourceTrustReadinessState::Blocked.as_str(),
         "blocked"
     );
+}
+
+#[test]
+fn hook_source_trust_policy_is_additive_and_still_defaults_to_denied_scopes() -> Result<()> {
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000063")?,
+        ExternalSourceKind::Hook,
+        ExternalSourceId::new("plugin.external")?,
+        vec![CredentialScope::Plugin],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Local],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        TrustApprovalRequirement::Default,
+        Some("hook-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )?;
+
+    assert_eq!(policy.source_kind.as_str(), "hook");
+    assert!(policy.allows_credential_scope(CredentialScope::Plugin));
+    assert!(!policy.allows_credential_scope(CredentialScope::Provider));
+    Ok(())
 }
 
 #[test]

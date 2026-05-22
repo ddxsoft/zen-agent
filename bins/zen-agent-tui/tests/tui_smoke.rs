@@ -673,6 +673,33 @@ fn tui_session_diagnostics_renders_compression_retry_surface() {
 }
 
 #[test]
+fn tui_session_diagnostics_renders_hook_runtime_event_surface() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        session: session_snapshot("session-hook-1", "IDLE", "HookLifecycleObserved"),
+        runtime_events: vec![zen_agent_tui::client::RuntimeEventSnapshot {
+            session_id: "session-hook-1".to_owned(),
+            sequence_no: 7,
+            event_type: "HookLifecycleObserved".to_owned(),
+            payload_json:
+                r#"{"check_id":"hook.lifecycle","reason_code":"readiness.hook.ready"}"#
+                    .to_owned(),
+            recorded_at: "2026-05-22T00:00:00Z".to_owned(),
+            requested_after_sequence_no: 0,
+            latest_sequence_no: 7,
+            replay_kind: "live".to_owned(),
+            stream_terminal: false,
+        }],
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 30);
+
+    assert!(rendered.contains("HookLifecycleObserved"));
+    assert!(rendered.contains("Runtime Events"));
+    assert!(rendered.contains("session-hook-1"));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_m4_tool_catalog() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {

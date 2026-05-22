@@ -237,6 +237,99 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS hook_definitions (
+            hook_id TEXT PRIMARY KEY,
+            hook_name TEXT NOT NULL UNIQUE,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            lifecycle_events_json TEXT NOT NULL,
+            action_kind TEXT NOT NULL,
+            state TEXT NOT NULL,
+            trust_state TEXT NOT NULL,
+            trust_policy_ref TEXT,
+            credential_refs_json TEXT NOT NULL,
+            blocked_reason TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_hook_definitions_state
+        ON hook_definitions(state);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_hook_definitions_source
+        ON hook_definitions(source_kind, source_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_hook_definitions_action_kind
+        ON hook_definitions(action_kind);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS hook_audit_events (
+            audit_event_id TEXT PRIMARY KEY,
+            hook_id TEXT NOT NULL,
+            hook_name TEXT NOT NULL,
+            lifecycle_event TEXT NOT NULL,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            action_kind TEXT NOT NULL,
+            state TEXT NOT NULL,
+            trust_state TEXT NOT NULL,
+            trust_policy_ref TEXT,
+            matched INTEGER NOT NULL,
+            blocked_reason TEXT,
+            credential_ref_summaries_json TEXT NOT NULL,
+            redaction_marker TEXT NOT NULL,
+            side_effects_json TEXT NOT NULL,
+            evidence_bytes INTEGER NOT NULL,
+            observed_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_hook_audit_events_lifecycle_observed
+        ON hook_audit_events(lifecycle_event, observed_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_hook_audit_events_name_observed
+        ON hook_audit_events(hook_name, observed_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_profiles_single_active
         ON provider_profiles(is_active)
         WHERE is_active = 1;

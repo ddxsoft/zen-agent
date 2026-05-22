@@ -136,6 +136,46 @@ fn proto_exposes_phase3_background_job_contract() {
 }
 
 #[test]
+fn hook_readiness_proto_snapshot_is_constructible() {
+    let check = ReadinessCheckSnapshot {
+        check_id: "hook.lifecycle".to_owned(),
+        category: "hook".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "readiness.hook.external_execution_deferred".to_owned(),
+        message: "hook lifecycle readiness reports deferred external execution".to_owned(),
+        evidence_json: r#"{"side_effects":"none","dry_run_mode":"inspect_only"}"#.to_owned(),
+        next_action: Some("Use audit_only hooks or keep external action kinds deferred.".to_owned()),
+    };
+    let snapshot = ReadinessSnapshot {
+        snapshot_id: "snapshot-hook-1".to_owned(),
+        generated_at: "2026-05-22T00:00:00Z".to_owned(),
+        workspace_id: "default".to_owned(),
+        session_id: Some("session-1".to_owned()),
+        overall_state: "blocked".to_owned(),
+        checks: vec![check],
+        summary: Some(ReadinessSummarySnapshot {
+            ready_count: 0,
+            warning_count: 0,
+            blocked_count: 1,
+        }),
+        next_actions: vec!["Use audit_only hooks or keep external action kinds deferred.".to_owned()],
+        side_effects: "none".to_owned(),
+    };
+    let reply = GetReadinessReply {
+        snapshot: Some(snapshot),
+    };
+
+    let snapshot = reply.snapshot.expect("snapshot");
+    assert_eq!(snapshot.checks[0].check_id, "hook.lifecycle");
+    assert_eq!(snapshot.checks[0].category, "hook");
+    assert_eq!(
+        snapshot.checks[0].reason_code,
+        "readiness.hook.external_execution_deferred"
+    );
+    assert!(snapshot.checks[0].evidence_json.contains("inspect_only"));
+}
+
+#[test]
 fn proto_exposes_phase3_task_control_contract() {
     let _ = std::any::type_name::<TaskControlClient<tonic::transport::Channel>>();
     let task = TaskSnapshot {

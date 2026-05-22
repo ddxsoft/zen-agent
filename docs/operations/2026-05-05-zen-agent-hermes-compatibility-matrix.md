@@ -64,5 +64,7 @@
 - `v0.6.2` does not support MCP HTTP/SSE, OAuth, credential pool, remote marketplace, provider profile workflow, plugin-provided tools, executable skill tools, mutating MCP tools, write/patch/git mutation, hooks, subagents, browser, voice, image, or vision tools.
 - `v0.6.3` adds a credential/profile/trust baseline with service-owned credential metadata, provider profiles, and external source trust snapshots. No Hermes parity claim is made.
 - `v0.6.3` does not support no OAuth parity claims, MCP HTTP/SSE, remote marketplace, no plugin tool parity claims, provider/channel expansion, provider credential live validation, or write/patch/git mutation.
+- `v0.6.4` adds a hook lifecycle governance baseline with typed hook vocabulary, service-owned hook registry, side-effect-free readiness, diagnostics, and audit-only observation. No Hermes parity claim is made.
+- `v0.6.4` does not support no hook execution parity, no plugin tool parity, no write/patch/git parity, OAuth, MCP HTTP/SSE, remote marketplace, provider/channel expansion, provider or credential live validation, or subagent execution.
 - No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目

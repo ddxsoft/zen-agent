@@ -3,9 +3,9 @@ use time::OffsetDateTime;
 use zen_agent_core::{compress_transcript_for_context, ContextCompressionPolicy};
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionTriggerReason,
-    ProjectionLifecycleSource, RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord,
-    SessionId, ToolCallCompletedPayload, TranscriptItem, TranscriptItemRole,
-    UserPromptSubmittedPayload,
+    ProjectionLifecycleSource, RuntimeEventKind, RuntimeEventRecord,
+    SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload, TranscriptItem,
+    TranscriptItemRole, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort};
 

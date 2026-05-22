@@ -233,8 +233,7 @@ impl ProviderProfile {
         if self.max_context_units == 0 {
             return Err(anyhow!("max_context_units must be greater than 0"));
         }
-        if self.auto_compact_threshold == 0
-            || self.auto_compact_threshold >= self.max_context_units
+        if self.auto_compact_threshold == 0 || self.auto_compact_threshold >= self.max_context_units
         {
             return Err(anyhow!(
                 "auto_compact_threshold must be greater than 0 and less than max_context_units"
@@ -246,7 +245,9 @@ impl ProviderProfile {
             ));
         }
         if self.auth_source == ProviderAuthSource::None && self.credential_ref.is_some() {
-            return Err(anyhow!("credential_ref must be absent when auth_source is none"));
+            return Err(anyhow!(
+                "credential_ref must be absent when auth_source is none"
+            ));
         }
         Ok(())
     }

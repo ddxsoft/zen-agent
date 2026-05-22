@@ -6,6 +6,7 @@ mod channel_store;
 mod context_projection_store;
 mod external_source_trust_store;
 mod gateway_binding_store;
+mod hook_registry;
 mod learning_store;
 mod memory_store;
 mod profile_store;

@@ -4,9 +4,10 @@ mod channel;
 mod compatibility;
 mod extensions;
 mod external_source_trust;
+mod hook;
 mod learning;
-mod memory;
 mod mcp;
+mod memory;
 mod provider_profile;
 mod readiness;
 mod service_shell;
@@ -42,9 +43,8 @@ use zen_agent_domain::{
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
-    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, MemoryEvidenceStorePort,
-    McpClientPort, MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort,
-    StewardshipStorePort,
+    AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, McpClientPort, MemoryEvidenceStorePort,
+    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
 };
 
 pub use app::runtime::ZenAgentApp;
@@ -82,18 +82,22 @@ pub use external_source_trust::{
     build_external_source_trust_policy_snapshot, build_trust_readiness_source,
     ExternalSourceTrustPolicySnapshot, ExternalSourceTrustRequirement,
 };
+pub use hook::{
+    build_hook_definition_snapshot, build_hook_diagnostics_snapshot, HookAppService,
+    HookDefinitionAppSnapshot, HookDiagnosticsSnapshot,
+};
 pub use learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
     SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillPackageExportSnapshot,
     SkillRegistryEntrySnapshot, SkillVersionSnapshot,
 };
-pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
 };
+pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
@@ -103,21 +107,24 @@ pub use readiness::workflow::{
     build_credential_readiness_check as build_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
+    build_invalid_mcp_server_static_readiness_input as build_invalid_mcp_server_static_readiness_input_for_test,
+    build_mcp_server_static_readiness_input as build_mcp_server_static_readiness_input_for_test,
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
     build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
-    build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
+    build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
     build_shell_readiness_check as build_shell_readiness_check_for_test,
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
-    ExternalSourceTrustReadinessSourceInput, HookReadinessInput, McpStaticReadinessInput,
-    PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-    ProviderProfileReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
-    SkillReadinessSkip,
+    ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
+    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
+    ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
     ToolReadinessInput,
 };
 pub use service_shell::{
@@ -133,11 +140,11 @@ pub use session::snapshot::{
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
 };
 pub use session::workflow::compression::{
-    build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
     build_microcompact_decision as build_microcompact_decision_for_test,
+    build_reactive_retry_compaction_decision as build_reactive_retry_compaction_decision_for_test,
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
-    checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
+    checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
 };
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};

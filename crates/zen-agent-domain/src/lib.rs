@@ -6,18 +6,18 @@ mod channel;
 mod compatibility;
 mod context_projection;
 mod credential;
-mod external_source_trust;
 mod extensions;
+mod external_source_trust;
 mod gateway;
 mod hook;
 mod learning;
 mod llm;
-mod memory;
 mod mcp;
+mod memory;
 mod policy;
 mod profile;
-mod provider_profile;
 mod provider_error;
+mod provider_profile;
 mod readiness;
 mod runtime_event;
 mod sandbox;
@@ -63,11 +63,6 @@ pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
     CredentialReference, CredentialScope, CredentialSource, CredentialState,
 };
-pub use external_source_trust::{
-    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, SecretInjectionMode, SourceDiagnosticsVisibility,
-    SourceTransport, TrustApprovalRequirement,
-};
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
@@ -76,10 +71,16 @@ pub use extensions::{
     SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
     SkillPackageStateRecord,
 };
+pub use external_source_trust::{
+    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, SecretInjectionMode, SourceDiagnosticsVisibility,
+    SourceTransport, TrustApprovalRequirement,
+};
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
 pub use hook::{
-    HookActionKind, HookAuditEvent, HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent,
-    HookName, HookSourceKind, HookState, HookTrustState,
+    HookActionKind, HookAuditEvent, HookAuditEventId, HookDefinition, HookDryRunMode, HookId,
+    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState,
+    HOOK_AUDIT_EVIDENCE_BYTES_LIMIT,
 };
 pub use learning::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
@@ -91,6 +92,10 @@ pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
     ModelMessageRole, ModelToolCall,
 };
+pub use mcp::{
+    McpConnectionState, McpReadOnlyMode, McpReadinessReasonCode, McpServerId,
+    McpServerReadinessState, McpTransport,
+};
 pub use memory::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
@@ -98,7 +103,6 @@ pub use memory::{
     MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
     MemoryRecord, MemoryRuntimeState, MemoryScope,
 };
-pub use mcp::{McpConnectionState, McpReadOnlyMode, McpServerId, McpTransport};
 pub use policy::{
     PolicyDecision, PolicyDecisionOutcome, PromptGuardReasonCode, PromptGuardSourceKind,
     PromptGuardVerdict, PromptGuardVerdictOutcome, ToolPolicyRequest,
@@ -106,11 +110,11 @@ pub use policy::{
 pub use profile::{
     ProfileFact, ProfileFactId, ProfileFactKind, ProfileFactScope, ProfileFactState,
 };
+pub use provider_error::NormalizedProviderError;
 pub use provider_profile::{
     ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor, ProviderProfile,
     ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
 };
-pub use provider_error::NormalizedProviderError;
 pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
 pub use runtime_event::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,

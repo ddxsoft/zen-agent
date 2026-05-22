@@ -1,11 +1,11 @@
-use anyhow::{Result, anyhow};
+use anyhow::{anyhow, Result};
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
-    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmailChannelAdapter,
-    FeishuChannelAdapter, classify_shell_command, classify_workspace_path,
+    classify_shell_command, classify_workspace_path, BuiltinPromptInjectionGuard,
+    BuiltinToolOutputCompactor, EmailChannelAdapter, FeishuChannelAdapter,
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
@@ -26,10 +26,10 @@ use zen_agent_domain::{
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind, FollowUpTask,
     FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
-    GoalMemoryLinkKind, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
+    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
@@ -58,12 +58,13 @@ use zen_agent_ports::{
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
     ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    GatewayBindingStorePort, LearningIntentStorePort, McpClientPort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
-    PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
-    SkillCandidateStorePort, SkillPackageExportRequest, SkillPackageStateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookLifecycleReadinessQuery, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
@@ -91,9 +92,9 @@ pub use crate::task::snapshot::{
 use crate::{
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
-        AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-        DelegationScopeSnapshot, build_audit_event_snapshot, build_decision_snapshot,
-        build_delegation_scope_snapshot, build_level_snapshot,
+        build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
+        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot,
+        AutonomyLevelSnapshot, DelegationScopeSnapshot,
     },
     build_bootstrap_workspace,
     channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
@@ -104,8 +105,8 @@ use crate::{
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
     external_source_trust::{
-        ExternalSourceTrustRequirement, build_external_source_trust_readiness_input,
-        build_trust_readiness_source,
+        build_external_source_trust_readiness_input, build_trust_readiness_source,
+        ExternalSourceTrustRequirement,
     },
     learning::diagnostics::collect_active_skill_filesystem_diagnostics,
     learning::workflow::experience::{
@@ -123,24 +124,27 @@ use crate::{
         skill_md_body_from_package_file, stable_name_for_filesystem_package,
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
-    mcp::resource_read::{ReadMcpResourceRequest, read_mcp_resource},
+    mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest},
     mcp::snapshot::McpResourceReadSnapshot,
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
-            BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
-            ExternalSourceTrustReadinessSourceInput, HookReadinessInput, McpStaticReadinessInput,
-            PathReadinessInput, PolicySandboxBudgetReadinessInput,
-            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
-            ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
             build_basic_readiness_snapshot, build_credential_readiness_check,
-            build_external_source_trust_readiness_check, build_mcp_static_readiness_check,
-            build_hook_lifecycle_readiness_check, build_path_readiness_check,
-            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
-            build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
-            build_skill_readiness_check, build_tool_readiness_check,
+            build_external_source_trust_readiness_check, build_hook_lifecycle_readiness_check,
+            build_invalid_mcp_server_static_readiness_input,
+            build_mcp_server_static_readiness_input, build_mcp_static_readiness_check,
+            build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
+            build_prompt_context_readiness_check, build_provider_readiness_check,
+            build_readiness_snapshot, build_shell_readiness_check, build_skill_readiness_check,
+            build_tool_readiness_check, BasicReadinessInput, CredentialReadinessInput,
+            CredentialReadinessReferenceInput, ExternalSourceTrustReadinessSourceInput,
+            HookReadinessInput, McpServerStaticReadinessConfigInput,
+            McpServerStaticReadinessErrorInput, McpStaticReadinessInput, PathReadinessInput,
+            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderReadinessInput,
+            ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
+            ToolReadinessInput,
         },
     },
     session::diagnostics::{
@@ -151,13 +155,13 @@ use crate::{
     session::workflow::compression::prepare_reactive_retry_compaction,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
-        SkillAttachmentPolicySource, SkillAttachmentResolution,
         build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
+        SkillAttachmentPolicySource, SkillAttachmentResolution,
     },
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
-        CompressionPromptContext, PromptAssemblyTrace, assemble_replay_messages_with_trace,
-        assemble_turn_messages_with_trace,
+        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
+        CompressionPromptContext, PromptAssemblyTrace,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -176,15 +180,15 @@ use crate::{
         PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
     },
     stewardship::snapshot::{
+        build_follow_up_snapshot, build_goal_memory_link_snapshot,
+        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot,
+    },
+    stewardship::snapshot::{
         AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
         FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
         ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
         WatchTriggerSnapshot,
-    },
-    stewardship::snapshot::{
-        build_follow_up_snapshot, build_goal_memory_link_snapshot,
-        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
     },
     stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
     task::diagnostics::build_tool_diagnostics_snapshot,
@@ -199,13 +203,13 @@ use crate::{
             parse_background_echo_prompt, parse_background_unsupported_prompt,
         },
         tool_calls::{
-            LatestToolOutcomeProjection, ParsedToolPrompt, build_tool_call_snapshot,
-            latest_tool_outcome_projection, parse_tool_prompt, tool_failed_output_json,
-            tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+            build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
+            tool_failed_output_json, tool_failed_output_json_with_evidence,
+            tool_runtime_contract_output_json, LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::{
-            VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
             resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
+            VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
         },
     },
 };
@@ -442,6 +446,30 @@ impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
     }
 }
 
+#[derive(Clone, Default)]
+struct OptionalHookRegistry(Option<Arc<dyn HookRegistryPort>>);
+
+impl std::fmt::Debug for OptionalHookRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalHookRegistry")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
+struct OptionalHookLifecycleObserver(Option<Arc<dyn HookLifecycleObserverPort>>);
+
+impl std::fmt::Debug for OptionalHookLifecycleObserver {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalHookLifecycleObserver")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -499,6 +527,8 @@ pub struct SessionRuntimeAppService<
     credential_pool: OptionalCredentialPool,
     mcp_client: OptionalMcpClient,
     external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
+    hook_registry: OptionalHookRegistry,
+    hook_lifecycle_observer: OptionalHookLifecycleObserver,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -567,6 +597,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             credential_pool: OptionalCredentialPool::default(),
             mcp_client: OptionalMcpClient::default(),
             external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore::default(),
+            hook_registry: OptionalHookRegistry::default(),
+            hook_lifecycle_observer: OptionalHookLifecycleObserver::default(),
         }
     }
 
@@ -586,6 +618,19 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ) -> Self {
         self.external_source_trust_policy_store =
             OptionalExternalSourceTrustPolicyStore(Some(trust_policy_store));
+        self
+    }
+
+    pub fn with_hook_registry(mut self, hook_registry: Arc<dyn HookRegistryPort>) -> Self {
+        self.hook_registry = OptionalHookRegistry(Some(hook_registry));
+        self
+    }
+
+    pub fn with_hook_lifecycle_observer(
+        mut self,
+        observer: Arc<dyn HookLifecycleObserverPort>,
+    ) -> Self {
+        self.hook_lifecycle_observer = OptionalHookLifecycleObserver(Some(observer));
         self
     }
 
@@ -899,7 +944,7 @@ where
             build_external_source_trust_readiness_input(trust_sources),
         ));
         checks.push(build_hook_lifecycle_readiness_check(
-            self.load_hook_readiness_input(),
+            self.load_hook_readiness_input().await?,
         ));
         let (skill_input, skill_resolution_for_prompt) = self
             .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
@@ -992,8 +1037,40 @@ where
         })
     }
 
-    fn load_hook_readiness_input(&self) -> HookReadinessInput {
-        HookReadinessInput::default()
+    async fn load_hook_readiness_input(&self) -> Result<HookReadinessInput> {
+        let Some(registry) = self.hook_registry.0.as_ref() else {
+            return Ok(HookReadinessInput::default());
+        };
+        let snapshot = registry
+            .lifecycle_readiness(HookLifecycleReadinessQuery::default())
+            .await?;
+        Ok(HookReadinessInput {
+            total_count: snapshot.total_count,
+            enabled_count: snapshot.enabled_count,
+            disabled_count: snapshot.disabled_count,
+            blocked_count: snapshot.blocked_count,
+            setup_needed_count: snapshot.setup_needed_count,
+            audit_only_count: snapshot.audit_only_count,
+            external_execution_blocked_count: snapshot.external_execution_blocked_count,
+            trusted_count: snapshot.trusted_count,
+            needs_review_count: snapshot.needs_review_count,
+            trust_blocked_count: snapshot.trust_blocked_count,
+            unknown_trust_count: snapshot.unknown_trust_count,
+            supported_lifecycle_events: snapshot.supported_lifecycle_events,
+            blocked_reasons: snapshot.blocked_reasons.clone(),
+            reason_codes: snapshot.blocked_reasons,
+        })
+    }
+
+    async fn observe_hook_lifecycle_best_effort(&self, event: HookLifecycleEvent) {
+        if let Some(observer) = self.hook_lifecycle_observer.0.as_ref() {
+            let _ = observer
+                .observe_lifecycle_event(HookLifecycleObservationRequest {
+                    lifecycle_event: event,
+                    dry_run_mode: HookDryRunMode::InspectOnly,
+                })
+                .await;
+        }
     }
 
     async fn load_credential_readiness_input(&self) -> Result<CredentialReadinessInput> {
@@ -1049,9 +1126,36 @@ where
         match zen_agent_adapters::load_mcp_server_configs_from_dir(&mcp_dir) {
             Ok(report) => {
                 let mut trust_sources = Vec::new();
+                let mut servers = Vec::new();
                 for config in &report.configs {
                     let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
-                    trust_sources.push(self.mcp_trust_readiness_source(source_id).await?);
+                    let trust_source = self.mcp_trust_readiness_source(source_id).await?;
+                    servers.push(build_mcp_server_static_readiness_input(
+                        McpServerStaticReadinessConfigInput {
+                            server_id: config.server_id.clone(),
+                            display_name: config.display_name.clone(),
+                            enabled: config.enabled,
+                            transport: config.transport.clone(),
+                            read_only: config.read_only,
+                            startup_policy: config.startup_policy.clone(),
+                            env_keys: config.env_keys.clone(),
+                            allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
+                            allowed_resource_uri_prefixes: config
+                                .allowed_resource_uri_prefixes
+                                .clone(),
+                        },
+                        &trust_source,
+                    ));
+                    trust_sources.push(trust_source);
+                }
+                for error in &report.errors {
+                    servers.push(build_invalid_mcp_server_static_readiness_input(
+                        McpServerStaticReadinessErrorInput {
+                            file_name: error.file_name.clone(),
+                            reason_code: error.reason_code.clone(),
+                            message: error.message.clone(),
+                        },
+                    ));
                 }
                 Ok(McpStaticReadinessInput {
                     config_count: report.configs.len() + report.errors.len(),
@@ -1062,22 +1166,9 @@ where
                         .count(),
                     invalid_count: report.errors.len(),
                     conflict_count: 0,
-                    server_states: report
-                        .configs
+                    server_states: servers
                         .iter()
-                        .map(|config| {
-                            if config.enabled {
-                                format!("{}:ready_static", config.server_id)
-                            } else {
-                                format!("{}:disabled", config.server_id)
-                            }
-                        })
-                        .chain(
-                            report
-                                .errors
-                                .iter()
-                                .map(|error| format!("{}:blocked", error.file_name)),
-                        )
+                        .map(|server| format!("{}:{}", server.server_id, server.state))
                         .collect(),
                     next_actions: report
                         .errors
@@ -1090,6 +1181,8 @@ where
                         })
                         .collect(),
                     trust_sources,
+                    servers,
+                    conflict_owners: Vec::new(),
                 })
             }
             Err(error) => Ok(McpStaticReadinessInput {
@@ -1100,6 +1193,8 @@ where
                 server_states: vec!["mcp_config_loader:blocked".to_owned()],
                 next_actions: vec![format!("Fix MCP config directory access: {error}")],
                 trust_sources: Vec::new(),
+                servers: Vec::new(),
+                conflict_owners: Vec::new(),
             }),
         }
     }
@@ -5649,6 +5744,8 @@ where
             })
             .await?;
         next_sequence_no += 1;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::UserPromptSubmitted)
+            .await;
 
         let guard_source_kind = if channel_evidence_snapshot.is_some() {
             PromptGuardSourceKind::ChannelIngress
@@ -6156,6 +6253,10 @@ where
                             .context_projection_store
                             .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
                             .await;
+                        self.observe_hook_lifecycle_best_effort(
+                            HookLifecycleEvent::CompactionCheckpoint,
+                        )
+                        .await;
                         self.append_runtime_event(
                             &session.session_id,
                             &mut next_sequence_no,
@@ -6409,6 +6510,8 @@ where
             })?,
         )
         .await?;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::AssistantTurnCompleted)
+            .await;
         let completed_task = self
             .transition_task(
                 task,
@@ -6549,6 +6652,8 @@ where
             })?,
         )
         .await?;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
+            .await;
         Ok(())
     }
 
@@ -10467,6 +10572,8 @@ where
                 &mut next_sequence_no,
             )
             .await?;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PreToolUse)
+            .await;
         self.append_runtime_event(
             &session.session_id,
             &mut next_sequence_no,
@@ -10547,6 +10654,8 @@ where
                         .unwrap_or_else(|_| "{\"error\":\"serialization failed\"}".to_owned()),
                     )
                     .await;
+                self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
+                    .await;
                 let _ = self
                     .transition_task_and_record_runtime_event(
                         &session.session_id,
@@ -10610,6 +10719,8 @@ where
                 })?,
             )
             .await?;
+            self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
+                .await;
             let _ = self
                 .transition_task_and_record_runtime_event(
                     &session.session_id,
@@ -10640,6 +10751,8 @@ where
             })?,
         )
         .await?;
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
+            .await;
 
         let charge = BudgetChargeRecord {
             budget_charge_id: BudgetChargeId(Uuid::new_v4()),
@@ -12300,7 +12413,11 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 async fn apply_delivery_failure<G: ChannelStorePort>(
