@@ -1,17 +1,6 @@
 use anyhow::Result;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 use zen_agent_proto::control::{
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot,
@@ -40,16 +29,17 @@ use zen_agent_proto::control::{
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMemoryEvidenceRequest, ListProfileFactsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
-    ListTasksRequest, ListWatchTriggersRequest,
-    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    ListMemoryEvidenceRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
+    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
+    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
+    MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
     ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
     ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
@@ -63,6 +53,17 @@ use zen_agent_proto::control::{
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot, WatchSessionEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -558,6 +559,28 @@ pub struct ProviderStatusSnapshot {
     pub streaming_unsupported_reason: Option<String>,
     pub tool_calls_state: String,
     pub tool_calls_unsupported_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderProfileSnapshot {
+    pub profile_id: String,
+    pub profile_name: String,
+    pub provider: String,
+    pub api_format: String,
+    pub auth_source: String,
+    pub credential_ref: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub default_model: String,
+    pub active_model: String,
+    pub allowed_model_count: u32,
+    pub tool_calls_state: String,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub streaming_state: String,
+    pub streaming_unsupported_reason: Option<String>,
+    pub max_context_units: u32,
+    pub auto_compact_threshold: u32,
+    pub readiness_state: String,
+    pub trust_policy_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1225,6 +1248,24 @@ pub async fn fetch_provider_status(endpoint: String) -> Result<ProviderStatusSna
         .into_inner();
     Ok(map_provider_status_snapshot(
         reply.status.expect("provider status should exist"),
+    ))
+}
+
+pub async fn fetch_provider_profiles(
+    endpoint: String,
+) -> Result<(String, Vec<ProviderProfileSnapshot>)> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider
+        .list_provider_profiles(ListProviderProfilesRequest {})
+        .await?
+        .into_inner();
+    Ok((
+        reply.active_profile_name,
+        reply
+            .profiles
+            .into_iter()
+            .map(map_provider_profile_snapshot)
+            .collect(),
     ))
 }
 
@@ -2083,6 +2124,29 @@ fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> Provider
     }
 }
 
+fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> ProviderProfileSnapshot {
+    ProviderProfileSnapshot {
+        profile_id: profile.profile_id,
+        profile_name: profile.profile_name,
+        provider: profile.provider,
+        api_format: profile.api_format,
+        auth_source: profile.auth_source,
+        credential_ref: profile.credential_ref,
+        base_url_host_summary: profile.base_url_host_summary,
+        default_model: profile.default_model,
+        active_model: profile.active_model,
+        allowed_model_count: profile.allowed_model_count,
+        tool_calls_state: profile.tool_calls_state,
+        tool_calls_unsupported_reason: profile.tool_calls_unsupported_reason,
+        streaming_state: profile.streaming_state,
+        streaming_unsupported_reason: profile.streaming_unsupported_reason,
+        max_context_units: profile.max_context_units,
+        auto_compact_threshold: profile.auto_compact_threshold,
+        readiness_state: profile.readiness_state,
+        trust_policy_ref: profile.trust_policy_ref,
+    }
+}
+
 fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
     ChannelSnapshot {
         adapter_id: channel.adapter_id,
@@ -2316,7 +2380,9 @@ fn map_tool_diagnostics_snapshot(
             .into_iter()
             .map(map_tool_registry_conflict_snapshot)
             .collect(),
-        mcp_runtime: snapshot.mcp_runtime.map(map_mcp_runtime_diagnostics_snapshot),
+        mcp_runtime: snapshot
+            .mcp_runtime
+            .map(map_mcp_runtime_diagnostics_snapshot),
     }
 }
 
@@ -2631,25 +2697,13 @@ fn map_skill_version_snapshot(version: ProtoSkillVersionSnapshot) -> SkillVersio
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if value == 0 { None } else { Some(value) }
 }
 
 fn non_zero_i64(value: i64) -> Option<i64> {
-    if value == 0 {
-        None
-    } else {
-        Some(value)
-    }
+    if value == 0 { None } else { Some(value) }
 }

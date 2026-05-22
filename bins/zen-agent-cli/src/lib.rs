@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -631,6 +631,50 @@ pub fn format_models(models: &[client::ModelDescriptorSnapshot]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn format_provider_profiles(
+    active_profile_name: &str,
+    profiles: &[client::ProviderProfileSnapshot],
+) -> String {
+    let mut lines = vec![format!("active_profile: {active_profile_name}")];
+    for profile in profiles {
+        lines.push(format!(
+            concat!(
+                "profile: {profile_name}\n",
+                "provider: {provider}\n",
+                "api_format: {api_format}\n",
+                "auth_source: {auth_source}\n",
+                "credential_ref: {credential_ref}\n",
+                "base_url_host_summary: {base_url_host_summary}\n",
+                "default_model: {default_model}\n",
+                "active_model: {active_model}\n",
+                "allowed_model_count: {allowed_model_count}\n",
+                "tool_calls_state: {tool_calls_state}\n",
+                "streaming_state: {streaming_state}\n",
+                "max_context_units: {max_context_units}\n",
+                "auto_compact_threshold: {auto_compact_threshold}\n",
+                "readiness_state: {readiness_state}\n",
+                "trust_policy_ref: {trust_policy_ref}\n"
+            ),
+            profile_name = profile.profile_name,
+            provider = profile.provider,
+            api_format = profile.api_format,
+            auth_source = profile.auth_source,
+            credential_ref = profile.credential_ref.clone().unwrap_or_default(),
+            base_url_host_summary = profile.base_url_host_summary.clone().unwrap_or_default(),
+            default_model = profile.default_model,
+            active_model = profile.active_model,
+            allowed_model_count = profile.allowed_model_count,
+            tool_calls_state = profile.tool_calls_state,
+            streaming_state = profile.streaming_state,
+            max_context_units = profile.max_context_units,
+            auto_compact_threshold = profile.auto_compact_threshold,
+            readiness_state = profile.readiness_state,
+            trust_policy_ref = profile.trust_policy_ref.clone().unwrap_or_default(),
+        ));
+    }
+    lines.join("\n")
 }
 
 pub fn format_channels(channels: &[client::ChannelSnapshot]) -> String {
@@ -2408,6 +2452,20 @@ pub async fn run_models_command(endpoint: String) -> Result<String> {
 pub async fn run_switch_model_command(endpoint: String, model: String) -> Result<String> {
     let snapshot = client::switch_model(endpoint, model).await?;
     Ok(format_provider_status(&snapshot))
+}
+
+pub async fn run_provider_profiles_command(endpoint: String) -> Result<String> {
+    let (active_profile_name, profiles) = client::list_provider_profiles(endpoint).await?;
+    Ok(format_provider_profiles(&active_profile_name, &profiles))
+}
+
+pub async fn run_switch_provider_profile_command(
+    endpoint: String,
+    profile_name: String,
+) -> Result<String> {
+    let snapshot = client::switch_provider_profile(endpoint, profile_name).await?;
+    let active_profile_name = snapshot.profile_name.clone();
+    Ok(format_provider_profiles(&active_profile_name, &[snapshot]))
 }
 
 pub async fn run_prompt_command_with_skills(

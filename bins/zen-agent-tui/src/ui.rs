@@ -1,16 +1,16 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
+    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
-    Terminal,
 };
-use std::io::{stdout, Stdout};
+use std::io::{Stdout, stdout};
 use unicode_width::UnicodeWidthStr;
 
 use crate::client::{
@@ -19,10 +19,11 @@ use crate::client::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, FollowUpTaskSnapshot,
-    LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot, ProviderStatusSnapshot,
-    RuntimeEventSnapshot, ScheduleIntentSnapshot, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot, ProviderProfileSnapshot,
+    ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
+    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1943,6 +1944,45 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .join("")
 }
 
+pub fn render_provider_profiles_for_test(
+    active_profile_name: &str,
+    profiles: &[ProviderProfileSnapshot],
+) -> String {
+    let backend = TestBackend::new(100, 18);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let mut lines = vec![format!("active_profile: {active_profile_name}")];
+            for profile in profiles {
+                lines.push(format!(
+                    "profile: {} provider={} active_model={} readiness={} context={}/{} credential_ref={}",
+                    profile.profile_name,
+                    profile.provider,
+                    profile.active_model,
+                    profile.readiness_state,
+                    profile.auto_compact_threshold,
+                    profile.max_context_units,
+                    profile.credential_ref.clone().unwrap_or_default(),
+                ));
+            }
+            frame.render_widget(
+                Paragraph::new(lines.join("\n"))
+                    .block(Block::default().title("Provider Profiles").borders(Borders::ALL))
+                    .wrap(Wrap { trim: false }),
+                frame.area(),
+            )
+        })
+        .expect("draw provider profiles");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
     let backend = TestBackend::new(120, 12);
     let mut terminal = Terminal::new(backend).expect("test backend");
@@ -2470,20 +2510,19 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             mcp.conflict_count
         )
     });
-    let mut lines = vec![format!(
-        "registered={} visible={} conflicts={}",
-        tool_diagnostics.registered_tool_count,
-        tool_diagnostics.visible_tool_count,
-        tool_diagnostics.conflict_count
-    ) + mcp_summary.as_deref().unwrap_or("")];
+    let mut lines = vec![
+        format!(
+            "registered={} visible={} conflicts={}",
+            tool_diagnostics.registered_tool_count,
+            tool_diagnostics.visible_tool_count,
+            tool_diagnostics.conflict_count
+        ) + mcp_summary.as_deref().unwrap_or(""),
+    ];
     if let Some(mcp) = &tool_diagnostics.mcp_runtime {
         lines.extend(mcp.servers.iter().map(|server| {
             format!(
                 "mcp.server {} state={} tools={} resources={}",
-                server.server_id,
-                server.connection_state,
-                server.tool_count,
-                server.resource_count
+                server.server_id, server.connection_state, server.tool_count, server.resource_count
             )
         }));
     }
@@ -2599,11 +2638,7 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 fn format_provider_error(

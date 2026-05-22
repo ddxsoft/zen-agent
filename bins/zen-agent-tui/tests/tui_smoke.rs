@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
 #[test]
@@ -491,10 +491,12 @@ fn tui_chat_state_clears_pending_approval_feedback_after_resolution() {
         stream_terminal: false,
     });
 
-    assert!(!state
-        .transcript_lines
-        .iter()
-        .any(|line| line.starts_with("assistant(pending approval): ")));
+    assert!(
+        !state
+            .transcript_lines
+            .iter()
+            .any(|line| line.starts_with("assistant(pending approval): "))
+    );
     assert_eq!(state.latest_approval_state.as_deref(), Some("APPROVED"));
 }
 
@@ -556,14 +558,18 @@ fn tui_chat_snapshot_does_not_restore_pending_approval_feedback_after_resolution
 
     state.apply_chat_snapshot(&snapshot);
 
-    assert!(state
-        .transcript_lines
-        .iter()
-        .any(|line| line == "assistant: file has been written"));
-    assert!(!state
-        .transcript_lines
-        .iter()
-        .any(|line| line.starts_with("assistant(pending approval): ")));
+    assert!(
+        state
+            .transcript_lines
+            .iter()
+            .any(|line| line == "assistant: file has been written")
+    );
+    assert!(
+        !state
+            .transcript_lines
+            .iter()
+            .any(|line| line.starts_with("assistant(pending approval): "))
+    );
 }
 
 #[test]
@@ -617,10 +623,12 @@ fn tui_chat_snapshot_does_not_drop_locally_observed_assistant_output() {
 
     state.apply_chat_snapshot(&snapshot);
 
-    assert!(state
-        .transcript_lines
-        .iter()
-        .any(|line| line.contains("assistant: 当前工作区包含 bins、crates 和 docs")));
+    assert!(
+        state
+            .transcript_lines
+            .iter()
+            .any(|line| line.contains("assistant: 当前工作区包含 bins、crates 和 docs"))
+    );
     assert_eq!(state.assistant_stream_text, "正在补充细节");
 }
 
@@ -1280,10 +1288,12 @@ fn tui_chat_state_reduces_tool_completed_contract() {
         stream_terminal: false,
     });
 
-    assert!(state
-        .latest_tool_activity
-        .iter()
-        .any(|line| line.contains("native.fs.write FAILED tool_failed")));
+    assert!(
+        state
+            .latest_tool_activity
+            .iter()
+            .any(|line| line.contains("native.fs.write FAILED tool_failed"))
+    );
 }
 
 #[test]
@@ -1486,6 +1496,35 @@ fn tui_provider_status_smoke() {
 }
 
 #[test]
+fn tui_renders_provider_profile_summary() {
+    let rendered = zen_agent_tui::ui::render_provider_profiles_for_test(
+        "local-stub",
+        &[zen_agent_tui::client::ProviderProfileSnapshot {
+            profile_id: "profile-1".to_owned(),
+            profile_name: "local-stub".to_owned(),
+            provider: "stub".to_owned(),
+            api_format: "stub".to_owned(),
+            auth_source: "none".to_owned(),
+            credential_ref: None,
+            base_url_host_summary: None,
+            default_model: "stub".to_owned(),
+            active_model: "stub".to_owned(),
+            allowed_model_count: 2,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            max_context_units: 8000,
+            auto_compact_threshold: 6000,
+            readiness_state: "ready".to_owned(),
+            trust_policy_ref: None,
+        }],
+    );
+    assert!(rendered.contains("active_profile"));
+    assert!(rendered.contains("local-stub"));
+}
+
+#[test]
 fn tui_renders_provider_status_with_normalized_capability_metadata() {
     let rendered = zen_agent_tui::ui::render_provider_status_for_test(
         &zen_agent_tui::client::ProviderStatusSnapshot {
@@ -1583,7 +1622,7 @@ async fn tui_channel_review_view_renders_service_owned_diagnostics() -> Result<(
 #[tokio::test]
 async fn tui_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1790,9 +1829,11 @@ async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> 
     .await?;
 
     assert_eq!(reply.assistant_text, "stub-echo: hello tui client");
-    assert!(events
-        .iter()
-        .any(|event| event.event_type == "AssistantDelta"));
+    assert!(
+        events
+            .iter()
+            .any(|event| event.event_type == "AssistantDelta")
+    );
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -2146,7 +2187,7 @@ async fn tui_streaming_render_smoke() -> Result<()> {
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, StartSessionRequest,
+        StartSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2159,7 +2200,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2175,7 +2216,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
 
 async fn interrupt_session(endpoint: String, session_id: String) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, InterruptSessionRequest,
+        InterruptSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2197,7 +2238,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

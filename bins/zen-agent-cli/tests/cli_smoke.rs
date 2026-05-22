@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use uuid::Uuid;
 
 #[test]
@@ -36,6 +36,36 @@ fn cli_formats_readiness_json_output_stably() -> Result<()> {
     assert_eq!(value["side_effects"], "none");
     assert!(!rendered.contains("should-not-leak"));
     Ok(())
+}
+
+#[test]
+fn cli_formats_provider_profile_list_without_secret_values() {
+    let rendered = zen_agent_cli::format_provider_profiles(
+        "local-stub",
+        &[zen_agent_cli::client::ProviderProfileSnapshot {
+            profile_id: "profile-1".to_owned(),
+            profile_name: "local-stub".to_owned(),
+            provider: "stub".to_owned(),
+            api_format: "stub".to_owned(),
+            auth_source: "none".to_owned(),
+            credential_ref: None,
+            base_url_host_summary: None,
+            default_model: "stub".to_owned(),
+            active_model: "stub".to_owned(),
+            allowed_model_count: 2,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            max_context_units: 8000,
+            auto_compact_threshold: 6000,
+            readiness_state: "ready".to_owned(),
+            trust_policy_ref: None,
+        }],
+    );
+    assert!(rendered.contains("active_profile: local-stub"));
+    assert!(rendered.contains("profile: local-stub"));
+    assert!(!rendered.contains("sk-live-secret"));
 }
 
 #[tokio::test]
@@ -334,7 +364,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        health_control_client::HealthControlClient, HealthCheckRequest,
+        HealthCheckRequest, health_control_client::HealthControlClient,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1921,7 +1951,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, StartSessionRequest,
+        StartSessionRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1934,7 +1964,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -1954,7 +1984,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        session_control_client::SessionControlClient, SubmitPromptRequest,
+        SubmitPromptRequest, session_control_client::SessionControlClient,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

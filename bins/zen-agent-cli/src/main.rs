@@ -45,6 +45,7 @@ pub(crate) enum Command {
     Compatibility,
     Models,
     ProviderStatus,
+    ProviderProfiles,
     Readiness {
         #[arg(long = "session")]
         session_id: Option<String>,
@@ -61,6 +62,9 @@ pub(crate) enum Command {
     },
     SwitchModel {
         model: String,
+    },
+    SwitchProviderProfile {
+        profile_name: String,
     },
     GatewaySend {
         gateway_name: String,
@@ -659,6 +663,9 @@ mod tests {
         let cli = Cli::parse_from(["zen-agent-cli", "models"]);
         assert!(matches!(cli.command, Command::Models));
 
+        let cli = Cli::parse_from(["zen-agent-cli", "provider-profiles"]);
+        assert!(matches!(cli.command, Command::ProviderProfiles));
+
         let cli = Cli::parse_from([
             "zen-agent-cli",
             "skill-packages",
@@ -675,6 +682,14 @@ mod tests {
         let cli = Cli::parse_from(["zen-agent-cli", "switch-model", "stub-alt"]);
         match cli.command {
             Command::SwitchModel { model } => assert_eq!(model, "stub-alt"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "switch-provider-profile", "backup-stub"]);
+        match cli.command {
+            Command::SwitchProviderProfile { profile_name } => {
+                assert_eq!(profile_name, "backup-stub")
+            }
             other => panic!("unexpected command: {other:?}"),
         }
 
@@ -1344,6 +1359,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 zen_agent_cli::run_provider_status_command(endpoint).await?
             );
         }
+        Command::ProviderProfiles => {
+            print!(
+                "{}",
+                zen_agent_cli::run_provider_profiles_command(endpoint).await?
+            );
+        }
         Command::Readiness {
             session_id,
             prompt_text,
@@ -1372,6 +1393,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
             print!(
                 "{}",
                 zen_agent_cli::run_switch_model_command(endpoint, model).await?
+            );
+        }
+        Command::SwitchProviderProfile { profile_name } => {
+            print!(
+                "{}",
+                zen_agent_cli::run_switch_provider_profile_command(endpoint, profile_name).await?
             );
         }
         Command::GatewaySend {
