@@ -659,3 +659,25 @@ fn v0_6_2_m4_docs_freeze_mcp_pilot_operator_limits_rollback_and_matrix() {
     assert!(hermes.contains("MCP stdio read-only tool source pilot"));
     assert!(hermes.contains("No Hermes parity claim"));
 }
+
+#[test]
+fn v0_6_3_m4_docs_freeze_credential_profile_trust_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.3/2026-05-22-zen-agent-v0.6.3-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains(
+        "### V0.6.3-M4：External source trust policy and release closure"
+    ));
+    assert!(milestones.contains(
+        "**Status (2026-05-22):** 已完成 / focused regression passed"
+    ));
+    assert!(matrix.contains("| `v0.6.3` | credential pool, provider profiles, external source trust policy, release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.3-M4`"));
+    assert!(matrix.contains("covered | M4 release closure frozen on 2026-05-22"));
+    assert!(hermes.contains("credential/profile/trust baseline"));
+    assert!(hermes.contains("no OAuth parity"));
+    assert!(hermes.contains("no plugin tool parity"));
+}

@@ -1357,6 +1357,52 @@ fn v0_6_2_release_closure_links_mcp_pilot_limits_and_rollback() {
     assert!(rollback.contains("MCP invoke audit evidence"));
 }
 
+#[test]
+fn v0_6_3_release_closure_links_credential_profile_trust_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.3/2026-05-22-zen-agent-v0.6.3-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.3/2026-05-22-zen-agent-v0.6.3-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.3/2026-05-22-zen-agent-v0.6.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.3-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.3-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-22-zen-agent-v0.6.3-rollback-boundary.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-22-zen-agent-v0.6.3-m4-external-source-trust-policy-release-closure-implementation-plan.md"
+    ));
+    assert!(closure.contains("credential pool"));
+    assert!(closure.contains("provider profile"));
+    assert!(closure.contains("external source trust policy"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(operator.contains("credential.metadata"));
+    assert!(operator.contains("provider_profile.active"));
+    assert!(operator.contains("external_source_trust.policy"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no MCP HTTP/SSE"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no plugin tools"));
+    assert!(limitations.contains("no write/patch/git"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("credential references"));
+    assert!(rollback.contains("provider profile rows"));
+    assert!(rollback.contains("trust policy rows"));
+    assert!(rollback.contains("redaction guarantees"));
+    assert!(design.contains(
+        "v0.6.3` release closure freezes credential pool, provider profile, and external source trust policy"
+    ));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
