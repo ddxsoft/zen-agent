@@ -196,6 +196,54 @@ fn credential_readiness_is_ready_when_no_references_are_configured() {
 }
 
 #[test]
+fn hook_lifecycle_readiness_reports_empty_baseline_without_execution() {
+    let check = zen_agent_app::build_hook_lifecycle_readiness_check_for_test(
+        zen_agent_app::HookReadinessInput::default(),
+    );
+
+    assert_eq!(check.check_id, "hook.lifecycle");
+    assert_eq!(check.category, "hook");
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "readiness.hook.none_configured");
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(check.evidence_json.contains("user_prompt_submitted"));
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+}
+
+#[test]
+fn hook_lifecycle_readiness_blocks_external_execution_kinds() {
+    let check = zen_agent_app::build_hook_lifecycle_readiness_check_for_test(
+        zen_agent_app::HookReadinessInput {
+            total_count: 1,
+            enabled_count: 1,
+            disabled_count: 0,
+            blocked_count: 0,
+            setup_needed_count: 0,
+            audit_only_count: 0,
+            external_execution_blocked_count: 1,
+            trusted_count: 0,
+            needs_review_count: 1,
+            trust_blocked_count: 0,
+            unknown_trust_count: 0,
+            supported_lifecycle_events: vec!["pre_tool_use".to_owned()],
+            blocked_reasons: vec!["hook.action.execution_deferred".to_owned()],
+            reason_codes: vec!["hook.action.execution_deferred".to_owned()],
+        },
+    );
+
+    assert_eq!(check.category, "hook");
+    assert_eq!(check.state, "blocked");
+    assert_eq!(
+        check.reason_code,
+        "readiness.hook.external_execution_deferred"
+    );
+    assert!(check
+        .evidence_json
+        .contains("hook.action.execution_deferred"));
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+}
+
+#[test]
 fn external_source_trust_readiness_blocks_missing_policy_for_credential_scope() {
     let check = zen_agent_app::build_external_source_trust_readiness_check_for_test(
         zen_agent_app::ExternalSourceTrustReadinessInput {
@@ -540,6 +588,28 @@ async fn readiness_reports_external_source_trust_without_runtime_side_effects() 
         .list_runtime_events_after(session.session_id.clone(), 0)
         .await?;
     assert_eq!(after_events.len(), before_events.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_includes_hook_lifecycle_check_without_side_effects() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let hook = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "hook.lifecycle")
+        .expect("hook lifecycle readiness check");
+    assert_eq!(hook.category, "hook");
+    assert_eq!(hook.reason_code, "readiness.hook.none_configured");
+    assert_eq!(readiness.side_effects, "none");
+    assert!(hook.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(hook.evidence_json.contains("inspect_only"));
+    assert!(!hook.evidence_json.contains("sk-live-secret"));
     Ok(())
 }
 

@@ -102,6 +102,7 @@ pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
+    build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
     build_mcp_static_readiness_check as build_mcp_static_readiness_check_for_test,
     build_path_readiness_check as build_path_readiness_check_for_test,
     build_policy_sandbox_budget_readiness_check as build_policy_sandbox_budget_readiness_check_for_test,
@@ -113,9 +114,10 @@ pub use readiness::workflow::{
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
-    ExternalSourceTrustReadinessSourceInput, McpStaticReadinessInput, PathReadinessInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
-    ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
+    ExternalSourceTrustReadinessSourceInput, HookReadinessInput, McpStaticReadinessInput,
+    PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+    ProviderProfileReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
+    SkillReadinessSkip,
     ToolReadinessInput,
 };
 pub use service_shell::{

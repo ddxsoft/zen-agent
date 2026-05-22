@@ -110,6 +110,24 @@ pub struct CredentialReadinessInput {
     pub references: Vec<CredentialReadinessReferenceInput>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HookReadinessInput {
+    pub total_count: usize,
+    pub enabled_count: usize,
+    pub disabled_count: usize,
+    pub blocked_count: usize,
+    pub setup_needed_count: usize,
+    pub audit_only_count: usize,
+    pub external_execution_blocked_count: usize,
+    pub trusted_count: usize,
+    pub needs_review_count: usize,
+    pub trust_blocked_count: usize,
+    pub unknown_trust_count: usize,
+    pub supported_lifecycle_events: Vec<String>,
+    pub blocked_reasons: Vec<String>,
+    pub reason_codes: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolReadinessInput {
     pub registered_tool_count: u32,
@@ -507,6 +525,94 @@ pub fn build_credential_readiness_check(input: CredentialReadinessInput) -> Read
                 "redaction_marker": item.redaction_marker,
                 "reason_code": item.reason_code,
             })).collect::<Vec<_>>(),
+            "side_effects": "none",
+        }),
+        next_action,
+    )
+}
+
+pub fn build_hook_lifecycle_readiness_check(input: HookReadinessInput) -> ReadinessCheckSnapshot {
+    let supported_lifecycle_events = if input.supported_lifecycle_events.is_empty() {
+        vec![
+            "user_prompt_submitted".to_owned(),
+            "pre_tool_use".to_owned(),
+            "post_tool_use".to_owned(),
+            "assistant_turn_completed".to_owned(),
+            "compaction_checkpoint".to_owned(),
+        ]
+    } else {
+        input.supported_lifecycle_events.clone()
+    };
+
+    let (state, reason_code, message, next_action) =
+        if input.external_execution_blocked_count > 0 {
+            (
+                ReadinessState::Blocked,
+                "readiness.hook.external_execution_deferred",
+                "one or more hook definitions request execution kinds deferred beyond v0.6.4",
+                Some(
+                    "Keep external hook execution disabled; use audit-only hooks in v0.6.4."
+                        .to_owned(),
+                ),
+            )
+        } else if input.blocked_count > 0 || input.trust_blocked_count > 0 {
+            (
+                ReadinessState::Blocked,
+                "readiness.hook.blocked",
+                "one or more hook definitions are blocked",
+                Some(
+                    "Inspect blocked hook definitions before relying on lifecycle hooks."
+                        .to_owned(),
+                ),
+            )
+        } else if input.setup_needed_count > 0
+            || input.needs_review_count > 0
+            || input.unknown_trust_count > 0
+        {
+            (
+                ReadinessState::Warning,
+                "readiness.hook.review_needed",
+                "one or more hook definitions need setup or trust review",
+                Some("Review hook definitions and trust posture before enabling them.".to_owned()),
+            )
+        } else if input.total_count == 0 {
+            (
+                ReadinessState::Ready,
+                "readiness.hook.none_configured",
+                "no lifecycle hooks are configured",
+                None,
+            )
+        } else {
+            (
+                ReadinessState::Ready,
+                "readiness.hook.ready",
+                "hook lifecycle readiness evidence is readable",
+                None,
+            )
+        };
+
+    readiness_check(
+        "hook.lifecycle",
+        ReadinessCheckCategory::Hook,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "supported_lifecycle_events": supported_lifecycle_events,
+            "total_count": input.total_count,
+            "enabled_count": input.enabled_count,
+            "disabled_count": input.disabled_count,
+            "blocked_count": input.blocked_count,
+            "setup_needed_count": input.setup_needed_count,
+            "audit_only_count": input.audit_only_count,
+            "external_execution_blocked_count": input.external_execution_blocked_count,
+            "trusted_count": input.trusted_count,
+            "needs_review_count": input.needs_review_count,
+            "trust_blocked_count": input.trust_blocked_count,
+            "unknown_trust_count": input.unknown_trust_count,
+            "blocked_reasons": input.blocked_reasons,
+            "reason_codes": input.reason_codes,
+            "dry_run_mode": "inspect_only",
             "side_effects": "none",
         }),
         next_action,

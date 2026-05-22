@@ -131,16 +131,16 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
-            ExternalSourceTrustReadinessSourceInput, McpStaticReadinessInput, PathReadinessInput,
-            PolicySandboxBudgetReadinessInput,
+            ExternalSourceTrustReadinessSourceInput, HookReadinessInput, McpStaticReadinessInput,
+            PathReadinessInput, PolicySandboxBudgetReadinessInput,
             PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
             ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
             build_basic_readiness_snapshot, build_credential_readiness_check,
             build_external_source_trust_readiness_check, build_mcp_static_readiness_check,
-            build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
-            build_prompt_context_readiness_check, build_provider_readiness_check,
-            build_readiness_snapshot, build_shell_readiness_check, build_skill_readiness_check,
-            build_tool_readiness_check,
+            build_hook_lifecycle_readiness_check, build_path_readiness_check,
+            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
+            build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
+            build_skill_readiness_check, build_tool_readiness_check,
         },
     },
     session::diagnostics::{
@@ -898,6 +898,9 @@ where
         checks.push(build_external_source_trust_readiness_check(
             build_external_source_trust_readiness_input(trust_sources),
         ));
+        checks.push(build_hook_lifecycle_readiness_check(
+            self.load_hook_readiness_input(),
+        ));
         let (skill_input, skill_resolution_for_prompt) = self
             .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
             .await?;
@@ -987,6 +990,10 @@ where
             session_id: request.session_id,
             checks,
         })
+    }
+
+    fn load_hook_readiness_input(&self) -> HookReadinessInput {
+        HookReadinessInput::default()
     }
 
     async fn load_credential_readiness_input(&self) -> Result<CredentialReadinessInput> {
