@@ -275,6 +275,47 @@ async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() 
 }
 
 #[tokio::test]
+async fn credential_secret_value_is_absent_from_runtime_events_transcript_and_readiness(
+) -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_M2_LEAK", "sk-m2-never-serialize");
+    let db_url = temp_db_url("credential-secret-leak-regression");
+    let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
+        CredentialReference::new("provider.openai.leak")?,
+        CredentialScope::Provider,
+        CredentialKind::ApiKey,
+        "ZEN_AGENT_TEST_M2_LEAK",
+    )]);
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
+        .await?
+        .with_credential_pool(std::sync::Arc::new(pool));
+    let session = service.start_session().await?;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(session.session_id.clone()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+    let diagnostics = service.inspect_session(session.session_id.clone(), 0, 50).await?;
+    let transcript = service
+        .get_session_transcript(session.session_id.clone())
+        .await?;
+
+    let observed = serde_json::json!({
+        "readiness": readiness.checks.iter().map(|check| &check.evidence_json).collect::<Vec<_>>(),
+        "runtime_events": diagnostics.runtime_events.iter().map(|event| &event.payload_json).collect::<Vec<_>>(),
+        "transcript": transcript.items.iter().map(|item| &item.text).collect::<Vec<_>>(),
+    })
+    .to_string();
+
+    assert!(observed.contains("ZEN_AGENT_TEST_M2_LEAK"));
+    assert!(observed.contains("redacted"));
+    assert!(!observed.contains("sk-m2-never-serialize"));
+    std::env::remove_var("ZEN_AGENT_TEST_M2_LEAK");
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
 ) -> anyhow::Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
