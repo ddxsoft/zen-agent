@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionId,
+    SessionContextProjectionRecord, SessionId, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -13,6 +14,7 @@ use zen_agent_ports::ContextProjectionStorePort;
 struct InMemoryProjectionStore {
     projection: Arc<Mutex<Option<SessionContextProjectionRecord>>>,
     tool_projection: Arc<Mutex<Option<ToolOutputContextProjectionRecord>>>,
+    checkpoint: Arc<Mutex<Option<CompactionCheckpointRecord>>>,
 }
 
 #[async_trait]
@@ -55,6 +57,28 @@ impl ContextProjectionStorePort for InMemoryProjectionStore {
             .tool_projection
             .lock()
             .expect("tool projection lock poisoned")
+            .clone())
+    }
+
+    async fn insert_compaction_checkpoint(
+        &self,
+        checkpoint: CompactionCheckpointRecord,
+    ) -> Result<CompactionCheckpointRecord> {
+        *self
+            .checkpoint
+            .lock()
+            .expect("checkpoint lock poisoned") = Some(checkpoint.clone());
+        Ok(checkpoint)
+    }
+
+    async fn get_latest_compaction_checkpoint(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<CompactionCheckpointRecord>> {
+        Ok(self
+            .checkpoint
+            .lock()
+            .expect("checkpoint lock poisoned")
             .clone())
     }
 }
@@ -120,5 +144,42 @@ async fn projection_store_port_roundtrips_tool_output_projection() -> Result<()>
     assert_eq!(loaded.tool_call_id, "tool-call-1");
     assert_eq!(loaded.tool_name, "native.shell.run");
     assert_eq!(loaded.evidence.rule.as_str(), "shell_output_head_tail");
+    Ok(())
+}
+
+#[tokio::test]
+async fn projection_store_port_roundtrips_compaction_checkpoint() -> Result<()> {
+    let store = InMemoryProjectionStore::default();
+    let checkpoint = CompactionCheckpointRecord::new(
+        SessionId(Uuid::from_u128(17)),
+        CompressionLayer::Microcompact,
+        "threshold_exceeded",
+        2,
+        9,
+        512,
+        192,
+        128,
+        64,
+        "retain recent assistant summary",
+        "drop repeated tool noise",
+        Some("projection-17".to_owned()),
+        None,
+    )?;
+
+    store
+        .insert_compaction_checkpoint(checkpoint.clone())
+        .await?;
+    let loaded = store
+        .get_latest_compaction_checkpoint(&checkpoint.evidence.session_id)
+        .await?
+        .expect("checkpoint should exist");
+
+    assert_eq!(loaded.evidence.layer.as_str(), "microcompact");
+    assert_eq!(loaded.evidence.source_sequence_start, 2);
+    assert_eq!(loaded.evidence.source_sequence_end, 9);
+    assert_eq!(
+        loaded.evidence.source_projection_id.as_deref(),
+        Some("projection-17")
+    );
     Ok(())
 }
