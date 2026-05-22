@@ -136,6 +136,11 @@ pub enum McpReadinessReasonCode {
     CatalogConflict,
     CatalogUnavailable,
     StaticReady,
+    RuntimeConnectionDegraded,
+    ResourcePrefixBlocked,
+    ResourceReadSucceeded,
+    ToolInvokeSucceeded,
+    OutputTruncated,
 }
 
 impl McpReadinessReasonCode {
@@ -151,6 +156,11 @@ impl McpReadinessReasonCode {
             Self::CatalogConflict => "mcp.catalog.conflict",
             Self::CatalogUnavailable => "mcp.catalog.unavailable",
             Self::StaticReady => "mcp.config.static_ready",
+            Self::RuntimeConnectionDegraded => "mcp.runtime.connection_degraded",
+            Self::ResourcePrefixBlocked => "mcp.resource.prefix_blocked",
+            Self::ResourceReadSucceeded => "mcp.resource.read_succeeded",
+            Self::ToolInvokeSucceeded => "mcp.tool.invoke_succeeded",
+            Self::OutputTruncated => "mcp.output.truncated",
         }
     }
 }

@@ -66,4 +66,24 @@ fn mcp_reason_code_strings_are_stable() {
         McpReadinessReasonCode::StaticReady.as_str(),
         "mcp.config.static_ready"
     );
+    assert_eq!(
+        McpReadinessReasonCode::RuntimeConnectionDegraded.as_str(),
+        "mcp.runtime.connection_degraded"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::ResourcePrefixBlocked.as_str(),
+        "mcp.resource.prefix_blocked"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::ResourceReadSucceeded.as_str(),
+        "mcp.resource.read_succeeded"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::ToolInvokeSucceeded.as_str(),
+        "mcp.tool.invoke_succeeded"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::OutputTruncated.as_str(),
+        "mcp.output.truncated"
+    );
 }
