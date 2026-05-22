@@ -6,6 +6,7 @@ mod channel;
 mod compatibility;
 mod context_projection;
 mod credential;
+mod external_source_trust;
 mod extensions;
 mod gateway;
 mod learning;
@@ -60,6 +61,11 @@ pub use context_projection::{
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
     CredentialReference, CredentialScope, CredentialSource, CredentialState,
+};
+pub use external_source_trust::{
+    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, SecretInjectionMode, SourceDiagnosticsVisibility,
+    SourceTransport, TrustApprovalRequirement,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
