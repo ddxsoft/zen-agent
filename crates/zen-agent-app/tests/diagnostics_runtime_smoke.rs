@@ -148,6 +148,41 @@ fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> an
     Ok(())
 }
 
+#[test]
+fn credential_readiness_reports_missing_env_key_without_secret_value() {
+    let check = zen_agent_app::build_credential_readiness_check_for_test(
+        zen_agent_app::CredentialReadinessInput {
+            total_count: 1,
+            configured_count: 0,
+            missing_count: 1,
+            invalid_count: 0,
+            disabled_count: 0,
+            setup_needed_count: 0,
+            missing_env_keys: vec!["OPENAI_API_KEY".to_owned()],
+            redaction_markers: vec!["redacted".to_owned()],
+            reason_codes: vec!["credential.missing_env_key".to_owned()],
+        },
+    );
+
+    assert_eq!(check.category, "credential");
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "readiness.credential.missing");
+    assert!(check.evidence_json.contains("OPENAI_API_KEY"));
+    assert!(check.evidence_json.contains("redacted"));
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+}
+
+#[test]
+fn credential_readiness_is_ready_when_no_references_are_configured() {
+    let check = zen_agent_app::build_credential_readiness_check_for_test(
+        zen_agent_app::CredentialReadinessInput::default(),
+    );
+
+    assert_eq!(check.category, "credential");
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "readiness.credential.none_configured");
+}
+
 #[tokio::test]
 async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_charges(
 ) -> anyhow::Result<()> {
@@ -188,6 +223,10 @@ async fn readiness_dry_run_does_not_create_tasks_approvals_tool_calls_or_budget_
         .checks
         .iter()
         .any(|check| check.check_id == "provider.capabilities"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "credential.metadata"));
     assert!(snapshot
         .checks
         .iter()

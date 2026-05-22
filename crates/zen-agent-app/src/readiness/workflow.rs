@@ -31,6 +31,19 @@ pub struct ProviderReadinessInput {
     pub tool_prompt_requested: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CredentialReadinessInput {
+    pub total_count: usize,
+    pub configured_count: usize,
+    pub missing_count: usize,
+    pub invalid_count: usize,
+    pub disabled_count: usize,
+    pub setup_needed_count: usize,
+    pub missing_env_keys: Vec<String>,
+    pub redaction_markers: Vec<String>,
+    pub reason_codes: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolReadinessInput {
     pub registered_tool_count: u32,
@@ -212,6 +225,74 @@ pub fn build_provider_readiness_check(input: ProviderReadinessInput) -> Readines
             "tool_calls_unsupported_reason": input.tool_calls_unsupported_reason,
             "max_context_units": input.max_context_units,
             "tool_prompt_requested": input.tool_prompt_requested,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_credential_readiness_check(
+    input: CredentialReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.credential.invalid",
+            "credential metadata contains invalid references",
+            Some(
+                "Fix invalid credential references before running credential-backed sources."
+                    .to_owned(),
+            ),
+        )
+    } else if input.missing_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.credential.missing",
+            "one or more credential references are missing",
+            Some(
+                "Configure the missing credential references or disable the dependent source."
+                    .to_owned(),
+            ),
+        )
+    } else if input.disabled_count > 0 || input.setup_needed_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.credential.setup_needed",
+            "one or more credential references need operator setup",
+            Some("Review disabled or setup-needed credential references.".to_owned()),
+        )
+    } else if input.total_count == 0 {
+        (
+            ReadinessState::Ready,
+            "readiness.credential.none_configured",
+            "no credential references are configured",
+            None,
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.credential.ready",
+            "credential metadata is readable without exposing secret values",
+            None,
+        )
+    };
+
+    readiness_check(
+        "credential.metadata",
+        ReadinessCheckCategory::Credential,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "total_count": input.total_count,
+            "configured_count": input.configured_count,
+            "missing_count": input.missing_count,
+            "invalid_count": input.invalid_count,
+            "disabled_count": input.disabled_count,
+            "setup_needed_count": input.setup_needed_count,
+            "missing_env_keys": input.missing_env_keys,
+            "redaction_markers": input.redaction_markers,
+            "reason_codes": input.reason_codes,
+            "side_effects": "none",
         }),
         next_action,
     )

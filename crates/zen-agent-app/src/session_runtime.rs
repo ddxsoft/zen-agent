@@ -124,14 +124,16 @@ use crate::{
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
-            build_basic_readiness_snapshot, build_path_readiness_check,
+            build_basic_readiness_snapshot, build_credential_readiness_check,
+            build_path_readiness_check,
             build_mcp_static_readiness_check,
             build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
             build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
             build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
-            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
-            ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+            CredentialReadinessInput, McpStaticReadinessInput, PathReadinessInput,
+            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput,
+            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::{
@@ -810,6 +812,9 @@ where
             max_context_units: provider_metadata.max_context_units,
             tool_prompt_requested,
         }));
+        checks.push(build_credential_readiness_check(
+            self.load_credential_readiness_input(),
+        ));
         let tool_diagnostics = self.inspect_tool_diagnostics().await?;
         let requested_tool_visible = requested_tool_name.as_ref().is_some_and(|name| {
             tool_diagnostics
@@ -937,6 +942,10 @@ where
             session_id: request.session_id,
             checks,
         })
+    }
+
+    fn load_credential_readiness_input(&self) -> CredentialReadinessInput {
+        CredentialReadinessInput::default()
     }
 
     fn load_mcp_static_readiness_input(&self) -> McpStaticReadinessInput {
