@@ -133,3 +133,44 @@ pub fn build_trust_readiness_source(
         reason_code,
     }
 }
+
+pub fn build_external_source_trust_readiness_input(
+    sources: Vec<crate::ExternalSourceTrustReadinessSourceInput>,
+) -> crate::ExternalSourceTrustReadinessInput {
+    let source_count = sources.len();
+    let trusted_count = sources
+        .iter()
+        .filter(|source| source.readiness_state == "trusted" && source.reason_code.is_none())
+        .count();
+    let needs_review_count = sources
+        .iter()
+        .filter(|source| source.readiness_state == "needs_review")
+        .count();
+    let blocked_count = sources
+        .iter()
+        .filter(|source| source.readiness_state == "blocked" || source.reason_code.is_some())
+        .count();
+    let missing_policy_count = sources
+        .iter()
+        .filter(|source| {
+            source
+                .reason_code
+                .as_deref()
+                .is_some_and(|code| code == "external_source_trust.missing_policy")
+        })
+        .count();
+    let reason_codes = sources
+        .iter()
+        .filter_map(|source| source.reason_code.clone())
+        .collect();
+
+    crate::ExternalSourceTrustReadinessInput {
+        source_count,
+        trusted_count,
+        needs_review_count,
+        blocked_count,
+        missing_policy_count,
+        reason_codes,
+        sources,
+    }
+}

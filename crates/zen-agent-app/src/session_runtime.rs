@@ -1,11 +1,11 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde_json::json;
 use std::{path::PathBuf, sync::Arc};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
-    classify_shell_command, classify_workspace_path, BuiltinPromptInjectionGuard,
-    BuiltinToolOutputCompactor, EmailChannelAdapter, FeishuChannelAdapter,
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, EmailChannelAdapter,
+    FeishuChannelAdapter, classify_shell_command, classify_workspace_path,
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
@@ -21,33 +21,34 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
-    ChatCompletionRequest, ContextSignalEmittedPayload, DelegationScope, DelegationScopeId,
-    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
+    ChatCompletionRequest, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
+    DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, IngressEvent,
-    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
-    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord,
-    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
-    ProviderErrorClassifiedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SandboxProfileSelectedPayload,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
-    TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind, FollowUpTask,
+    FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
+    GoalMemoryLinkKind, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
+    LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
+    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
+    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
+    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
     ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
     WatchTriggerId, WatchTriggerKind, WatchTriggerState,
@@ -56,14 +57,14 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
-    ExperienceRecordStorePort, ExtensionCatalogPort,
-    GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
-    McpClientPort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    GatewayBindingStorePort, LearningIntentStorePort, McpClientPort, MemoryEvidenceStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
+    PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
+    SkillCandidateStorePort, SkillPackageExportRequest, SkillPackageStateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -90,9 +91,9 @@ pub use crate::task::snapshot::{
 use crate::{
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
-        build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
-        build_level_snapshot, AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot,
-        AutonomyLevelSnapshot, DelegationScopeSnapshot,
+        AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+        DelegationScopeSnapshot, build_audit_event_snapshot, build_decision_snapshot,
+        build_delegation_scope_snapshot, build_level_snapshot,
     },
     build_bootstrap_workspace,
     channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
@@ -101,6 +102,10 @@ use crate::{
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
+    },
+    external_source_trust::{
+        ExternalSourceTrustRequirement, build_external_source_trust_readiness_input,
+        build_trust_readiness_source,
     },
     learning::diagnostics::collect_active_skill_filesystem_diagnostics,
     learning::workflow::experience::{
@@ -118,23 +123,24 @@ use crate::{
         skill_md_body_from_package_file, stable_name_for_filesystem_package,
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
-    memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
-    mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest},
+    mcp::resource_read::{ReadMcpResourceRequest, read_mcp_resource},
     mcp::snapshot::McpResourceReadSnapshot,
+    memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
+            BasicReadinessInput, CredentialReadinessInput, CredentialReadinessReferenceInput,
+            ExternalSourceTrustReadinessSourceInput, McpStaticReadinessInput, PathReadinessInput,
+            PolicySandboxBudgetReadinessInput,
+            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
+            ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
             build_basic_readiness_snapshot, build_credential_readiness_check,
-            build_path_readiness_check,
-            build_mcp_static_readiness_check,
-            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
-            build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
-            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            CredentialReadinessInput, CredentialReadinessReferenceInput, McpStaticReadinessInput,
-            PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
-            SkillReadinessSkip, ToolReadinessInput,
+            build_external_source_trust_readiness_check, build_mcp_static_readiness_check,
+            build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
+            build_prompt_context_readiness_check, build_provider_readiness_check,
+            build_readiness_snapshot, build_shell_readiness_check, build_skill_readiness_check,
+            build_tool_readiness_check,
         },
     },
     session::diagnostics::{
@@ -145,13 +151,13 @@ use crate::{
     session::workflow::compression::prepare_reactive_retry_compaction,
     session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
     session::workflow::skill_attachment::{
-        build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
         SkillAttachmentPolicySource, SkillAttachmentResolution,
+        build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
     },
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
-        assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
-        CompressionPromptContext, PromptAssemblyTrace,
+        CompressionPromptContext, PromptAssemblyTrace, assemble_replay_messages_with_trace,
+        assemble_turn_messages_with_trace,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -170,15 +176,15 @@ use crate::{
         PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
     },
     stewardship::snapshot::{
-        build_follow_up_snapshot, build_goal_memory_link_snapshot,
-        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
-        build_watch_trigger_snapshot,
-    },
-    stewardship::snapshot::{
         AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
         FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
         ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
         WatchTriggerSnapshot,
+    },
+    stewardship::snapshot::{
+        build_follow_up_snapshot, build_goal_memory_link_snapshot,
+        build_scheduled_automation_run_snapshot, build_stewardship_goal_snapshot,
+        build_watch_trigger_snapshot,
     },
     stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
     task::diagnostics::build_tool_diagnostics_snapshot,
@@ -193,15 +199,13 @@ use crate::{
             parse_background_echo_prompt, parse_background_unsupported_prompt,
         },
         tool_calls::{
-            build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
-            tool_failed_output_json, tool_failed_output_json_with_evidence,
-            tool_runtime_contract_output_json,
-            LatestToolOutcomeProjection, ParsedToolPrompt,
+            LatestToolOutcomeProjection, ParsedToolPrompt, build_tool_call_snapshot,
+            latest_tool_outcome_projection, parse_tool_prompt, tool_failed_output_json,
+            tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
         },
         visible_tools::{
+            VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
             resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-            VisibleToolPromptMode, VisibleToolResolution,
-            VisibleToolResolverContext,
         },
     },
 };
@@ -426,6 +430,18 @@ impl std::fmt::Debug for OptionalMcpClient {
     }
 }
 
+#[derive(Clone, Default)]
+struct OptionalExternalSourceTrustPolicyStore(Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>);
+
+impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalExternalSourceTrustPolicyStore")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -482,6 +498,7 @@ pub struct SessionRuntimeAppService<
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     credential_pool: OptionalCredentialPool,
     mcp_client: OptionalMcpClient,
+    external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -549,6 +566,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
             credential_pool: OptionalCredentialPool::default(),
             mcp_client: OptionalMcpClient::default(),
+            external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore::default(),
         }
     }
 
@@ -559,6 +577,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 
     pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
         self.mcp_client = OptionalMcpClient(Some(mcp_client));
+        self
+    }
+
+    pub fn with_external_source_trust_policy_store(
+        mut self,
+        trust_policy_store: Arc<dyn ExternalSourceTrustPolicyStorePort>,
+    ) -> Self {
+        self.external_source_trust_policy_store =
+            OptionalExternalSourceTrustPolicyStore(Some(trust_policy_store));
         self
     }
 
@@ -864,8 +891,12 @@ where
             requested_tool_conflicted,
             hidden_reason_codes,
         }));
-        checks.push(build_mcp_static_readiness_check(
-            self.load_mcp_static_readiness_input(),
+        let mut trust_sources = vec![self.provider_trust_readiness_source().await?];
+        let mcp_static_input = self.load_mcp_static_readiness_input().await?;
+        trust_sources.extend(mcp_static_input.trust_sources.clone());
+        checks.push(build_mcp_static_readiness_check(mcp_static_input));
+        checks.push(build_external_source_trust_readiness_check(
+            build_external_source_trust_readiness_input(trust_sources),
         ));
         let (skill_input, skill_resolution_for_prompt) = self
             .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
@@ -924,10 +955,7 @@ where
                 estimated_tool_units: requested_tool.map(|_| 1).unwrap_or(0),
             },
         ));
-        let shell_classification = request
-            .shell_command
-            .as_deref()
-            .map(classify_shell_command);
+        let shell_classification = request.shell_command.as_deref().map(classify_shell_command);
         checks.push(build_shell_readiness_check(ShellReadinessInput {
             classification: shell_classification
                 .as_ref()
@@ -940,10 +968,7 @@ where
                 .map(|classification| classification.hint.clone()),
             command_preview_present: request.shell_command.is_some(),
         }));
-        let path_classification = request
-            .path
-            .as_deref()
-            .map(classify_workspace_path);
+        let path_classification = request.path.as_deref().map(classify_workspace_path);
         checks.push(build_path_readiness_check(PathReadinessInput {
             state: path_classification
                 .as_ref()
@@ -1012,48 +1037,103 @@ where
         })
     }
 
-    fn load_mcp_static_readiness_input(&self) -> McpStaticReadinessInput {
+    async fn load_mcp_static_readiness_input(&self) -> Result<McpStaticReadinessInput> {
         let mcp_dir = self.workspace_root.join(".zen-agent").join("mcp");
         match zen_agent_adapters::load_mcp_server_configs_from_dir(&mcp_dir) {
-            Ok(report) => McpStaticReadinessInput {
-                config_count: report.configs.len() + report.errors.len(),
-                enabled_count: report.configs.iter().filter(|config| config.enabled).count(),
-                invalid_count: report.errors.len(),
-                conflict_count: 0,
-                server_states: report
-                    .configs
-                    .iter()
-                    .map(|config| {
-                        if config.enabled {
-                            format!("{}:ready_static", config.server_id)
-                        } else {
-                            format!("{}:disabled", config.server_id)
-                        }
-                    })
-                    .chain(
-                        report
-                            .errors
-                            .iter()
-                            .map(|error| format!("{}:blocked", error.file_name)),
-                    )
-                    .collect(),
-                next_actions: report
-                    .errors
-                    .iter()
-                    .map(|error| {
-                        format!("Fix invalid MCP config {}: {}", error.file_name, error.message)
-                    })
-                    .collect(),
-            },
-            Err(error) => McpStaticReadinessInput {
+            Ok(report) => {
+                let mut trust_sources = Vec::new();
+                for config in &report.configs {
+                    let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+                    trust_sources.push(self.mcp_trust_readiness_source(source_id).await?);
+                }
+                Ok(McpStaticReadinessInput {
+                    config_count: report.configs.len() + report.errors.len(),
+                    enabled_count: report
+                        .configs
+                        .iter()
+                        .filter(|config| config.enabled)
+                        .count(),
+                    invalid_count: report.errors.len(),
+                    conflict_count: 0,
+                    server_states: report
+                        .configs
+                        .iter()
+                        .map(|config| {
+                            if config.enabled {
+                                format!("{}:ready_static", config.server_id)
+                            } else {
+                                format!("{}:disabled", config.server_id)
+                            }
+                        })
+                        .chain(
+                            report
+                                .errors
+                                .iter()
+                                .map(|error| format!("{}:blocked", error.file_name)),
+                        )
+                        .collect(),
+                    next_actions: report
+                        .errors
+                        .iter()
+                        .map(|error| {
+                            format!(
+                                "Fix invalid MCP config {}: {}",
+                                error.file_name, error.message
+                            )
+                        })
+                        .collect(),
+                    trust_sources,
+                })
+            }
+            Err(error) => Ok(McpStaticReadinessInput {
                 config_count: 0,
                 enabled_count: 0,
                 invalid_count: 1,
                 conflict_count: 0,
                 server_states: vec!["mcp_config_loader:blocked".to_owned()],
                 next_actions: vec![format!("Fix MCP config directory access: {error}")],
-            },
+                trust_sources: Vec::new(),
+            }),
         }
+    }
+
+    async fn provider_trust_readiness_source(
+        &self,
+    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
+        self.trust_readiness_source(ExternalSourceTrustRequirement {
+            source_kind: ExternalSourceKind::Provider,
+            source_id: ExternalSourceId::new("provider.default")?,
+            requested_credential_scope: Some(CredentialScope::Provider),
+            requested_transport: Some(SourceTransport::Local),
+        })
+        .await
+    }
+
+    async fn mcp_trust_readiness_source(
+        &self,
+        source_id: ExternalSourceId,
+    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
+        self.trust_readiness_source(ExternalSourceTrustRequirement {
+            source_kind: ExternalSourceKind::Mcp,
+            source_id,
+            requested_credential_scope: Some(CredentialScope::Mcp),
+            requested_transport: Some(SourceTransport::Stdio),
+        })
+        .await
+    }
+
+    async fn trust_readiness_source(
+        &self,
+        requirement: ExternalSourceTrustRequirement,
+    ) -> Result<ExternalSourceTrustReadinessSourceInput> {
+        let policy = if let Some(store) = self.external_source_trust_policy_store.0.as_ref() {
+            store
+                .get_trust_policy_for_source(requirement.source_kind, &requirement.source_id)
+                .await?
+        } else {
+            None
+        };
+        Ok(build_trust_readiness_source(requirement, policy.as_ref()))
     }
 
     pub async fn create_stewardship_goal(
@@ -12213,11 +12293,7 @@ fn parse_projection_state(note: &str) -> Option<String> {
 }
 
 fn non_empty_string(value: String) -> Option<String> {
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 async fn apply_delivery_failure<G: ChannelStorePort>(

@@ -3,11 +3,11 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 use zen_agent_proto::control::{
-    diagnostics_control_client::DiagnosticsControlClient,
-    provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
     CreateProviderProfileRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, ListModelsRequest, ListProviderProfilesRequest,
     StartSessionRequest, SubmitPromptRequest, SwitchModelRequest, SwitchProviderProfileRequest,
+    diagnostics_control_client::DiagnosticsControlClient,
+    provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
 };
 
 #[tokio::test]
@@ -143,9 +143,11 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         .await
         .expect_err("stub-alt should reject tool capability path");
     assert_eq!(error.code(), tonic::Code::FailedPrecondition);
-    assert!(error
-        .message()
-        .contains("tool calls unsupported for active model"));
+    assert!(
+        error
+            .message()
+            .contains("tool calls unsupported for active model")
+    );
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
     let inspected = diagnostics
@@ -163,9 +165,11 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
     );
     assert_eq!(inspected.latest_provider_error_provider, "stub");
     assert_eq!(inspected.latest_provider_error_model, "stub-alt");
-    assert!(inspected
-        .latest_provider_error_note
-        .contains("requested capability"));
+    assert!(
+        inspected
+            .latest_provider_error_note
+            .contains("requested capability")
+    );
     assert_eq!(inspected.active_model, "stub-alt");
     assert!(inspected.runtime_events.iter().any(|event| {
         event.event_type == "ProviderErrorClassified"
@@ -192,9 +196,11 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
         .await
         .expect_err("unconfigured model should fail");
     assert_eq!(error.code(), tonic::Code::InvalidArgument);
-    assert!(error
-        .message()
-        .contains("requested model is not configured"));
+    assert!(
+        error
+            .message()
+            .contains("requested model is not configured")
+    );
 
     let status = provider
         .get_provider_status(GetProviderStatusRequest {})
@@ -219,10 +225,11 @@ async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<
         .await?
         .into_inner();
     assert_eq!(list.active_profile_name, "default");
-    assert!(list
-        .profiles
-        .iter()
-        .any(|profile| profile.profile_name == "default"));
+    assert!(
+        list.profiles
+            .iter()
+            .any(|profile| profile.profile_name == "default")
+    );
 
     let created = provider
         .create_provider_profile(CreateProviderProfileRequest {
@@ -298,11 +305,50 @@ async fn readiness_reports_active_provider_profile_and_context_threshold() -> Re
         .find(|check| check.check_id == "provider_profile.active")
         .expect("profile readiness");
     assert_eq!(profile.category, "provider");
-    assert!(profile
-        .evidence_json
-        .contains("\"active_profile_name\":\"default\""));
+    assert!(
+        profile
+            .evidence_json
+            .contains("\"active_profile_name\":\"default\"")
+    );
     assert!(profile.evidence_json.contains("\"auto_compact_threshold\""));
     assert!(profile.evidence_json.contains("\"side_effects\":\"none\""));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_provider_profile_trust_policy_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let readiness = diagnostics
+        .get_readiness(GetReadinessRequest {
+            session_id: None,
+            prompt_text: String::new(),
+            skill_names: vec![],
+            shell_command: String::new(),
+            path: String::new(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("readiness");
+    let provider_profile = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "provider_profile.active")
+        .expect("provider profile readiness");
+    let trust = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "external_source_trust.policy")
+        .expect("trust readiness");
+
+    assert!(provider_profile.evidence_json.contains("trust_policy_ref"));
+    assert!(trust.evidence_json.contains("provider.default"));
+    assert!(trust.evidence_json.contains("\"side_effects\":\"none\""));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

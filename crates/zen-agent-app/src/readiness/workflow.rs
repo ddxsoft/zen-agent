@@ -47,6 +47,8 @@ pub struct ProviderProfileReadinessInput {
     pub max_context_units: Option<u32>,
     pub auto_compact_threshold: Option<u32>,
     pub readiness_state: String,
+    pub trust_policy_ref: Option<String>,
+    pub trust_policy_state: Option<String>,
     pub reason_codes: Vec<String>,
 }
 
@@ -194,6 +196,7 @@ pub struct McpStaticReadinessInput {
     pub conflict_count: usize,
     pub server_states: Vec<String>,
     pub next_actions: Vec<String>,
+    pub trust_sources: Vec<ExternalSourceTrustReadinessSourceInput>,
 }
 
 pub fn build_basic_readiness_snapshot(input: BasicReadinessInput) -> Result<ReadinessSnapshot> {
@@ -361,6 +364,8 @@ pub fn build_provider_profile_readiness_check(
             "max_context_units": input.max_context_units,
             "auto_compact_threshold": input.auto_compact_threshold,
             "readiness_state": input.readiness_state,
+            "trust_policy_ref": input.trust_policy_ref,
+            "trust_policy_state": input.trust_policy_state,
             "reason_codes": input.reason_codes,
             "side_effects": "none",
         }),
@@ -430,9 +435,7 @@ pub fn build_external_source_trust_readiness_check(
     )
 }
 
-pub fn build_credential_readiness_check(
-    input: CredentialReadinessInput,
-) -> ReadinessCheckSnapshot {
+pub fn build_credential_readiness_check(input: CredentialReadinessInput) -> ReadinessCheckSnapshot {
     let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
         (
             ReadinessState::Blocked,
@@ -828,9 +831,7 @@ pub fn build_path_readiness_check(input: PathReadinessInput) -> ReadinessCheckSn
     )
 }
 
-pub fn build_mcp_static_readiness_check(
-    input: McpStaticReadinessInput,
-) -> ReadinessCheckSnapshot {
+pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> ReadinessCheckSnapshot {
     let (state, reason_code, message, next_action) = if input.invalid_count > 0 {
         (
             ReadinessState::Blocked,
@@ -875,6 +876,12 @@ pub fn build_mcp_static_readiness_check(
             "mcp_server_states": input.server_states,
             "mcp_static_check_side_effects": ReadinessSideEffectMode::None.as_str(),
             "mcp_next_actions": input.next_actions,
+            "mcp_trust_sources": input.trust_sources.iter().map(|source| serde_json::json!({
+                "source_kind": source.source_kind,
+                "source_id": source.source_id,
+                "readiness_state": source.readiness_state,
+                "reason_code": source.reason_code,
+            })).collect::<Vec<_>>(),
         }),
         next_action,
     )

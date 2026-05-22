@@ -8,10 +8,10 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 use tokio_stream::{
-    wrappers::{ReceiverStream, TcpListenerStream},
     Stream,
+    wrappers::{ReceiverStream, TcpListenerStream},
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
@@ -19,38 +19,23 @@ use zen_agent_adapters::{
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
 };
 use zen_agent_domain::{
-    CredentialKind, CredentialReference, CredentialScope, ProviderApiFormat, ProviderAuthSource,
-    ProviderModelDescriptor, ProviderProfile, ProviderProfileId, ProviderProfileName,
-    ProviderProfileReadinessState,
+    CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
+    ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
+    ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor, ProviderProfile,
+    ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState, SecretInjectionMode,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ProviderProfileStorePort, SwitchActiveModelRequest,
-    SwitchActiveProfileRequest,
+    ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyStorePort,
+    ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
-    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
-    channel_control_server::{ChannelControl, ChannelControlServer},
-    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
-    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
-    extension_control_server::{ExtensionControl, ExtensionControlServer},
-    health_control_server::{HealthControl, HealthControlServer},
-    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
-    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
-    profile_control_server::{ProfileControl, ProfileControlServer},
-    provider_control_server::{ProviderControl, ProviderControlServer},
-    runtime_control_server::{RuntimeControl, RuntimeControlServer},
-    session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
-    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
-    task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest,
@@ -148,6 +133,23 @@ use zen_agent_proto::control::{
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
 };
 
 #[derive(Debug, Clone)]
@@ -265,6 +267,7 @@ impl ControlPlaneGrpc {
         let initial_status = config.chat_model.provider_status();
         let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
         seed_default_provider_profile(&provider_profiles, &initial_status).await?;
+        seed_default_provider_trust_policy(&provider_profiles).await?;
         let provider_state = SwitchableChatModel {
             inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
             status: Arc::new(RwLock::new(initial_status)),
@@ -523,7 +526,7 @@ impl ExtensionControl for ControlPlaneGrpc {
             _ => {
                 return Err(tonic::Status::invalid_argument(
                     "unknown skill package state",
-                ))
+                ));
             }
         }
         .map_err(map_skill_package_error)?;
@@ -3231,8 +3234,36 @@ fn build_default_provider_profile_from_status(
         max_context_units,
         auto_compact_threshold(max_context_units),
         ProviderProfileReadinessState::Ready,
-        None,
+        Some("provider.default".to_owned()),
     )
+}
+
+async fn seed_default_provider_trust_policy(store: &SqliteRuntimeStateStore) -> Result<()> {
+    let source_id = ExternalSourceId::new("provider.default")?;
+    if store
+        .get_trust_policy_for_source(ExternalSourceKind::Provider, &source_id)
+        .await?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId(uuid::Uuid::new_v4()),
+        ExternalSourceKind::Provider,
+        source_id,
+        vec![CredentialScope::Provider],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Local],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        None,
+        Some("default-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )?;
+    store.upsert_trust_policy(policy).await?;
+    Ok(())
 }
 
 fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedProviderStatus {
@@ -3552,6 +3583,11 @@ fn provider_profile_readiness_input(
         max_context_units: Some(profile.max_context_units),
         auto_compact_threshold: Some(profile.auto_compact_threshold),
         readiness_state: profile.readiness_state.as_str().to_owned(),
+        trust_policy_ref: profile.trust_policy_ref.clone(),
+        trust_policy_state: profile
+            .trust_policy_ref
+            .as_ref()
+            .map(|_| "trusted".to_owned()),
         reason_codes: vec![],
     }
 }
@@ -3644,11 +3680,7 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 {
-        default
-    } else {
-        limit as usize
-    }
+    if limit == 0 { default } else { limit as usize }
 }
 
 fn optional_non_empty(value: String) -> Option<String> {

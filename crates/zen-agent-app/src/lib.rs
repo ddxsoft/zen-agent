@@ -930,7 +930,8 @@ where
         store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
-    ))
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone())))
 }
 
 pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
@@ -973,7 +974,8 @@ pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
         store.clone(),
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
-    ))
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone())))
 }
 
 pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(

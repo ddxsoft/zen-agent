@@ -137,6 +137,7 @@ fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> an
                         "bad:blocked".to_owned(),
                     ],
                     next_actions: vec!["Fix invalid MCP config bad.toml.".to_owned()],
+                    trust_sources: vec![],
                 },
             )],
         })?;
@@ -509,6 +510,81 @@ read_only = true
     assert!(mcp.evidence_json.contains("\"mcp_config_count\":1"));
     assert!(mcp.evidence_json.contains("\"mcp_enabled_count\":1"));
     assert!(mcp.evidence_json.contains("docs:ready_static"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_external_source_trust_without_runtime_side_effects() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let session = service.start_session().await?;
+    let before_events = service
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(session.session_id.clone()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+    let trust = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "external_source_trust.policy")
+        .expect("trust policy readiness");
+
+    assert_eq!(trust.category, "policy");
+    assert!(trust.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(trust.evidence_json.contains("provider.default"));
+    let after_events = service
+        .list_runtime_events_after(session.session_id.clone(), 0)
+        .await?;
+    assert_eq!(after_events.len(), before_events.len());
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_static_readiness_includes_trust_policy_state_for_configured_sources(
+) -> Result<()> {
+    let workspace = unique_workspace("mcp-trust-readiness")?;
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+display_name = "Docs Server"
+enabled = true
+transport = "stdio"
+command = "node"
+args = ["server.js"]
+env_keys = ["DOCS_TOKEN"]
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp readiness");
+    let trust = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "external_source_trust.policy")
+        .expect("trust readiness");
+
+    assert!(mcp.evidence_json.contains("docs:ready_static"));
+    assert!(mcp.evidence_json.contains("mcp.docs"));
+    assert!(trust.evidence_json.contains("mcp.docs"));
+    assert!(trust.evidence_json.contains("stdio"));
     Ok(())
 }
 
@@ -3014,6 +3090,8 @@ fn provider_profile_readiness_reports_active_profile_and_threshold() {
             max_context_units: Some(4_000),
             auto_compact_threshold: Some(3_000),
             readiness_state: "ready".to_owned(),
+            trust_policy_ref: Some("provider.default".to_owned()),
+            trust_policy_state: Some("trusted".to_owned()),
             reason_codes: vec![],
         },
     );
