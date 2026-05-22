@@ -1,5 +1,6 @@
 mod channels;
 mod compatibility;
+mod credential_pool;
 mod extensions;
 mod llm;
 mod mcp_catalog;
@@ -16,6 +17,7 @@ mod sqlite;
 pub struct InMemoryWorkspacePort;
 pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
+pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
 pub use extensions::{FilesystemSkillCatalog, StaticExtensionCatalog};
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_catalog::{
