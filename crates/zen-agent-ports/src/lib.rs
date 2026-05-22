@@ -11,6 +11,7 @@ mod credential_pool;
 mod extension_catalog;
 mod external_source_trust_store;
 mod gateway_binding_store;
+mod hook_registry;
 mod learning_store;
 mod memory_store;
 mod mcp_client;
@@ -55,6 +56,10 @@ pub use external_source_trust_store::{
     ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
+pub use hook_registry::{
+    HookEligibilityRequest, HookEligibilitySnapshot, HookLifecycleReadinessQuery,
+    HookLifecycleReadinessSnapshot, HookRegistryPort,
+};
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
 pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use mcp_client::{

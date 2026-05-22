@@ -9,6 +9,7 @@ mod credential;
 mod external_source_trust;
 mod extensions;
 mod gateway;
+mod hook;
 mod learning;
 mod llm;
 mod memory;
@@ -76,6 +77,10 @@ pub use extensions::{
     SkillPackageStateRecord,
 };
 pub use gateway::{GatewayBindingId, GatewaySessionBindingRecord};
+pub use hook::{
+    HookActionKind, HookAuditEvent, HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent,
+    HookName, HookSourceKind, HookState, HookTrustState,
+};
 pub use learning::{
     ExperienceExtractionStatus, ExperienceOutcome, ExperienceRecord, ExperienceRecordId,
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
