@@ -2778,7 +2778,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
         request: tonic::Request<GetReadinessRequest>,
     ) -> Result<tonic::Response<GetReadinessReply>, tonic::Status> {
         let request = request.into_inner();
-        let snapshot = self
+        let mut snapshot = self
             .session_runtime
             .get_readiness(zen_agent_app::ReadinessRequest {
                 session_id: request.session_id,
@@ -2789,6 +2789,26 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             })
             .await
             .map_err(map_session_runtime_error)?;
+        if let Some(profile) = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+        {
+            snapshot.checks.push(
+                zen_agent_app::build_provider_profile_readiness_check_for_test(
+                    provider_profile_readiness_input(&profile),
+                ),
+            );
+            snapshot = zen_agent_app::build_readiness_snapshot_for_test(
+                zen_agent_app::ReadinessBuildInput {
+                    workspace_id: snapshot.workspace_id,
+                    session_id: snapshot.session_id,
+                    checks: snapshot.checks,
+                },
+            )
+            .map_err(internal_error)?;
+        }
 
         Ok(tonic::Response::new(GetReadinessReply {
             snapshot: Some(map_readiness_snapshot(snapshot)),
@@ -3508,6 +3528,31 @@ fn map_provider_profile_snapshot(profile: &ProviderProfile) -> ProtoProviderProf
         auto_compact_threshold: snapshot.auto_compact_threshold,
         readiness_state: snapshot.readiness_state,
         trust_policy_ref: snapshot.trust_policy_ref,
+    }
+}
+
+fn provider_profile_readiness_input(
+    profile: &ProviderProfile,
+) -> zen_agent_app::ProviderProfileReadinessInput {
+    zen_agent_app::ProviderProfileReadinessInput {
+        active_profile_name: Some(profile.profile_name.as_str().to_owned()),
+        provider: Some(profile.provider.clone()),
+        api_format: Some(profile.api_format.as_str().to_owned()),
+        base_url_host_summary: profile.base_url_host_summary.clone(),
+        credential_ref: profile
+            .credential_ref
+            .as_ref()
+            .map(|credential_ref| credential_ref.as_str().to_owned()),
+        credential_state: None,
+        default_model: Some(profile.default_model.clone()),
+        active_model: Some(profile.active_model.clone()),
+        allowed_model_count: profile.allowed_models.len(),
+        tool_calls_state: profile.tool_calls_state.clone(),
+        streaming_state: profile.streaming_state.clone(),
+        max_context_units: Some(profile.max_context_units),
+        auto_compact_threshold: Some(profile.auto_compact_threshold),
+        readiness_state: profile.readiness_state.as_str().to_owned(),
+        reason_codes: vec![],
     }
 }
 

@@ -5,9 +5,9 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
-    CreateProviderProfileRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
-    ListModelsRequest, ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest,
-    SwitchModelRequest, SwitchProviderProfileRequest,
+    CreateProviderProfileRequest, GetProviderStatusRequest, GetReadinessRequest,
+    GetSessionDiagnosticsRequest, ListModelsRequest, ListProviderProfilesRequest,
+    StartSessionRequest, SubmitPromptRequest, SwitchModelRequest, SwitchProviderProfileRequest,
 };
 
 #[tokio::test]
@@ -268,6 +268,41 @@ async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<
         .status
         .expect("status");
     assert_eq!(status.active_model, "stub-alt");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_active_provider_profile_and_context_threshold() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+
+    let readiness = diagnostics
+        .get_readiness(GetReadinessRequest {
+            session_id: None,
+            prompt_text: String::new(),
+            skill_names: vec![],
+            shell_command: String::new(),
+            path: String::new(),
+        })
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("readiness");
+
+    let profile = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "provider_profile.active")
+        .expect("profile readiness");
+    assert_eq!(profile.category, "provider");
+    assert!(profile
+        .evidence_json
+        .contains("\"active_profile_name\":\"default\""));
+    assert!(profile.evidence_json.contains("\"auto_compact_threshold\""));
+    assert!(profile.evidence_json.contains("\"side_effects\":\"none\""));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
