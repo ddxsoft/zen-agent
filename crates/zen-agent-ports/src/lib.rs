@@ -7,6 +7,7 @@ mod channel_store;
 mod chat_model;
 mod compatibility;
 mod context_projection_store;
+mod credential_pool;
 mod extension_catalog;
 mod gateway_binding_store;
 mod learning_store;
@@ -41,6 +42,10 @@ pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
+pub use credential_pool::{
+    CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
+    CredentialReadinessQuery, CredentialReadinessSnapshot,
+};
 pub use extension_catalog::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };

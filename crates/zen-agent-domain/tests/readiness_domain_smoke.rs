@@ -11,6 +11,7 @@ fn readiness_state_string_values_are_stable() {
 fn readiness_check_category_string_values_are_stable() {
     assert_eq!(ReadinessCheckCategory::Profile.as_str(), "profile");
     assert_eq!(ReadinessCheckCategory::Provider.as_str(), "provider");
+    assert_eq!(ReadinessCheckCategory::Credential.as_str(), "credential");
     assert_eq!(ReadinessCheckCategory::Prompt.as_str(), "prompt");
     assert_eq!(ReadinessCheckCategory::Tools.as_str(), "tools");
     assert_eq!(ReadinessCheckCategory::Skills.as_str(), "skills");
@@ -25,4 +26,9 @@ fn readiness_check_category_string_values_are_stable() {
 #[test]
 fn readiness_side_effect_string_values_are_stable() {
     assert_eq!(ReadinessSideEffectMode::None.as_str(), "none");
+}
+
+#[test]
+fn readiness_credential_category_string_is_stable() {
+    assert_eq!(ReadinessCheckCategory::Credential.as_str(), "credential");
 }

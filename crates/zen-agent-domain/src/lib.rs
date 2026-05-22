@@ -5,6 +5,7 @@ mod budget;
 mod channel;
 mod compatibility;
 mod context_projection;
+mod credential;
 mod extensions;
 mod gateway;
 mod learning;
@@ -54,6 +55,10 @@ pub use context_projection::{
     CompressionLayer, CompressionTriggerReason, ProjectionLifecycleSource,
     SessionContextProjectionId, SessionContextProjectionRecord, ToolOutputContextProjectionId,
     ToolOutputContextProjectionRecord,
+};
+pub use credential::{
+    CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
+    CredentialReference, CredentialScope, CredentialSource, CredentialState,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
