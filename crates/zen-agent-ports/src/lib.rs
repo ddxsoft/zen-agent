@@ -9,6 +9,7 @@ mod compatibility;
 mod context_projection_store;
 mod credential_pool;
 mod extension_catalog;
+mod external_source_trust_store;
 mod gateway_binding_store;
 mod learning_store;
 mod memory_store;
@@ -49,6 +50,9 @@ pub use credential_pool::{
 };
 pub use extension_catalog::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+};
+pub use external_source_trust_store::{
+    ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use learning_store::{ExperienceRecordStorePort, LearningIntentStorePort};
