@@ -2,14 +2,18 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc,
+    Arc, Mutex, MutexGuard,
 };
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
-use zen_agent_adapters::{FilesystemSkillCatalog, SqliteRuntimeStateStore, StubChatModel};
+use zen_agent_adapters::{
+    CredentialDefinition, FilesystemSkillCatalog, LocalCredentialPool, SqliteRuntimeStateStore,
+    StubChatModel,
+};
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
-    CompressionLayer, ModelMessage, SessionId, SessionLifecycleState, SessionRecord,
+    CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ModelMessage,
+    SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort, SessionStorePort,
@@ -19,6 +23,12 @@ use zen_agent_ports::{
 use zen_agent_app::{
     build_basic_readiness_snapshot_for_test, BasicReadinessInput, ReadinessCheckSnapshot,
 };
+
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn env_lock() -> MutexGuard<'static, ()> {
+    ENV_LOCK.lock().expect("env lock poisoned")
+}
 
 #[test]
 fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<()> {
@@ -217,6 +227,51 @@ fn credential_readiness_evidence_lists_redacted_metadata_references() {
     assert!(check.evidence_json.contains("ZEN_AGENT_TEST_API_KEY"));
     assert!(check.evidence_json.contains("redacted"));
     assert!(!check.evidence_json.contains("sk-m2-secret-value"));
+}
+
+#[tokio::test]
+async fn readiness_uses_credential_pool_metadata_without_runtime_side_effects() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_M2_READY", "sk-m2-runtime-secret");
+    let db_url = temp_db_url("readiness-credential-pool");
+    let pool = LocalCredentialPool::new(vec![CredentialDefinition::env(
+        CredentialReference::new("provider.openai.default")?,
+        CredentialScope::Provider,
+        CredentialKind::ApiKey,
+        "ZEN_AGENT_TEST_M2_READY",
+    )]);
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url)
+        .await?
+        .with_credential_pool(std::sync::Arc::new(pool));
+    let started = service.start_session().await?;
+    let before_events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest {
+            session_id: Some(started.session_id.clone()),
+            ..zen_agent_app::ReadinessRequest::default()
+        })
+        .await?;
+    let credential = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "credential.metadata")
+        .expect("credential readiness check");
+
+    assert_eq!(credential.state, "ready");
+    assert!(credential.evidence_json.contains("provider.openai.default"));
+    assert!(credential.evidence_json.contains("ZEN_AGENT_TEST_M2_READY"));
+    assert!(credential.evidence_json.contains("redacted"));
+    assert!(!credential.evidence_json.contains("sk-m2-runtime-secret"));
+    assert_eq!(readiness.side_effects, "none");
+    let after_events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    assert_eq!(after_events.len(), before_events.len());
+    std::env::remove_var("ZEN_AGENT_TEST_M2_READY");
+    Ok(())
 }
 
 #[tokio::test]

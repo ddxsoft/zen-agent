@@ -55,7 +55,8 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
-    ContextProjectionStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
+    ExperienceRecordStorePort, ExtensionCatalogPort,
     GatewayBindingStorePort, LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort,
     McpClientPort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort, PromptGuardRequest,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
@@ -130,10 +131,10 @@ use crate::{
             build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
             build_provider_readiness_check, build_readiness_snapshot, build_shell_readiness_check,
             build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            CredentialReadinessInput, McpStaticReadinessInput, PathReadinessInput,
-            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput,
-            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+            CredentialReadinessInput, CredentialReadinessReferenceInput, McpStaticReadinessInput,
+            PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+            ProviderReadinessInput, ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput,
+            SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::{
@@ -402,6 +403,18 @@ struct ToolCompactionDiagnostics {
 }
 
 #[derive(Clone, Default)]
+struct OptionalCredentialPool(Option<Arc<dyn CredentialPoolPort>>);
+
+impl std::fmt::Debug for OptionalCredentialPool {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalCredentialPool")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
 struct OptionalMcpClient(Option<Arc<dyn McpClientPort>>);
 
 impl std::fmt::Debug for OptionalMcpClient {
@@ -467,6 +480,7 @@ pub struct SessionRuntimeAppService<
     workspace_root: PathBuf,
     session_tool_budget_limit: PersonalBudgetLimit,
     skill_attachment_policy_source: SkillAttachmentPolicySource,
+    credential_pool: OptionalCredentialPool,
     mcp_client: OptionalMcpClient,
 }
 
@@ -533,8 +547,14 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             workspace_root,
             session_tool_budget_limit,
             skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
+            credential_pool: OptionalCredentialPool::default(),
             mcp_client: OptionalMcpClient::default(),
         }
+    }
+
+    pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
+        self.credential_pool = OptionalCredentialPool(Some(credential_pool));
+        self
     }
 
     pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
@@ -813,7 +833,7 @@ where
             tool_prompt_requested,
         }));
         checks.push(build_credential_readiness_check(
-            self.load_credential_readiness_input(),
+            self.load_credential_readiness_input().await?,
         ));
         let tool_diagnostics = self.inspect_tool_diagnostics().await?;
         let requested_tool_visible = requested_tool_name.as_ref().is_some_and(|name| {
@@ -944,8 +964,52 @@ where
         })
     }
 
-    fn load_credential_readiness_input(&self) -> CredentialReadinessInput {
-        CredentialReadinessInput::default()
+    async fn load_credential_readiness_input(&self) -> Result<CredentialReadinessInput> {
+        let Some(pool) = self.credential_pool.0.as_ref() else {
+            return Ok(CredentialReadinessInput::default());
+        };
+        let snapshot = pool
+            .readiness_snapshot(CredentialReadinessQuery::default())
+            .await?;
+        Ok(CredentialReadinessInput {
+            total_count: snapshot.total_count,
+            configured_count: snapshot.configured_count,
+            missing_count: snapshot.missing_count,
+            invalid_count: snapshot.invalid_count,
+            disabled_count: snapshot.disabled_count,
+            setup_needed_count: snapshot.setup_needed_count,
+            missing_env_keys: snapshot
+                .references
+                .iter()
+                .filter_map(|item| item.missing_env_key.clone())
+                .collect(),
+            redaction_markers: snapshot
+                .references
+                .iter()
+                .map(|item| item.redaction_marker.clone())
+                .collect(),
+            reason_codes: snapshot
+                .references
+                .iter()
+                .filter_map(|item| item.reason_code.clone())
+                .collect(),
+            references: snapshot
+                .references
+                .into_iter()
+                .map(|item| CredentialReadinessReferenceInput {
+                    credential_ref: item.credential_ref.as_str().to_owned(),
+                    kind: item.kind.as_str().to_owned(),
+                    scope: item.scope.as_str().to_owned(),
+                    source: item.source.as_str().to_owned(),
+                    state: item.state.as_str().to_owned(),
+                    missing_env_key: item.missing_env_key,
+                    last_checked_at: item.last_checked_at,
+                    rotation_hint: item.rotation_hint,
+                    redaction_marker: item.redaction_marker,
+                    reason_code: item.reason_code,
+                })
+                .collect(),
+        })
     }
 
     fn load_mcp_static_readiness_input(&self) -> McpStaticReadinessInput {
