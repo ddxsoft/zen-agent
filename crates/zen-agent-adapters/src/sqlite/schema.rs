@@ -212,6 +212,31 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS external_source_trust_policies (
+            policy_id TEXT PRIMARY KEY,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            allowed_credential_scopes_json TEXT NOT NULL,
+            allowed_tool_permission_levels_json TEXT NOT NULL,
+            allowed_transports_json TEXT NOT NULL,
+            allow_network_egress INTEGER NOT NULL,
+            allow_local_process INTEGER NOT NULL,
+            secret_injection_mode TEXT NOT NULL,
+            diagnostics_visibility TEXT NOT NULL,
+            approval_requirement_override TEXT,
+            redaction_policy_ref TEXT,
+            readiness_state TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(source_kind, source_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_provider_profiles_single_active
         ON provider_profiles(is_active)
         WHERE is_active = 1;
