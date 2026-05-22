@@ -5,8 +5,9 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
-    GetProviderStatusRequest, GetSessionDiagnosticsRequest, ListModelsRequest, StartSessionRequest,
-    SubmitPromptRequest, SwitchModelRequest,
+    CreateProviderProfileRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
+    ListModelsRequest, ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest,
+    SwitchModelRequest, SwitchProviderProfileRequest,
 };
 
 #[tokio::test]
@@ -202,6 +203,71 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
         .status
         .expect("status");
     assert_eq!(status.active_model, "stub");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    let list = provider
+        .list_provider_profiles(ListProviderProfilesRequest {})
+        .await?
+        .into_inner();
+    assert_eq!(list.active_profile_name, "default");
+    assert!(list
+        .profiles
+        .iter()
+        .any(|profile| profile.profile_name == "default"));
+
+    let created = provider
+        .create_provider_profile(CreateProviderProfileRequest {
+            profile_json: serde_json::json!({
+                "profile_name": "backup-stub",
+                "provider": "stub",
+                "api_format": "stub",
+                "auth_source": "none",
+                "default_model": "stub",
+                "active_model": "stub-alt",
+                "allowed_models": [
+                    {"model":"stub","display_name":"Stub","max_context_units":8000,"supports_tools":true,"supports_streaming":true},
+                    {"model":"stub-alt","display_name":"Stub Alt","max_context_units":4000,"supports_tools":false,"supports_streaming":true}
+                ],
+                "max_context_units": 4000,
+                "auto_compact_threshold": 3000
+            })
+            .to_string(),
+        })
+        .await?
+        .into_inner()
+        .profile
+        .expect("created profile");
+    assert_eq!(created.profile_name, "backup-stub");
+    assert_eq!(created.active_model, "stub-alt");
+
+    let switched = provider
+        .switch_provider_profile(SwitchProviderProfileRequest {
+            profile_name: "backup-stub".to_owned(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(switched.previous_profile_name, "default");
+    assert_eq!(
+        switched.profile.expect("profile").profile_name,
+        "backup-stub"
+    );
+
+    let status = provider
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("status");
+    assert_eq!(status.active_model, "stub-alt");
 
     let _ = shutdown_tx.send(());
     server_task.await??;

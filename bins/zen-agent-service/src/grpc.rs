@@ -16,17 +16,23 @@ use tokio_stream::{
 use tonic::transport::Server;
 use zen_agent_adapters::{
     CredentialDefinition, FilesystemSkillCatalog, LocalCredentialPool, OpenAiCompatibleChatModel,
-    StaticCompatibilityCatalog, StubChatModel,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
-use zen_agent_domain::{CredentialKind, CredentialReference, CredentialScope};
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
 };
-use zen_agent_ports::ChatModelCapabilityMetadata;
-use zen_agent_ports::ChatModelPort;
+use zen_agent_domain::{
+    CredentialKind, CredentialReference, CredentialScope, ProviderApiFormat, ProviderAuthSource,
+    ProviderModelDescriptor, ProviderProfile, ProviderProfileId, ProviderProfileName,
+    ProviderProfileReadinessState,
+};
+use zen_agent_ports::{
+    ChatModelCapabilityMetadata, ChatModelPort, ProviderProfileStorePort, SwitchActiveModelRequest,
+    SwitchActiveProfileRequest,
+};
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
     autonomy_control_server::{AutonomyControl, AutonomyControlServer},
@@ -57,9 +63,9 @@ use zen_agent_proto::control::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
     CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateScheduleIntentReply, CreateScheduleIntentRequest, CreateStewardshipGoalReply,
-    CreateStewardshipGoalRequest, CreateWatchTriggerReply, CreateWatchTriggerRequest,
-    DecideAutonomyReply, DecideAutonomyRequest,
+    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
+    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
+    CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
@@ -78,11 +84,11 @@ use zen_agent_proto::control::{
     GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
     GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
-    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
-    ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
-    ImportSkillPackageRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
-    InterruptSessionReply, InterruptSessionRequest,
+    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
+    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -96,30 +102,31 @@ use zen_agent_proto::control::{
     ListExtensionsRequest, ListFollowUpsReply, ListFollowUpsRequest, ListGoalMemoryLinksReply,
     ListGoalMemoryLinksRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
     ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProfileFactsRequest, ListRememberedApprovalsReply,
-    ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
-    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
-    ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
+    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListScheduleIntentsReply, ListScheduleIntentsRequest, ListScheduledAutomationRunsReply,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
+    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot,
+    McpRuntimeDiagnosticsSnapshot, McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
     MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
     PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
     PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RejectChannelBindingReply, RejectChannelBindingRequest,
     RememberedApprovalDecisionSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
-    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply,
-    RespondApprovalRequest, ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest,
-    ResumeSessionReply, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
-    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
-    ReviewSkillCandidateRequest, RevokeDelegationScopeReply, RevokeDelegationScopeRequest,
-    RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
-    McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot, RuntimeEventSnapshot,
+    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest, ResumeSessionReply,
+    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
+    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, RuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
@@ -133,9 +140,9 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
     SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    TaskEventSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
-    TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
-    TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
+    SwitchProviderProfileReply, SwitchProviderProfileRequest, TaskEventSnapshot, TaskSnapshot,
+    TestChannelReply, TestChannelRequest, TestChannelTransportReply, TestChannelTransportRequest,
+    TickChannelDeliveryReply, TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
@@ -250,13 +257,17 @@ pub struct ControlPlaneGrpc {
     >,
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
+    provider_profiles: SqliteRuntimeStateStore,
 }
 
 impl ControlPlaneGrpc {
     pub async fn new(config: &ResolvedServiceConfig) -> Result<Self> {
+        let initial_status = config.chat_model.provider_status();
+        let provider_profiles = SqliteRuntimeStateStore::connect(&config.database_url).await?;
+        seed_default_provider_profile(&provider_profiles, &initial_status).await?;
         let provider_state = SwitchableChatModel {
             inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
-            status: Arc::new(RwLock::new(config.chat_model.provider_status())),
+            status: Arc::new(RwLock::new(initial_status)),
         };
         let session_runtime =
                 build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
@@ -276,6 +287,7 @@ impl ControlPlaneGrpc {
             session_runtime,
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
+            provider_profiles,
         })
     }
 
@@ -285,6 +297,18 @@ impl ControlPlaneGrpc {
             .read()
             .map(|status| status.clone())
             .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
+    }
+
+    async fn active_provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
+        if let Some(profile) = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+        {
+            return Ok(resolved_status_from_provider_profile(&profile));
+        }
+        self.provider_status()
     }
 }
 
@@ -1668,7 +1692,9 @@ impl ProviderControl for ControlPlaneGrpc {
         _request: tonic::Request<GetProviderStatusRequest>,
     ) -> Result<tonic::Response<GetProviderStatusReply>, tonic::Status> {
         Ok(tonic::Response::new(GetProviderStatusReply {
-            status: Some(map_provider_status_snapshot(self.provider_status()?)),
+            status: Some(map_provider_status_snapshot(
+                self.active_provider_status().await?,
+            )),
         }))
     }
 
@@ -1676,7 +1702,7 @@ impl ProviderControl for ControlPlaneGrpc {
         &self,
         _request: tonic::Request<ListModelsRequest>,
     ) -> Result<tonic::Response<ListModelsReply>, tonic::Status> {
-        let status = self.provider_status()?;
+        let status = self.active_provider_status().await?;
         Ok(tonic::Response::new(ListModelsReply {
             active_model: status.active_model,
             models: status
@@ -1692,14 +1718,38 @@ impl ProviderControl for ControlPlaneGrpc {
         request: tonic::Request<SwitchModelRequest>,
     ) -> Result<tonic::Response<SwitchModelReply>, tonic::Status> {
         let requested_model = request.into_inner().model;
-        let current_status = self.provider_status()?;
+        let current_profile = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?;
+        let current_status = current_profile
+            .as_ref()
+            .map(resolved_status_from_provider_profile)
+            .unwrap_or(self.provider_status()?);
         let selected = current_status
             .models
             .iter()
             .find(|entry| entry.model == requested_model)
             .cloned()
             .ok_or_else(|| tonic::Status::invalid_argument("requested model is not configured"))?;
-        let next_status = resolve_switched_provider_status(&current_status, &selected);
+        let next_status = if let Some(profile) = current_profile {
+            self.provider_profiles
+                .switch_active_model(SwitchActiveModelRequest {
+                    profile_name: profile.profile_name,
+                    model: requested_model,
+                })
+                .await
+                .map_err(|error| {
+                    tonic::Status::invalid_argument(format!(
+                        "requested model is not configured: {error}"
+                    ))
+                })?
+                .map(|profile| resolved_status_from_provider_profile(&profile))
+                .ok_or_else(|| tonic::Status::not_found("active provider profile not found"))?
+        } else {
+            resolve_switched_provider_status(&current_status, &selected)
+        };
         let next_model =
             build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
         {
@@ -1722,6 +1772,89 @@ impl ProviderControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(SwitchModelReply {
             status: Some(map_provider_status_snapshot(next_status)),
             previous_model: current_status.active_model,
+        }))
+    }
+
+    async fn list_provider_profiles(
+        &self,
+        _request: tonic::Request<ListProviderProfilesRequest>,
+    ) -> Result<tonic::Response<ListProviderProfilesReply>, tonic::Status> {
+        let profiles = self
+            .provider_profiles
+            .list_provider_profiles()
+            .await
+            .map_err(internal_error)?;
+        let active_profile_name = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+            .map(|profile| profile.profile_name.as_str().to_owned())
+            .unwrap_or_default();
+        Ok(tonic::Response::new(ListProviderProfilesReply {
+            active_profile_name,
+            profiles: profiles.iter().map(map_provider_profile_snapshot).collect(),
+        }))
+    }
+
+    async fn create_provider_profile(
+        &self,
+        request: tonic::Request<CreateProviderProfileRequest>,
+    ) -> Result<tonic::Response<CreateProviderProfileReply>, tonic::Status> {
+        let profile = provider_profile_from_json(&request.into_inner().profile_json)
+            .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+        let profile = self
+            .provider_profiles
+            .upsert_provider_profile(profile)
+            .await
+            .map_err(internal_error)?;
+        Ok(tonic::Response::new(CreateProviderProfileReply {
+            profile: Some(map_provider_profile_snapshot(&profile)),
+        }))
+    }
+
+    async fn switch_provider_profile(
+        &self,
+        request: tonic::Request<SwitchProviderProfileRequest>,
+    ) -> Result<tonic::Response<SwitchProviderProfileReply>, tonic::Status> {
+        let previous_profile_name = self
+            .provider_profiles
+            .get_active_provider_profile()
+            .await
+            .map_err(internal_error)?
+            .map(|profile| profile.profile_name.as_str().to_owned())
+            .unwrap_or_default();
+        let profile_name = ProviderProfileName::new(request.into_inner().profile_name)
+            .map_err(|error| tonic::Status::invalid_argument(error.to_string()))?;
+        let profile = self
+            .provider_profiles
+            .switch_active_provider_profile(SwitchActiveProfileRequest { profile_name })
+            .await
+            .map_err(internal_error)?
+            .ok_or_else(|| tonic::Status::not_found("provider profile not found"))?;
+        let next_status = resolved_status_from_provider_profile(&profile);
+        let next_model =
+            build_chat_model_from_provider_status(&next_status).map_err(internal_error)?;
+        {
+            let mut model = self
+                .provider_state
+                .inner
+                .write()
+                .map_err(|_| tonic::Status::internal("chat model lock poisoned"))?;
+            *model = next_model;
+        }
+        {
+            let mut status = self
+                .provider_state
+                .status
+                .write()
+                .map_err(|_| tonic::Status::internal("provider status lock poisoned"))?;
+            *status = next_status;
+        }
+
+        Ok(tonic::Response::new(SwitchProviderProfileReply {
+            profile: Some(map_provider_profile_snapshot(&profile)),
+            previous_profile_name,
         }))
     }
 }
@@ -3031,6 +3164,159 @@ fn build_chat_model_from_provider_status(
     }
 }
 
+async fn seed_default_provider_profile(
+    store: &SqliteRuntimeStateStore,
+    status: &ResolvedProviderStatus,
+) -> Result<()> {
+    if store.get_active_provider_profile().await?.is_some() {
+        return Ok(());
+    }
+    let profile = build_default_provider_profile_from_status(status)?;
+    store.upsert_provider_profile(profile).await?;
+    Ok(())
+}
+
+fn build_default_provider_profile_from_status(
+    status: &ResolvedProviderStatus,
+) -> Result<ProviderProfile> {
+    let max_context_units = status.max_context_units.unwrap_or(8_000);
+    let credential_ref = status
+        .api_key_env
+        .as_ref()
+        .map(|_| CredentialReference::new("provider.openai-compatible.default"))
+        .transpose()?;
+    ProviderProfile::new(
+        ProviderProfileId(uuid::Uuid::new_v4()),
+        ProviderProfileName::new("default")?,
+        status.provider.clone(),
+        api_format_from_provider(&status.provider)?,
+        if credential_ref.is_some() {
+            ProviderAuthSource::CredentialRef
+        } else {
+            ProviderAuthSource::None
+        },
+        credential_ref,
+        status.base_url.clone(),
+        status.active_model.clone(),
+        status.active_model.clone(),
+        status
+            .models
+            .iter()
+            .map(provider_model_descriptor_from_resolved)
+            .collect(),
+        status.tool_calls_state.clone(),
+        status.tool_calls_unsupported_reason.clone(),
+        status.streaming_state.clone(),
+        status.streaming_unsupported_reason.clone(),
+        max_context_units,
+        auto_compact_threshold(max_context_units),
+        ProviderProfileReadinessState::Ready,
+        None,
+    )
+}
+
+fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedProviderStatus {
+    let active = profile.active_model_descriptor();
+    ResolvedProviderStatus {
+        provider: profile.provider.clone(),
+        active_model: profile.active_model.clone(),
+        base_url: profile.base_url.clone(),
+        api_key_env: profile
+            .credential_ref
+            .as_ref()
+            .map(|credential_ref| credential_ref.as_str().to_owned()),
+        timeout_secs: 30,
+        streaming: active
+            .map(|model| model.supports_streaming)
+            .unwrap_or(profile.streaming_state == "supported"),
+        tool_calls: active
+            .map(|model| model.supports_tools)
+            .unwrap_or(profile.tool_calls_state == "supported"),
+        streaming_state: active
+            .map(|model| model.streaming_state.clone())
+            .unwrap_or_else(|| profile.streaming_state.clone()),
+        streaming_unsupported_reason: active
+            .and_then(|model| model.streaming_unsupported_reason.clone())
+            .or_else(|| profile.streaming_unsupported_reason.clone()),
+        tool_calls_state: active
+            .map(|model| model.tool_calls_state.clone())
+            .unwrap_or_else(|| profile.tool_calls_state.clone()),
+        tool_calls_unsupported_reason: active
+            .and_then(|model| model.tool_calls_unsupported_reason.clone())
+            .or_else(|| profile.tool_calls_unsupported_reason.clone()),
+        max_context_units: active
+            .and_then(|model| model.max_context_units)
+            .or(Some(profile.max_context_units)),
+        unsupported_feature_reason: None,
+        models: profile
+            .allowed_models
+            .iter()
+            .map(resolved_model_entry_from_provider_descriptor)
+            .collect(),
+    }
+}
+
+fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
+    let value: serde_json::Value = serde_json::from_str(value)?;
+    let profile_name = string_field(&value, "profile_name")?;
+    let provider = string_field(&value, "provider")?;
+    let api_format = string_field(&value, "api_format")?;
+    let auth_source = string_field(&value, "auth_source")?;
+    let credential_ref = value
+        .get("credential_ref")
+        .and_then(|value| value.as_str())
+        .map(CredentialReference::new)
+        .transpose()?;
+    let allowed_models = value
+        .get("allowed_models")
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| anyhow::anyhow!("allowed_models must be an array"))?
+        .iter()
+        .map(provider_model_descriptor_from_json)
+        .collect::<Result<Vec<_>>>()?;
+    let max_context_units = u32_field(&value, "max_context_units")?;
+    ProviderProfile::new(
+        ProviderProfileId(uuid::Uuid::new_v4()),
+        ProviderProfileName::new(profile_name)?,
+        provider,
+        parse_provider_api_format(&api_format)?,
+        parse_provider_auth_source(&auth_source)?,
+        credential_ref,
+        value
+            .get("base_url")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        string_field(&value, "default_model")?,
+        string_field(&value, "active_model")?,
+        allowed_models,
+        value
+            .get("tool_calls_state")
+            .and_then(|value| value.as_str())
+            .unwrap_or("supported")
+            .to_owned(),
+        value
+            .get("tool_calls_unsupported_reason")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        value
+            .get("streaming_state")
+            .and_then(|value| value.as_str())
+            .unwrap_or("supported")
+            .to_owned(),
+        value
+            .get("streaming_unsupported_reason")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+        max_context_units,
+        u32_field(&value, "auto_compact_threshold")?,
+        ProviderProfileReadinessState::Ready,
+        value
+            .get("trust_policy_ref")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned),
+    )
+}
+
 fn resolve_switched_provider_status(
     current: &ResolvedProviderStatus,
     selected: &ResolvedModelEntry,
@@ -3045,6 +3331,125 @@ fn resolve_switched_provider_status(
     next.tool_calls_unsupported_reason = selected.tool_calls_unsupported_reason.clone();
     next.max_context_units = selected.max_context_units;
     next
+}
+
+fn provider_model_descriptor_from_resolved(entry: &ResolvedModelEntry) -> ProviderModelDescriptor {
+    let mut descriptor = ProviderModelDescriptor::new(
+        entry.model.clone(),
+        entry.display_name.clone(),
+        entry.max_context_units,
+        entry.supports_tools,
+        entry.supports_streaming,
+    );
+    descriptor.tool_calls_state = entry.tool_calls_state.clone();
+    descriptor.tool_calls_unsupported_reason = entry.tool_calls_unsupported_reason.clone();
+    descriptor.streaming_state = entry.streaming_state.clone();
+    descriptor.streaming_unsupported_reason = entry.streaming_unsupported_reason.clone();
+    descriptor
+}
+
+fn resolved_model_entry_from_provider_descriptor(
+    entry: &ProviderModelDescriptor,
+) -> ResolvedModelEntry {
+    ResolvedModelEntry {
+        model: entry.model.clone(),
+        display_name: entry.display_name.clone(),
+        max_context_units: entry.max_context_units,
+        supports_tools: entry.supports_tools,
+        supports_streaming: entry.supports_streaming,
+        tool_calls_state: entry.tool_calls_state.clone(),
+        tool_calls_unsupported_reason: entry.tool_calls_unsupported_reason.clone(),
+        streaming_state: entry.streaming_state.clone(),
+        streaming_unsupported_reason: entry.streaming_unsupported_reason.clone(),
+    }
+}
+
+fn provider_model_descriptor_from_json(
+    value: &serde_json::Value,
+) -> Result<ProviderModelDescriptor> {
+    let supports_tools = bool_field(value, "supports_tools")?;
+    let supports_streaming = bool_field(value, "supports_streaming")?;
+    let mut descriptor = ProviderModelDescriptor::new(
+        string_field(value, "model")?,
+        string_field(value, "display_name")?,
+        value
+            .get("max_context_units")
+            .and_then(|value| value.as_u64())
+            .map(u64_to_u32)
+            .transpose()?,
+        supports_tools,
+        supports_streaming,
+    );
+    if let Some(reason) = value
+        .get("tool_calls_unsupported_reason")
+        .and_then(|value| value.as_str())
+    {
+        descriptor.tool_calls_unsupported_reason = Some(reason.to_owned());
+    }
+    if let Some(reason) = value
+        .get("streaming_unsupported_reason")
+        .and_then(|value| value.as_str())
+    {
+        descriptor.streaming_unsupported_reason = Some(reason.to_owned());
+    }
+    Ok(descriptor)
+}
+
+fn api_format_from_provider(provider: &str) -> Result<ProviderApiFormat> {
+    match provider {
+        "stub" => Ok(ProviderApiFormat::Stub),
+        "openai-compatible" | "openai_compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        _ => Err(anyhow::anyhow!("unsupported provider profile api format")),
+    }
+}
+
+fn parse_provider_api_format(value: &str) -> Result<ProviderApiFormat> {
+    match value {
+        "stub" => Ok(ProviderApiFormat::Stub),
+        "openai_compatible" | "openai-compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        _ => Err(anyhow::anyhow!("unknown provider api_format: {value}")),
+    }
+}
+
+fn parse_provider_auth_source(value: &str) -> Result<ProviderAuthSource> {
+    match value {
+        "none" => Ok(ProviderAuthSource::None),
+        "credential_ref" => Ok(ProviderAuthSource::CredentialRef),
+        _ => Err(anyhow::anyhow!("unknown provider auth_source: {value}")),
+    }
+}
+
+fn auto_compact_threshold(max_context_units: u32) -> u32 {
+    let threshold = max_context_units.saturating_mul(3) / 4;
+    threshold.clamp(1, max_context_units.saturating_sub(1).max(1))
+}
+
+fn string_field(value: &serde_json::Value, field: &str) -> Result<String> {
+    value
+        .get(field)
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a string"))
+}
+
+fn bool_field(value: &serde_json::Value, field: &str) -> Result<bool> {
+    value
+        .get(field)
+        .and_then(|value| value.as_bool())
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a bool"))
+}
+
+fn u32_field(value: &serde_json::Value, field: &str) -> Result<u32> {
+    value
+        .get(field)
+        .and_then(|value| value.as_u64())
+        .map(u64_to_u32)
+        .transpose()?
+        .ok_or_else(|| anyhow::anyhow!("{field} must be a u32"))
+}
+
+fn u64_to_u32(value: u64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| anyhow::anyhow!("u32 value out of range: {value}"))
 }
 
 fn internal_error(error: anyhow::Error) -> tonic::Status {
@@ -3079,6 +3484,30 @@ fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatu
         streaming_unsupported_reason: status.streaming_unsupported_reason,
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+    }
+}
+
+fn map_provider_profile_snapshot(profile: &ProviderProfile) -> ProtoProviderProfileSnapshot {
+    let snapshot = zen_agent_app::build_provider_profile_snapshot(profile);
+    ProtoProviderProfileSnapshot {
+        profile_id: snapshot.profile_id,
+        profile_name: snapshot.profile_name,
+        provider: snapshot.provider,
+        api_format: snapshot.api_format,
+        auth_source: snapshot.auth_source,
+        credential_ref: snapshot.credential_ref,
+        base_url_host_summary: snapshot.base_url_host_summary,
+        default_model: snapshot.default_model,
+        active_model: snapshot.active_model,
+        allowed_model_count: snapshot.allowed_model_count,
+        tool_calls_state: snapshot.tool_calls_state,
+        tool_calls_unsupported_reason: snapshot.tool_calls_unsupported_reason,
+        streaming_state: snapshot.streaming_state,
+        streaming_unsupported_reason: snapshot.streaming_unsupported_reason,
+        max_context_units: snapshot.max_context_units,
+        auto_compact_threshold: snapshot.auto_compact_threshold,
+        readiness_state: snapshot.readiness_state,
+        trust_policy_ref: snapshot.trust_policy_ref,
     }
 }
 
@@ -3933,7 +4362,9 @@ fn map_tool_diagnostics_snapshot(
                 reason: conflict.reason,
             })
             .collect(),
-        mcp_runtime: snapshot.mcp_runtime.map(map_mcp_runtime_diagnostics_snapshot),
+        mcp_runtime: snapshot
+            .mcp_runtime
+            .map(map_mcp_runtime_diagnostics_snapshot),
     }
 }
 

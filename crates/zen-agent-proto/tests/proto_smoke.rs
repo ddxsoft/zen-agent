@@ -13,28 +13,30 @@ use zen_agent_proto::control::{
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
     GetProfileFactReply, GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply,
-    GetReadinessRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest,
-    GetSessionReply, GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
+    GetReadinessRequest, GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply,
+    GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptReply,
     GetSessionTranscriptRequest, GetSkillCandidateReply, GetSkillCandidateRequest,
     GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest,
     HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
     InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
-    ListLearningIntentsReply, ListLearningIntentsRequest, ListMemoryEvidenceReply,
-    ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest, ListProfileFactsReply,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
-    ProfileFactSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
+    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
+    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProviderProfilesReply, ListScheduledAutomationRunsReply,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply, MemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
     ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
     ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
     ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
     ScheduledAutomationRunSnapshot, SetSkillPackageStateReply, SetSkillPackageStateRequest,
     SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
     SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest, TaskSnapshot,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
+    SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
+    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply,
 };
 
 #[test]
@@ -907,6 +909,40 @@ fn proto_exposes_m4_provider_control_contract() {
 }
 
 #[test]
+fn provider_profile_proto_contract_supports_named_profiles() {
+    let profile = ProviderProfileSnapshot {
+        profile_id: "00000000-0000-0000-0000-000000000061".to_owned(),
+        profile_name: "local-stub".to_owned(),
+        provider: "stub".to_owned(),
+        api_format: "stub".to_owned(),
+        auth_source: "none".to_owned(),
+        credential_ref: None,
+        base_url_host_summary: None,
+        default_model: "stub".to_owned(),
+        active_model: "stub".to_owned(),
+        allowed_model_count: 2,
+        tool_calls_state: "supported".to_owned(),
+        streaming_state: "supported".to_owned(),
+        max_context_units: 8000,
+        auto_compact_threshold: 6000,
+        readiness_state: "ready".to_owned(),
+        trust_policy_ref: None,
+        ..Default::default()
+    };
+    let list = ListProviderProfilesReply {
+        active_profile_name: "local-stub".to_owned(),
+        profiles: vec![profile.clone()],
+    };
+    assert_eq!(list.profiles[0].profile_name, "local-stub");
+    let _ = zen_agent_proto::control::CreateProviderProfileRequest {
+        profile_json: "{}".to_owned(),
+    };
+    let _ = SwitchProviderProfileRequest {
+        profile_name: "local-stub".to_owned(),
+    };
+}
+
+#[test]
 fn proto_exposes_v032_m1_capability_taxonomy_contract() {
     let status = ProviderStatusSnapshot {
         provider: "openai-compatible".to_owned(),
@@ -1018,11 +1054,7 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
     let tool_diagnostics = reply.tool_diagnostics.unwrap();
     assert_eq!(tool_diagnostics.registered_tool_count, 8);
     assert_eq!(
-        tool_diagnostics
-            .mcp_runtime
-            .expect("mcp runtime")
-            .servers[0]
-            .server_id,
+        tool_diagnostics.mcp_runtime.expect("mcp runtime").servers[0].server_id,
         "docs"
     );
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
@@ -1070,7 +1102,10 @@ fn proto_exposes_v0_6_1_m3_readiness_contract() {
     assert_eq!(request.skill_names, vec!["skill.safe-execution".to_owned()]);
     let snapshot = reply.snapshot.expect("snapshot");
     assert_eq!(snapshot.overall_state, "blocked");
-    assert_eq!(snapshot.checks[0].evidence_json, r#"{"normalized_path_hint":".env"}"#);
+    assert_eq!(
+        snapshot.checks[0].evidence_json,
+        r#"{"normalized_path_hint":".env"}"#
+    );
     assert_eq!(snapshot.side_effects, "none");
 }
 
