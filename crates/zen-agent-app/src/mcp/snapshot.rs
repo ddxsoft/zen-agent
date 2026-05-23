@@ -15,8 +15,14 @@ pub struct McpResourceReadSnapshot {
 pub struct McpServerDiagnosticsSnapshot {
     pub server_id: String,
     pub connection_state: String,
+    pub catalog_state: String,
+    pub trust_state: Option<String>,
+    pub read_only: bool,
     pub tool_count: u32,
     pub resource_count: u32,
+    pub conflict_owners: Vec<String>,
+    pub reason_code: Option<String>,
+    pub degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +30,11 @@ pub struct McpResourceReadOutcomeSnapshot {
     pub server_id: String,
     pub normalized_resource_uri: String,
     pub outcome: String,
+    pub original_bytes: u32,
     pub returned_bytes: u32,
     pub truncated: bool,
     pub reason_code: String,
+    pub truncation_reason_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,9 +43,11 @@ pub struct McpToolInvokeOutcomeSnapshot {
     pub normalized_tool_name: String,
     pub raw_tool_name: String,
     pub outcome: String,
+    pub original_bytes: u32,
     pub returned_bytes: u32,
     pub truncated: bool,
     pub reason_code: String,
+    pub truncation_reason_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
