@@ -337,3 +337,45 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
     assert!(mcp.model_visible);
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility() -> Result<()> {
+    let docs = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "shared".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        tools: vec![McpToolDescriptor {
+            name: "search".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: "{}".to_owned(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let shadow = zen_agent_adapters::ToolRegistrySource {
+        source_name: "mcp:shared-shadow".to_owned(),
+        tools: docs.source.tools.clone(),
+    };
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        std::env::temp_dir().join(format!("zen-agent-mcp-conflict-{}", uuid::Uuid::new_v4())),
+        vec![docs.source, shadow],
+    )
+    .await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    assert_eq!(diagnostics.conflict_count, 1);
+    assert!(!diagnostics
+        .tools
+        .iter()
+        .any(|tool| tool.name == "mcp.shared.search" && tool.model_visible));
+    let mcp = diagnostics.mcp_runtime.expect("mcp diagnostics");
+    assert_eq!(mcp.conflict_count, 1);
+    assert_eq!(mcp.servers[0].catalog_state, "conflicted");
+    assert_eq!(
+        mcp.servers[0].reason_code.as_deref(),
+        Some("mcp.catalog.conflict")
+    );
+    Ok(())
+}
