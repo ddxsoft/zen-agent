@@ -241,3 +241,33 @@ fn skill_package_management_contract_tracks_state_and_bounded_file_view() {
     assert_eq!(view.relative_path, "SKILL.md");
     assert!(!view.truncated);
 }
+
+#[test]
+fn skill_package_readiness_reason_code_strings_are_stable() {
+    use zen_agent_domain::SkillPackageReadinessReasonCode;
+
+    assert_eq!(
+        SkillPackageReadinessReasonCode::Ready.as_str(),
+        "skill.package.ready"
+    );
+    assert_eq!(
+        SkillPackageReadinessReasonCode::SetupNeeded.as_str(),
+        "skill.package.setup_needed"
+    );
+    assert_eq!(
+        SkillPackageReadinessReasonCode::Disabled.as_str(),
+        "skill.package.disabled"
+    );
+    assert_eq!(
+        SkillPackageReadinessReasonCode::BlockedScan.as_str(),
+        "skill.package.blocked_scan"
+    );
+    assert_eq!(
+        SkillPackageReadinessReasonCode::ScriptWarning.as_str(),
+        "skill.package.script_warning"
+    );
+    assert_eq!(
+        SkillPackageReadinessReasonCode::PromptContextSourceOnly.as_str(),
+        "skill.package.prompt_context_source_only"
+    );
+}

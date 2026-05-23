@@ -430,6 +430,12 @@ impl ExtensionControl for ControlPlaneGrpc {
                         .latest_evidence_reason_code
                         .unwrap_or_default(),
                     latest_evidence_reason: package.latest_evidence_reason.unwrap_or_default(),
+                    reason_code: package.reason_code,
+                    attach_decision: package.attach_decision,
+                    script_warning_count: package.script_warning_count,
+                    unsafe_linked_file_count: package.unsafe_linked_file_count,
+                    oversized_linked_file_count: package.oversized_linked_file_count,
+                    redaction_marker: package.redaction_marker,
                 })
                 .collect(),
         }))
@@ -482,6 +488,12 @@ impl ExtensionControl for ControlPlaneGrpc {
                     .latest_evidence_reason_code
                     .unwrap_or_default(),
                 latest_evidence_reason: package.latest_evidence_reason.unwrap_or_default(),
+                reason_code: package.reason_code,
+                attach_decision: package.attach_decision,
+                script_warning_count: package.script_warning_count,
+                unsafe_linked_file_count: package.unsafe_linked_file_count,
+                oversized_linked_file_count: package.oversized_linked_file_count,
+                redaction_marker: package.redaction_marker,
             }),
         }))
     }

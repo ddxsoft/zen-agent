@@ -151,6 +151,8 @@ async fn session_facade_submit_prompt_with_skills_attaches_skill_context_before_
     let captured = service.session().captured_messages_for_test();
     assert!(captured[0].content.contains("Loaded skill blocks:"));
     assert!(captured[0].content.contains("skill.safe-execution"));
+    assert!(!captured[0].content.contains("scripts/setup.ps1 content"));
+    assert!(!captured[0].content.contains("SECRET_VALUE"));
     Ok(())
 }
 

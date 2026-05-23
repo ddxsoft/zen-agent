@@ -664,6 +664,12 @@ pub struct SkillPackageSummarySnapshot {
     pub is_attachable: bool,
     pub readiness_state: String,
     pub linked_file_count: u32,
+    pub reason_code: String,
+    pub attach_decision: String,
+    pub script_warning_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -694,6 +700,12 @@ pub struct SkillPackageInspectSnapshot {
     pub scan_reasons: Vec<String>,
     pub is_attachable: bool,
     pub linked_files: Vec<SkillPackageLinkedFileSnapshot>,
+    pub reason_code: String,
+    pub attach_decision: String,
+    pub script_warning_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1579,6 +1591,12 @@ pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSum
             is_attachable: package.is_attachable,
             readiness_state: package.readiness_state,
             linked_file_count: package.linked_file_count,
+            reason_code: package.reason_code,
+            attach_decision: package.attach_decision,
+            script_warning_count: package.script_warning_count,
+            unsafe_linked_file_count: package.unsafe_linked_file_count,
+            oversized_linked_file_count: package.oversized_linked_file_count,
+            redaction_marker: package.redaction_marker,
         })
         .collect())
 }
@@ -1622,6 +1640,12 @@ pub async fn inspect_skill_package(
                 reasons: file.reasons,
             })
             .collect(),
+        reason_code: package.reason_code,
+        attach_decision: package.attach_decision,
+        script_warning_count: package.script_warning_count,
+        unsafe_linked_file_count: package.unsafe_linked_file_count,
+        oversized_linked_file_count: package.oversized_linked_file_count,
+        redaction_marker: package.redaction_marker,
     })
 }
 

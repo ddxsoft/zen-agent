@@ -76,7 +76,8 @@ pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
 pub use extensions::snapshot::{
-    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
+    ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot,
+    SkillPackageReadinessPackageSnapshot, SkillPackageReadinessSnapshot, SkillSnapshot,
 };
 pub use external_source_trust::{
     build_external_source_trust_policy_snapshot, build_trust_readiness_source,
@@ -89,8 +90,9 @@ pub use hook::{
 pub use learning::snapshot::{
     ExperienceRecordSnapshot, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ProfileFactSnapshot, SkillCandidateContentBlockSnapshot,
-    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillPackageExportSnapshot,
-    SkillRegistryEntrySnapshot, SkillVersionSnapshot,
+    SkillCandidateSnapshot, SkillCandidateSourceSnapshot, SkillLifecycleReadinessEntrySnapshot,
+    SkillLifecycleReadinessSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
+    SkillVersionSnapshot,
 };
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
@@ -116,6 +118,8 @@ pub use readiness::workflow::{
     build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
     build_shell_readiness_check as build_shell_readiness_check_for_test,
+    build_skill_lifecycle_readiness_check as build_skill_lifecycle_readiness_check_for_test,
+    build_skill_package_catalog_readiness_check as build_skill_package_catalog_readiness_check_for_test,
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
     readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
@@ -124,8 +128,8 @@ pub use readiness::workflow::{
     McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
     McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
     PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
-    ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
-    ToolReadinessInput,
+    ReadinessBuildInput, ShellReadinessInput, SkillLifecycleReadinessCheckInput,
+    SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

@@ -2717,6 +2717,14 @@ async fn grpc_get_readiness_returns_m3_shell_path_snapshot() -> Result<()> {
     assert!(snapshot
         .checks
         .iter()
+        .any(|check| check.check_id == "skills.packages"));
+    assert!(snapshot
+        .checks
+        .iter()
+        .any(|check| check.check_id == "skills.lifecycle"));
+    assert!(snapshot
+        .checks
+        .iter()
         .any(|check| check.reason_code == "readiness.path.sensitive_path"));
 
     let _ = shutdown_tx.send(());

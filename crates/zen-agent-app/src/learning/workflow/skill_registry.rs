@@ -1,13 +1,19 @@
+use std::collections::BTreeSet;
+
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     SkillCandidate, SkillContextBlock, SkillFilesystemProvenance, SkillFilesystemProvenanceKind,
-    SkillPackageDescriptor, SkillRegistryEntry, SkillRegistryEntryId, SkillVersion,
-    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
+    SkillLifecycleReadinessReasonCode, SkillPackageDescriptor, SkillRegistryEntry,
+    SkillRegistryEntryId, SkillVersion, SkillVersionEffectiveness, SkillVersionId,
+    SkillVersionRolloutState,
 };
 
-use crate::learning::snapshot::{SkillRegistryEntrySnapshot, SkillVersionSnapshot};
+use crate::learning::snapshot::{
+    SkillCandidateSnapshot, SkillLifecycleReadinessEntrySnapshot, SkillLifecycleReadinessSnapshot,
+    SkillRegistryEntrySnapshot, SkillVersionSnapshot,
+};
 
 pub(crate) fn build_skill_registry_entry_snapshot(
     entry: SkillRegistryEntry,
@@ -72,6 +78,168 @@ pub(crate) fn build_skill_version_snapshot(version: SkillVersion) -> SkillVersio
         operator_correction_count: version.effectiveness.operator_correction_count,
         latest_outcome: version.effectiveness.latest_outcome,
     }
+}
+
+pub(crate) fn build_skill_lifecycle_readiness_snapshot_from_snapshots(
+    candidates: Vec<SkillCandidateSnapshot>,
+    entries: Vec<SkillRegistryEntrySnapshot>,
+) -> SkillLifecycleReadinessSnapshot {
+    let mut snapshot = SkillLifecycleReadinessSnapshot::default();
+    let mut reason_codes = BTreeSet::new();
+    let mut latest_evidence = None;
+
+    for candidate in candidates {
+        match candidate.state.as_str() {
+            "PROPOSED" => snapshot.candidate_proposed_count += 1,
+            "NEEDS_REVIEW" => snapshot.candidate_needs_review_count += 1,
+            "ACCEPTED" => snapshot.candidate_accepted_count += 1,
+            "REJECTED" => snapshot.candidate_rejected_count += 1,
+            _ => {}
+        }
+    }
+    if snapshot.candidate_needs_review_count > 0 {
+        reason_codes.insert(
+            SkillLifecycleReadinessReasonCode::ReviewNeeded
+                .as_str()
+                .to_owned(),
+        );
+    }
+
+    for entry in entries {
+        match entry.state.as_str() {
+            "ACTIVE" => snapshot.active_entry_count += 1,
+            "DISABLED" => snapshot.disabled_entry_count += 1,
+            "RETIRED" => snapshot.retired_entry_count += 1,
+            _ => {}
+        }
+
+        let active_version_count = entry
+            .versions
+            .iter()
+            .filter(|version| version.rollout_state == "ACTIVE")
+            .count() as u32;
+        let inactive_version_count = entry
+            .versions
+            .iter()
+            .filter(|version| version.rollout_state == "INACTIVE")
+            .count() as u32;
+        let rolled_back_version_count = entry
+            .versions
+            .iter()
+            .filter(|version| version.rollout_state == "ROLLED_BACK")
+            .count() as u32;
+        let filesystem_imported_version_count = entry
+            .versions
+            .iter()
+            .filter(|version| {
+                version.filesystem_provenance_kind.as_deref() == Some("IMPORTED_PACKAGE")
+            })
+            .count() as u32;
+        let inactive_imported_filesystem_version_count = entry
+            .versions
+            .iter()
+            .filter(|version| {
+                version.rollout_state == "INACTIVE"
+                    && version.filesystem_provenance_kind.as_deref() == Some("IMPORTED_PACKAGE")
+            })
+            .count() as u32;
+        let content_hash_present = entry
+            .versions
+            .iter()
+            .any(|version| !version.content_hash.trim().is_empty());
+        let latest_filesystem_provenance_kind = entry
+            .versions
+            .iter()
+            .rev()
+            .find_map(|version| version.filesystem_provenance_kind.clone());
+        let latest_effectiveness_outcome = entry
+            .versions
+            .iter()
+            .rev()
+            .find_map(|version| version.latest_outcome.clone());
+        let rollback_capable = rolled_back_version_count > 0
+            || entry
+                .versions
+                .iter()
+                .any(|version| version.rollout_state == "ROLLED_BACK");
+
+        snapshot.active_version_count += active_version_count;
+        snapshot.inactive_version_count += inactive_version_count;
+        snapshot.rolled_back_version_count += rolled_back_version_count;
+        snapshot.inactive_imported_filesystem_version_count +=
+            inactive_imported_filesystem_version_count;
+        if rollback_capable {
+            snapshot.rollback_capable_entry_count += 1;
+        }
+        if content_hash_present {
+            snapshot.content_hash_present_count += 1;
+        }
+
+        let reason_code = if rollback_capable {
+            SkillLifecycleReadinessReasonCode::RollbackAvailable.as_str()
+        } else if active_version_count == 0 || entry.active_version_id.is_none() {
+            SkillLifecycleReadinessReasonCode::NoActiveVersions.as_str()
+        } else {
+            SkillLifecycleReadinessReasonCode::Ready.as_str()
+        }
+        .to_owned();
+        reason_codes.insert(reason_code.clone());
+
+        latest_evidence = latest_effectiveness_outcome
+            .clone()
+            .or(latest_filesystem_provenance_kind.clone())
+            .or(latest_evidence);
+        snapshot.entries.push(SkillLifecycleReadinessEntrySnapshot {
+            skill_registry_entry_id: entry.skill_registry_entry_id,
+            stable_name: entry.stable_name,
+            state: entry.state,
+            active_version_id: entry.active_version_id,
+            active_version_count,
+            inactive_version_count,
+            rolled_back_version_count,
+            filesystem_imported_version_count,
+            rollback_capable,
+            content_hash_present,
+            latest_filesystem_provenance_kind,
+            latest_effectiveness_outcome,
+            reason_code,
+        });
+    }
+
+    snapshot.reason_codes = reason_codes.into_iter().collect();
+    snapshot.latest_evidence = latest_evidence;
+    snapshot.evidence_json = serde_json::json!({
+        "candidate_counts": {
+            "proposed": snapshot.candidate_proposed_count,
+            "needs_review": snapshot.candidate_needs_review_count,
+            "accepted": snapshot.candidate_accepted_count,
+            "rejected": snapshot.candidate_rejected_count,
+        },
+        "entry_counts": {
+            "active": snapshot.active_entry_count,
+            "disabled": snapshot.disabled_entry_count,
+            "retired": snapshot.retired_entry_count,
+        },
+        "active_version_count": snapshot.active_version_count,
+        "inactive_version_count": snapshot.inactive_version_count,
+        "rolled_back_version_count": snapshot.rolled_back_version_count,
+        "inactive_imported_filesystem_version_count": snapshot.inactive_imported_filesystem_version_count,
+        "rollback_capable_entry_count": snapshot.rollback_capable_entry_count,
+        "content_hash_present_count": snapshot.content_hash_present_count,
+        "reason_codes": snapshot.reason_codes,
+        "entries": snapshot.entries.iter().map(|entry| serde_json::json!({
+            "skill_registry_entry_id": entry.skill_registry_entry_id,
+            "stable_name": entry.stable_name,
+            "state": entry.state,
+            "active_version_id": entry.active_version_id,
+            "rollback_capable": entry.rollback_capable,
+            "content_hash_present": entry.content_hash_present,
+            "reason_code": entry.reason_code,
+        })).collect::<Vec<_>>(),
+        "side_effects": "none",
+    })
+    .to_string();
+    snapshot
 }
 
 pub(crate) fn derive_skill_registry_stable_name(candidate: &SkillCandidate) -> String {

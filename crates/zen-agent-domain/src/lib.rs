@@ -67,9 +67,9 @@ pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
-    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageRuntimeState,
-    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
-    SkillPackageStateRecord,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
+    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
 };
 pub use external_source_trust::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
@@ -139,9 +139,9 @@ pub use skill_candidate::{
     SkillCandidateState,
 };
 pub use skill_lifecycle::{
-    SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillRegistryEntry,
-    SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
-    SkillVersionId, SkillVersionRolloutState,
+    SkillFilesystemProvenance, SkillFilesystemProvenanceKind, SkillLifecycleReadinessReasonCode,
+    SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion,
+    SkillVersionEffectiveness, SkillVersionId, SkillVersionRolloutState,
 };
 pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,

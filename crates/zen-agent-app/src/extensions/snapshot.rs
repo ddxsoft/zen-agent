@@ -67,6 +67,12 @@ pub struct SkillPackageSummarySnapshot {
     pub latest_evidence_kind: Option<String>,
     pub latest_evidence_reason_code: Option<String>,
     pub latest_evidence_reason: Option<String>,
+    pub reason_code: String,
+    pub attach_decision: String,
+    pub script_warning_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +100,12 @@ pub struct SkillPackageInspectSnapshot {
     pub latest_evidence_kind: Option<String>,
     pub latest_evidence_reason_code: Option<String>,
     pub latest_evidence_reason: Option<String>,
+    pub reason_code: String,
+    pub attach_decision: String,
+    pub script_warning_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,4 +129,53 @@ pub struct SkillPackageExplanationSnapshot {
     pub latest_evidence_kind: Option<String>,
     pub latest_evidence_reason_code: Option<String>,
     pub latest_evidence_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillPackageReadinessPackageSnapshot {
+    pub name: String,
+    pub version: String,
+    pub category: String,
+    pub source: String,
+    pub format: String,
+    pub runtime_state: String,
+    pub scan_verdict: String,
+    pub readiness_state: String,
+    pub attach_decision: String,
+    pub reason_code: String,
+    pub reason: String,
+    pub next_action: Option<String>,
+    pub linked_file_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub script_warning_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub required_environment_variables: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub may_be_runtime_owner: bool,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillPackageReadinessSnapshot {
+    pub total_count: u32,
+    pub workspace_source_count: u32,
+    pub profile_source_count: u32,
+    pub static_source_count: u32,
+    pub directory_format_count: u32,
+    pub legacy_format_count: u32,
+    pub static_format_count: u32,
+    pub allow_scan_count: u32,
+    pub warn_scan_count: u32,
+    pub block_scan_count: u32,
+    pub enabled_count: u32,
+    pub disabled_count: u32,
+    pub setup_needed_count: u32,
+    pub attachable_count: u32,
+    pub blocked_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub script_warning_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub reason_codes: Vec<String>,
+    pub packages: Vec<SkillPackageReadinessPackageSnapshot>,
+    pub evidence_json: String,
 }

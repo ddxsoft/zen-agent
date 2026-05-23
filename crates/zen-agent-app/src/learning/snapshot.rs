@@ -128,3 +128,41 @@ pub struct SkillPackageExportSnapshot {
     pub operator_note: String,
     pub overwritten: bool,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillLifecycleReadinessEntrySnapshot {
+    pub skill_registry_entry_id: String,
+    pub stable_name: String,
+    pub state: String,
+    pub active_version_id: Option<String>,
+    pub active_version_count: u32,
+    pub inactive_version_count: u32,
+    pub rolled_back_version_count: u32,
+    pub filesystem_imported_version_count: u32,
+    pub rollback_capable: bool,
+    pub content_hash_present: bool,
+    pub latest_filesystem_provenance_kind: Option<String>,
+    pub latest_effectiveness_outcome: Option<String>,
+    pub reason_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillLifecycleReadinessSnapshot {
+    pub candidate_proposed_count: u32,
+    pub candidate_needs_review_count: u32,
+    pub candidate_accepted_count: u32,
+    pub candidate_rejected_count: u32,
+    pub active_entry_count: u32,
+    pub disabled_entry_count: u32,
+    pub retired_entry_count: u32,
+    pub active_version_count: u32,
+    pub inactive_version_count: u32,
+    pub rolled_back_version_count: u32,
+    pub inactive_imported_filesystem_version_count: u32,
+    pub rollback_capable_entry_count: u32,
+    pub content_hash_present_count: u32,
+    pub reason_codes: Vec<String>,
+    pub latest_evidence: Option<String>,
+    pub entries: Vec<SkillLifecycleReadinessEntrySnapshot>,
+    pub evidence_json: String,
+}

@@ -92,6 +92,12 @@ pub struct SkillPackageSummarySnapshot {
     pub latest_evidence_kind: String,
     pub latest_evidence_reason_code: String,
     pub latest_evidence_reason: String,
+    pub reason_code: String,
+    pub attach_decision: String,
+    pub script_warning_count: u32,
+    pub unsafe_linked_file_count: u32,
+    pub oversized_linked_file_count: u32,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1033,6 +1039,12 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
             latest_evidence_kind: package.latest_evidence_kind,
             latest_evidence_reason_code: package.latest_evidence_reason_code,
             latest_evidence_reason: package.latest_evidence_reason,
+            reason_code: package.reason_code,
+            attach_decision: package.attach_decision,
+            script_warning_count: package.script_warning_count,
+            unsafe_linked_file_count: package.unsafe_linked_file_count,
+            oversized_linked_file_count: package.oversized_linked_file_count,
+            redaction_marker: package.redaction_marker,
         })
         .collect();
 

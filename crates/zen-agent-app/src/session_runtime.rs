@@ -140,13 +140,16 @@ use crate::{
             build_mcp_server_static_readiness_input, build_mcp_static_readiness_check,
             build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
             build_prompt_context_readiness_check, build_provider_readiness_check,
-            build_readiness_snapshot, build_shell_readiness_check, build_skill_readiness_check,
-            build_tool_readiness_check, BasicReadinessInput, CredentialReadinessInput,
-            CredentialReadinessReferenceInput, ExternalSourceTrustReadinessSourceInput,
-            HookReadinessInput, McpServerStaticReadinessConfigInput,
-            McpServerStaticReadinessErrorInput, McpStaticReadinessInput, PathReadinessInput,
-            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderReadinessInput,
-            ReadinessBuildInput, ShellReadinessInput, SkillReadinessInput, SkillReadinessSkip,
+            build_readiness_snapshot, build_shell_readiness_check,
+            build_skill_lifecycle_readiness_check, build_skill_package_catalog_readiness_check,
+            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
+            CredentialReadinessInput, CredentialReadinessReferenceInput,
+            ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
+            McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+            McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
+            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
+            ShellReadinessInput, SkillLifecycleReadinessCheckInput,
+            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
             ToolReadinessInput,
         },
     },
@@ -962,6 +965,30 @@ where
             .resolve_skill_readiness_with_resolution(&workspace_id, &request.skill_names)
             .await?;
         checks.push(build_skill_readiness_check(skill_input));
+        let skill_package_readiness = self.extensions().inspect_skill_package_readiness().await?;
+        checks.push(build_skill_package_catalog_readiness_check(
+            SkillPackageReadinessCheckInput {
+                package_count: skill_package_readiness.total_count,
+                disabled_count: skill_package_readiness.disabled_count,
+                setup_needed_count: skill_package_readiness.setup_needed_count,
+                blocked_count: skill_package_readiness.blocked_count,
+                script_warning_count: skill_package_readiness.script_warning_count,
+                reason_codes: skill_package_readiness.reason_codes,
+                evidence_json: skill_package_readiness.evidence_json,
+            },
+        ));
+        let skill_lifecycle_readiness = self.learning().inspect_skill_lifecycle_readiness().await?;
+        checks.push(build_skill_lifecycle_readiness_check(
+            SkillLifecycleReadinessCheckInput {
+                active_version_count: skill_lifecycle_readiness.active_version_count,
+                rollback_capable_entry_count: skill_lifecycle_readiness
+                    .rollback_capable_entry_count,
+                candidate_needs_review_count: skill_lifecycle_readiness
+                    .candidate_needs_review_count,
+                reason_codes: skill_lifecycle_readiness.reason_codes,
+                evidence_json: skill_lifecycle_readiness.evidence_json,
+            },
+        ));
         let prompt_input = self
             .estimate_prompt_context_for_readiness(
                 session.as_ref(),

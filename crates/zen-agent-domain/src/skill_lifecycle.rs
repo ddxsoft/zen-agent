@@ -45,6 +45,25 @@ impl SkillVersionRolloutState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillLifecycleReadinessReasonCode {
+    Ready,
+    NoActiveVersions,
+    RollbackAvailable,
+    ReviewNeeded,
+}
+
+impl SkillLifecycleReadinessReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "skill.lifecycle.ready",
+            Self::NoActiveVersions => "skill.lifecycle.no_active_versions",
+            Self::RollbackAvailable => "skill.lifecycle.rollback_available",
+            Self::ReviewNeeded => "skill.lifecycle.review_needed",
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillVersionEffectiveness {
     pub usage_count: u64,

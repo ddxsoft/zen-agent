@@ -48,6 +48,12 @@ fn status_screen_renders_control_plane_snapshot() {
                 latest_evidence_kind: "attached".to_owned(),
                 latest_evidence_reason_code: String::new(),
                 latest_evidence_reason: String::new(),
+                reason_code: "skill.package.ready".to_owned(),
+                attach_decision: "attachable".to_owned(),
+                script_warning_count: 0,
+                unsafe_linked_file_count: 0,
+                oversized_linked_file_count: 0,
+                redaction_marker: "names_only".to_owned(),
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.disabled".to_owned(),
@@ -60,6 +66,12 @@ fn status_screen_renders_control_plane_snapshot() {
                 latest_evidence_kind: "skipped".to_owned(),
                 latest_evidence_reason_code: "operator_disabled".to_owned(),
                 latest_evidence_reason: "operator disabled".to_owned(),
+                reason_code: "skill.package.disabled".to_owned(),
+                attach_decision: "skipped".to_owned(),
+                script_warning_count: 0,
+                unsafe_linked_file_count: 0,
+                oversized_linked_file_count: 0,
+                redaction_marker: "names_only".to_owned(),
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.setup-needed".to_owned(),
@@ -72,6 +84,12 @@ fn status_screen_renders_control_plane_snapshot() {
                 latest_evidence_kind: "skipped".to_owned(),
                 latest_evidence_reason_code: "missing_env".to_owned(),
                 latest_evidence_reason: "requires API_TOKEN".to_owned(),
+                reason_code: "skill.package.setup_needed".to_owned(),
+                attach_decision: "skipped".to_owned(),
+                script_warning_count: 1,
+                unsafe_linked_file_count: 0,
+                oversized_linked_file_count: 0,
+                redaction_marker: "names_only".to_owned(),
             },
         ],
     };
@@ -84,6 +102,8 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("StartSession"));
     assert!(rendered.contains("GetSession"));
     assert!(rendered.contains("SubmitPrompt"));
+    assert!(rendered.contains("reason=skill.package.ready"));
+    assert!(rendered.contains("scripts=0"));
     assert!(rendered.contains("GetSessionTranscript"));
     assert!(rendered.contains("WatchSessionEvents"));
     assert!(rendered.contains("InterruptSession"));

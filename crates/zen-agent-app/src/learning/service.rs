@@ -12,8 +12,10 @@ use zen_agent_ports::{
 use crate::{
     learning::snapshot::{
         ExperienceRecordSnapshot, LearningIntentSnapshot, ProfileFactSnapshot,
-        SkillCandidateSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
+        SkillCandidateSnapshot, SkillLifecycleReadinessSnapshot, SkillPackageExportSnapshot,
+        SkillRegistryEntrySnapshot,
     },
+    learning::workflow::skill_registry::build_skill_lifecycle_readiness_snapshot_from_snapshots,
     session_runtime::SessionRuntimeAppService,
 };
 
@@ -350,6 +352,16 @@ where
                 operator_note,
             )
             .await
+    }
+
+    pub async fn inspect_skill_lifecycle_readiness(
+        &self,
+    ) -> Result<SkillLifecycleReadinessSnapshot> {
+        let candidates = self.runtime.list_skill_candidates(None, 500).await?;
+        let entries = self.runtime.list_skill_registry_entries(None, 500).await?;
+        Ok(build_skill_lifecycle_readiness_snapshot_from_snapshots(
+            candidates, entries,
+        ))
     }
 }
 

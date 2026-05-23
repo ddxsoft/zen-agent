@@ -333,6 +333,89 @@ Prefer concise implementation plans.
     Ok(())
 }
 
+#[tokio::test]
+async fn extensions_service_reports_skill_package_readiness_closure() -> Result<()> {
+    let fixture = SkillPackageFixture::new("package-readiness")?;
+    fixture.write_skill(
+        "ready",
+        r#"---
+name: skill.ready
+description: Ready package.
+version: 1.0.0
+category: test
+---
+Ready body.
+"#,
+    )?;
+    fixture.write_skill(
+        "scripted",
+        r#"---
+name: skill.scripted
+description: Script warning package.
+version: 1.0.0
+category: test
+---
+Script body.
+"#,
+    )?;
+    fixture.write_file("scripted/scripts/setup.ps1", "Write-Host setup")?;
+    fixture.write_skill(
+        "needs-env",
+        r#"---
+name: skill.needs-env
+description: Setup-needed package.
+version: 1.0.0
+category: test
+required_environment_variables: [ZEN_AGENT_TEST_SECRET]
+---
+Needs env.
+"#,
+    )?;
+    fixture.write_skill(
+        "blocked",
+        r#"---
+description: Missing name.
+version: 1.0.0
+category: test
+---
+Blocked.
+"#,
+    )?;
+    let service = fixture.build_service().await?;
+    service
+        .extensions()
+        .disable_skill_package(
+            "skill.ready".to_owned(),
+            Some("operator disabled".to_owned()),
+        )
+        .await?;
+
+    let readiness = service
+        .extensions()
+        .inspect_skill_package_readiness()
+        .await?;
+
+    assert!(readiness.total_count >= 4);
+    assert_eq!(readiness.workspace_source_count, 4);
+    assert_eq!(readiness.disabled_count, 1);
+    assert_eq!(readiness.setup_needed_count, 1);
+    assert_eq!(readiness.script_warning_count, 1);
+    assert_eq!(readiness.blocked_count, 1);
+    assert!(readiness
+        .reason_codes
+        .contains(&"skill.package.disabled".to_owned()));
+    assert!(readiness
+        .reason_codes
+        .contains(&"skill.package.script_warning".to_owned()));
+    assert!(!readiness.evidence_json.contains("SECRET_VALUE"));
+    assert!(readiness
+        .packages
+        .iter()
+        .any(|package| package.name == "skill.needs-env"
+            && package.reason_code == "skill.package.setup_needed"));
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

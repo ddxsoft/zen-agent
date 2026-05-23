@@ -131,3 +131,25 @@ fn skill_version_rejects_invalid_filesystem_provenance() {
 
     assert!(version.validate().is_err());
 }
+
+#[test]
+fn skill_lifecycle_readiness_reason_code_strings_are_stable() {
+    use zen_agent_domain::SkillLifecycleReadinessReasonCode;
+
+    assert_eq!(
+        SkillLifecycleReadinessReasonCode::Ready.as_str(),
+        "skill.lifecycle.ready"
+    );
+    assert_eq!(
+        SkillLifecycleReadinessReasonCode::NoActiveVersions.as_str(),
+        "skill.lifecycle.no_active_versions"
+    );
+    assert_eq!(
+        SkillLifecycleReadinessReasonCode::RollbackAvailable.as_str(),
+        "skill.lifecycle.rollback_available"
+    );
+    assert_eq!(
+        SkillLifecycleReadinessReasonCode::ReviewNeeded.as_str(),
+        "skill.lifecycle.review_needed"
+    );
+}

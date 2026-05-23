@@ -201,6 +201,12 @@ message SkillPackageSummary {
   string latest_evidence_kind = 14;
   string latest_evidence_reason_code = 15;
   string latest_evidence_reason = 16;
+  string reason_code = 17;
+  string attach_decision = 18;
+  uint32 script_warning_count = 19;
+  uint32 unsafe_linked_file_count = 20;
+  uint32 oversized_linked_file_count = 21;
+  string redaction_marker = 22;
 }
 
 message SkillPackageLinkedFile {
@@ -235,6 +241,12 @@ message SkillPackageInspectSnapshot {
   string latest_evidence_kind = 21;
   string latest_evidence_reason_code = 22;
   string latest_evidence_reason = 23;
+  string reason_code = 24;
+  string attach_decision = 25;
+  uint32 script_warning_count = 26;
+  uint32 unsafe_linked_file_count = 27;
+  uint32 oversized_linked_file_count = 28;
+  string redaction_marker = 29;
 }
 
 message ListSkillPackagesRequest {}

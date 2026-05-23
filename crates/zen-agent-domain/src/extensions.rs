@@ -179,6 +179,43 @@ pub enum SkillPackageRuntimeState {
     Disabled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillPackageReadinessReasonCode {
+    Ready,
+    SetupNeeded,
+    Disabled,
+    BlockedScan,
+    WarnScan,
+    NotAttachable,
+    ScriptWarning,
+    UnsafeLinkedFile,
+    OversizedLinkedFile,
+    MissingRequiredTool,
+    MissingRequiredToolset,
+    PlatformMismatch,
+    PromptContextSourceOnly,
+}
+
+impl SkillPackageReadinessReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "skill.package.ready",
+            Self::SetupNeeded => "skill.package.setup_needed",
+            Self::Disabled => "skill.package.disabled",
+            Self::BlockedScan => "skill.package.blocked_scan",
+            Self::WarnScan => "skill.package.warn_scan",
+            Self::NotAttachable => "skill.package.not_attachable",
+            Self::ScriptWarning => "skill.package.script_warning",
+            Self::UnsafeLinkedFile => "skill.package.unsafe_linked_file",
+            Self::OversizedLinkedFile => "skill.package.oversized_linked_file",
+            Self::MissingRequiredTool => "skill.package.missing_required_tool",
+            Self::MissingRequiredToolset => "skill.package.missing_required_toolset",
+            Self::PlatformMismatch => "skill.package.platform_mismatch",
+            Self::PromptContextSourceOnly => "skill.package.prompt_context_source_only",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillPackageStateRecord {
     pub workspace_id: WorkspaceId,

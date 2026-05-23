@@ -158,6 +158,26 @@ pub struct SkillReadinessSkip {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillPackageReadinessCheckInput {
+    pub package_count: u32,
+    pub disabled_count: u32,
+    pub setup_needed_count: u32,
+    pub blocked_count: u32,
+    pub script_warning_count: u32,
+    pub reason_codes: Vec<String>,
+    pub evidence_json: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillLifecycleReadinessCheckInput {
+    pub active_version_count: u32,
+    pub rollback_capable_entry_count: u32,
+    pub candidate_needs_review_count: u32,
+    pub reason_codes: Vec<String>,
+    pub evidence_json: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptContextReadinessInput {
     pub used_context_units: u32,
@@ -838,6 +858,96 @@ pub fn build_skill_readiness_check(input: SkillReadinessInput) -> ReadinessCheck
                 "reason": skip.reason,
             })).collect::<Vec<_>>(),
             "missing_skill_names": input.missing_skill_names,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_skill_package_catalog_readiness_check(
+    input: SkillPackageReadinessCheckInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.skills.package_blocked",
+            "one or more skill packages are blocked by scan or attachability evidence",
+            Some("Inspect blocked skill packages before requesting them.".to_owned()),
+        )
+    } else if input.setup_needed_count > 0
+        || input.script_warning_count > 0
+        || input.disabled_count > 0
+    {
+        (
+            ReadinessState::Warning,
+            "readiness.skills.package_review_needed",
+            "one or more skill packages need setup or operator review",
+            Some("Review skill package setup, disabled state, or script warnings.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.skills.packages_ready",
+            "skill package catalog readiness evidence is readable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "skills.packages",
+        ReadinessCheckCategory::Skills,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "package_count": input.package_count,
+            "disabled_count": input.disabled_count,
+            "setup_needed_count": input.setup_needed_count,
+            "blocked_count": input.blocked_count,
+            "script_warning_count": input.script_warning_count,
+            "reason_codes": input.reason_codes,
+            "snapshot_evidence_json": input.evidence_json,
+            "side_effects": "none",
+        }),
+        next_action,
+    )
+}
+
+pub fn build_skill_lifecycle_readiness_check(
+    input: SkillLifecycleReadinessCheckInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.candidate_needs_review_count > 0
+        || input.rollback_capable_entry_count > 0
+    {
+        (
+            ReadinessState::Warning,
+            "readiness.skills.lifecycle_review_needed",
+            "skill lifecycle registry has review or rollback evidence",
+            Some(
+                "Review pending candidates or rollback posture before release closure.".to_owned(),
+            ),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.skills.lifecycle_ready",
+            "skill lifecycle readiness evidence is readable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "skills.lifecycle",
+        ReadinessCheckCategory::Skills,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "active_version_count": input.active_version_count,
+            "rollback_capable_entry_count": input.rollback_capable_entry_count,
+            "candidate_needs_review_count": input.candidate_needs_review_count,
+            "reason_codes": input.reason_codes,
+            "snapshot_evidence_json": input.evidence_json,
+            "side_effects": "none",
         }),
         next_action,
     )

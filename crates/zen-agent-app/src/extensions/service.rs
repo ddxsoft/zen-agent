@@ -16,13 +16,13 @@ use crate::{
     extensions::{
         snapshot::{
             ExtensionsCatalogSnapshot, SkillPackageExplanationSnapshot,
-            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot, SkillPackageStateSnapshot,
-            SkillPackageSummarySnapshot,
+            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+            SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
         workflow::{
-            build_skill_package_inspect_snapshot, build_skill_package_state_snapshot,
-            build_skill_package_summary_snapshot, runtime_state_from_snapshot,
-            state_records_by_skill_name, SkillPackageEvidenceSnapshot,
+            build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
+            build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
+            runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
     },
     session::workflow::skill_attachment::{
@@ -267,6 +267,30 @@ where
             latest_evidence_reason_code: None,
             latest_evidence_reason: None,
         })
+    }
+
+    pub async fn inspect_skill_package_readiness(&self) -> Result<SkillPackageReadinessSnapshot> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.runtime
+                .skill_package_state_store_ref()
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        let packages = self
+            .runtime
+            .extension_catalog_ref()
+            .list_skill_packages()
+            .await?;
+        let env = build_skill_runtime_environment(
+            self.runtime.tool_registry_ref(),
+            self.runtime.extension_catalog_ref(),
+        )
+        .await?;
+
+        Ok(build_skill_package_readiness_snapshot(
+            packages, states, &env,
+        ))
     }
 
     async fn set_skill_package_state(

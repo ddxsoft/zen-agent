@@ -333,6 +333,12 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
         latest_evidence_kind: String::new(),
         latest_evidence_reason_code: String::new(),
         latest_evidence_reason: String::new(),
+        reason_code: "skill.package.ready".to_owned(),
+        attach_decision: "attachable".to_owned(),
+        script_warning_count: 0,
+        unsafe_linked_file_count: 0,
+        oversized_linked_file_count: 0,
+        redaction_marker: "names_only".to_owned(),
     };
     let listed = ListSkillPackagesReply {
         packages: vec![summary],
@@ -365,6 +371,10 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     };
 
     assert_eq!(listed.packages[0].runtime_state, "enabled");
+    assert_eq!(listed.packages[0].reason_code, "skill.package.ready");
+    assert_eq!(listed.packages[0].attach_decision, "attachable");
+    assert_eq!(listed.packages[0].script_warning_count, 0);
+    assert_eq!(listed.packages[0].redaction_marker, "names_only");
     assert!(inspected.package.is_none());
     assert_eq!(viewed.relative_path, "SKILL.md");
     assert_eq!(updated.runtime_state, "disabled");

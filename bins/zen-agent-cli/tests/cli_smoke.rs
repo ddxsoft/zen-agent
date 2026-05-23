@@ -226,6 +226,10 @@ Use workspace evidence before guessing.
     assert!(listed.contains("skill_package: skill.viewable"));
     assert!(listed.contains("state: enabled"));
     assert!(listed.contains("scan_verdict: Allow"));
+    assert!(listed.contains("reason_code: skill.package.ready"));
+    assert!(listed.contains("attach_decision: attachable"));
+    assert!(listed.contains("script_warnings: 0"));
+    assert!(listed.contains("redaction: names_only"));
 
     let inspected = zen_agent_cli::run_skill_packages_inspect_command(
         endpoint.clone(),
@@ -234,6 +238,8 @@ Use workspace evidence before guessing.
     .await?;
     assert!(inspected.contains("source: Profile"));
     assert!(inspected.contains("linked_files: references/guide.md"));
+    assert!(inspected.contains("reason_code: skill.package.ready"));
+    assert!(inspected.contains("attach_decision: attachable"));
 
     let viewed = zen_agent_cli::run_skill_packages_view_command(
         endpoint.clone(),

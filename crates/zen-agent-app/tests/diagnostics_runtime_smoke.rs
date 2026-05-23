@@ -1349,6 +1349,36 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn readiness_reports_skill_package_and_lifecycle_closure() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let package = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.packages")
+        .expect("skill package readiness");
+    assert!(package.evidence_json.contains("package_count"));
+    assert!(package.evidence_json.contains("script_warning_count"));
+    assert!(package.evidence_json.contains("side_effects"));
+
+    let lifecycle = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.lifecycle")
+        .expect("skill lifecycle readiness");
+    assert!(lifecycle.evidence_json.contains("active_version_count"));
+    assert!(lifecycle
+        .evidence_json
+        .contains("rollback_capable_entry_count"));
+    assert_eq!(readiness.side_effects, "none");
+    Ok(())
+}
+
 #[test]
 fn readiness_tool_check_blocks_requested_conflicted_tool() {
     let check =
