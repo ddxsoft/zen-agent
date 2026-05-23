@@ -20,22 +20,21 @@ use zen_agent_proto::control::{
     GetVersionRequest, HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
     InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
     LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
-    ListExtensionsRequest, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListExternalSourceTrustPoliciesReply, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply, ListLearningIntentsReply,
+    ListLearningIntentsRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
     ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
-    MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
-    ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
-    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
-    ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    ScheduledAutomationRunSnapshot, SetSkillPackageStateReply, SetSkillPackageStateRequest,
-    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
-    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
+    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot,
+    ReadinessSnapshot, ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SetSkillPackageStateReply,
+    SetSkillPackageStateRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
     ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
     WatchTaskEventsReply,
 };
@@ -144,7 +143,9 @@ fn hook_readiness_proto_snapshot_is_constructible() {
         reason_code: "readiness.hook.external_execution_deferred".to_owned(),
         message: "hook lifecycle readiness reports deferred external execution".to_owned(),
         evidence_json: r#"{"side_effects":"none","dry_run_mode":"inspect_only"}"#.to_owned(),
-        next_action: Some("Use audit_only hooks or keep external action kinds deferred.".to_owned()),
+        next_action: Some(
+            "Use audit_only hooks or keep external action kinds deferred.".to_owned(),
+        ),
     };
     let snapshot = ReadinessSnapshot {
         snapshot_id: "snapshot-hook-1".to_owned(),
@@ -158,7 +159,9 @@ fn hook_readiness_proto_snapshot_is_constructible() {
             warning_count: 0,
             blocked_count: 1,
         }),
-        next_actions: vec!["Use audit_only hooks or keep external action kinds deferred.".to_owned()],
+        next_actions: vec![
+            "Use audit_only hooks or keep external action kinds deferred.".to_owned(),
+        ],
         side_effects: "none".to_owned(),
     };
     let reply = GetReadinessReply {
@@ -1094,6 +1097,12 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 connection_state: "catalog_visible".to_owned(),
                 tool_count: 1,
                 resource_count: 0,
+                catalog_state: "catalog_visible".to_owned(),
+                trust_state: "trusted".to_owned(),
+                read_only: true,
+                conflict_owners: vec![],
+                reason_code: String::new(),
+                degraded_reason: String::new(),
             }],
             latest_resource_read: None,
             latest_tool_invoke: Some(zen_agent_proto::control::McpToolInvokeOutcomeSnapshot {
@@ -1101,9 +1110,11 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                 raw_tool_name: "search_docs".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
+                original_bytes: 128,
                 returned_bytes: 128,
                 truncated: false,
-                reason_code: "mcp.tool_invoke.succeeded".to_owned(),
+                reason_code: "mcp.tool.invoke_succeeded".to_owned(),
+                truncation_reason_code: String::new(),
             }),
         }),
     };
@@ -1118,10 +1129,17 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
 
     let tool_diagnostics = reply.tool_diagnostics.unwrap();
     assert_eq!(tool_diagnostics.registered_tool_count, 8);
-    assert_eq!(
-        tool_diagnostics.mcp_runtime.expect("mcp runtime").servers[0].server_id,
-        "docs"
-    );
+    let mcp = tool_diagnostics.mcp_runtime.expect("mcp runtime");
+    let server = &mcp.servers[0];
+    assert_eq!(server.server_id, "docs");
+    assert_eq!(server.catalog_state, "catalog_visible");
+    assert_eq!(server.trust_state, "trusted");
+    assert!(server.read_only);
+    assert_eq!(server.reason_code, "");
+    let invoke = mcp.latest_tool_invoke.expect("mcp invoke");
+    assert_eq!(invoke.original_bytes, 128);
+    assert_eq!(invoke.reason_code, "mcp.tool.invoke_succeeded");
+    assert_eq!(invoke.truncation_reason_code, "");
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
 }
 

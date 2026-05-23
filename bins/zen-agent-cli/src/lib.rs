@@ -3,7 +3,7 @@ pub mod config;
 
 use anyhow::Result;
 use std::path::PathBuf;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 
 pub fn format_runtime_event_line(event: &client::RuntimeEventSnapshot) -> String {
     let summary = runtime_event_summary(event);
@@ -251,26 +251,56 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             ));
             for server in &mcp.servers {
                 lines.push(format!(
-                    "mcp.server {} state={} tools={} resources={}",
+                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
                     server.server_id,
                     server.connection_state,
+                    server.catalog_state,
+                    if server.trust_state.is_empty() {
+                        "unknown"
+                    } else {
+                        &server.trust_state
+                    },
+                    server.read_only,
                     server.tool_count,
-                    server.resource_count
+                    server.resource_count,
+                    if server.reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &server.reason_code
+                    }
                 ));
             }
             if let Some(read) = &mcp.latest_resource_read {
                 lines.push(format!(
-                    "mcp.latest_resource_read {} outcome={} returned={} truncated={}",
-                    read.server_id, read.outcome, read.returned_bytes, read.truncated
+                    "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    read.server_id,
+                    read.outcome,
+                    read.original_bytes,
+                    read.returned_bytes,
+                    read.truncated,
+                    read.reason_code,
+                    if read.truncation_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &read.truncation_reason_code
+                    }
                 ));
             }
             if let Some(invoke) = &mcp.latest_tool_invoke {
                 lines.push(format!(
-                    "mcp.latest_tool_invoke {} outcome={} returned={} truncated={}",
+                    "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                     invoke.normalized_tool_name,
+                    invoke.raw_tool_name,
                     invoke.outcome,
+                    invoke.original_bytes,
                     invoke.returned_bytes,
-                    invoke.truncated
+                    invoke.truncated,
+                    invoke.reason_code,
+                    if invoke.truncation_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &invoke.truncation_reason_code
+                    }
                 ));
             }
         }

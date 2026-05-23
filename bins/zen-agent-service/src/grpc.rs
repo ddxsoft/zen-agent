@@ -8,10 +8,10 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use tokio_stream::{
-    Stream,
     wrappers::{ReceiverStream, TcpListenerStream},
+    Stream,
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
@@ -19,10 +19,10 @@ use zen_agent_adapters::{
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
+    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
-    build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
 };
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
@@ -37,6 +37,23 @@ use zen_agent_ports::{
     SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
+    approval_control_server::{ApprovalControl, ApprovalControlServer},
+    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
+    channel_control_server::{ChannelControl, ChannelControlServer},
+    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
+    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
+    extension_control_server::{ExtensionControl, ExtensionControlServer},
+    health_control_server::{HealthControl, HealthControlServer},
+    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
+    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
+    profile_control_server::{ProfileControl, ProfileControlServer},
+    provider_control_server::{ProviderControl, ProviderControlServer},
+    runtime_control_server::{RuntimeControl, RuntimeControlServer},
+    session_control_server::{SessionControl, SessionControlServer},
+    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
+    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
+    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
+    task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest,
@@ -91,18 +108,18 @@ use zen_agent_proto::control::{
     ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
     ListLearningIntentsRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
     ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
-    ListProviderProfilesReply,
-    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListScheduleIntentsReply, ListScheduleIntentsRequest, ListScheduledAutomationRunsReply,
-    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
-    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
-    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot,
-    McpRuntimeDiagnosticsSnapshot, McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
-    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
-    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
+    ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
+    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
+    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot, McpServerDiagnosticsSnapshot,
+    McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
@@ -137,23 +154,6 @@ use zen_agent_proto::control::{
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
     WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_server::{ApprovalControl, ApprovalControlServer},
-    autonomy_control_server::{AutonomyControl, AutonomyControlServer},
-    channel_control_server::{ChannelControl, ChannelControlServer},
-    compatibility_control_server::{CompatibilityControl, CompatibilityControlServer},
-    diagnostics_control_server::{DiagnosticsControl, DiagnosticsControlServer},
-    extension_control_server::{ExtensionControl, ExtensionControlServer},
-    health_control_server::{HealthControl, HealthControlServer},
-    learning_intent_control_server::{LearningIntentControl, LearningIntentControlServer},
-    memory_evidence_control_server::{MemoryEvidenceControl, MemoryEvidenceControlServer},
-    profile_control_server::{ProfileControl, ProfileControlServer},
-    provider_control_server::{ProviderControl, ProviderControlServer},
-    runtime_control_server::{RuntimeControl, RuntimeControlServer},
-    session_control_server::{SessionControl, SessionControlServer},
-    skill_candidate_control_server::{SkillCandidateControl, SkillCandidateControlServer},
-    skill_lifecycle_control_server::{SkillLifecycleControl, SkillLifecycleControlServer},
-    stewardship_control_server::{StewardshipControl, StewardshipControlServer},
-    task_control_server::{TaskControl, TaskControlServer},
 };
 
 #[derive(Debug, Clone)]
@@ -3702,7 +3702,11 @@ fn map_stewardship_error(error: anyhow::Error) -> tonic::Status {
 }
 
 fn limit_or_default(limit: u32, default: usize) -> usize {
-    if limit == 0 { default } else { limit as usize }
+    if limit == 0 {
+        default
+    } else {
+        limit as usize
+    }
 }
 
 fn optional_non_empty(value: String) -> Option<String> {
@@ -4516,6 +4520,12 @@ fn map_mcp_runtime_diagnostics_snapshot(
                 connection_state: server.connection_state,
                 tool_count: server.tool_count,
                 resource_count: server.resource_count,
+                catalog_state: server.catalog_state,
+                trust_state: server.trust_state.unwrap_or_default(),
+                read_only: server.read_only,
+                conflict_owners: server.conflict_owners,
+                reason_code: server.reason_code.unwrap_or_default(),
+                degraded_reason: server.degraded_reason.unwrap_or_default(),
             })
             .collect(),
         latest_resource_read: snapshot.latest_resource_read.map(|read| {
@@ -4526,6 +4536,8 @@ fn map_mcp_runtime_diagnostics_snapshot(
                 returned_bytes: read.returned_bytes,
                 truncated: read.truncated,
                 reason_code: read.reason_code,
+                original_bytes: read.original_bytes,
+                truncation_reason_code: read.truncation_reason_code.unwrap_or_default(),
             }
         }),
         latest_tool_invoke: snapshot.latest_tool_invoke.map(|invoke| {
@@ -4537,6 +4549,8 @@ fn map_mcp_runtime_diagnostics_snapshot(
                 returned_bytes: invoke.returned_bytes,
                 truncated: invoke.truncated,
                 reason_code: invoke.reason_code,
+                original_bytes: invoke.original_bytes,
+                truncation_reason_code: invoke.truncation_reason_code.unwrap_or_default(),
             }
         }),
     }

@@ -1,16 +1,16 @@
 use anyhow::Result;
 use crossterm::{
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{
-    Terminal,
     backend::{CrosstermBackend, TestBackend},
     layout::{Constraint, Layout},
     prelude::Frame,
     widgets::{Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap},
+    Terminal,
 };
-use std::io::{Stdout, stdout};
+use std::io::{stdout, Stdout};
 use unicode_width::UnicodeWidthStr;
 
 use crate::client::{
@@ -2564,8 +2564,23 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
     if let Some(mcp) = &tool_diagnostics.mcp_runtime {
         lines.extend(mcp.servers.iter().map(|server| {
             format!(
-                "mcp.server {} state={} tools={} resources={}",
-                server.server_id, server.connection_state, server.tool_count, server.resource_count
+                "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
+                server.server_id,
+                server.connection_state,
+                server.catalog_state,
+                if server.trust_state.is_empty() {
+                    "unknown"
+                } else {
+                    &server.trust_state
+                },
+                server.read_only,
+                server.tool_count,
+                server.resource_count,
+                if server.reason_code.is_empty() {
+                    "none"
+                } else {
+                    &server.reason_code
+                }
             )
         }));
     }
@@ -2576,13 +2591,37 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         )
     }));
     if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+        if let Some(read) = &mcp.latest_resource_read {
+            lines.push(format!(
+                "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                read.server_id,
+                read.outcome,
+                read.original_bytes,
+                read.returned_bytes,
+                read.truncated,
+                read.reason_code,
+                if read.truncation_reason_code.is_empty() {
+                    "none"
+                } else {
+                    &read.truncation_reason_code
+                }
+            ));
+        }
         if let Some(invoke) = &mcp.latest_tool_invoke {
             lines.push(format!(
-                "mcp.latest_tool_invoke {} outcome={} returned={} truncated={}",
+                "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                 invoke.normalized_tool_name,
+                invoke.raw_tool_name,
                 invoke.outcome,
+                invoke.original_bytes,
                 invoke.returned_bytes,
-                invoke.truncated
+                invoke.truncated,
+                invoke.reason_code,
+                if invoke.truncation_reason_code.is_empty() {
+                    "none"
+                } else {
+                    &invoke.truncation_reason_code
+                }
             ));
         }
     }
@@ -2593,6 +2632,10 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         ));
     }
     lines.join("\n")
+}
+
+pub fn render_tool_diagnostics_for_test(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    format_tool_diagnostics(snapshot)
 }
 
 fn format_learning_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
@@ -2681,7 +2724,11 @@ fn format_explainability_lines(
 }
 
 fn non_empty_str(value: &str) -> Option<&str> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn format_provider_error(

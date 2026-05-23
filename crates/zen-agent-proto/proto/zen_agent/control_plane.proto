@@ -693,6 +693,12 @@ message McpServerDiagnosticsSnapshot {
   string connection_state = 2;
   uint32 tool_count = 3;
   uint32 resource_count = 4;
+  string catalog_state = 5;
+  string trust_state = 6;
+  bool read_only = 7;
+  repeated string conflict_owners = 8;
+  string reason_code = 9;
+  string degraded_reason = 10;
 }
 
 message McpResourceReadOutcomeSnapshot {
@@ -702,6 +708,8 @@ message McpResourceReadOutcomeSnapshot {
   uint32 returned_bytes = 4;
   bool truncated = 5;
   string reason_code = 6;
+  uint32 original_bytes = 7;
+  string truncation_reason_code = 8;
 }
 
 message McpToolInvokeOutcomeSnapshot {
@@ -712,6 +720,8 @@ message McpToolInvokeOutcomeSnapshot {
   uint32 returned_bytes = 5;
   bool truncated = 6;
   string reason_code = 7;
+  uint32 original_bytes = 8;
+  string truncation_reason_code = 9;
 }
 
 message McpRuntimeDiagnosticsSnapshot {

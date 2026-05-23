@@ -1,7 +1,7 @@
 use anyhow::Result;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -433,7 +433,7 @@ async fn cli_chat_workflow_covers_prompt_approval_and_transcript() -> Result<()>
 #[tokio::test]
 async fn cli_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1012,8 +1012,14 @@ fn cli_status_formats_m4_tool_diagnostics() {
                 servers: vec![zen_agent_cli::client::McpServerDiagnosticsSnapshot {
                     server_id: "docs".to_owned(),
                     connection_state: "catalog_visible".to_owned(),
+                    catalog_state: "catalog_visible".to_owned(),
+                    trust_state: "trusted".to_owned(),
+                    read_only: true,
                     tool_count: 1,
                     resource_count: 0,
+                    conflict_owners: vec![],
+                    reason_code: "mcp.catalog.conflict".to_owned(),
+                    degraded_reason: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_cli::client::McpToolInvokeOutcomeSnapshot {
@@ -1021,9 +1027,11 @@ fn cli_status_formats_m4_tool_diagnostics() {
                     normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                     raw_tool_name: "search_docs".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
+                    original_bytes: 128,
                     returned_bytes: 128,
                     truncated: false,
-                    reason_code: "mcp.tool_invoke.succeeded".to_owned(),
+                    reason_code: "mcp.tool.invoke_succeeded".to_owned(),
+                    truncation_reason_code: "mcp.output.truncated".to_owned(),
                 }),
             }),
         }),
@@ -1038,8 +1046,16 @@ fn cli_status_formats_m4_tool_diagnostics() {
     assert!(rendered.contains("permission=read"));
     assert!(rendered.contains("visibility=VISIBLE"));
     assert!(rendered.contains("mcp: servers=1 active=1 degraded=0 conflicts=0"));
-    assert!(rendered.contains("mcp.server docs state=catalog_visible tools=1 resources=0"));
-    assert!(rendered.contains("mcp.latest_tool_invoke mcp.docs.search_docs outcome=SUCCEEDED"));
+    assert!(rendered.contains("mcp.server docs state=catalog_visible"));
+    assert!(rendered.contains("catalog=catalog_visible"));
+    assert!(rendered.contains("trust=trusted"));
+    assert!(rendered.contains("read_only=true"));
+    assert!(rendered.contains("reason=mcp.catalog.conflict"));
+    assert!(rendered.contains("mcp.latest_tool_invoke mcp.docs.search_docs"));
+    assert!(rendered.contains("raw=search_docs"));
+    assert!(rendered.contains("outcome=SUCCEEDED"));
+    assert!(rendered.contains("original=128"));
+    assert!(rendered.contains("truncation=mcp.output.truncated"));
 }
 
 #[test]
@@ -2020,7 +2036,7 @@ async fn status_command_can_boot_from_profile_config_without_explicit_endpoint()
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        StartSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, StartSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2033,7 +2049,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2053,7 +2069,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 
 #[test]
@@ -491,12 +491,10 @@ fn tui_chat_state_clears_pending_approval_feedback_after_resolution() {
         stream_terminal: false,
     });
 
-    assert!(
-        !state
-            .transcript_lines
-            .iter()
-            .any(|line| line.starts_with("assistant(pending approval): "))
-    );
+    assert!(!state
+        .transcript_lines
+        .iter()
+        .any(|line| line.starts_with("assistant(pending approval): ")));
     assert_eq!(state.latest_approval_state.as_deref(), Some("APPROVED"));
 }
 
@@ -558,18 +556,14 @@ fn tui_chat_snapshot_does_not_restore_pending_approval_feedback_after_resolution
 
     state.apply_chat_snapshot(&snapshot);
 
-    assert!(
-        state
-            .transcript_lines
-            .iter()
-            .any(|line| line == "assistant: file has been written")
-    );
-    assert!(
-        !state
-            .transcript_lines
-            .iter()
-            .any(|line| line.starts_with("assistant(pending approval): "))
-    );
+    assert!(state
+        .transcript_lines
+        .iter()
+        .any(|line| line == "assistant: file has been written"));
+    assert!(!state
+        .transcript_lines
+        .iter()
+        .any(|line| line.starts_with("assistant(pending approval): ")));
 }
 
 #[test]
@@ -623,12 +617,10 @@ fn tui_chat_snapshot_does_not_drop_locally_observed_assistant_output() {
 
     state.apply_chat_snapshot(&snapshot);
 
-    assert!(
-        state
-            .transcript_lines
-            .iter()
-            .any(|line| line.contains("assistant: 当前工作区包含 bins、crates 和 docs"))
-    );
+    assert!(state
+        .transcript_lines
+        .iter()
+        .any(|line| line.contains("assistant: 当前工作区包含 bins、crates 和 docs")));
     assert_eq!(state.assistant_stream_text, "正在补充细节");
 }
 
@@ -680,9 +672,8 @@ fn tui_session_diagnostics_renders_hook_runtime_event_surface() {
             session_id: "session-hook-1".to_owned(),
             sequence_no: 7,
             event_type: "HookLifecycleObserved".to_owned(),
-            payload_json:
-                r#"{"check_id":"hook.lifecycle","reason_code":"readiness.hook.ready"}"#
-                    .to_owned(),
+            payload_json: r#"{"check_id":"hook.lifecycle","reason_code":"readiness.hook.ready"}"#
+                .to_owned(),
             recorded_at: "2026-05-22T00:00:00Z".to_owned(),
             requested_after_sequence_no: 0,
             latest_sequence_no: 7,
@@ -740,8 +731,14 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 servers: vec![zen_agent_tui::client::McpServerDiagnosticsSnapshot {
                     server_id: "docs".to_owned(),
                     connection_state: "catalog_visible".to_owned(),
+                    catalog_state: "catalog_visible".to_owned(),
+                    trust_state: "trusted".to_owned(),
+                    read_only: true,
                     tool_count: 1,
                     resource_count: 0,
+                    conflict_owners: vec![],
+                    reason_code: "mcp.catalog.conflict".to_owned(),
+                    degraded_reason: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_tui::client::McpToolInvokeOutcomeSnapshot {
@@ -749,9 +746,11 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                     normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                     raw_tool_name: "search_docs".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
+                    original_bytes: 128,
                     returned_bytes: 128,
                     truncated: false,
-                    reason_code: "mcp.tool_invoke.succeeded".to_owned(),
+                    reason_code: "mcp.tool.invoke_succeeded".to_owned(),
+                    truncation_reason_code: "mcp.output.truncated".to_owned(),
                 }),
             }),
         }),
@@ -759,13 +758,22 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     };
 
     let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 80);
+    let tool_rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
 
     assert!(rendered.contains("Tool Catalog"));
     assert!(rendered.contains("registered=8"));
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("visibility=VISIBLE"));
     assert!(rendered.contains("mcp: servers=1 active=1 degraded=0 conflicts=0"));
-    assert!(rendered.contains("mcp.server docs state=catalog_visible tools=1 resources=0"));
+    assert!(rendered.contains("mcp.server docs state=catalog_visible"));
+    assert!(rendered.contains("catalog=catalog_visible"));
+    assert!(rendered.contains("trust=trusted"));
+    assert!(rendered.contains("read_only=true"));
+    assert!(rendered.contains("reason=mcp.catalog.conflict"));
+    assert!(tool_rendered.contains("mcp.latest_tool_invoke mcp.docs.search_docs"));
+    assert!(tool_rendered.contains("raw=search_docs"));
+    assert!(tool_rendered.contains("original=128"));
+    assert!(tool_rendered.contains("truncation=mcp.output.truncated"));
 }
 
 #[test]
@@ -1315,12 +1323,10 @@ fn tui_chat_state_reduces_tool_completed_contract() {
         stream_terminal: false,
     });
 
-    assert!(
-        state
-            .latest_tool_activity
-            .iter()
-            .any(|line| line.contains("native.fs.write FAILED tool_failed"))
-    );
+    assert!(state
+        .latest_tool_activity
+        .iter()
+        .any(|line| line.contains("native.fs.write FAILED tool_failed")));
 }
 
 #[test]
@@ -1676,7 +1682,7 @@ async fn tui_channel_review_view_renders_service_owned_diagnostics() -> Result<(
 #[tokio::test]
 async fn tui_disconnect_does_not_stop_service() -> Result<()> {
     use zen_agent_proto::control::{
-        HealthCheckRequest, health_control_client::HealthControlClient,
+        health_control_client::HealthControlClient, HealthCheckRequest,
     };
 
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
@@ -1883,11 +1889,9 @@ async fn tui_client_can_submit_watch_and_approve_without_runtime_ownership() -> 
     .await?;
 
     assert_eq!(reply.assistant_text, "stub-echo: hello tui client");
-    assert!(
-        events
-            .iter()
-            .any(|event| event.event_type == "AssistantDelta")
-    );
+    assert!(events
+        .iter()
+        .any(|event| event.event_type == "AssistantDelta"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -2241,7 +2245,7 @@ async fn tui_streaming_render_smoke() -> Result<()> {
 
 async fn start_session(endpoint: String) -> Result<String> {
     use zen_agent_proto::control::{
-        StartSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, StartSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2254,7 +2258,7 @@ async fn start_session(endpoint: String) -> Result<String> {
 
 async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) -> Result<()> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2270,7 +2274,7 @@ async fn submit_prompt(endpoint: String, session_id: String, prompt_text: &str) 
 
 async fn interrupt_session(endpoint: String, session_id: String) -> Result<()> {
     use zen_agent_proto::control::{
-        InterruptSessionRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, InterruptSessionRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;
@@ -2292,7 +2296,7 @@ async fn submit_prompt_and_return_task(
     prompt_text: &str,
 ) -> Result<String> {
     use zen_agent_proto::control::{
-        SubmitPromptRequest, session_control_client::SessionControlClient,
+        session_control_client::SessionControlClient, SubmitPromptRequest,
     };
 
     let mut client = SessionControlClient::connect(endpoint).await?;

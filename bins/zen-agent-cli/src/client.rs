@@ -1,6 +1,18 @@
 use anyhow::Result;
-use tokio::time::{Duration, timeout};
+use tokio::time::{timeout, Duration};
 use zen_agent_proto::control::{
+    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
+    channel_control_client::ChannelControlClient,
+    compatibility_control_client::CompatibilityControlClient,
+    diagnostics_control_client::DiagnosticsControlClient,
+    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
+    learning_intent_control_client::LearningIntentControlClient,
+    memory_evidence_control_client::MemoryEvidenceControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
+    skill_candidate_control_client::SkillCandidateControlClient,
+    skill_lifecycle_control_client::SkillLifecycleControlClient,
+    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
@@ -40,11 +52,11 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
-    ListRememberedApprovalsRequest, ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest,
-    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
-    ListStewardshipGoalsRequest, ListTasksRequest, ListWatchTriggersRequest,
-    ManualResumeFollowUpRequest,
+    ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest,
+    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListScheduleIntentsRequest,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListWatchTriggersRequest, ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -83,18 +95,6 @@ use zen_agent_proto::control::{
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot, ViewSkillPackageFileRequest,
     WatchSessionEventsRequest, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
-    approval_control_client::ApprovalControlClient, autonomy_control_client::AutonomyControlClient,
-    channel_control_client::ChannelControlClient,
-    compatibility_control_client::CompatibilityControlClient,
-    diagnostics_control_client::DiagnosticsControlClient,
-    extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
-    learning_intent_control_client::LearningIntentControlClient,
-    memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
-    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
-    skill_candidate_control_client::SkillCandidateControlClient,
-    skill_lifecycle_control_client::SkillLifecycleControlClient,
-    stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,8 +469,14 @@ pub struct ToolDiagnosticsSnapshot {
 pub struct McpServerDiagnosticsSnapshot {
     pub server_id: String,
     pub connection_state: String,
+    pub catalog_state: String,
+    pub trust_state: String,
+    pub read_only: bool,
     pub tool_count: u32,
     pub resource_count: u32,
+    pub conflict_owners: Vec<String>,
+    pub reason_code: String,
+    pub degraded_reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -478,9 +484,11 @@ pub struct McpResourceReadOutcomeSnapshot {
     pub server_id: String,
     pub normalized_resource_uri: String,
     pub outcome: String,
+    pub original_bytes: u32,
     pub returned_bytes: u32,
     pub truncated: bool,
     pub reason_code: String,
+    pub truncation_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,9 +497,11 @@ pub struct McpToolInvokeOutcomeSnapshot {
     pub normalized_tool_name: String,
     pub raw_tool_name: String,
     pub outcome: String,
+    pub original_bytes: u32,
     pub returned_bytes: u32,
     pub truncated: bool,
     pub reason_code: String,
+    pub truncation_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1148,9 +1158,7 @@ impl ReadinessSnapshot {
                 warning_count: 0,
                 blocked_count: 1,
             },
-            next_actions: vec![
-                "Choose a non-sensitive workspace path before execution.".to_owned(),
-            ],
+            next_actions: vec!["Choose a non-sensitive workspace path before execution.".to_owned()],
             side_effects: "none".to_owned(),
         }
     }
@@ -3893,8 +3901,14 @@ fn map_mcp_server_diagnostics_snapshot(
     McpServerDiagnosticsSnapshot {
         server_id: snapshot.server_id,
         connection_state: snapshot.connection_state,
+        catalog_state: snapshot.catalog_state,
+        trust_state: snapshot.trust_state,
+        read_only: snapshot.read_only,
         tool_count: snapshot.tool_count,
         resource_count: snapshot.resource_count,
+        conflict_owners: snapshot.conflict_owners,
+        reason_code: snapshot.reason_code,
+        degraded_reason: snapshot.degraded_reason,
     }
 }
 
@@ -3905,9 +3919,11 @@ fn map_mcp_resource_read_outcome_snapshot(
         server_id: snapshot.server_id,
         normalized_resource_uri: snapshot.normalized_resource_uri,
         outcome: snapshot.outcome,
+        original_bytes: snapshot.original_bytes,
         returned_bytes: snapshot.returned_bytes,
         truncated: snapshot.truncated,
         reason_code: snapshot.reason_code,
+        truncation_reason_code: snapshot.truncation_reason_code,
     }
 }
 
@@ -3919,9 +3935,11 @@ fn map_mcp_tool_invoke_outcome_snapshot(
         normalized_tool_name: snapshot.normalized_tool_name,
         raw_tool_name: snapshot.raw_tool_name,
         outcome: snapshot.outcome,
+        original_bytes: snapshot.original_bytes,
         returned_bytes: snapshot.returned_bytes,
         truncated: snapshot.truncated,
         reason_code: snapshot.reason_code,
+        truncation_reason_code: snapshot.truncation_reason_code,
     }
 }
 
@@ -4344,13 +4362,25 @@ fn map_skill_package_export_snapshot(
 }
 
 fn non_empty(value: String) -> Option<String> {
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn non_zero(value: u32) -> Option<u32> {
-    if value == 0 { None } else { Some(value) }
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn non_zero_i64(value: i64) -> Option<i64> {
-    if value == 0 { None } else { Some(value) }
+    if value == 0 {
+        None
+    } else {
+        Some(value)
+    }
 }
