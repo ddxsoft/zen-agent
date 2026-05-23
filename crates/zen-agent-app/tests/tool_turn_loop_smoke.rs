@@ -173,7 +173,7 @@ async fn failing_model_requested_tool_records_failed_completion() -> Result<()> 
         .list_task_tool_calls(task.task_id.clone())
         .await?;
     let events = service
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
     assert_eq!(task.lifecycle_state, "FAILED");
@@ -399,7 +399,7 @@ async fn partial_file_read_output_remains_successful_but_visible() -> Result<()>
         )
         .await?;
     let events = service
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let completed = events
         .iter()
@@ -518,7 +518,7 @@ async fn model_without_tool_support_preserves_provider_capability_error() -> Res
 
     assert!(err.to_string().contains("tool calls unsupported"));
     let events = service
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
     let provider_error = events
         .iter()
@@ -549,7 +549,7 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
         .list_task_tool_calls(reply.task_id.clone())
         .await?;
     let events = service
-        .list_runtime_events_after(started.session_id, 0)
+        .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
 
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
@@ -561,6 +561,28 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
         .as_deref()
         .unwrap_or_default()
         .contains("\"contract_kind\":\"mcp_tool_output\""));
+    let session = service
+        .inspect_session(started.session_id.clone(), 0, 50)
+        .await?;
+    let mcp = session
+        .tool_diagnostics
+        .and_then(|diagnostics| diagnostics.mcp_runtime)
+        .expect("mcp runtime diagnostics");
+    let invoke = mcp.latest_tool_invoke.expect("latest mcp invoke");
+    assert_eq!(invoke.server_id, "docs");
+    assert_eq!(invoke.normalized_tool_name, "mcp.docs.search_docs");
+    assert_eq!(invoke.raw_tool_name, "search_docs");
+    assert_eq!(invoke.reason_code, "mcp.tool.invoke_succeeded");
+    assert!(invoke.returned_bytes > 0);
+    assert!(invoke.original_bytes >= invoke.returned_bytes);
+    assert_eq!(
+        invoke.truncation_reason_code.as_deref(),
+        if invoke.truncated {
+            Some("mcp.output.truncated")
+        } else {
+            None
+        }
+    );
     let kinds = events
         .iter()
         .map(|event| event.event_kind.as_str())

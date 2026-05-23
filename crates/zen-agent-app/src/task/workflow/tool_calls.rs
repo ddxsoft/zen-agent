@@ -19,6 +19,7 @@ pub(crate) struct LatestToolOutcomeProjection {
     pub(crate) tool_name: String,
     pub(crate) outcome: String,
     pub(crate) contract_kind: Option<String>,
+    pub(crate) output_json: String,
     pub(crate) not_executed: Option<bool>,
     pub(crate) message: Option<String>,
 }
@@ -140,6 +141,7 @@ pub(crate) fn latest_tool_outcome_projection(
                 tool_call_id: payload.tool_call_id,
                 tool_name: payload.tool_name,
                 outcome: payload.outcome,
+                output_json: payload.output_json,
                 contract_kind: output
                     .as_ref()
                     .and_then(|value| value.get("contract_kind"))

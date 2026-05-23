@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use zen_agent_domain::ToolSpec;
 use zen_agent_ports::ToolRegistryConflict;
 
-use crate::mcp::diagnostics::build_mcp_runtime_diagnostics_snapshot;
+use crate::mcp::diagnostics::{
+    build_mcp_runtime_diagnostics_snapshot, build_mcp_runtime_diagnostics_snapshot_from_input,
+    McpRuntimeDiagnosticsInput,
+};
 use crate::task::{
     snapshot::{
         ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
@@ -11,10 +14,25 @@ use crate::task::{
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
 
+#[cfg(test)]
 pub(crate) fn build_tool_diagnostics_snapshot(
     registered_tools: Vec<ToolSpec>,
     visible_resolution: VisibleToolResolution,
     conflicts: Vec<ToolRegistryConflict>,
+) -> ToolDiagnosticsSnapshot {
+    build_tool_diagnostics_snapshot_with_mcp_evidence(
+        registered_tools,
+        visible_resolution,
+        conflicts,
+        McpRuntimeDiagnosticsInput::default(),
+    )
+}
+
+pub(crate) fn build_tool_diagnostics_snapshot_with_mcp_evidence(
+    registered_tools: Vec<ToolSpec>,
+    visible_resolution: VisibleToolResolution,
+    conflicts: Vec<ToolRegistryConflict>,
+    mut mcp_evidence: McpRuntimeDiagnosticsInput,
 ) -> ToolDiagnosticsSnapshot {
     let decisions = visible_resolution
         .decisions
@@ -32,7 +50,10 @@ pub(crate) fn build_tool_diagnostics_snapshot(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let mcp_runtime = build_mcp_runtime_diagnostics_snapshot(&registered_tools, &conflicts);
+    mcp_evidence.registered_tools = registered_tools.clone();
+    mcp_evidence.conflicts = conflicts.clone();
+    let mcp_runtime = build_mcp_runtime_diagnostics_snapshot_from_input(mcp_evidence)
+        .or_else(|| build_mcp_runtime_diagnostics_snapshot(&registered_tools, &conflicts));
 
     let tools = registered_tools
         .into_iter()

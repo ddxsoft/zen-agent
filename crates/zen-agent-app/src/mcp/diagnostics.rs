@@ -31,6 +31,59 @@ pub struct McpRuntimeDiagnosticsInput {
     pub latest_tool_invoke: Option<McpToolInvokeOutcomeSnapshot>,
 }
 
+pub fn build_mcp_tool_invoke_outcome_from_tool_output(
+    tool_name: &str,
+    output_json: &str,
+) -> Option<McpToolInvokeOutcomeSnapshot> {
+    let (server_id, raw_tool_name) = parse_mcp_tool_name(tool_name)?;
+    let value = serde_json::from_str::<serde_json::Value>(output_json).ok()?;
+    if value
+        .get("contract_kind")
+        .and_then(|value| value.as_str())?
+        != "mcp_tool_output"
+    {
+        return None;
+    }
+    let normalized_tool_name = value
+        .get("normalized_tool_name")
+        .and_then(|value| value.as_str())
+        .unwrap_or(tool_name);
+    if normalized_tool_name != tool_name {
+        return None;
+    }
+    let original_bytes = value
+        .get("original_bytes")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(output_json.len() as u64) as u32;
+    let returned_bytes = value
+        .get("returned_bytes")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(output_json.len() as u64) as u32;
+    let truncated = value
+        .get("truncated")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+
+    Some(McpToolInvokeOutcomeSnapshot {
+        server_id,
+        normalized_tool_name: tool_name.to_owned(),
+        raw_tool_name: value
+            .get("raw_tool_name")
+            .and_then(|value| value.as_str())
+            .map(ToOwned::to_owned)
+            .unwrap_or(raw_tool_name),
+        outcome: "SUCCEEDED".to_owned(),
+        original_bytes,
+        returned_bytes,
+        truncated,
+        reason_code: McpReadinessReasonCode::ToolInvokeSucceeded
+            .as_str()
+            .to_owned(),
+        truncation_reason_code: truncated
+            .then(|| McpReadinessReasonCode::OutputTruncated.as_str().to_owned()),
+    })
+}
+
 pub fn build_mcp_runtime_diagnostics_snapshot(
     registered_tools: &[ToolSpec],
     conflicts: &[ToolRegistryConflict],
@@ -179,12 +232,16 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
 }
 
 fn parse_mcp_server_id(tool_name: &str) -> Option<String> {
+    parse_mcp_tool_name(tool_name).map(|(server_id, _)| server_id)
+}
+
+fn parse_mcp_tool_name(tool_name: &str) -> Option<(String, String)> {
     let rest = tool_name.strip_prefix("mcp.")?;
     let (server_id, _) = rest.split_once('.')?;
     if server_id.is_empty() {
         None
     } else {
-        Some(server_id.to_owned())
+        Some((server_id.to_owned(), rest[server_id.len() + 1..].to_owned()))
     }
 }
 

@@ -1144,6 +1144,9 @@ async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
     assert_eq!(mcp.active_connection_count, 1);
     assert_eq!(mcp.degraded_connection_count, 0);
     assert_eq!(mcp.servers[0].server_id, "docs");
+    assert_eq!(mcp.servers[0].catalog_state, "catalog_visible");
+    assert!(mcp.servers[0].read_only);
+    assert!(mcp.servers[0].conflict_owners.is_empty());
     assert_eq!(mcp.servers[0].tool_count, 1);
     assert_eq!(mcp.latest_resource_read, None);
     assert_eq!(mcp.latest_tool_invoke, None);

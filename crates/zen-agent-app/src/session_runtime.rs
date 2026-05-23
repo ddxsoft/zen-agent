@@ -124,8 +124,11 @@ use crate::{
         skill_md_body_from_package_file, stable_name_for_filesystem_package,
     },
     learning::workflow::skill_rollout::ensure_skill_entry_can_activate,
-    mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest},
     mcp::snapshot::McpResourceReadSnapshot,
+    mcp::{
+        diagnostics::{build_mcp_tool_invoke_outcome_from_tool_output, McpRuntimeDiagnosticsInput},
+        resource_read::{read_mcp_resource, ReadMcpResourceRequest},
+    },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
     readiness::{
@@ -191,7 +194,7 @@ use crate::{
         WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
-    task::diagnostics::build_tool_diagnostics_snapshot,
+    task::diagnostics::build_tool_diagnostics_snapshot_with_mcp_evidence,
     task::workflow::{
         approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
@@ -693,15 +696,24 @@ where
     }
 
     pub async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
+        self.inspect_tool_diagnostics_with_mcp_evidence(McpRuntimeDiagnosticsInput::default())
+            .await
+    }
+
+    async fn inspect_tool_diagnostics_with_mcp_evidence(
+        &self,
+        mcp_evidence: McpRuntimeDiagnosticsInput,
+    ) -> Result<ToolDiagnosticsSnapshot> {
         let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
         let visible_resolution = self
             .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
             .await?;
         let conflicts = self.tool_registry.list_conflicts().await?;
-        Ok(build_tool_diagnostics_snapshot(
+        Ok(build_tool_diagnostics_snapshot_with_mcp_evidence(
             registered_tools,
             visible_resolution,
             conflicts,
+            mcp_evidence,
         ))
     }
 
@@ -7658,7 +7670,16 @@ where
             .map(|attempt| attempt.state.as_str().to_owned());
         let latest_channel_prompt_evidence =
             latest_channel_prompt_evidence(&all_runtime_events, None);
-        let tool_diagnostics = self.inspect_tool_diagnostics().await.ok();
+        let latest_mcp_tool_invoke = latest_tool_outcome.as_ref().and_then(|tool| {
+            build_mcp_tool_invoke_outcome_from_tool_output(&tool.tool_name, &tool.output_json)
+        });
+        let tool_diagnostics = self
+            .inspect_tool_diagnostics_with_mcp_evidence(McpRuntimeDiagnosticsInput {
+                latest_tool_invoke: latest_mcp_tool_invoke,
+                ..McpRuntimeDiagnosticsInput::default()
+            })
+            .await
+            .ok();
 
         Ok(SessionDiagnosticsSnapshot {
             session,
