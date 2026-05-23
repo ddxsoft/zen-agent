@@ -7,6 +7,7 @@ pub struct McpResourceReadSnapshot {
     pub returned_bytes: u32,
     pub truncated: bool,
     pub reason_code: String,
+    pub truncation_reason_code: Option<String>,
     pub reason: String,
     pub audit_json: String,
 }

@@ -29,9 +29,22 @@ async fn mcp_resource_read_returns_bounded_audit_snapshot() -> Result<()> {
     );
     assert_eq!(snapshot.outcome, "SUCCEEDED");
     assert!(snapshot.returned_bytes <= 64 || snapshot.truncated);
+    assert_eq!(snapshot.reason_code, "mcp.resource.read_succeeded");
+    assert_eq!(
+        snapshot.truncation_reason_code.as_deref(),
+        if snapshot.truncated {
+            Some("mcp.output.truncated")
+        } else {
+            None
+        }
+    );
     assert!(snapshot
         .audit_json
         .contains("\"contract_kind\":\"mcp_resource_read\""));
+    assert!(snapshot
+        .audit_json
+        .contains("\"reason_code\":\"mcp.resource.read_succeeded\""));
+    assert!(!snapshot.audit_json.contains("DOCS_TOKEN_VALUE"));
     Ok(())
 }
 
@@ -55,5 +68,6 @@ async fn mcp_resource_read_rejects_disallowed_prefix_without_calling_client() ->
     assert!(err
         .to_string()
         .contains("MCP resource URI is outside allowed prefixes"));
+    assert!(err.to_string().contains("mcp.resource.prefix_blocked"));
     Ok(())
 }

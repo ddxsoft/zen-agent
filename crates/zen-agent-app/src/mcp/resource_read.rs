@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use zen_agent_domain::McpConnectionState;
+use zen_agent_domain::{McpConnectionState, McpReadinessReasonCode};
 use zen_agent_ports::{McpClientPort, McpReadResourceRequest};
 
 use super::snapshot::McpResourceReadSnapshot;
@@ -25,7 +25,10 @@ pub async fn read_mcp_resource(
         .iter()
         .any(|prefix| normalized_resource_uri.starts_with(prefix))
     {
-        return Err(anyhow!("MCP resource URI is outside allowed prefixes"));
+        return Err(anyhow!(
+            "{}: MCP resource URI is outside allowed prefixes",
+            McpReadinessReasonCode::ResourcePrefixBlocked.as_str()
+        ));
     }
 
     let status = mcp_client.connection_status(&request.server_id).await?;
@@ -44,6 +47,10 @@ pub async fn read_mcp_resource(
             max_result_bytes: request.max_result_bytes,
         })
         .await?;
+    let reason_code = McpReadinessReasonCode::ResourceReadSucceeded.as_str();
+    let truncation_reason_code = result
+        .truncated
+        .then(|| McpReadinessReasonCode::OutputTruncated.as_str().to_owned());
     let audit_json = serde_json::json!({
         "contract_kind": "mcp_resource_read",
         "server_id": request.server_id,
@@ -52,7 +59,9 @@ pub async fn read_mcp_resource(
         "outcome": "SUCCEEDED",
         "original_bytes": result.original_bytes,
         "returned_bytes": result.returned_bytes,
-        "truncated": result.truncated
+        "truncated": result.truncated,
+        "reason_code": reason_code,
+        "truncation_reason_code": truncation_reason_code,
     })
     .to_string();
 
@@ -63,7 +72,8 @@ pub async fn read_mcp_resource(
         original_bytes: result.original_bytes as u32,
         returned_bytes: result.returned_bytes as u32,
         truncated: result.truncated,
-        reason_code: "mcp.resource_read.succeeded".to_owned(),
+        reason_code: reason_code.to_owned(),
+        truncation_reason_code,
         reason: "MCP resource read succeeded".to_owned(),
         audit_json,
     })
