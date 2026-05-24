@@ -1445,6 +1445,58 @@ fn v0_6_4_release_closure_links_hook_governance_limits_and_rollback() {
     assert!(design.contains("Hooks Baseline + Lifecycle Audit/Readiness"));
 }
 
+#[test]
+fn v0_6_5_release_closure_links_mcp_skills_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.5/2026-05-23-zen-agent-v0.6.5-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.5/2026-05-23-zen-agent-v0.6.5-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.5/2026-05-23-zen-agent-v0.6.5-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-23-zen-agent-v0.6.5-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-23-zen-agent-v0.6.5-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-23-zen-agent-v0.6.5-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-23-zen-agent-v0.6.5-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-23-zen-agent-v0.6.5-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("MCP + Skills hardening and readiness closure"));
+    assert!(closure.contains("mcp.static_config"));
+    assert!(closure.contains("skills.packages"));
+    assert!(closure.contains("skills.lifecycle"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(operator.contains("MCP Readiness Evidence"));
+    assert!(operator.contains("Skill Package Readiness"));
+    assert!(operator.contains("Skill Lifecycle Readiness"));
+    assert!(limitations.contains("no MCP HTTP/SSE"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no plugin tools"));
+    assert!(limitations.contains("no skill executable tools"));
+    assert!(limitations.contains("no write/patch/git"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("MCP config files"));
+    assert!(rollback.contains("MCP resource read evidence"));
+    assert!(rollback.contains("skill package state rows"));
+    assert!(rollback.contains("skill lifecycle history"));
+    assert!(rollback.contains("credential references"));
+    assert!(rollback.contains("external source trust policy rows"));
+    assert!(rollback.contains("redaction guarantees"));
+    assert!(validation.contains("Serialized Workspace Validation"));
+    assert!(design.contains("MCP + Skills Hardening and Readiness Closure"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
