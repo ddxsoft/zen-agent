@@ -951,6 +951,11 @@ where
             requested_tool_conflicted,
             hidden_reason_codes,
         }));
+        checks.extend(
+            self.extensions()
+                .inspect_local_executable_source_readiness_checks()
+                .await?,
+        );
         let mut trust_sources = vec![self.provider_trust_readiness_source().await?];
         let mcp_static_input = self.load_mcp_static_readiness_input().await?;
         trust_sources.extend(mcp_static_input.trust_sources.clone());

@@ -271,3 +271,54 @@ fn skill_package_readiness_reason_code_strings_are_stable() {
         "skill.package.prompt_context_source_only"
     );
 }
+
+#[test]
+fn local_executable_tool_manifest_snapshot_is_redaction_safe() {
+    use zen_agent_domain::{
+        ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+        LocalExecutableEntrypointRef, LocalExecutableToolManifestSnapshot, ToolPermissionLevel,
+        ToolSource,
+    };
+
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::PluginLocal,
+        source_id: "plugin.local.echo".to_owned(),
+        source_version: "0.1.0".to_owned(),
+        tool_stable_id: "plugin.local.echo/run".to_owned(),
+        display_name: "Echo".to_owned(),
+        normalized_tool_name: "plugin_echo_run".to_owned(),
+        source: ToolSource::Plugin,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: "echo-tool".to_owned(),
+            args: vec!["--json".to_owned()],
+            working_dir_ref: Some("plugin_root".to_owned()),
+        },
+        input_schema_version: "json_schema.v1".to_owned(),
+        output_contract_version: "tool_output.v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "plugin.local".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes: Some(8192),
+        timeout_ms: 3_000,
+        default_compaction_rule: "executable_text_summary".to_owned(),
+        concurrency_safe: false,
+        required_env_names: vec!["ECHO_TOKEN".to_owned()],
+        required_config_keys: vec!["echo.endpoint".to_owned()],
+        trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+        state: ExecutableSourceState::ApprovalRequired,
+        reason_code: ExecutableSourceReasonCode::ApprovalRequired,
+        redaction_marker: "[REDACTED:plugin.local.echo]".to_owned(),
+    };
+
+    assert_eq!(manifest.source_kind.as_str(), "plugin.local");
+    assert_eq!(manifest.source, ToolSource::Plugin);
+    assert_eq!(manifest.normalized_tool_name, "plugin_echo_run");
+    assert_eq!(manifest.required_env_names, vec!["ECHO_TOKEN"]);
+    assert_eq!(manifest.required_config_keys, vec!["echo.endpoint"]);
+    assert_eq!(
+        manifest.reason_code.as_str(),
+        "executable_source.approval.required"
+    );
+    assert!(!format!("{manifest:?}").contains("SECRET_VALUE"));
+}

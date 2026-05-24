@@ -116,3 +116,95 @@ fn tool_spec_metadata_customizers_keep_constructor_calls_small() {
     assert!(!spec.requires_approval_hint);
     assert!(spec.concurrency_safe);
 }
+
+#[test]
+fn executable_source_vocabulary_string_values_are_stable() {
+    use zen_agent_domain::{
+        ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    };
+
+    assert_eq!(ExecutableSourceKind::PluginLocal.as_str(), "plugin.local");
+    assert_eq!(
+        ExecutableSourceKind::SkillPackageLocal.as_str(),
+        "skill_package.local"
+    );
+
+    assert_eq!(ExecutableSourceState::Configured.as_str(), "configured");
+    assert_eq!(ExecutableSourceState::Disabled.as_str(), "disabled");
+    assert_eq!(
+        ExecutableSourceState::InvalidManifest.as_str(),
+        "invalid_manifest"
+    );
+    assert_eq!(ExecutableSourceState::SetupNeeded.as_str(), "setup_needed");
+    assert_eq!(
+        ExecutableSourceState::TrustBlocked.as_str(),
+        "trust_blocked"
+    );
+    assert_eq!(
+        ExecutableSourceState::SandboxBlocked.as_str(),
+        "sandbox_blocked"
+    );
+    assert_eq!(
+        ExecutableSourceState::ApprovalRequired.as_str(),
+        "approval_required"
+    );
+    assert_eq!(
+        ExecutableSourceState::CatalogVisible.as_str(),
+        "catalog_visible"
+    );
+    assert_eq!(ExecutableSourceState::Degraded.as_str(), "degraded");
+    assert_eq!(ExecutableSourceState::Conflicted.as_str(), "conflicted");
+
+    assert_eq!(
+        ExecutableSourceReasonCode::ConfigDisabled.as_str(),
+        "executable_source.config.disabled"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::ManifestInvalidShape.as_str(),
+        "executable_source.manifest.invalid_shape"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::ManifestMissingToolMetadata.as_str(),
+        "executable_source.manifest.missing_tool_metadata"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::TrustMissingPolicy.as_str(),
+        "executable_source.trust.missing_policy"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::TrustBlocked.as_str(),
+        "executable_source.trust.blocked"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::SandboxMissingCapability.as_str(),
+        "executable_source.sandbox.missing_capability"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::ApprovalRequired.as_str(),
+        "executable_source.approval.required"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::CatalogConflict.as_str(),
+        "executable_source.catalog.conflict"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::CatalogVisible.as_str(),
+        "executable_source.catalog.visible"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::RuntimeDegraded.as_str(),
+        "executable_source.runtime.degraded"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::OutputTruncated.as_str(),
+        "executable_source.output.truncated"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::ExecutionSucceeded.as_str(),
+        "executable_source.execution.succeeded"
+    );
+    assert_eq!(
+        ExecutableSourceReasonCode::ExecutionFailed.as_str(),
+        "executable_source.execution.failed"
+    );
+}

@@ -64,12 +64,14 @@ pub use credential::{
     CredentialReference, CredentialScope, CredentialSource, CredentialState,
 };
 pub use extensions::{
-    ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
-    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
-    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
-    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
+    ExtensionAccessMode, GatewayDescriptor, LocalExecutableEntrypointRef,
+    LocalExecutableSourceSnapshot, LocalExecutableToolManifestSnapshot, PluginDescriptor,
+    SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
+    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
+    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageStateRecord,
 };
 pub use external_source_trust::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
@@ -161,8 +163,9 @@ pub use tool_call::{
     ToolOutputCompactionRule, ToolRuntimeContractKind, ToolRuntimeMatrixRow, ToolRuntimeOutcome,
 };
 pub use tool_registry::{
-    ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField,
-    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ToolAvailability,
+    ToolBackend, ToolCategory, ToolExecutionMode, ToolInputField, ToolInputSchema,
+    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 pub use transcript::{TranscriptItem, TranscriptItemRole};
 

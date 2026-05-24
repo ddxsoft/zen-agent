@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::WorkspaceId;
+use crate::{
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ToolPermissionLevel,
+    ToolSource, WorkspaceId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionAccessMode {
@@ -48,6 +51,58 @@ impl PluginDescriptor {
             may_be_runtime_owner: false,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalExecutableEntrypointRef {
+    pub command: String,
+    pub args: Vec<String>,
+    pub working_dir_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalExecutableToolManifestSnapshot {
+    pub source_kind: ExecutableSourceKind,
+    pub source_id: String,
+    pub source_version: String,
+    pub tool_stable_id: String,
+    pub display_name: String,
+    pub normalized_tool_name: String,
+    pub source: ToolSource,
+    pub entrypoint: LocalExecutableEntrypointRef,
+    pub input_schema_version: String,
+    pub output_contract_version: String,
+    pub permission_level: ToolPermissionLevel,
+    pub toolset: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_hint: bool,
+    pub max_result_bytes: Option<usize>,
+    pub timeout_ms: u64,
+    pub default_compaction_rule: String,
+    pub concurrency_safe: bool,
+    pub required_env_names: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub trust_policy_ref: Option<String>,
+    pub state: ExecutableSourceState,
+    pub reason_code: ExecutableSourceReasonCode,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalExecutableSourceSnapshot {
+    pub source_kind: ExecutableSourceKind,
+    pub source_id: String,
+    pub source_version: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub state: ExecutableSourceState,
+    pub reason_code: ExecutableSourceReasonCode,
+    pub trust_policy_ref: Option<String>,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_count: usize,
+    pub tool_count: usize,
+    pub tools: Vec<LocalExecutableToolManifestSnapshot>,
+    pub next_action: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

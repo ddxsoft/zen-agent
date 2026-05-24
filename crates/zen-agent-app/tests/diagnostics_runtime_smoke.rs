@@ -266,6 +266,112 @@ fn mcp_static_readiness_blocks_trust_blocked_servers() {
 }
 
 #[test]
+fn executable_source_readiness_reports_plugin_and_skill_state_without_side_effects() {
+    let check = zen_agent_app::build_local_executable_sources_readiness_check_for_test(
+        zen_agent_app::LocalExecutableSourcesReadinessInput {
+            source_count: 2,
+            plugin_source_count: 1,
+            skill_package_source_count: 1,
+            tool_count: 1,
+            enabled_count: 1,
+            disabled_count: 1,
+            invalid_manifest_count: 0,
+            trust_blocked_count: 0,
+            sandbox_blocked_count: 0,
+            setup_needed_count: 0,
+            conflicted_count: 0,
+            approval_required_count: 1,
+            reason_codes: vec![
+                "executable_source.catalog.visible".to_owned(),
+                "executable_source.config.disabled".to_owned(),
+            ],
+            sources: vec![zen_agent_app::LocalExecutableSourceReadinessInput {
+                source_kind: "plugin.local".to_owned(),
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: "catalog_visible".to_owned(),
+                reason_code: "executable_source.catalog.visible".to_owned(),
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                normalized_tool_names: vec!["plugin_echo_run".to_owned()],
+                required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                required_config_keys: vec!["echo.endpoint".to_owned()],
+                next_action: None,
+            }],
+        },
+    );
+
+    assert_eq!(check.check_id, "executable_sources.local");
+    assert_eq!(check.state, "warning");
+    assert_eq!(
+        check.reason_code,
+        "readiness.executable_sources.approval_required"
+    );
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(check.evidence_json.contains("\"plugin.local\""));
+    assert!(check
+        .evidence_json
+        .contains("\"skill_package_source_count\":1"));
+    assert!(check.evidence_json.contains("\"ECHO_TOKEN\""));
+    assert!(!check.evidence_json.contains("SECRET_VALUE"));
+}
+
+#[test]
+fn executable_source_readiness_blocks_invalid_or_trust_blocked_sources() {
+    let check = zen_agent_app::build_local_executable_sources_readiness_check_for_test(
+        zen_agent_app::LocalExecutableSourcesReadinessInput {
+            source_count: 1,
+            plugin_source_count: 1,
+            skill_package_source_count: 0,
+            tool_count: 0,
+            enabled_count: 1,
+            disabled_count: 0,
+            invalid_manifest_count: 1,
+            trust_blocked_count: 0,
+            sandbox_blocked_count: 0,
+            setup_needed_count: 0,
+            conflicted_count: 0,
+            approval_required_count: 0,
+            reason_codes: vec!["executable_source.manifest.invalid_shape".to_owned()],
+            sources: vec![],
+        },
+    );
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(
+        check.reason_code,
+        "readiness.executable_sources.invalid_manifest"
+    );
+}
+
+#[test]
+fn plugin_and_skill_executable_readiness_checks_have_stable_ids() {
+    let plugin = zen_agent_app::build_local_plugin_executable_readiness_check_for_test(
+        zen_agent_app::LocalExecutableSourcesReadinessInput::default(),
+    );
+    let skill = zen_agent_app::build_skill_executable_readiness_check_for_test(
+        zen_agent_app::LocalExecutableSourcesReadinessInput::default(),
+    );
+
+    assert_eq!(plugin.check_id, "plugins.local");
+    assert_eq!(
+        plugin.reason_code,
+        "readiness.plugins.local_none_configured"
+    );
+    assert_eq!(skill.check_id, "skills.executable");
+    assert_eq!(
+        skill.reason_code,
+        "readiness.skills.executable_none_configured"
+    );
+    assert!(plugin.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(skill.evidence_json.contains("\"side_effects\":\"none\""));
+}
+
+#[test]
 fn credential_readiness_reports_missing_env_key_without_secret_value() {
     let check = zen_agent_app::build_credential_readiness_check_for_test(
         zen_agent_app::CredentialReadinessInput {
@@ -1376,6 +1482,60 @@ async fn readiness_reports_skill_package_and_lifecycle_closure() -> Result<()> {
         .evidence_json
         .contains("rollback_capable_entry_count"));
     assert_eq!(readiness.side_effects, "none");
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_reports_empty_local_executable_source_baseline_without_side_effects(
+) -> Result<()> {
+    let db_url = temp_db_url("readiness-local-executable-empty");
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &db_url,
+            unique_workspace("readiness-local-executable-empty")?,
+            StubChatModel,
+        )
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let executable = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "executable_sources.local")
+        .expect("executable source readiness check");
+    let plugins = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "plugins.local")
+        .expect("local plugin readiness check");
+    let skills = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "skills.executable")
+        .expect("skill executable readiness check");
+
+    assert_eq!(
+        executable.reason_code,
+        "readiness.executable_sources.none_configured"
+    );
+    assert_eq!(
+        plugins.reason_code,
+        "readiness.plugins.local_none_configured"
+    );
+    assert_eq!(
+        skills.reason_code,
+        "readiness.skills.executable_none_configured"
+    );
+    assert_eq!(readiness.side_effects, "none");
+    assert!(executable
+        .evidence_json
+        .contains("\"side_effects\":\"none\""));
+    assert!(skills
+        .evidence_json
+        .contains("\"script_presence_is_execution_permission\":false"));
     Ok(())
 }
 

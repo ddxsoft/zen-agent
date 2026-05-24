@@ -2,8 +2,8 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    McpReadinessReasonCode, McpServerReadinessState, ReadinessCheckCategory,
-    ReadinessSideEffectMode, ReadinessState,
+    LocalExecutableSourceSnapshot, McpReadinessReasonCode, McpServerReadinessState,
+    ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
 };
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
@@ -176,6 +176,127 @@ pub struct SkillLifecycleReadinessCheckInput {
     pub candidate_needs_review_count: u32,
     pub reason_codes: Vec<String>,
     pub evidence_json: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalExecutableSourceReadinessInput {
+    pub source_kind: String,
+    pub source_id: String,
+    pub source_version: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub state: String,
+    pub reason_code: String,
+    pub trust_policy_ref: Option<String>,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_count: usize,
+    pub tool_count: usize,
+    pub normalized_tool_names: Vec<String>,
+    pub required_env_names: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalExecutableSourcesReadinessInput {
+    pub source_count: usize,
+    pub plugin_source_count: usize,
+    pub skill_package_source_count: usize,
+    pub tool_count: usize,
+    pub enabled_count: usize,
+    pub disabled_count: usize,
+    pub invalid_manifest_count: usize,
+    pub trust_blocked_count: usize,
+    pub sandbox_blocked_count: usize,
+    pub setup_needed_count: usize,
+    pub conflicted_count: usize,
+    pub approval_required_count: usize,
+    pub reason_codes: Vec<String>,
+    pub sources: Vec<LocalExecutableSourceReadinessInput>,
+}
+
+pub fn build_local_executable_sources_readiness_input(
+    snapshots: Vec<LocalExecutableSourceSnapshot>,
+) -> LocalExecutableSourcesReadinessInput {
+    let sources = snapshots
+        .iter()
+        .map(|source| LocalExecutableSourceReadinessInput {
+            source_kind: source.source_kind.as_str().to_owned(),
+            source_id: source.source_id.clone(),
+            source_version: source.source_version.clone(),
+            display_name: source.display_name.clone(),
+            enabled: source.enabled,
+            state: source.state.as_str().to_owned(),
+            reason_code: source.reason_code.as_str().to_owned(),
+            trust_policy_ref: source.trust_policy_ref.clone(),
+            required_sandbox_capabilities: source.required_sandbox_capabilities.clone(),
+            requires_approval_count: source.requires_approval_count,
+            tool_count: source.tool_count,
+            normalized_tool_names: source
+                .tools
+                .iter()
+                .map(|tool| tool.normalized_tool_name.clone())
+                .collect(),
+            required_env_names: source
+                .tools
+                .iter()
+                .flat_map(|tool| tool.required_env_names.clone())
+                .collect(),
+            required_config_keys: source
+                .tools
+                .iter()
+                .flat_map(|tool| tool.required_config_keys.clone())
+                .collect(),
+            next_action: source.next_action.clone(),
+        })
+        .collect::<Vec<_>>();
+
+    LocalExecutableSourcesReadinessInput {
+        source_count: snapshots.len(),
+        plugin_source_count: snapshots
+            .iter()
+            .filter(|source| source.source_kind.as_str() == "plugin.local")
+            .count(),
+        skill_package_source_count: snapshots
+            .iter()
+            .filter(|source| source.source_kind.as_str() == "skill_package.local")
+            .count(),
+        tool_count: snapshots.iter().map(|source| source.tool_count).sum(),
+        enabled_count: snapshots.iter().filter(|source| source.enabled).count(),
+        disabled_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "disabled")
+            .count(),
+        invalid_manifest_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "invalid_manifest")
+            .count(),
+        trust_blocked_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "trust_blocked")
+            .count(),
+        sandbox_blocked_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "sandbox_blocked")
+            .count(),
+        setup_needed_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "setup_needed")
+            .count(),
+        conflicted_count: snapshots
+            .iter()
+            .filter(|source| source.state.as_str() == "conflicted")
+            .count(),
+        approval_required_count: snapshots
+            .iter()
+            .map(|source| source.requires_approval_count)
+            .sum(),
+        reason_codes: snapshots
+            .iter()
+            .map(|source| source.reason_code.as_str().to_owned())
+            .collect(),
+        sources,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -950,6 +1071,201 @@ pub fn build_skill_lifecycle_readiness_check(
             "side_effects": "none",
         }),
         next_action,
+    )
+}
+
+pub fn build_local_executable_sources_readiness_check(
+    input: LocalExecutableSourcesReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let (state, reason_code, message, next_action) = if input.invalid_manifest_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.executable_sources.invalid_manifest",
+            "one or more local executable source manifests are invalid",
+            Some("Fix invalid local executable source manifests before enabling tools.".to_owned()),
+        )
+    } else if input.trust_blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.executable_sources.trust_blocked",
+            "one or more local executable sources are blocked by trust policy",
+            Some("Review local executable source trust policies.".to_owned()),
+        )
+    } else if input.sandbox_blocked_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.executable_sources.sandbox_blocked",
+            "one or more local executable sources require missing sandbox capabilities",
+            Some("Adjust sandbox capabilities or disable the executable source.".to_owned()),
+        )
+    } else if input.conflicted_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.executable_sources.conflicted",
+            "one or more local executable tools have catalog conflicts",
+            Some("Rename or disable conflicting local executable tools.".to_owned()),
+        )
+    } else if input.source_count == 0 {
+        (
+            ReadinessState::Ready,
+            "readiness.executable_sources.none_configured",
+            "no local executable sources configured",
+            None,
+        )
+    } else if input.approval_required_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.executable_sources.approval_required",
+            "one or more local executable tools require approval before execution",
+            Some("Prepare to approve executable tool calls before use.".to_owned()),
+        )
+    } else if input.setup_needed_count > 0 || input.disabled_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.executable_sources.review_needed",
+            "one or more local executable sources need setup or are disabled",
+            Some("Inspect local executable source setup and enabled state.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.executable_sources.ready",
+            "local executable source readiness evidence is acceptable",
+            None,
+        )
+    };
+
+    readiness_check(
+        "executable_sources.local",
+        ReadinessCheckCategory::Tools,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "source_count": input.source_count,
+            "plugin_source_count": input.plugin_source_count,
+            "skill_package_source_count": input.skill_package_source_count,
+            "tool_count": input.tool_count,
+            "enabled_count": input.enabled_count,
+            "disabled_count": input.disabled_count,
+            "invalid_manifest_count": input.invalid_manifest_count,
+            "trust_blocked_count": input.trust_blocked_count,
+            "sandbox_blocked_count": input.sandbox_blocked_count,
+            "setup_needed_count": input.setup_needed_count,
+            "conflicted_count": input.conflicted_count,
+            "approval_required_count": input.approval_required_count,
+            "reason_codes": input.reason_codes,
+            "sources": input.sources.iter().map(|source| serde_json::json!({
+                "source_kind": source.source_kind,
+                "source_id": source.source_id,
+                "source_version": source.source_version,
+                "display_name": source.display_name,
+                "enabled": source.enabled,
+                "state": source.state,
+                "reason_code": source.reason_code,
+                "trust_policy_ref": source.trust_policy_ref,
+                "required_sandbox_capabilities": source.required_sandbox_capabilities,
+                "requires_approval_count": source.requires_approval_count,
+                "tool_count": source.tool_count,
+                "normalized_tool_names": source.normalized_tool_names,
+                "required_env_names": source.required_env_names,
+                "required_config_keys": source.required_config_keys,
+                "next_action": source.next_action,
+            })).collect::<Vec<_>>(),
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        next_action,
+    )
+}
+
+pub fn build_local_plugin_executable_readiness_check(
+    input: LocalExecutableSourcesReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let blocked = input.invalid_manifest_count > 0
+        || input.trust_blocked_count > 0
+        || input.sandbox_blocked_count > 0
+        || input.conflicted_count > 0;
+    let warning = input.setup_needed_count > 0
+        || input.disabled_count > 0
+        || input.approval_required_count > 0;
+    let state = if blocked {
+        ReadinessState::Blocked
+    } else if input.plugin_source_count == 0 {
+        ReadinessState::Ready
+    } else if warning {
+        ReadinessState::Warning
+    } else {
+        ReadinessState::Ready
+    };
+    let reason_code = if input.plugin_source_count == 0 {
+        "readiness.plugins.local_none_configured"
+    } else if blocked {
+        "readiness.plugins.local_blocked"
+    } else if warning {
+        "readiness.plugins.local_review_needed"
+    } else {
+        "readiness.plugins.local_ready"
+    };
+
+    readiness_check(
+        "plugins.local",
+        ReadinessCheckCategory::Tools,
+        state,
+        reason_code,
+        "local plugin executable readiness evidence is readable",
+        serde_json::json!({
+            "plugin_source_count": input.plugin_source_count,
+            "tool_count": input.tool_count,
+            "reason_codes": input.reason_codes,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        None,
+    )
+}
+
+pub fn build_skill_executable_readiness_check(
+    input: LocalExecutableSourcesReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let blocked = input.invalid_manifest_count > 0
+        || input.trust_blocked_count > 0
+        || input.sandbox_blocked_count > 0
+        || input.conflicted_count > 0;
+    let warning = input.setup_needed_count > 0
+        || input.disabled_count > 0
+        || input.approval_required_count > 0;
+    let state = if blocked {
+        ReadinessState::Blocked
+    } else if input.skill_package_source_count == 0 {
+        ReadinessState::Ready
+    } else if warning {
+        ReadinessState::Warning
+    } else {
+        ReadinessState::Ready
+    };
+    let reason_code = if input.skill_package_source_count == 0 {
+        "readiness.skills.executable_none_configured"
+    } else if blocked {
+        "readiness.skills.executable_blocked"
+    } else if warning {
+        "readiness.skills.executable_review_needed"
+    } else {
+        "readiness.skills.executable_ready"
+    };
+
+    readiness_check(
+        "skills.executable",
+        ReadinessCheckCategory::Skills,
+        state,
+        reason_code,
+        "skill package executable readiness evidence is readable",
+        serde_json::json!({
+            "skill_package_source_count": input.skill_package_source_count,
+            "tool_count": input.tool_count,
+            "reason_codes": input.reason_codes,
+            "script_presence_is_execution_permission": false,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        None,
     )
 }
 

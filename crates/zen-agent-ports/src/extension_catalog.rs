@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    GatewayDescriptor, PluginDescriptor, SkillDescriptor, SkillPackageDescriptor,
-    SkillPackageFileViewDescriptor,
+    GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, SkillDescriptor,
+    SkillPackageDescriptor, SkillPackageFileViewDescriptor,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +26,10 @@ pub trait ExtensionCatalogPort: Send + Sync {
     async fn get_gateway(&self, gateway_name: &str) -> Result<Option<GatewayDescriptor>>;
 
     async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>>;
+
+    async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
+        Ok(Vec::new())
+    }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>>;
 

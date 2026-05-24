@@ -25,6 +25,14 @@ use crate::{
             runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
     },
+    readiness::{
+        snapshot::ReadinessCheckSnapshot,
+        workflow::{
+            build_local_executable_sources_readiness_check,
+            build_local_executable_sources_readiness_input,
+            build_local_plugin_executable_readiness_check, build_skill_executable_readiness_check,
+        },
+    },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment, evaluate_skill_package_attachment,
         SkillAttachmentDecision, SkillAttachmentPolicy,
@@ -291,6 +299,22 @@ where
         Ok(build_skill_package_readiness_snapshot(
             packages, states, &env,
         ))
+    }
+
+    pub async fn inspect_local_executable_source_readiness_checks(
+        &self,
+    ) -> Result<Vec<ReadinessCheckSnapshot>> {
+        let input = build_local_executable_sources_readiness_input(
+            self.runtime
+                .extension_catalog_ref()
+                .list_local_executable_sources()
+                .await?,
+        );
+        Ok(vec![
+            build_local_executable_sources_readiness_check(input.clone()),
+            build_local_plugin_executable_readiness_check(input.clone()),
+            build_skill_executable_readiness_check(input),
+        ])
     }
 
     async fn set_skill_package_state(

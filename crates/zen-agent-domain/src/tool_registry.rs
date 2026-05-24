@@ -118,6 +118,89 @@ impl ToolSource {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutableSourceKind {
+    PluginLocal,
+    SkillPackageLocal,
+}
+
+impl ExecutableSourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PluginLocal => "plugin.local",
+            Self::SkillPackageLocal => "skill_package.local",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutableSourceState {
+    Configured,
+    Disabled,
+    InvalidManifest,
+    SetupNeeded,
+    TrustBlocked,
+    SandboxBlocked,
+    ApprovalRequired,
+    CatalogVisible,
+    Degraded,
+    Conflicted,
+}
+
+impl ExecutableSourceState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Configured => "configured",
+            Self::Disabled => "disabled",
+            Self::InvalidManifest => "invalid_manifest",
+            Self::SetupNeeded => "setup_needed",
+            Self::TrustBlocked => "trust_blocked",
+            Self::SandboxBlocked => "sandbox_blocked",
+            Self::ApprovalRequired => "approval_required",
+            Self::CatalogVisible => "catalog_visible",
+            Self::Degraded => "degraded",
+            Self::Conflicted => "conflicted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutableSourceReasonCode {
+    ConfigDisabled,
+    ManifestInvalidShape,
+    ManifestMissingToolMetadata,
+    TrustMissingPolicy,
+    TrustBlocked,
+    SandboxMissingCapability,
+    ApprovalRequired,
+    CatalogConflict,
+    CatalogVisible,
+    RuntimeDegraded,
+    OutputTruncated,
+    ExecutionSucceeded,
+    ExecutionFailed,
+}
+
+impl ExecutableSourceReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigDisabled => "executable_source.config.disabled",
+            Self::ManifestInvalidShape => "executable_source.manifest.invalid_shape",
+            Self::ManifestMissingToolMetadata => "executable_source.manifest.missing_tool_metadata",
+            Self::TrustMissingPolicy => "executable_source.trust.missing_policy",
+            Self::TrustBlocked => "executable_source.trust.blocked",
+            Self::SandboxMissingCapability => "executable_source.sandbox.missing_capability",
+            Self::ApprovalRequired => "executable_source.approval.required",
+            Self::CatalogConflict => "executable_source.catalog.conflict",
+            Self::CatalogVisible => "executable_source.catalog.visible",
+            Self::RuntimeDegraded => "executable_source.runtime.degraded",
+            Self::OutputTruncated => "executable_source.output.truncated",
+            Self::ExecutionSucceeded => "executable_source.execution.succeeded",
+            Self::ExecutionFailed => "executable_source.execution.failed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolAvailability {
     Available,

@@ -3,11 +3,13 @@ use async_trait::async_trait;
 use std::sync::Mutex;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
+    LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
     SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
-    WorkspaceId,
+    ToolPermissionLevel, ToolSource, WorkspaceId,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -88,6 +90,21 @@ async fn skill_package_state_store_tracks_disabled_names_by_workspace() -> Resul
         store.list_disabled_skill_names(&workspace).await?,
         vec!["skill-a".to_owned()]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn extension_catalog_lists_local_executable_source_snapshots() -> Result<()> {
+    let catalog = FakeExtensionCatalog;
+
+    let sources = catalog.list_local_executable_sources().await?;
+
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0].source_kind.as_str(), "plugin.local");
+    assert_eq!(sources[0].source_id, "plugin.local.echo");
+    assert_eq!(sources[0].tools[0].normalized_tool_name, "plugin_echo_run");
+    assert_eq!(sources[1].source_kind.as_str(), "skill_package.local");
+    assert_eq!(sources[1].source_id, "skill.safe-execution");
     Ok(())
 }
 
@@ -288,5 +305,71 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
             package_dir: request.package_dir,
             overwritten: request.overwrite,
         })
+    }
+
+    async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
+        Ok(vec![
+            LocalExecutableSourceSnapshot {
+                source_kind: ExecutableSourceKind::PluginLocal,
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: ExecutableSourceState::CatalogVisible,
+                reason_code: ExecutableSourceReasonCode::CatalogVisible,
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                tools: vec![LocalExecutableToolManifestSnapshot {
+                    source_kind: ExecutableSourceKind::PluginLocal,
+                    source_id: "plugin.local.echo".to_owned(),
+                    source_version: "0.1.0".to_owned(),
+                    tool_stable_id: "plugin.local.echo/run".to_owned(),
+                    display_name: "Echo".to_owned(),
+                    normalized_tool_name: "plugin_echo_run".to_owned(),
+                    source: ToolSource::Plugin,
+                    entrypoint: LocalExecutableEntrypointRef {
+                        command: "echo-tool".to_owned(),
+                        args: vec!["--json".to_owned()],
+                        working_dir_ref: Some("plugin_root".to_owned()),
+                    },
+                    input_schema_version: "json_schema.v1".to_owned(),
+                    output_contract_version: "tool_output.v1".to_owned(),
+                    permission_level: ToolPermissionLevel::Execute,
+                    toolset: "plugin.local".to_owned(),
+                    required_sandbox_capabilities: vec!["local_process".to_owned()],
+                    requires_approval_hint: true,
+                    max_result_bytes: Some(8192),
+                    timeout_ms: 3_000,
+                    default_compaction_rule: "executable_text_summary".to_owned(),
+                    concurrency_safe: false,
+                    required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                    required_config_keys: vec!["echo.endpoint".to_owned()],
+                    trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                    state: ExecutableSourceState::CatalogVisible,
+                    reason_code: ExecutableSourceReasonCode::CatalogVisible,
+                    redaction_marker: "[REDACTED:plugin.local.echo]".to_owned(),
+                }],
+                next_action: None,
+            },
+            LocalExecutableSourceSnapshot {
+                source_kind: ExecutableSourceKind::SkillPackageLocal,
+                source_id: "skill.safe-execution".to_owned(),
+                source_version: "1.0.0".to_owned(),
+                display_name: "Safe Execution Skill".to_owned(),
+                enabled: false,
+                state: ExecutableSourceState::Disabled,
+                reason_code: ExecutableSourceReasonCode::ConfigDisabled,
+                trust_policy_ref: None,
+                required_sandbox_capabilities: vec![],
+                requires_approval_count: 0,
+                tool_count: 0,
+                tools: vec![],
+                next_action: Some(
+                    "Enable executable tools explicitly before catalog visibility.".to_owned(),
+                ),
+            },
+        ])
     }
 }
