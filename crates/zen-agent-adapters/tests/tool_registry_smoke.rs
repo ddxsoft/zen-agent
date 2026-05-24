@@ -4,7 +4,7 @@ use zen_agent_adapters::{
     LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };
 use zen_agent_domain::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    CoderToolKind, ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, ToolAvailability, ToolBackend, ToolCategory,
     ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
@@ -60,6 +60,105 @@ async fn static_registry_lists_canonical_p4_m3_tools() -> Result<()> {
         .await?
         .expect("shell run");
     assert!(shell.input_schema.requires_field("command"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0_6_7_m1_coder_tool_placeholders_are_registered() -> Result<()> {
+    let registry = StaticToolRegistry::for_v0_6_7_m1_with_coder_placeholders();
+
+    for tool_name in [
+        CoderToolKind::FsEdit.as_str(),
+        CoderToolKind::FsPatch.as_str(),
+        CoderToolKind::GitStatus.as_str(),
+        CoderToolKind::GitLog.as_str(),
+        CoderToolKind::GitDiff.as_str(),
+        CoderToolKind::GitShow.as_str(),
+    ] {
+        let tool = registry
+            .get_tool(tool_name)
+            .await?
+            .unwrap_or_else(|| panic!("missing coder tool placeholder {tool_name}"));
+        assert_eq!(tool.backend, ToolBackend::NativeBuiltin);
+        assert_eq!(tool.category, ToolCategory::Filesystem);
+        assert_eq!(tool.availability, ToolAvailability::SetupNeeded);
+    }
+
+    for tool_name in [
+        CoderToolKind::FsEdit.as_str(),
+        CoderToolKind::FsPatch.as_str(),
+    ] {
+        let tool = registry
+            .get_tool(tool_name)
+            .await?
+            .unwrap_or_else(|| panic!("missing mutation tool placeholder {tool_name}"));
+        assert_eq!(tool.permission_level, ToolPermissionLevel::Write);
+        assert_eq!(tool.toolset, "filesystem");
+        assert_eq!(tool.required_sandbox_capabilities, vec!["workspace_write"]);
+        assert!(tool.requires_approval_hint);
+        assert_eq!(
+            tool.default_compaction_rule,
+            "coder_mutation_preview_summary"
+        );
+    }
+
+    for tool_name in [
+        CoderToolKind::GitStatus.as_str(),
+        CoderToolKind::GitLog.as_str(),
+        CoderToolKind::GitDiff.as_str(),
+        CoderToolKind::GitShow.as_str(),
+    ] {
+        let tool = registry
+            .get_tool(tool_name)
+            .await?
+            .unwrap_or_else(|| panic!("missing git tool placeholder {tool_name}"));
+        assert_eq!(tool.permission_level, ToolPermissionLevel::Read);
+        assert_eq!(tool.toolset, "git");
+        assert_eq!(tool.required_sandbox_capabilities, vec!["workspace_read"]);
+        assert!(!tool.requires_approval_hint);
+        assert_eq!(tool.default_compaction_rule, "readonly_git_output_summary");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn v0_6_7_m2_native_fs_edit_is_available() -> Result<()> {
+    let registry = StaticToolRegistry::for_v0_6_7_m2_with_native_fs_edit();
+
+    let edit = registry
+        .get_tool(CoderToolKind::FsEdit.as_str())
+        .await?
+        .expect("native fs edit");
+    assert_eq!(edit.availability, ToolAvailability::Available);
+    assert_eq!(edit.permission_level, ToolPermissionLevel::Write);
+    assert_eq!(edit.toolset, "filesystem");
+    assert_eq!(edit.required_sandbox_capabilities, vec!["workspace_write"]);
+    assert!(edit.requires_approval_hint);
+    assert_eq!(
+        edit.default_compaction_rule,
+        "coder_mutation_preview_summary"
+    );
+
+    let patch = registry
+        .get_tool(CoderToolKind::FsPatch.as_str())
+        .await?
+        .expect("native fs patch");
+    assert_eq!(patch.availability, ToolAvailability::SetupNeeded);
+
+    for tool_name in [
+        CoderToolKind::GitStatus.as_str(),
+        CoderToolKind::GitLog.as_str(),
+        CoderToolKind::GitDiff.as_str(),
+        CoderToolKind::GitShow.as_str(),
+    ] {
+        let git_tool = registry
+            .get_tool(tool_name)
+            .await?
+            .unwrap_or_else(|| panic!("missing git placeholder {tool_name}"));
+        assert_eq!(git_tool.availability, ToolAvailability::SetupNeeded);
+    }
+
     Ok(())
 }
 

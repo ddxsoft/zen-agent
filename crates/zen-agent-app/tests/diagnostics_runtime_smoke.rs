@@ -165,6 +165,147 @@ fn mcp_static_readiness_check_reports_config_counts_without_side_effects() -> an
 }
 
 #[test]
+fn coder_mutation_readiness_reports_m1_contract_only() -> anyhow::Result<()> {
+    let check = zen_agent_app::build_coder_mutation_tools_readiness_check_for_test(
+        zen_agent_app::CoderToolReadinessInput {
+            contract_ready: true,
+            registered_placeholder_count: 6,
+            edit_available: false,
+            patch_available: false,
+            git_readonly_available: false,
+            reason_codes: vec![
+                "coder.fs.preview.required".to_owned(),
+                "coder.git.readonly".to_owned(),
+            ],
+            tools: vec![
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.fs.edit".to_owned(),
+                    permission_level: "write".to_owned(),
+                    toolset: "filesystem".to_owned(),
+                    requires_approval: true,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.fs.patch".to_owned(),
+                    permission_level: "write".to_owned(),
+                    toolset: "filesystem".to_owned(),
+                    requires_approval: true,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.git.status".to_owned(),
+                    permission_level: "read".to_owned(),
+                    toolset: "git".to_owned(),
+                    requires_approval: false,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.git.log".to_owned(),
+                    permission_level: "read".to_owned(),
+                    toolset: "git".to_owned(),
+                    requires_approval: false,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.git.diff".to_owned(),
+                    permission_level: "read".to_owned(),
+                    toolset: "git".to_owned(),
+                    requires_approval: false,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.git.show".to_owned(),
+                    permission_level: "read".to_owned(),
+                    toolset: "git".to_owned(),
+                    requires_approval: false,
+                    availability: "setup_needed".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+            ],
+        },
+    );
+
+    assert_eq!(check.check_id, "coder.mutation_tools");
+    assert_eq!(check.category, "tools");
+    assert_eq!(check.state, "warning");
+    assert_eq!(check.reason_code, "coder.fs.preview.required");
+    assert!(check
+        .evidence_json
+        .contains("\"registered_placeholder_count\":6"));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.fs.edit\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.fs.patch\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.git.status\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.git.log\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.git.diff\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.git.show\""));
+    assert!(check
+        .evidence_json
+        .contains("\"coder_mutation_check_side_effects\":\"none\""));
+    assert_eq!(
+        check.next_action.as_deref(),
+        Some("Implement v0.6.7 M2 edit execution and M3 patch/git readonly adapters.")
+    );
+    Ok(())
+}
+
+#[test]
+fn coder_mutation_readiness_reports_m2_edit_available_with_patch_git_deferred() -> anyhow::Result<()>
+{
+    let check = zen_agent_app::build_coder_mutation_tools_readiness_check_for_test(
+        zen_agent_app::CoderToolReadinessInput {
+            contract_ready: true,
+            registered_placeholder_count: 6,
+            edit_available: true,
+            patch_available: false,
+            git_readonly_available: false,
+            reason_codes: vec![
+                "coder.fs.edit.ready".to_owned(),
+                "coder.git.readonly".to_owned(),
+            ],
+            tools: vec![zen_agent_app::CoderToolPlaceholderReadinessInput {
+                tool_name: "native.fs.edit".to_owned(),
+                permission_level: "write".to_owned(),
+                toolset: "filesystem".to_owned(),
+                requires_approval: true,
+                availability: "available".to_owned(),
+                side_effects: "workspace_write_after_approval".to_owned(),
+            }],
+        },
+    );
+
+    assert_eq!(check.check_id, "coder.mutation_tools");
+    assert_eq!(check.state, "warning");
+    assert_eq!(check.reason_code, "coder.fs.preview.required");
+    assert!(check.evidence_json.contains("\"edit_available\":true"));
+    assert!(check.evidence_json.contains("\"patch_available\":false"));
+    assert!(check
+        .evidence_json
+        .contains("\"availability\":\"available\""));
+    assert_eq!(
+        check.next_action.as_deref(),
+        Some("Implement v0.6.7 M3 patch/git readonly adapters.")
+    );
+    Ok(())
+}
+
+#[test]
 fn mcp_static_readiness_includes_per_server_state_and_trust_evidence() -> anyhow::Result<()> {
     let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
         zen_agent_app::McpStaticReadinessInput {

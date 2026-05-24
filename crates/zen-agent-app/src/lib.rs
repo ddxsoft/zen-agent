@@ -30,8 +30,8 @@ use zen_agent_adapters::{
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
     FakeMcpToolOutput, FilesystemSkillCatalog, LocalSkillExecutableToolExecutor, McpCatalogInput,
     McpStdioClient, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StaticExtensionCatalog,
-    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    StaticCompatibilityCatalog, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
+    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -108,6 +108,7 @@ pub use readiness::snapshot::{
 };
 pub use readiness::workflow::{
     build_basic_readiness_snapshot as build_basic_readiness_snapshot_for_test,
+    build_coder_mutation_tools_readiness_check as build_coder_mutation_tools_readiness_check_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
@@ -127,7 +128,8 @@ pub use readiness::workflow::{
     build_skill_package_catalog_readiness_check as build_skill_package_catalog_readiness_check_for_test,
     build_skill_readiness_check as build_skill_readiness_check_for_test,
     build_tool_readiness_check as build_tool_readiness_check_for_test,
-    readiness_check as readiness_check_for_test, BasicReadinessInput, CredentialReadinessInput,
+    readiness_check as readiness_check_for_test, BasicReadinessInput,
+    CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
     ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
     LocalExecutableSourceReadinessInput, LocalExecutableSourcesReadinessInput,
@@ -931,7 +933,7 @@ where
         store.clone(),
         store.clone(),
         store.clone(),
-        StaticToolRegistry::for_p4_m3(),
+        StaticToolRegistry::for_v0_6_7_m2_with_native_fs_edit(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),

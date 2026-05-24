@@ -1,3 +1,4 @@
+mod coder_edit;
 mod legacy_tool_compatibility_executor;
 mod local_skill_executable_tool_executor;
 mod mcp_tool_executor;
@@ -7,6 +8,9 @@ mod output_compactor;
 mod registry;
 mod stub_tool_executor;
 
+pub use coder_edit::{
+    apply_native_fs_edit, preview_native_fs_edit, NativeFsEditApplyContext, NativeFsEditInput,
+};
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::McpToolExecutor;

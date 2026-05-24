@@ -342,6 +342,50 @@ async fn direct_native_fs_grep_tool_prompt_returns_bounded_matches() -> Result<(
 }
 
 #[tokio::test]
+async fn direct_native_fs_edit_tool_prompt_requires_approval_then_updates_file() -> Result<()> {
+    let workspace = unique_workspace("app-fs-edit")?;
+    std::fs::write(workspace.join("note.txt"), "before\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.edit {\"path\":\"note.txt\",\"old_text\":\"before\\n\",\"new_text\":\"after\\n\"}"
+                .to_owned(),
+        )
+        .await?;
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap_or_default())?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "native.fs.edit");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "after\n"
+    );
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["status"], "applied");
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -521,18 +565,21 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
     assert!(event_types.contains(&"BudgetCharged"));
     assert!(events.iter().any(|event| {
         event.event_kind == "BudgetCharged"
-            && event.payload_json.contains("\"tool_toolset\":\"skill.local\"")
-            && event.payload_json.contains("\"tool_source\":\"skill_package\"")
+            && event
+                .payload_json
+                .contains("\"tool_toolset\":\"skill.local\"")
+            && event
+                .payload_json
+                .contains("\"tool_source\":\"skill_package\"")
     }));
     let projection = service
         .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
         .await?
         .expect("tool output projection");
-    assert_eq!(
-        projection.evidence.rule.as_str(),
-        "json_field_prune"
-    );
-    assert!(projection.original_output_json.contains("local_executable_tool_output"));
+    assert_eq!(projection.evidence.rule.as_str(), "json_field_prune");
+    assert!(projection
+        .original_output_json
+        .contains("local_executable_tool_output"));
     let diagnostics = service
         .inspect_session_diagnostics(&started.session_id)
         .await?;
@@ -566,9 +613,7 @@ async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()>
         .await?;
 
     assert_eq!(denied.task_lifecycle_state, "CANCELED");
-    let tool_calls = service
-        .list_task_tool_calls(denied.task_id.clone())
-        .await?;
+    let tool_calls = service.list_task_tool_calls(denied.task_id.clone()).await?;
     assert!(tool_calls.is_empty());
     let events = service
         .list_runtime_events_after(started.session_id, 0)

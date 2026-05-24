@@ -5,8 +5,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use zen_agent_domain::SandboxCapability;
+use zen_agent_domain::{CoderMutationReasonCode, SandboxCapability};
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
+
+use super::coder_edit::{
+    apply_native_fs_edit, failed_edit_outcome, NativeFsEditApplyContext, NativeFsEditInput,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct NativeToolExecutor;
@@ -849,6 +853,23 @@ fn should_redact_env_var(name: &str) -> bool {
         || upper.contains("BEARER")
 }
 
+fn coder_edit_reason_from_error(message: &str) -> CoderMutationReasonCode {
+    for reason_code in [
+        CoderMutationReasonCode::FsEditInvalidRequest,
+        CoderMutationReasonCode::FsEditStaleContent,
+        CoderMutationReasonCode::FsEditOldTextNotFound,
+        CoderMutationReasonCode::FsEditOldTextAmbiguous,
+        CoderMutationReasonCode::FsPathOutsideWorkspace,
+        CoderMutationReasonCode::FsPathSensitive,
+        CoderMutationReasonCode::FsPathSymlinkEscape,
+    ] {
+        if message.contains(reason_code.as_str()) {
+            return reason_code;
+        }
+    }
+    CoderMutationReasonCode::FsApplyFailed
+}
+
 #[async_trait]
 impl ToolExecutorPort for NativeToolExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
@@ -936,6 +957,43 @@ impl ToolExecutorPort for NativeToolExecutor {
                     serde_json::json!({
                         "path": input.path,
                         "bytes_written": input.content.len(),
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.fs.edit" => {
+                if !request
+                    .context
+                    .sandbox_profile
+                    .allows(SandboxCapability::FilesystemWrite)
+                {
+                    return Err(anyhow!("sandbox missing FilesystemWrite"));
+                }
+                let input: NativeFsEditInput = serde_json::from_str(&request.input_json)?;
+                let outcome = match apply_native_fs_edit(
+                    &request.context.workspace_root,
+                    NativeFsEditApplyContext {
+                        input,
+                        approval_id: None,
+                    },
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(error) => failed_edit_outcome(
+                        coder_edit_reason_from_error(&error.to_string()),
+                        error.to_string(),
+                    ),
+                };
+
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "coder_mutation_outcome",
+                        "tool_name": outcome.tool_name,
+                        "status": outcome.status.as_str(),
+                        "changed_files": outcome.changed_files,
+                        "approval_id": outcome.approval_id,
+                        "rollback_hint": outcome.rollback_hint,
+                        "reason_code": outcome.reason_code.map(|code| code.as_str()),
+                        "message": outcome.message,
                     })
                     .to_string(),
                 ))

@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use sha2::{Digest, Sha256};
 use zen_agent_domain::{ApprovalRequestRecord, ApprovalSafetyContext, PolicyDecision};
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
@@ -85,9 +86,42 @@ pub(crate) fn build_approval_pattern_key(
         serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
     let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
     let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    let edit_identity = if tool_name == "native.fs.edit" {
+        compact_edit_identity(&value)
+    } else {
+        String::new()
+    };
     format!(
-        "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}"
+        "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}{edit_identity}"
     )
+}
+
+fn compact_edit_identity(input: &serde_json::Value) -> String {
+    let old_text = input
+        .get("old_text")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let new_text = input
+        .get("new_text")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let expected_file_sha256 = input
+        .get("expected_file_sha256")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+
+    format!(
+        "|old_len:{}|old_sha256:{}|new_len:{}|new_sha256:{}|expected_file_sha256:{}",
+        old_text.len(),
+        sha256_hex(old_text),
+        new_text.len(),
+        sha256_hex(new_text),
+        expected_file_sha256
+    )
+}
+
+fn sha256_hex(value: &str) -> String {
+    format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
 pub(crate) fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
@@ -105,6 +139,10 @@ pub(crate) fn build_operator_explanation(tool_name: &str, sandbox_profile_name: 
     match tool_name {
         "native.shell.run" => "Runs a shell command inside the configured workspace.".to_owned(),
         "native.fs.write" => "Writes a file inside the configured workspace.".to_owned(),
+        "native.fs.edit" => {
+            "Applies an approved exact-text file edit inside the configured workspace and returns rollback context."
+                .to_owned()
+        }
         "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
         _ => format!("Runs {tool_name} inside sandbox profile {sandbox_profile_name}."),
     }

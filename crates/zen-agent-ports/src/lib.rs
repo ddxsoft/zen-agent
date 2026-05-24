@@ -5,6 +5,7 @@ mod budget;
 mod channel_adapter;
 mod channel_store;
 mod chat_model;
+mod coder_tools;
 mod compatibility;
 mod context_projection_store;
 mod credential_pool;
@@ -43,6 +44,10 @@ pub use channel_adapter::{
 };
 pub use channel_store::ChannelStorePort;
 pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
+pub use coder_tools::{
+    ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
+    PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,
+};
 pub use compatibility::CompatibilityCatalogPort;
 pub use context_projection_store::ContextProjectionStorePort;
 pub use credential_pool::{

@@ -26,9 +26,9 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
                     "WORKSPACE_READ",
                 )
             }
-            "native.fs.write" => PolicyDecision::require_approval_with_sandbox(
+            "native.fs.write" | "native.fs.edit" => PolicyDecision::require_approval_with_sandbox(
                 &request.tool_name,
-                "workspace file write",
+                "workspace file mutation",
                 "WORKSPACE_WRITE",
             ),
             "native.shell.run" => PolicyDecision::require_approval_with_sandbox(

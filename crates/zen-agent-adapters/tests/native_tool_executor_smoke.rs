@@ -116,6 +116,99 @@ async fn native_fs_write_writes_workspace_relative_file() -> Result<()> {
 }
 
 #[tokio::test]
+async fn native_fs_edit_replaces_exact_text_and_returns_mutation_outcome() -> Result<()> {
+    let workspace = unique_workspace("fs-edit")?;
+    std::fs::write(workspace.join("note.txt"), "hello world")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.edit".to_owned(),
+            input_json: serde_json::json!({
+                "path": "note.txt",
+                "old_text": "world",
+                "new_text": "agent"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["tool_name"], "native.fs.edit");
+    assert_eq!(output["status"], "applied");
+    assert_eq!(output["reason_code"], "coder.fs.apply.succeeded");
+    assert_eq!(output["changed_files"][0]["path"], "note.txt");
+    assert!(output["changed_files"][0]["before_hash"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    assert!(output["changed_files"][0]["after_hash"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    assert!(output["rollback_hint"].is_object());
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "hello agent"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_edit_reports_missing_old_text_without_writing() -> Result<()> {
+    let workspace = unique_workspace("fs-edit-missing")?;
+    let file = workspace.join("note.txt");
+    std::fs::write(&file, "hello world")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.edit".to_owned(),
+            input_json: serde_json::json!({
+                "path": "note.txt",
+                "old_text": "absent",
+                "new_text": "agent"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["status"], "failed");
+    assert_eq!(output["reason_code"], "coder.fs.edit.old_text_not_found");
+    assert_eq!(std::fs::read_to_string(file)?, "hello world");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_edit_rejects_missing_filesystem_write_capability() -> Result<()> {
+    let workspace = unique_workspace("fs-edit-cap")?;
+    std::fs::write(workspace.join("note.txt"), "hello world")?;
+
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.edit".to_owned(),
+            input_json: serde_json::json!({
+                "path": "note.txt",
+                "old_text": "world",
+                "new_text": "agent"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("missing write capability should fail");
+
+    assert!(error.to_string().contains("missing FilesystemWrite"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_tools_reject_workspace_escape_paths() -> Result<()> {
     let workspace = unique_workspace("fs-boundary")?;
     let read_error = NativeToolExecutor::for_p4_m3()
@@ -332,7 +425,10 @@ fn test_context_with_root(
     }
 }
 
-fn skill_executable_source(command: &str, max_result_bytes: Option<usize>) -> LocalExecutableSourceSnapshot {
+fn skill_executable_source(
+    command: &str,
+    max_result_bytes: Option<usize>,
+) -> LocalExecutableSourceSnapshot {
     let manifest = LocalExecutableToolManifestSnapshot {
         source_kind: ExecutableSourceKind::SkillPackageLocal,
         source_id: "skill.executable".to_owned(),
@@ -423,7 +519,10 @@ async fn local_skill_executable_tool_returns_bounded_success_evidence() -> Resul
         output["reason_code"],
         "executable_source.execution.succeeded"
     );
-    assert!(output["stdout"].as_str().unwrap_or_default().contains("local skill ok"));
+    assert!(output["stdout"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("local skill ok"));
     assert_eq!(output["redaction_marker"], "[REDACTED:skill.executable]");
     assert!(!result.is_failed());
     Ok(())
@@ -486,10 +585,7 @@ async fn local_skill_executable_tool_preserves_failure_evidence() -> Result<()> 
     let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
     assert!(result.is_failed());
     assert_eq!(output["exit_status"], 7);
-    assert_eq!(
-        output["reason_code"],
-        "executable_source.execution.failed"
-    );
+    assert_eq!(output["reason_code"], "executable_source.execution.failed");
     assert_eq!(
         output["failure_chain"],
         "local executable returned non-zero status"
@@ -505,11 +601,12 @@ async fn local_skill_executable_tool_preserves_failure_evidence() -> Result<()> 
 async fn local_skill_executable_tool_marks_truncated_output() -> Result<()> {
     let workspace = unique_workspace("skill-exec-truncated")?;
     let command_name = if cfg!(windows) { "long.cmd" } else { "long.sh" };
-    write_command(&workspace.join(command_name), "echo abcdefghijklmnopqrstuvwxyz")?;
-    let executor = LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(
-        command_name,
-        Some(8),
-    )]);
+    write_command(
+        &workspace.join(command_name),
+        "echo abcdefghijklmnopqrstuvwxyz",
+    )?;
+    let executor =
+        LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(command_name, Some(8))]);
 
     let result = executor
         .execute_tool(ToolExecutionRequest {
@@ -554,6 +651,55 @@ async fn builtin_tool_output_compactor_summarizes_verbose_shell_output() -> Resu
         result.evidence.rule,
         ToolOutputCompactionRule::ShellOutputHeadTail
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-edit".to_owned(),
+            tool_name: "native.fs.edit".to_owned(),
+            original_output_json: serde_json::json!({
+                "contract_kind": "coder_mutation_outcome",
+                "tool_name": "native.fs.edit",
+                "status": "applied",
+                "reason_code": "applied",
+                "message": "edit applied",
+                "approval_id": "approval-1",
+                "changed_files": [{
+                    "path": "note.txt",
+                    "old_sha256": "old",
+                    "new_sha256": "new",
+                    "byte_delta": 1
+                }],
+                "rollback_hint": {
+                    "kind": "replace_text",
+                    "path": "note.txt",
+                    "old_text": "before",
+                    "new_text": "after"
+                },
+                "large_internal_trace": "x".repeat(4096)
+            })
+            .to_string(),
+        })
+        .await?;
+
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
+    assert_eq!(compacted["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(compacted["summary_kind"], "coder_mutation_summary");
+    assert_eq!(compacted["status"], "applied");
+    assert_eq!(compacted["changed_files"][0]["path"], "note.txt");
+    assert!(compacted.get("large_internal_trace").is_none());
+    assert!(result.compacted_output_json.len() < result.evidence.original_byte_count);
     Ok(())
 }
 

@@ -38,15 +38,16 @@ pub use policy::{
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
-    classify_shell_command as classify_shell_command_for_test, classify_workspace_path,
-    classify_workspace_path as classify_workspace_path_for_test,
+    apply_native_fs_edit, classify_glob_pattern as classify_glob_pattern_for_test,
+    classify_shell_command, classify_shell_command as classify_shell_command_for_test,
+    classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
     local_plugin_executable_registry_source_from_snapshot,
-    local_skill_executable_registry_source_from_snapshot, BuiltinToolOutputCompactor,
-    CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
-    LocalSkillExecutableToolExecutor, McpToolExecutor, NativeAndLegacyToolExecutor,
-    NativeToolExecutor, PathSafetyClassification, ShellCommandClassification,
-    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    local_skill_executable_registry_source_from_snapshot, preview_native_fs_edit,
+    BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
+    LegacyToolCompatibilityExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
+    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput, NativeToolExecutor,
+    PathSafetyClassification, ShellCommandClassification, StaticNativeToolRegistry,
+    StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

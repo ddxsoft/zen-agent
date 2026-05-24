@@ -46,6 +46,29 @@ fn compact_output(
         return compact_filesystem_json_output(tool_name, original_output_json);
     }
 
+    if tool_name == "native.fs.edit" {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("coder_mutation_outcome")
+        {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "coder_mutation_outcome",
+                    "summary_kind": "coder_mutation_summary",
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "status": parsed.get("status").cloned().unwrap_or(serde_json::Value::Null),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
+                    "message": parsed.get("message").cloned().unwrap_or(serde_json::Value::Null),
+                    "changed_files": parsed.get("changed_files").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "approval_id": parsed.get("approval_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "rollback_hint": parsed.get("rollback_hint").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
     if tool_name.starts_with("skill.") {
         let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
         if parsed.get("contract_kind").and_then(|value| value.as_str())

@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    ExecutableSourceKind, ExecutableSourceState, LocalExecutableSourceSnapshot, ToolCategory,
-    ToolInputSchema, ToolPermissionLevel, ToolSpec,
+    CoderToolKind, ExecutableSourceKind, ExecutableSourceState, LocalExecutableSourceSnapshot,
+    ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
@@ -136,6 +136,89 @@ pub struct StaticNativeToolRegistry {
 }
 
 impl StaticNativeToolRegistry {
+    fn coder_tool_placeholders(fs_edit_availability: ToolAvailability) -> Vec<ToolSpec> {
+        vec![
+            ToolSpec::native(
+                CoderToolKind::FsEdit.as_str(),
+                "Preview and apply a structured single-file workspace edit after approval.",
+                ToolInputSchema::object(vec![
+                    ("path".to_owned(), "string".to_owned()),
+                    ("old_text".to_owned(), "string".to_owned()),
+                    ("new_text".to_owned(), "string".to_owned()),
+                ]),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Write)
+            .with_toolset("filesystem")
+            .with_required_sandbox_capabilities(vec!["workspace_write".to_owned()])
+            .with_requires_approval_hint(true)
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("coder_mutation_preview_summary")
+            .with_availability(fs_edit_availability),
+            ToolSpec::native(
+                CoderToolKind::FsPatch.as_str(),
+                "Preview and apply a structured workspace patch after approval.",
+                ToolInputSchema::object(vec![("patch".to_owned(), "string".to_owned())]),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Write)
+            .with_toolset("filesystem")
+            .with_required_sandbox_capabilities(vec!["workspace_write".to_owned()])
+            .with_requires_approval_hint(true)
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("coder_mutation_preview_summary")
+            .with_availability(ToolAvailability::SetupNeeded),
+            ToolSpec::native(
+                CoderToolKind::GitStatus.as_str(),
+                "Read workspace Git status through a bounded readonly Git query.",
+                ToolInputSchema::object(Vec::new()),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("git")
+            .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("readonly_git_output_summary")
+            .with_availability(ToolAvailability::SetupNeeded),
+            ToolSpec::native(
+                CoderToolKind::GitLog.as_str(),
+                "Read bounded workspace Git log entries through a readonly Git query.",
+                ToolInputSchema::object(vec![("max_count".to_owned(), "integer".to_owned())]),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("git")
+            .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("readonly_git_output_summary")
+            .with_availability(ToolAvailability::SetupNeeded),
+            ToolSpec::native(
+                CoderToolKind::GitDiff.as_str(),
+                "Read bounded workspace Git diff output through a readonly Git query.",
+                ToolInputSchema::object(vec![("scope".to_owned(), "string".to_owned())]),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("git")
+            .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("readonly_git_output_summary")
+            .with_availability(ToolAvailability::SetupNeeded),
+            ToolSpec::native(
+                CoderToolKind::GitShow.as_str(),
+                "Read a bounded Git object or path at a safe ref through a readonly Git query.",
+                ToolInputSchema::object(vec![("ref".to_owned(), "string".to_owned())]),
+            )
+            .with_category(ToolCategory::Filesystem)
+            .with_permission_level(ToolPermissionLevel::Read)
+            .with_toolset("git")
+            .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
+            .with_max_result_bytes(Some(64 * 1024))
+            .with_default_compaction_rule("readonly_git_output_summary")
+            .with_availability(ToolAvailability::SetupNeeded),
+        ]
+    }
+
     pub fn for_v0_5_5_m2() -> Self {
         Self {
             tools: vec![
@@ -217,6 +300,18 @@ impl StaticNativeToolRegistry {
                 .with_default_compaction_rule("shell_output_summary"),
             ],
         }
+    }
+
+    pub fn for_v0_6_7_m1_with_coder_placeholders() -> Self {
+        let mut tools = Self::for_v0_5_5_m2().tools;
+        tools.extend(Self::coder_tool_placeholders(ToolAvailability::SetupNeeded));
+        Self { tools }
+    }
+
+    pub fn for_v0_6_7_m2_with_native_fs_edit() -> Self {
+        let mut tools = Self::for_v0_5_5_m2().tools;
+        tools.extend(Self::coder_tool_placeholders(ToolAvailability::Available));
+        Self { tools }
     }
 
     pub fn into_source(self) -> ToolRegistrySource {
@@ -328,6 +423,24 @@ impl StaticToolRegistry {
         sources.extend(executable_sources);
         Self {
             inner: CompositeToolRegistry::from_sources(sources),
+        }
+    }
+
+    pub fn for_v0_6_7_m1_with_coder_placeholders() -> Self {
+        Self {
+            inner: CompositeToolRegistry::from_sources(vec![
+                StaticNativeToolRegistry::for_v0_6_7_m1_with_coder_placeholders().into_source(),
+                LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+            ]),
+        }
+    }
+
+    pub fn for_v0_6_7_m2_with_native_fs_edit() -> Self {
+        Self {
+            inner: CompositeToolRegistry::from_sources(vec![
+                StaticNativeToolRegistry::for_v0_6_7_m2_with_native_fs_edit().into_source(),
+                LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+            ]),
         }
     }
 }

@@ -3,6 +3,7 @@ mod autonomy;
 mod background_job;
 mod budget;
 mod channel;
+mod coder_tools;
 mod compatibility;
 mod context_projection;
 mod credential;
@@ -51,6 +52,12 @@ pub use channel::{
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
     EgressEvent, EgressEventId, EgressEventKind, IngressEvent, IngressEventId, IngressEventKind,
+};
+pub use coder_tools::{
+    CoderBudgetDecision, CoderChangedFileSummary, CoderDiffPreview, CoderMutationOutcome,
+    CoderMutationPreview, CoderMutationReasonCode, CoderMutationStatus, CoderRollbackHint,
+    CoderRollbackHintKind, CoderToolKind, ReadonlyGitOutputState, ReadonlyGitOutputSummary,
+    ReadonlyGitQueryKind, WorkspacePathSafetyDecision, WorkspacePathSafetyState,
 };
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{

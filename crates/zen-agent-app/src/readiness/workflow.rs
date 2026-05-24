@@ -143,6 +143,27 @@ pub struct ToolReadinessInput {
     pub hidden_reason_codes: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoderToolPlaceholderReadinessInput {
+    pub tool_name: String,
+    pub permission_level: String,
+    pub toolset: String,
+    pub requires_approval: bool,
+    pub availability: String,
+    pub side_effects: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoderToolReadinessInput {
+    pub contract_ready: bool,
+    pub registered_placeholder_count: usize,
+    pub edit_available: bool,
+    pub patch_available: bool,
+    pub git_readonly_available: bool,
+    pub reason_codes: Vec<String>,
+    pub tools: Vec<CoderToolPlaceholderReadinessInput>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillReadinessInput {
     pub requested_skill_names: Vec<String>,
@@ -926,6 +947,70 @@ pub fn build_tool_readiness_check(input: ToolReadinessInput) -> ReadinessCheckSn
             "requested_tool_visible": input.requested_tool_visible,
             "requested_tool_conflicted": input.requested_tool_conflicted,
             "hidden_reason_codes": input.hidden_reason_codes,
+        }),
+        next_action,
+    )
+}
+
+pub fn build_coder_mutation_tools_readiness_check(
+    input: CoderToolReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let execution_ready =
+        input.edit_available && input.patch_available && input.git_readonly_available;
+
+    let (state, reason_code, message, next_action) = if !input.contract_ready {
+        (
+            ReadinessState::Blocked,
+            "coder.fs.preview.failed",
+            "coder mutation tool contracts are not ready",
+            Some("Complete v0.6.7 M1 coder mutation domain and port contracts.".to_owned()),
+        )
+    } else if !execution_ready {
+        let next_action = if input.edit_available {
+            "Implement v0.6.7 M3 patch/git readonly adapters."
+        } else {
+            "Implement v0.6.7 M2 edit execution and M3 patch/git readonly adapters."
+        };
+        (
+            ReadinessState::Warning,
+            "coder.fs.preview.required",
+            "coder mutation contracts are registered but execution is deferred",
+            Some(next_action.to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "coder.git.readonly",
+            "coder mutation and readonly git tools are ready",
+            None,
+        )
+    };
+
+    readiness_check(
+        "coder.mutation_tools",
+        ReadinessCheckCategory::Tools,
+        state,
+        reason_code,
+        message,
+        serde_json::json!({
+            "contract_ready": input.contract_ready,
+            "registered_placeholder_count": input.registered_placeholder_count,
+            "edit_available": input.edit_available,
+            "patch_available": input.patch_available,
+            "git_readonly_available": input.git_readonly_available,
+            "reason_codes": input.reason_codes,
+            "tools": input.tools
+                .into_iter()
+                .map(|tool| serde_json::json!({
+                    "tool_name": tool.tool_name,
+                    "permission_level": tool.permission_level,
+                    "toolset": tool.toolset,
+                    "requires_approval": tool.requires_approval,
+                    "availability": tool.availability,
+                    "side_effects": tool.side_effects,
+                }))
+                .collect::<Vec<_>>(),
+            "coder_mutation_check_side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         next_action,
     )

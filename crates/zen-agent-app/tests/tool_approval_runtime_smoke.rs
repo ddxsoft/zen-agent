@@ -496,6 +496,106 @@ async fn native_fs_write_requires_approval_then_writes_file() -> Result<()> {
 }
 
 #[tokio::test]
+async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> Result<()> {
+    let workspace = unique_workspace("approval-fs-edit")?;
+    std::fs::write(workspace.join("note.txt"), "alpha\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.edit {\"path\":\"note.txt\",\"old_text\":\"alpha\\n\",\"new_text\":\"beta\\n\"}"
+                .to_owned(),
+        )
+        .await?;
+    let approval = service
+        .task()
+        .get_approval_request(waiting.approval_request_id.clone().expect("approval id"))
+        .await?
+        .expect("approval");
+    let safety = approval.safety_context.expect("safety context");
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    assert_eq!(safety.path.as_deref(), Some("note.txt"));
+    assert_eq!(safety.sandbox_profile_name, "WORKSPACE_WRITE");
+    assert!(safety.operator_explanation.contains("exact-text file edit"));
+    assert!(safety.operator_explanation.contains("rollback context"));
+    assert!(safety.pattern_key.contains("native.fs.edit"));
+    assert!(safety.pattern_key.contains("old_sha256:"));
+    assert!(safety.pattern_key.contains("new_sha256:"));
+    assert!(!safety.pattern_key.contains("alpha"));
+    assert!(!safety.pattern_key.contains("beta"));
+
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap())?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "beta\n"
+    );
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["status"], "applied");
+    assert_eq!(output["changed_files"][0]["path"], "note.txt");
+    assert_eq!(
+        output["rollback_hint"]["kind"],
+        "RestorePreviousContent"
+    );
+    assert!(output["rollback_hint"]["before_hashes"]
+        .as_object()
+        .expect("rollback hashes")
+        .contains_key("note.txt"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_edit_denied_approval_does_not_write() -> Result<()> {
+    let workspace = unique_workspace("deny-fs-edit")?;
+    std::fs::write(workspace.join("note.txt"), "alpha\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.edit {\"path\":\"note.txt\",\"old_text\":\"alpha\\n\",\"new_text\":\"beta\\n\"}"
+                .to_owned(),
+        )
+        .await?;
+    let denied = service
+        .task()
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "deny".to_owned(),
+            "not safe".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(denied.approval_state, "DENIED");
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("note.txt"))?,
+        "alpha\n"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_shell_run_requires_approval_then_returns_structured_output() -> Result<()> {
     let workspace = unique_workspace("approval-shell")?;
     let service =
