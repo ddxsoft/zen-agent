@@ -342,3 +342,162 @@ fn native_fs_edit_contracts_are_serializable() {
         );
     }
 }
+
+#[test]
+fn native_fs_patch_contracts_are_serializable() {
+    let changed_file_a = CoderChangedFileSummary {
+        path: "src/lib.rs".to_owned(),
+        before_hash: Some("sha256:before-a".to_owned()),
+        after_hash: Some("sha256:after-a".to_owned()),
+        changed_lines: 3,
+        changed_bytes: 44,
+    };
+    let changed_file_b = CoderChangedFileSummary {
+        path: "src/main.rs".to_owned(),
+        before_hash: Some("sha256:before-b".to_owned()),
+        after_hash: Some("sha256:after-b".to_owned()),
+        changed_lines: 1,
+        changed_bytes: 12,
+    };
+    let rollback_hint = CoderRollbackHint {
+        kind: CoderRollbackHintKind::RestorePreviousContents,
+        message: "restore 2 files to previous hashes".to_owned(),
+        before_hashes: BTreeMap::from([
+            ("src/lib.rs".to_owned(), "sha256:before-a".to_owned()),
+            ("src/main.rs".to_owned(), "sha256:before-b".to_owned()),
+        ]),
+    };
+    let preview = CoderMutationPreview {
+        tool_name: CoderToolKind::FsPatch.as_str().to_owned(),
+        workspace_root: "E:/workspace".to_owned(),
+        status: CoderMutationStatus::ApprovalRequired,
+        approval_required: true,
+        path_safety: vec![
+            WorkspacePathSafetyDecision {
+                path: "src/lib.rs".to_owned(),
+                canonical_path: Some("E:/workspace/src/lib.rs".to_owned()),
+                state: WorkspacePathSafetyState::InsideWorkspace,
+                reason_code: None,
+            },
+            WorkspacePathSafetyDecision {
+                path: "src/main.rs".to_owned(),
+                canonical_path: Some("E:/workspace/src/main.rs".to_owned()),
+                state: WorkspacePathSafetyState::InsideWorkspace,
+                reason_code: None,
+            },
+        ],
+        diff: CoderDiffPreview {
+            tool_name: CoderToolKind::FsPatch.as_str().to_owned(),
+            summary: "2 files changed, 4 lines changed".to_owned(),
+            changed_files: vec![changed_file_a.clone(), changed_file_b.clone()],
+            truncated: false,
+            original_bytes: 256,
+            preview_bytes: 180,
+        },
+        budget: CoderBudgetDecision {
+            allowed: true,
+            max_changed_files: 8,
+            max_patch_bytes: 32768,
+            reason_code: None,
+        },
+        rollback_hint: Some(rollback_hint.clone()),
+        reason_codes: vec![
+            CoderMutationReasonCode::FsPreviewRequired,
+            CoderMutationReasonCode::FsRollbackHintCreated,
+        ],
+    };
+    let applied = CoderMutationOutcome {
+        tool_name: CoderToolKind::FsPatch.as_str().to_owned(),
+        status: CoderMutationStatus::Applied,
+        changed_files: vec![changed_file_a.clone(), changed_file_b],
+        approval_id: Some("approval-patch".to_owned()),
+        rollback_hint: Some(rollback_hint.clone()),
+        reason_code: Some(CoderMutationReasonCode::FsApplySucceeded),
+        message: "patch applied".to_owned(),
+    };
+    let invalid_diff = CoderMutationOutcome {
+        tool_name: CoderToolKind::FsPatch.as_str().to_owned(),
+        status: CoderMutationStatus::Failed,
+        changed_files: Vec::new(),
+        approval_id: None,
+        rollback_hint: None,
+        reason_code: Some(CoderMutationReasonCode::FsPatchInvalidDiff),
+        message: "invalid unified diff".to_owned(),
+    };
+    let context_mismatch = CoderMutationOutcome {
+        tool_name: CoderToolKind::FsPatch.as_str().to_owned(),
+        status: CoderMutationStatus::Failed,
+        changed_files: vec![changed_file_a],
+        approval_id: Some("approval-stale".to_owned()),
+        rollback_hint: Some(rollback_hint),
+        reason_code: Some(CoderMutationReasonCode::FsPatchContextMismatch),
+        message: "patch context mismatch".to_owned(),
+    };
+
+    for value in [
+        serde_json::to_value(preview).expect("preview value"),
+        serde_json::to_value(applied).expect("applied value"),
+        serde_json::to_value(invalid_diff).expect("invalid diff value"),
+        serde_json::to_value(context_mismatch).expect("context mismatch value"),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<serde_json::Value>(value.clone()).expect("json value"),
+            value
+        );
+    }
+}
+
+#[test]
+fn readonly_git_contracts_are_serializable() {
+    let cases = [
+        (
+            ReadonlyGitQueryKind::Status,
+            ReadonlyGitOutputState::Ready,
+            Some(CoderMutationReasonCode::GitReadonly),
+        ),
+        (
+            ReadonlyGitQueryKind::Log,
+            ReadonlyGitOutputState::RepoMissing,
+            Some(CoderMutationReasonCode::GitRepoMissing),
+        ),
+        (
+            ReadonlyGitQueryKind::Diff,
+            ReadonlyGitOutputState::InvalidPathspec,
+            Some(CoderMutationReasonCode::GitPathspecInvalid),
+        ),
+        (
+            ReadonlyGitQueryKind::Show,
+            ReadonlyGitOutputState::InvalidRef,
+            Some(CoderMutationReasonCode::GitRefInvalid),
+        ),
+        (
+            ReadonlyGitQueryKind::Diff,
+            ReadonlyGitOutputState::Truncated,
+            Some(CoderMutationReasonCode::GitOutputTruncated),
+        ),
+        (
+            ReadonlyGitQueryKind::Show,
+            ReadonlyGitOutputState::Failed,
+            Some(CoderMutationReasonCode::GitCommandFailed),
+        ),
+    ];
+
+    for (query_kind, state, reason_code) in cases {
+        let summary = ReadonlyGitOutputSummary {
+            query_kind,
+            workspace_root: "E:/workspace".to_owned(),
+            state,
+            repo_root: Some("E:/workspace".to_owned()),
+            ref_name: Some("HEAD".to_owned()),
+            pathspecs: vec!["src/lib.rs".to_owned()],
+            truncated: state == ReadonlyGitOutputState::Truncated,
+            original_bytes: 4096,
+            output_bytes: 1024,
+            reason_code,
+        };
+        let json = serde_json::to_string(&summary).expect("git summary serializes");
+        let roundtrip: ReadonlyGitOutputSummary =
+            serde_json::from_str(&json).expect("git summary deserializes");
+        assert_eq!(roundtrip, summary);
+    }
+}

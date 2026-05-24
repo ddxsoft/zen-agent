@@ -386,6 +386,101 @@ async fn direct_native_fs_edit_tool_prompt_requires_approval_then_updates_file()
 }
 
 #[tokio::test]
+async fn direct_native_fs_patch_tool_prompt_requires_approval_then_updates_file() -> Result<()> {
+    let workspace = unique_workspace("app-fs-patch")?;
+    let file = workspace.join("src").join("lib.rs");
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(&file, "before\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace.clone())
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.fs.patch {\"patch\":\"--- a/src/lib.rs\\n+++ b/src/lib.rs\\n@@ -1 +1 @@\\n-before\\n+after\\n\",\"expected_files\":[\"src/lib.rs\"],\"apply_mode\":\"strict\"}"
+                .to_owned(),
+        )
+        .await?;
+
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approved = service
+        .respond_approval(
+            waiting.approval_request_id.expect("approval id"),
+            "approve".to_owned(),
+            "ok".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap_or_default())?;
+
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "native.fs.patch");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(std::fs::read_to_string(file)?, "after\n");
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["status"], "applied");
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_native_git_status_tool_prompt_returns_without_approval() -> Result<()> {
+    let workspace = unique_workspace("app-git-status")?;
+    init_git_workspace(&workspace)?;
+    std::fs::write(workspace.join("note.txt"), "hello\n")?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.git.status {}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap_or_default())?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(reply.approval_request_state, None);
+    assert_eq!(tool_calls[0].tool_name, "native.git.status");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(output["contract_kind"], "readonly_git_output");
+    assert_eq!(output["query_kind"], "status");
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_native_git_diff_tool_prompt_rejects_invalid_pathspec() -> Result<()> {
+    let workspace = unique_workspace("app-git-diff-invalid")?;
+    init_git_workspace(&workspace)?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_workspace_root(workspace).await?;
+    let started = service.start_session().await?;
+
+    let err = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:native.git.diff {\"scope\":\"working_tree\",\"pathspecs\":[\"../escape.txt\"]}"
+                .to_owned(),
+        )
+        .await
+        .expect_err("invalid pathspec should fail");
+
+    assert!(err.to_string().contains("coder.git.pathspec_invalid"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_activity_events_include_task_tool_and_lifecycle_context() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -628,6 +723,24 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn init_git_workspace(workspace: &std::path::Path) -> Result<()> {
+    run_git(workspace, &["init", "-q"])?;
+    run_git(workspace, &["config", "user.email", "test@example.com"])?;
+    run_git(workspace, &["config", "user.name", "Test User"])?;
+    Ok(())
+}
+
+fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(workspace)
+        .status()?;
+    if !status.success() {
+        anyhow::bail!("git command failed: {:?}", args);
+    }
+    Ok(())
 }
 
 #[derive(Clone, Default)]

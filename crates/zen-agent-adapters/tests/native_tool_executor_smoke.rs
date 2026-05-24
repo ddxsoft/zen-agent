@@ -3,7 +3,7 @@ use zen_agent_adapters::{
     BuiltinToolOutputCompactor, LocalSkillExecutableToolExecutor, NativeToolExecutor,
 };
 use zen_agent_domain::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    CoderMutationReasonCode, ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, SandboxProfile, ToolBackend, ToolOutputCompactionRule,
     ToolPermissionLevel, ToolSource,
@@ -205,6 +205,155 @@ async fn native_fs_edit_rejects_missing_filesystem_write_capability() -> Result<
         .expect_err("missing write capability should fail");
 
     assert!(error.to_string().contains("missing FilesystemWrite"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_patch_applies_strict_patch_and_returns_mutation_outcome() -> Result<()> {
+    let workspace = unique_workspace("fs-patch")?;
+    let file = workspace.join("src").join("lib.rs");
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(&file, "old\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.patch".to_owned(),
+            input_json: serde_json::json!({
+                "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
+                "expected_files": ["src/lib.rs"],
+                "apply_mode": "strict"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["tool_name"], "native.fs.patch");
+    assert_eq!(output["status"], "applied");
+    assert_eq!(output["reason_code"], "coder.fs.apply.succeeded");
+    assert_eq!(output["changed_files"][0]["path"], "src/lib.rs");
+    assert_eq!(std::fs::read_to_string(&file)?, "new\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_patch_reports_context_mismatch_without_writing() -> Result<()> {
+    let workspace = unique_workspace("fs-patch-mismatch")?;
+    let file = workspace.join("src").join("lib.rs");
+    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::write(&file, "actual\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.patch".to_owned(),
+            input_json: serde_json::json!({
+                "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n",
+                "expected_files": ["src/lib.rs"],
+                "apply_mode": "strict"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_write()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(output["status"], "failed");
+    assert_eq!(output["reason_code"], "coder.fs.patch.context_mismatch");
+    assert_eq!(std::fs::read_to_string(&file)?, "actual\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_fs_patch_rejects_missing_filesystem_write_capability() -> Result<()> {
+    let workspace = unique_workspace("fs-patch-cap")?;
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.fs.patch".to_owned(),
+            input_json: serde_json::json!({
+                "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("missing write capability should fail");
+
+    assert!(error.to_string().contains("missing FilesystemWrite"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_git_status_returns_readonly_git_output() -> Result<()> {
+    let workspace = unique_workspace("git-status-executor")?;
+    init_git_workspace(&workspace)?;
+    std::fs::write(workspace.join("note.txt"), "hello\n")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.git.status".to_owned(),
+            input_json: serde_json::json!({}).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "readonly_git_output");
+    assert_eq!(output["tool_name"], "native.git.status");
+    assert_eq!(output["query_kind"], "status");
+    assert_eq!(output["state"], "ready");
+    assert!(output["stdout"].as_str().unwrap().contains("note.txt"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_git_diff_rejects_invalid_pathspec() -> Result<()> {
+    let workspace = unique_workspace("git-diff-invalid-executor")?;
+    init_git_workspace(&workspace)?;
+
+    let error = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.git.diff".to_owned(),
+            input_json: serde_json::json!({
+                "scope": "working_tree",
+                "pathspecs": ["../escape.txt"]
+            })
+            .to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await
+        .expect_err("invalid pathspec should fail");
+
+    assert!(error
+        .to_string()
+        .contains(CoderMutationReasonCode::GitPathspecInvalid.as_str()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_git_status_reports_repo_missing_without_error() -> Result<()> {
+    let workspace = unique_workspace("git-missing-executor")?;
+
+    let result = NativeToolExecutor::for_p4_m3()
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "native.git.status".to_owned(),
+            input_json: serde_json::json!({}).to_string(),
+            context: test_context_with_root(&workspace, SandboxProfile::filesystem_read()),
+            backend: Some(ToolBackend::NativeBuiltin),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "readonly_git_output");
+    assert_eq!(output["state"], "repo_missing");
+    assert_eq!(output["reason_code"], "coder.git.repo_missing");
     Ok(())
 }
 
@@ -412,6 +561,24 @@ fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     Ok(root)
+}
+
+fn init_git_workspace(workspace: &std::path::Path) -> Result<()> {
+    run_git(workspace, &["init", "-q"])?;
+    run_git(workspace, &["config", "user.email", "test@example.com"])?;
+    run_git(workspace, &["config", "user.name", "Test User"])?;
+    Ok(())
+}
+
+fn run_git(workspace: &std::path::Path, args: &[&str]) -> Result<()> {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(workspace)
+        .status()?;
+    if !status.success() {
+        anyhow::bail!("git command failed: {:?}", args);
+    }
+    Ok(())
 }
 
 fn test_context_with_root(
@@ -700,6 +867,53 @@ async fn builtin_tool_output_compactor_summarizes_native_fs_edit_outcome() -> Re
     assert_eq!(compacted["changed_files"][0]["path"], "note.txt");
     assert!(compacted.get("large_internal_trace").is_none());
     assert!(result.compacted_output_json.len() < result.evidence.original_byte_count);
+    Ok(())
+}
+
+#[tokio::test]
+async fn builtin_tool_output_compactor_summarizes_native_fs_patch_outcome() -> Result<()> {
+    let compactor = BuiltinToolOutputCompactor::default();
+    let result = compactor
+        .compact_tool_output(ToolOutputCompactionRequest {
+            workspace_id: "default".to_owned(),
+            session_id: "session-1".to_owned(),
+            task_id: "task-1".to_owned(),
+            tool_call_id: "tool-call-patch".to_owned(),
+            tool_name: "native.fs.patch".to_owned(),
+            original_output_json: serde_json::json!({
+                "contract_kind": "coder_mutation_outcome",
+                "tool_name": "native.fs.patch",
+                "status": "applied",
+                "reason_code": "coder.fs.apply.succeeded",
+                "message": "patch applied",
+                "approval_id": "approval-1",
+                "changed_files": [{
+                    "path": "src/lib.rs",
+                    "before_hash": "sha256:old",
+                    "after_hash": "sha256:new",
+                    "changed_lines": 2,
+                    "changed_bytes": 16
+                }],
+                "rollback_hint": {
+                    "kind": "RestorePreviousContents",
+                    "before_hashes": { "src/lib.rs": "sha256:old" }
+                },
+                "large_internal_trace": "x".repeat(4096)
+            })
+            .to_string(),
+        })
+        .await?;
+
+    let compacted: serde_json::Value = serde_json::from_str(&result.compacted_output_json)?;
+    assert_eq!(
+        result.evidence.rule,
+        ToolOutputCompactionRule::JsonFieldPrune
+    );
+    assert_eq!(compacted["contract_kind"], "coder_mutation_outcome");
+    assert_eq!(compacted["summary_kind"], "coder_mutation_summary");
+    assert_eq!(compacted["tool_name"], "native.fs.patch");
+    assert_eq!(compacted["changed_files"][0]["path"], "src/lib.rs");
+    assert!(compacted.get("large_internal_trace").is_none());
     Ok(())
 }
 

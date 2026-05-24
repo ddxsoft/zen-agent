@@ -19,6 +19,12 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     let fs_edit = evaluator
         .evaluate_tool_request(test_request("native.fs.edit"))
         .await?;
+    let fs_patch = evaluator
+        .evaluate_tool_request(test_request("native.fs.patch"))
+        .await?;
+    let git_status = evaluator
+        .evaluate_tool_request(test_request("native.git.status"))
+        .await?;
     let shell = evaluator
         .evaluate_tool_request(test_request("native.shell.run"))
         .await?;
@@ -38,8 +44,10 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(native.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(fs_read.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(mcp.outcome, PolicyDecisionOutcome::Allow);
+    assert_eq!(git_status.outcome, PolicyDecisionOutcome::Allow);
     assert_eq!(fs_write.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(fs_edit.outcome, PolicyDecisionOutcome::RequireApproval);
+    assert_eq!(fs_patch.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(shell.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(legacy.outcome, PolicyDecisionOutcome::RequireApproval);
     assert_eq!(alias.outcome, PolicyDecisionOutcome::Deny);
@@ -50,6 +58,8 @@ async fn static_personal_policy_allows_native_echo_and_requires_legacy_approval(
     assert_eq!(mcp.sandbox_profile_name, "NO_EXTERNAL_ACCESS");
     assert_eq!(fs_write.sandbox_profile_name, "WORKSPACE_WRITE");
     assert_eq!(fs_edit.sandbox_profile_name, "WORKSPACE_WRITE");
+    assert_eq!(fs_patch.sandbox_profile_name, "WORKSPACE_WRITE");
+    assert_eq!(git_status.sandbox_profile_name, "WORKSPACE_READ");
     assert_eq!(shell.sandbox_profile_name, "WORKSPACE_SHELL");
     Ok(())
 }

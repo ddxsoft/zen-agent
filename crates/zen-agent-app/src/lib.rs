@@ -933,7 +933,7 @@ where
         store.clone(),
         store.clone(),
         store.clone(),
-        StaticToolRegistry::for_v0_6_7_m2_with_native_fs_edit(),
+        StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
         NativeAndLegacyToolExecutor::for_p4_m3(),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),

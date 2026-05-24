@@ -306,6 +306,61 @@ fn coder_mutation_readiness_reports_m2_edit_available_with_patch_git_deferred() 
 }
 
 #[test]
+fn coder_mutation_readiness_reports_m3_patch_and_readonly_git_available() -> anyhow::Result<()> {
+    let check = zen_agent_app::build_coder_mutation_tools_readiness_check_for_test(
+        zen_agent_app::CoderToolReadinessInput {
+            contract_ready: true,
+            registered_placeholder_count: 6,
+            edit_available: true,
+            patch_available: true,
+            git_readonly_available: true,
+            reason_codes: vec![
+                "coder.fs.edit.ready".to_owned(),
+                "coder.fs.patch.ready".to_owned(),
+                "coder.git.readonly".to_owned(),
+            ],
+            tools: vec![
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.fs.edit".to_owned(),
+                    permission_level: "write".to_owned(),
+                    toolset: "filesystem".to_owned(),
+                    requires_approval: true,
+                    availability: "available".to_owned(),
+                    side_effects: "workspace_write_after_approval".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.fs.patch".to_owned(),
+                    permission_level: "write".to_owned(),
+                    toolset: "filesystem".to_owned(),
+                    requires_approval: true,
+                    availability: "available".to_owned(),
+                    side_effects: "workspace_write_after_approval".to_owned(),
+                },
+                zen_agent_app::CoderToolPlaceholderReadinessInput {
+                    tool_name: "native.git.status".to_owned(),
+                    permission_level: "read".to_owned(),
+                    toolset: "git".to_owned(),
+                    requires_approval: false,
+                    availability: "available".to_owned(),
+                    side_effects: "none".to_owned(),
+                },
+            ],
+        },
+    );
+
+    assert_eq!(check.check_id, "coder.mutation_tools");
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "coder.git.readonly");
+    assert!(check.evidence_json.contains("\"edit_available\":true"));
+    assert!(check.evidence_json.contains("\"patch_available\":true"));
+    assert!(check.evidence_json.contains("\"git_readonly_available\":true"));
+    assert!(check.evidence_json.contains("\"tool_name\":\"native.fs.patch\""));
+    assert!(check.evidence_json.contains("\"tool_name\":\"native.git.status\""));
+    assert_eq!(check.next_action, None);
+    Ok(())
+}
+
+#[test]
 fn mcp_static_readiness_includes_per_server_state_and_trust_evidence() -> anyhow::Result<()> {
     let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
         zen_agent_app::McpStaticReadinessInput {

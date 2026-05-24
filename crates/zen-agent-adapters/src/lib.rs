@@ -41,13 +41,17 @@ pub use tools::{
     apply_native_fs_edit, classify_glob_pattern as classify_glob_pattern_for_test,
     classify_shell_command, classify_shell_command as classify_shell_command_for_test,
     classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
-    local_plugin_executable_registry_source_from_snapshot,
-    local_skill_executable_registry_source_from_snapshot, preview_native_fs_edit,
+    local_plugin_executable_registry_source_from_snapshot, apply_native_fs_patch,
+    local_skill_executable_registry_source_from_snapshot, parse_native_fs_patch,
+    preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff,
+    query_native_git_log, query_native_git_show, query_native_git_status,
     BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
     LegacyToolCompatibilityExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
-    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput, NativeToolExecutor,
-    PathSafetyClassification, ShellCommandClassification, StaticNativeToolRegistry,
-    StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
+    NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
+    NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
+    PathSafetyClassification, ReadonlyGitQueryRecord, ShellCommandClassification,
+    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

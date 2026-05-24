@@ -46,7 +46,7 @@ fn compact_output(
         return compact_filesystem_json_output(tool_name, original_output_json);
     }
 
-    if tool_name == "native.fs.edit" {
+    if matches!(tool_name, "native.fs.edit" | "native.fs.patch") {
         let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
         if parsed.get("contract_kind").and_then(|value| value.as_str())
             == Some("coder_mutation_outcome")
@@ -63,6 +63,40 @@ fn compact_output(
                     "changed_files": parsed.get("changed_files").cloned().unwrap_or_else(|| serde_json::json!([])),
                     "approval_id": parsed.get("approval_id").cloned().unwrap_or(serde_json::Value::Null),
                     "rollback_hint": parsed.get("rollback_hint").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
+    if matches!(
+        tool_name,
+        "native.git.status" | "native.git.log" | "native.git.diff" | "native.git.show"
+    ) {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("readonly_git_output")
+        {
+            let stdout = parsed
+                .get("stdout")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "readonly_git_output",
+                    "summary_kind": "readonly_git_summary",
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "query_kind": parsed.get("query_kind").cloned().unwrap_or(serde_json::Value::Null),
+                    "state": parsed.get("state").cloned().unwrap_or(serde_json::Value::Null),
+                    "repo_root": parsed.get("repo_root").cloned().unwrap_or(serde_json::Value::Null),
+                    "ref_name": parsed.get("ref_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "pathspecs": parsed.get("pathspecs").cloned().unwrap_or_else(|| serde_json::json!([])),
+                    "selected_lines": stdout.lines().take(12).collect::<Vec<_>>(),
+                    "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+                    "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "output_bytes": parsed.get("output_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
                 })
                 .to_string(),
             ));

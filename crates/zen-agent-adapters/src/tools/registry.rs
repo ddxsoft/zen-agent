@@ -136,7 +136,11 @@ pub struct StaticNativeToolRegistry {
 }
 
 impl StaticNativeToolRegistry {
-    fn coder_tool_placeholders(fs_edit_availability: ToolAvailability) -> Vec<ToolSpec> {
+    fn coder_tool_placeholders(
+        fs_edit_availability: ToolAvailability,
+        fs_patch_availability: ToolAvailability,
+        git_availability: ToolAvailability,
+    ) -> Vec<ToolSpec> {
         vec![
             ToolSpec::native(
                 CoderToolKind::FsEdit.as_str(),
@@ -167,7 +171,7 @@ impl StaticNativeToolRegistry {
             .with_requires_approval_hint(true)
             .with_max_result_bytes(Some(64 * 1024))
             .with_default_compaction_rule("coder_mutation_preview_summary")
-            .with_availability(ToolAvailability::SetupNeeded),
+            .with_availability(fs_patch_availability),
             ToolSpec::native(
                 CoderToolKind::GitStatus.as_str(),
                 "Read workspace Git status through a bounded readonly Git query.",
@@ -179,7 +183,7 @@ impl StaticNativeToolRegistry {
             .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
             .with_max_result_bytes(Some(64 * 1024))
             .with_default_compaction_rule("readonly_git_output_summary")
-            .with_availability(ToolAvailability::SetupNeeded),
+            .with_availability(git_availability.clone()),
             ToolSpec::native(
                 CoderToolKind::GitLog.as_str(),
                 "Read bounded workspace Git log entries through a readonly Git query.",
@@ -191,7 +195,7 @@ impl StaticNativeToolRegistry {
             .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
             .with_max_result_bytes(Some(64 * 1024))
             .with_default_compaction_rule("readonly_git_output_summary")
-            .with_availability(ToolAvailability::SetupNeeded),
+            .with_availability(git_availability.clone()),
             ToolSpec::native(
                 CoderToolKind::GitDiff.as_str(),
                 "Read bounded workspace Git diff output through a readonly Git query.",
@@ -203,7 +207,7 @@ impl StaticNativeToolRegistry {
             .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
             .with_max_result_bytes(Some(64 * 1024))
             .with_default_compaction_rule("readonly_git_output_summary")
-            .with_availability(ToolAvailability::SetupNeeded),
+            .with_availability(git_availability.clone()),
             ToolSpec::native(
                 CoderToolKind::GitShow.as_str(),
                 "Read a bounded Git object or path at a safe ref through a readonly Git query.",
@@ -215,7 +219,7 @@ impl StaticNativeToolRegistry {
             .with_required_sandbox_capabilities(vec!["workspace_read".to_owned()])
             .with_max_result_bytes(Some(64 * 1024))
             .with_default_compaction_rule("readonly_git_output_summary")
-            .with_availability(ToolAvailability::SetupNeeded),
+            .with_availability(git_availability),
         ]
     }
 
@@ -304,13 +308,31 @@ impl StaticNativeToolRegistry {
 
     pub fn for_v0_6_7_m1_with_coder_placeholders() -> Self {
         let mut tools = Self::for_v0_5_5_m2().tools;
-        tools.extend(Self::coder_tool_placeholders(ToolAvailability::SetupNeeded));
+        tools.extend(Self::coder_tool_placeholders(
+            ToolAvailability::SetupNeeded,
+            ToolAvailability::SetupNeeded,
+            ToolAvailability::SetupNeeded,
+        ));
         Self { tools }
     }
 
     pub fn for_v0_6_7_m2_with_native_fs_edit() -> Self {
         let mut tools = Self::for_v0_5_5_m2().tools;
-        tools.extend(Self::coder_tool_placeholders(ToolAvailability::Available));
+        tools.extend(Self::coder_tool_placeholders(
+            ToolAvailability::Available,
+            ToolAvailability::SetupNeeded,
+            ToolAvailability::SetupNeeded,
+        ));
+        Self { tools }
+    }
+
+    pub fn for_v0_6_7_m3_with_patch_and_readonly_git() -> Self {
+        let mut tools = Self::for_v0_5_5_m2().tools;
+        tools.extend(Self::coder_tool_placeholders(
+            ToolAvailability::Available,
+            ToolAvailability::Available,
+            ToolAvailability::Available,
+        ));
         Self { tools }
     }
 
@@ -439,6 +461,15 @@ impl StaticToolRegistry {
         Self {
             inner: CompositeToolRegistry::from_sources(vec![
                 StaticNativeToolRegistry::for_v0_6_7_m2_with_native_fs_edit().into_source(),
+                LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+            ]),
+        }
+    }
+
+    pub fn for_v0_6_7_m3_with_patch_and_readonly_git() -> Self {
+        Self {
+            inner: CompositeToolRegistry::from_sources(vec![
+                StaticNativeToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git().into_source(),
                 LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
             ]),
         }

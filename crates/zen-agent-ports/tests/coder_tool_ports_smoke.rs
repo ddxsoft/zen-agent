@@ -198,3 +198,34 @@ async fn coder_tool_ports_are_object_safe_and_async_callable() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn patch_and_readonly_git_requests_preserve_m3_inputs() {
+    let preview_patch = PreviewPatchRequest {
+        workspace_root: "E:/workspace".to_owned(),
+        patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n".to_owned(),
+        expected_files: vec!["src/lib.rs".to_owned()],
+        apply_mode: "strict".to_owned(),
+    };
+    assert_eq!(preview_patch.workspace_root, "E:/workspace");
+    assert_eq!(preview_patch.expected_files, vec!["src/lib.rs"]);
+    assert_eq!(preview_patch.apply_mode, "strict");
+
+    let parse_patch = ParsePatchRequest {
+        workspace_root: preview_patch.workspace_root.clone(),
+        patch: preview_patch.patch.clone(),
+    };
+    assert!(parse_patch.patch.contains("@@ -1 +1 @@"));
+
+    let readonly_git = ReadonlyGitRequest {
+        workspace_root: "E:/workspace".to_owned(),
+        query_kind: ReadonlyGitQueryKind::Diff,
+        ref_name: Some("HEAD".to_owned()),
+        pathspecs: vec!["src/lib.rs".to_owned()],
+        max_output_bytes: 8192,
+    };
+    assert_eq!(readonly_git.query_kind, ReadonlyGitQueryKind::Diff);
+    assert_eq!(readonly_git.ref_name.as_deref(), Some("HEAD"));
+    assert_eq!(readonly_git.pathspecs, vec!["src/lib.rs"]);
+    assert_eq!(readonly_git.max_output_bytes, 8192);
+}

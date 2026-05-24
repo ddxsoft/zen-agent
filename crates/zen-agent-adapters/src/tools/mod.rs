@@ -1,15 +1,27 @@
 mod coder_edit;
+mod coder_patch;
+mod coder_paths;
 mod legacy_tool_compatibility_executor;
 mod local_skill_executable_tool_executor;
 mod mcp_tool_executor;
 mod native_and_legacy_tool_executor;
 mod native_tool_executor;
 mod output_compactor;
+mod readonly_git;
 mod registry;
 mod stub_tool_executor;
 
 pub use coder_edit::{
     apply_native_fs_edit, preview_native_fs_edit, NativeFsEditApplyContext, NativeFsEditInput,
+};
+pub use coder_patch::{
+    apply_native_fs_patch, parse_native_fs_patch, preview_native_fs_patch,
+    NativeFsPatchApplyContext, NativeFsPatchInput, ParsedNativeFsPatch,
+};
+pub use readonly_git::{
+    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
+    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+    ReadonlyGitQueryRecord,
 };
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;

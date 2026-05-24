@@ -11,6 +11,13 @@ use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPor
 use super::coder_edit::{
     apply_native_fs_edit, failed_edit_outcome, NativeFsEditApplyContext, NativeFsEditInput,
 };
+use super::coder_patch::{
+    apply_native_fs_patch, failed_patch_outcome, NativeFsPatchApplyContext, NativeFsPatchInput,
+};
+use super::readonly_git::{
+    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
+    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct NativeToolExecutor;
@@ -870,6 +877,22 @@ fn coder_edit_reason_from_error(message: &str) -> CoderMutationReasonCode {
     CoderMutationReasonCode::FsApplyFailed
 }
 
+fn coder_patch_reason_from_error(message: &str) -> CoderMutationReasonCode {
+    for reason_code in [
+        CoderMutationReasonCode::FsPatchInvalidDiff,
+        CoderMutationReasonCode::FsPatchUnsupportedBinary,
+        CoderMutationReasonCode::FsPatchContextMismatch,
+        CoderMutationReasonCode::FsPathOutsideWorkspace,
+        CoderMutationReasonCode::FsPathSensitive,
+        CoderMutationReasonCode::FsPathSymlinkEscape,
+    ] {
+        if message.contains(reason_code.as_str()) {
+            return reason_code;
+        }
+    }
+    CoderMutationReasonCode::FsApplyFailed
+}
+
 #[async_trait]
 impl ToolExecutorPort for NativeToolExecutor {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
@@ -994,6 +1017,131 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "rollback_hint": outcome.rollback_hint,
                         "reason_code": outcome.reason_code.map(|code| code.as_str()),
                         "message": outcome.message,
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.fs.patch" => {
+                if !request
+                    .context
+                    .sandbox_profile
+                    .allows(SandboxCapability::FilesystemWrite)
+                {
+                    return Err(anyhow!("sandbox missing FilesystemWrite"));
+                }
+                let input: NativeFsPatchInput = serde_json::from_str(&request.input_json)?;
+                let outcome = match apply_native_fs_patch(
+                    &request.context.workspace_root,
+                    NativeFsPatchApplyContext {
+                        input,
+                        approval_id: None,
+                    },
+                ) {
+                    Ok(outcome) => outcome,
+                    Err(error) => failed_patch_outcome(
+                        coder_patch_reason_from_error(&error.to_string()),
+                        error.to_string(),
+                    ),
+                };
+
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "coder_mutation_outcome",
+                        "tool_name": outcome.tool_name,
+                        "status": outcome.status.as_str(),
+                        "changed_files": outcome.changed_files,
+                        "approval_id": outcome.approval_id,
+                        "rollback_hint": outcome.rollback_hint,
+                        "reason_code": outcome.reason_code.map(|code| code.as_str()),
+                        "message": outcome.message,
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.git.status" => {
+                ensure_filesystem_read(&request)?;
+                let input: NativeGitStatusInput = serde_json::from_str(&request.input_json)?;
+                let result = query_native_git_status(&request.context.workspace_root, input)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "readonly_git_output",
+                        "tool_name": "native.git.status",
+                        "query_kind": result.summary.query_kind.as_str(),
+                        "state": result.summary.state.as_str(),
+                        "repo_root": result.summary.repo_root,
+                        "ref_name": result.summary.ref_name,
+                        "pathspecs": result.summary.pathspecs,
+                        "stdout": result.output_text,
+                        "truncated": result.summary.truncated,
+                        "original_bytes": result.summary.original_bytes,
+                        "output_bytes": result.summary.output_bytes,
+                        "reason_code": result.summary.reason_code.map(|code| code.as_str()),
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.git.log" => {
+                ensure_filesystem_read(&request)?;
+                let input: NativeGitLogInput = serde_json::from_str(&request.input_json)?;
+                let result = query_native_git_log(&request.context.workspace_root, input)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "readonly_git_output",
+                        "tool_name": "native.git.log",
+                        "query_kind": result.summary.query_kind.as_str(),
+                        "state": result.summary.state.as_str(),
+                        "repo_root": result.summary.repo_root,
+                        "ref_name": result.summary.ref_name,
+                        "pathspecs": result.summary.pathspecs,
+                        "stdout": result.output_text,
+                        "truncated": result.summary.truncated,
+                        "original_bytes": result.summary.original_bytes,
+                        "output_bytes": result.summary.output_bytes,
+                        "reason_code": result.summary.reason_code.map(|code| code.as_str()),
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.git.diff" => {
+                ensure_filesystem_read(&request)?;
+                let input: NativeGitDiffInput = serde_json::from_str(&request.input_json)?;
+                let result = query_native_git_diff(&request.context.workspace_root, input)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "readonly_git_output",
+                        "tool_name": "native.git.diff",
+                        "query_kind": result.summary.query_kind.as_str(),
+                        "state": result.summary.state.as_str(),
+                        "repo_root": result.summary.repo_root,
+                        "ref_name": result.summary.ref_name,
+                        "pathspecs": result.summary.pathspecs,
+                        "stdout": result.output_text,
+                        "truncated": result.summary.truncated,
+                        "original_bytes": result.summary.original_bytes,
+                        "output_bytes": result.summary.output_bytes,
+                        "reason_code": result.summary.reason_code.map(|code| code.as_str()),
+                    })
+                    .to_string(),
+                ))
+            }
+            "native.git.show" => {
+                ensure_filesystem_read(&request)?;
+                let input: NativeGitShowInput = serde_json::from_str(&request.input_json)?;
+                let result = query_native_git_show(&request.context.workspace_root, input)?;
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
+                        "contract_kind": "readonly_git_output",
+                        "tool_name": "native.git.show",
+                        "query_kind": result.summary.query_kind.as_str(),
+                        "state": result.summary.state.as_str(),
+                        "repo_root": result.summary.repo_root,
+                        "ref_name": result.summary.ref_name,
+                        "pathspecs": result.summary.pathspecs,
+                        "stdout": result.output_text,
+                        "truncated": result.summary.truncated,
+                        "original_bytes": result.summary.original_bytes,
+                        "output_bytes": result.summary.output_bytes,
+                        "reason_code": result.summary.reason_code.map(|code| code.as_str()),
                     })
                     .to_string(),
                 ))

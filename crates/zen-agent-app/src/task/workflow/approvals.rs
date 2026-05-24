@@ -86,10 +86,10 @@ pub(crate) fn build_approval_pattern_key(
         serde_json::from_str::<serde_json::Value>(input_json).unwrap_or(serde_json::Value::Null);
     let command = value.get("command").and_then(|v| v.as_str()).unwrap_or("");
     let path = value.get("path").and_then(|v| v.as_str()).unwrap_or("");
-    let edit_identity = if tool_name == "native.fs.edit" {
-        compact_edit_identity(&value)
-    } else {
-        String::new()
+    let edit_identity = match tool_name {
+        "native.fs.edit" => compact_edit_identity(&value),
+        "native.fs.patch" => compact_patch_identity(&value),
+        _ => String::new(),
     };
     format!(
         "profile:{profile_id}|tool:{tool_name}|sandbox:{sandbox_profile_name}|command:{command}|path:{path}{edit_identity}"
@@ -124,6 +124,31 @@ fn sha256_hex(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
+fn compact_patch_identity(input: &serde_json::Value) -> String {
+    let patch = input
+        .get("patch")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let expected_files = input
+        .get("expected_files")
+        .and_then(|value| value.as_array())
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(|file| file.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .unwrap_or_default();
+
+    format!(
+        "|patch_len:{}|patch_sha256:{}|expected_files:{}",
+        patch.len(),
+        sha256_hex(patch),
+        expected_files
+    )
+}
+
 pub(crate) fn parse_approval_input_field(input_json: &str, field_name: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(input_json)
         .ok()
@@ -143,6 +168,10 @@ pub(crate) fn build_operator_explanation(tool_name: &str, sandbox_profile_name: 
             "Applies an approved exact-text file edit inside the configured workspace and returns rollback context."
                 .to_owned()
         }
+        "native.fs.patch" => {
+            "Applies an approved structured workspace patch with diff preview and rollback context."
+                .to_owned()
+        }
         "native.fs.read" => "Reads a file inside the configured workspace.".to_owned(),
         _ => format!("Runs {tool_name} inside sandbox profile {sandbox_profile_name}."),
     }
@@ -156,7 +185,8 @@ pub(crate) fn build_policy_approval_safety_context(
     policy_decision: &PolicyDecision,
 ) -> ApprovalSafetyContext {
     let command = parse_approval_input_field(input_json, "command");
-    let path = parse_approval_input_field(input_json, "path");
+    let path = parse_approval_input_field(input_json, "path")
+        .or_else(|| first_approval_input_array_string(input_json, "expected_files"));
     let operator_explanation =
         build_operator_explanation(tool_name, &policy_decision.sandbox_profile_name);
     let pattern_key = build_approval_pattern_key(
@@ -178,6 +208,19 @@ pub(crate) fn build_policy_approval_safety_context(
         pattern_key,
         operator_explanation,
     }
+}
+
+fn first_approval_input_array_string(input_json: &str, field_name: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(input_json)
+        .ok()
+        .and_then(|value| {
+            value
+                .get(field_name)
+                .and_then(|item| item.as_array())
+                .and_then(|items| items.first())
+                .and_then(|item| item.as_str())
+                .map(ToOwned::to_owned)
+        })
 }
 
 pub(crate) fn parse_approval_prompt(prompt_text: &str) -> Option<String> {

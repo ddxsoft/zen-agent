@@ -163,6 +163,44 @@ async fn v0_6_7_m2_native_fs_edit_is_available() -> Result<()> {
 }
 
 #[tokio::test]
+async fn v0_6_7_m3_patch_and_readonly_git_are_available() -> Result<()> {
+    let registry = StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git();
+
+    let patch = registry
+        .get_tool(CoderToolKind::FsPatch.as_str())
+        .await?
+        .expect("native fs patch");
+    assert_eq!(patch.availability, ToolAvailability::Available);
+    assert_eq!(patch.permission_level, ToolPermissionLevel::Write);
+    assert_eq!(patch.toolset, "filesystem");
+    assert_eq!(patch.required_sandbox_capabilities, vec!["workspace_write"]);
+    assert!(patch.requires_approval_hint);
+
+    for tool_name in [
+        CoderToolKind::GitStatus.as_str(),
+        CoderToolKind::GitLog.as_str(),
+        CoderToolKind::GitDiff.as_str(),
+        CoderToolKind::GitShow.as_str(),
+    ] {
+        let git_tool = registry
+            .get_tool(tool_name)
+            .await?
+            .unwrap_or_else(|| panic!("missing git tool {tool_name}"));
+        assert_eq!(git_tool.availability, ToolAvailability::Available);
+        assert_eq!(git_tool.permission_level, ToolPermissionLevel::Read);
+        assert_eq!(git_tool.toolset, "git");
+        assert_eq!(git_tool.required_sandbox_capabilities, vec!["workspace_read"]);
+        assert!(!git_tool.requires_approval_hint);
+        assert_eq!(
+            git_tool.default_compaction_rule,
+            "readonly_git_output_summary"
+        );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn static_registry_no_longer_resolves_retired_echo_alias() -> Result<()> {
     let registry = StaticToolRegistry::for_p4_m3();
     let alias = registry.get_tool("echo").await?;
