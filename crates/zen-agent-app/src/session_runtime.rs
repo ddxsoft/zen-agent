@@ -210,8 +210,9 @@ use crate::{
         },
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
-            tool_failed_output_json, tool_failed_output_json_with_evidence,
-            tool_runtime_contract_output_json, LatestToolOutcomeProjection, ParsedToolPrompt,
+            tool_execution_failure_message, tool_failed_output_json,
+            tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+            LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::{
             resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
@@ -10725,35 +10726,9 @@ where
             }
         };
 
-        let shell_timeout_error = if tool_call.tool_name == "native.shell.run" {
-            serde_json::from_str::<serde_json::Value>(&execution.output_json)
-                .ok()
-                .and_then(|value| {
-                    value
-                        .get("timed_out")
-                        .and_then(|item| item.as_bool())
-                        .filter(|timed_out| *timed_out)
-                        .map(|_| {
-                            let timeout_secs =
-                                value.get("timeout_secs").and_then(|item| item.as_u64());
-                            let elapsed_ms =
-                                value.get("elapsed_ms").and_then(|item| item.as_u64());
-                            match (timeout_secs, elapsed_ms) {
-                                (Some(timeout_secs), Some(elapsed_ms)) => format!(
-                                    "shell command timed out after {timeout_secs}s ({elapsed_ms} ms elapsed)"
-                                ),
-                                (Some(timeout_secs), None) => {
-                                    format!("shell command timed out after {timeout_secs}s")
-                                }
-                                _ => "shell command timed out".to_owned(),
-                            }
-                        })
-                })
-        } else {
-            None
-        };
-
-        if let Some(error_message) = shell_timeout_error {
+        if let Some(error_message) =
+            tool_execution_failure_message(&tool_call.tool_name, &execution)
+        {
             tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
             tool_call.output_json = Some(tool_failed_output_json_with_evidence(
                 error_message.clone(),

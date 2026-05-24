@@ -20,6 +20,7 @@ impl SandboxProfileCatalogPort for StaticSandboxProfileCatalog {
             "WORKSPACE_READ" => Ok(SandboxProfile::filesystem_read()),
             "WORKSPACE_WRITE" => Ok(SandboxProfile::filesystem_write()),
             "WORKSPACE_SHELL" => Ok(SandboxProfile::workspace_shell()),
+            "LOCAL_PROCESS" => Ok(SandboxProfile::local_process()),
             other => Err(anyhow!("unknown sandbox profile: {other}")),
         }
     }

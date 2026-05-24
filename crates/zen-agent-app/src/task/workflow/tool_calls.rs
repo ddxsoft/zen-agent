@@ -3,6 +3,7 @@ use zen_agent_domain::{
     RuntimeEventKind, RuntimeEventRecord, ToolCallCompletedPayload, ToolCallRecord,
     ToolRuntimeContractKind,
 };
+use zen_agent_ports::{ToolExecutionResult, ToolExecutionStatus};
 
 use crate::task::snapshot::ToolCallSnapshot;
 
@@ -125,6 +126,90 @@ pub(crate) fn tool_failed_output_json_with_evidence(
     value.to_string()
 }
 
+pub(crate) fn tool_execution_failure_message(
+    tool_name: &str,
+    execution: &ToolExecutionResult,
+) -> Option<String> {
+    if let ToolExecutionStatus::Failed { message } = &execution.status {
+        return Some(message.clone());
+    }
+
+    if tool_name == "native.shell.run" {
+        return serde_json::from_str::<serde_json::Value>(&execution.output_json)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("timed_out")
+                    .and_then(|item| item.as_bool())
+                    .filter(|timed_out| *timed_out)
+                    .map(|_| {
+                        let timeout_secs = value.get("timeout_secs").and_then(|item| item.as_u64());
+                        let elapsed_ms = value.get("elapsed_ms").and_then(|item| item.as_u64());
+                        match (timeout_secs, elapsed_ms) {
+                            (Some(timeout_secs), Some(elapsed_ms)) => format!(
+                                "shell command timed out after {timeout_secs}s ({elapsed_ms} ms elapsed)"
+                            ),
+                            (Some(timeout_secs), None) => {
+                                format!("shell command timed out after {timeout_secs}s")
+                            }
+                            _ => "shell command timed out".to_owned(),
+                        }
+                    })
+            });
+    }
+
+    None
+}
+
+fn local_executable_latest_message(value: &serde_json::Value) -> Option<String> {
+    if value.get("contract_kind").and_then(|item| item.as_str())
+        != Some("local_executable_tool_output")
+    {
+        return None;
+    }
+
+    let source_kind = value
+        .get("source_kind")
+        .and_then(|item| item.as_str())
+        .unwrap_or_default();
+    let source_id = value
+        .get("source_id")
+        .and_then(|item| item.as_str())
+        .unwrap_or_default();
+    let reason_code = value
+        .get("reason_code")
+        .and_then(|item| item.as_str())
+        .unwrap_or_default();
+    let exit_status = value
+        .get("exit_status")
+        .and_then(|item| item.as_i64())
+        .unwrap_or_default();
+    let original_bytes = value
+        .get("original_bytes")
+        .and_then(|item| item.as_u64())
+        .unwrap_or_default();
+    let returned_bytes = value
+        .get("returned_bytes")
+        .and_then(|item| item.as_u64())
+        .unwrap_or_default();
+    let truncated = value
+        .get("truncated")
+        .and_then(|item| item.as_bool())
+        .unwrap_or_default();
+    let redaction_marker = value
+        .get("redaction_marker")
+        .and_then(|item| item.as_str())
+        .unwrap_or_default();
+    let recovery_hint = value
+        .get("recovery_hint")
+        .and_then(|item| item.as_str())
+        .unwrap_or_default();
+
+    Some(format!(
+        "local_executable source={source_kind}/{source_id} reason={reason_code} exit={exit_status} bytes={original_bytes}/{returned_bytes} truncated={truncated} redaction={redaction_marker} recovery={recovery_hint}"
+    ))
+}
+
 pub(crate) fn latest_tool_outcome_projection(
     events: &[RuntimeEventRecord],
 ) -> Option<LatestToolOutcomeProjection> {
@@ -153,9 +238,14 @@ pub(crate) fn latest_tool_outcome_projection(
                     .and_then(|value| value.as_bool()),
                 message: output
                     .as_ref()
-                    .and_then(|value| value.get("message").or_else(|| value.get("error")))
-                    .and_then(|value| value.as_str())
-                    .map(ToOwned::to_owned),
+                    .and_then(local_executable_latest_message)
+                    .or_else(|| {
+                        output
+                            .as_ref()
+                            .and_then(|value| value.get("message").or_else(|| value.get("error")))
+                            .and_then(|value| value.as_str())
+                            .map(ToOwned::to_owned)
+                    }),
             }
         })
 }

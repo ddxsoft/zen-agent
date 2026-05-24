@@ -6,6 +6,7 @@ pub enum SandboxCapability {
     FilesystemRead,
     FilesystemWrite,
     Shell,
+    LocalProcess,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,13 @@ impl SandboxProfile {
                 SandboxCapability::FilesystemWrite,
                 SandboxCapability::Shell,
             ],
+        }
+    }
+
+    pub fn local_process() -> Self {
+        Self {
+            name: "LOCAL_PROCESS".to_owned(),
+            capabilities: vec![SandboxCapability::LocalProcess],
         }
     }
 

@@ -21,6 +21,7 @@ pub enum ToolBackend {
     LegacyCompat,
     McpStdio,
     LocalPluginExecutable,
+    LocalSkillExecutable,
 }
 
 impl ToolBackend {
@@ -30,6 +31,7 @@ impl ToolBackend {
             Self::LegacyCompat => "legacy_compat",
             Self::McpStdio => "mcp_stdio",
             Self::LocalPluginExecutable => "local_plugin_executable",
+            Self::LocalSkillExecutable => "local_skill_executable",
         }
     }
 }

@@ -26,6 +26,10 @@ fn tool_metadata_enum_string_values_are_stable() {
         ToolBackend::LocalPluginExecutable.as_str(),
         "local_plugin_executable"
     );
+    assert_eq!(
+        ToolBackend::LocalSkillExecutable.as_str(),
+        "local_skill_executable"
+    );
 
     assert_eq!(ToolCategory::System.as_str(), "system");
     assert_eq!(ToolCategory::Filesystem.as_str(), "filesystem");

@@ -1,7 +1,9 @@
 mod filesystem_skill_catalog;
 mod local_plugin_executable_catalog;
+mod local_skill_executable_catalog;
 mod static_extension_catalog;
 
 pub use filesystem_skill_catalog::FilesystemSkillCatalog;
 pub use local_plugin_executable_catalog::local_plugin_executable_tool_spec_from_manifest;
+pub use local_skill_executable_catalog::local_skill_executable_tool_spec_from_manifest;
 pub use static_extension_catalog::StaticExtensionCatalog;

@@ -86,8 +86,9 @@ pub use task_event_store::TaskEventStorePort;
 pub use task_store::TaskStorePort;
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactionResult, ToolOutputCompactorPort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutionResult, ToolExecutionStatus,
+    ToolExecutorPort, ToolOutputCompactionRequest, ToolOutputCompactionResult,
+    ToolOutputCompactorPort,
 };
 pub use tool_registry::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 

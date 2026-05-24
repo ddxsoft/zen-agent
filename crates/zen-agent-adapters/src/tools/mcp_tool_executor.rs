@@ -74,7 +74,7 @@ impl ToolExecutorPort for McpToolExecutor {
         })
         .to_string();
 
-        Ok(ToolExecutionResult { output_json })
+        Ok(ToolExecutionResult::succeeded(output_json))
     }
 }
 

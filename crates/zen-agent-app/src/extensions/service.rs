@@ -22,7 +22,8 @@ use crate::{
         workflow::{
             build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
             build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
-            runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
+            overlay_skill_package_state_on_executable_sources, runtime_state_from_snapshot,
+            state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
     },
     readiness::{
@@ -304,12 +305,21 @@ where
     pub async fn inspect_local_executable_source_readiness_checks(
         &self,
     ) -> Result<Vec<ReadinessCheckSnapshot>> {
-        let input = build_local_executable_sources_readiness_input(
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.runtime
+                .skill_package_state_store_ref()
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        let sources = overlay_skill_package_state_on_executable_sources(
             self.runtime
                 .extension_catalog_ref()
                 .list_local_executable_sources()
                 .await?,
+            &states,
         );
+        let input = build_local_executable_sources_readiness_input(sources);
         Ok(vec![
             build_local_executable_sources_readiness_check(input.clone()),
             build_local_plugin_executable_readiness_check(input.clone()),

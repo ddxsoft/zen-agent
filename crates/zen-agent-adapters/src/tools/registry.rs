@@ -8,7 +8,9 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
 
-use crate::extensions::local_plugin_executable_tool_spec_from_manifest;
+use crate::extensions::{
+    local_plugin_executable_tool_spec_from_manifest, local_skill_executable_tool_spec_from_manifest,
+};
 
 fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
     tools
@@ -315,6 +317,19 @@ impl StaticToolRegistry {
             inner: CompositeToolRegistry::from_sources(sources),
         }
     }
+
+    pub fn for_v0_6_6_m3_with_executable_sources(
+        executable_sources: Vec<ToolRegistrySource>,
+    ) -> Self {
+        let mut sources = vec![
+            StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+            LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+        ];
+        sources.extend(executable_sources);
+        Self {
+            inner: CompositeToolRegistry::from_sources(sources),
+        }
+    }
 }
 
 impl Default for StaticToolRegistry {
@@ -351,6 +366,27 @@ pub fn local_plugin_executable_registry_source_from_snapshot(
         .filter(|manifest| manifest.source_kind == ExecutableSourceKind::PluginLocal)
         .filter(|manifest| is_registry_candidate_state(manifest.state))
         .map(local_plugin_executable_tool_spec_from_manifest)
+        .collect::<Vec<_>>();
+
+    Some(ToolRegistrySource {
+        source_name: source.source_id.clone(),
+        tools,
+    })
+}
+
+pub fn local_skill_executable_registry_source_from_snapshot(
+    source: &LocalExecutableSourceSnapshot,
+) -> Option<ToolRegistrySource> {
+    if source.source_kind != ExecutableSourceKind::SkillPackageLocal {
+        return None;
+    }
+
+    let tools = source
+        .tools
+        .iter()
+        .filter(|manifest| manifest.source_kind == ExecutableSourceKind::SkillPackageLocal)
+        .filter(|manifest| is_registry_candidate_state(manifest.state))
+        .map(local_skill_executable_tool_spec_from_manifest)
         .collect::<Vec<_>>();
 
     Some(ToolRegistrySource {

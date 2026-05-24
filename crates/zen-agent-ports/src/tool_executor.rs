@@ -33,8 +33,40 @@ pub struct ToolExecutionRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolExecutionStatus {
+    Succeeded,
+    Failed { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolExecutionResult {
     pub output_json: String,
+    pub status: ToolExecutionStatus,
+}
+
+impl ToolExecutionResult {
+    pub fn succeeded(output_json: impl Into<String>) -> Self {
+        Self {
+            output_json: output_json.into(),
+            status: ToolExecutionStatus::Succeeded,
+        }
+    }
+
+    pub fn failed_with_evidence(
+        message: impl Into<String>,
+        output_json: impl Into<String>,
+    ) -> Self {
+        Self {
+            output_json: output_json.into(),
+            status: ToolExecutionStatus::Failed {
+                message: message.into(),
+            },
+        }
+    }
+
+    pub fn is_failed(&self) -> bool {
+        matches!(self.status, ToolExecutionStatus::Failed { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

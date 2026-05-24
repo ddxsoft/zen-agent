@@ -42,6 +42,13 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             tool_name if tool_name.starts_with("mcp.") => {
                 PolicyDecision::allow(&request.tool_name, "read-only MCP stdio tool")
             }
+            tool_name if tool_name.starts_with("skill.") => {
+                PolicyDecision::require_approval_with_sandbox(
+                    &request.tool_name,
+                    "local skill executable tool",
+                    "LOCAL_PROCESS",
+                )
+            }
             "echo" => PolicyDecision::deny(
                 &request.tool_name,
                 "tool alias retired in p5-m4; use tool:native.echo or tool:legacy.echo",

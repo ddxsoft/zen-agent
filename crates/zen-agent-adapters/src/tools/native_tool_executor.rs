@@ -855,15 +855,15 @@ impl ToolExecutorPort for NativeToolExecutor {
         match request.tool_name.as_str() {
             "native.echo" => {
                 let input: EchoInput = serde_json::from_str(&request.input_json)?;
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "echoed_text": input.text,
                         "tool_mode": "native",
                         "workspace_id": request.context.workspace_id,
                         "sandbox_profile": request.context.sandbox_profile.name,
                     })
                     .to_string(),
-                })
+                ))
             }
             "native.fs.read" => {
                 if !request
@@ -892,15 +892,15 @@ impl ToolExecutorPort for NativeToolExecutor {
                 };
                 let content = String::from_utf8(bounded.to_vec())?;
 
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "path": input.path,
                         "content": content,
                         "bytes": file_bytes,
                         "truncated": truncated,
                     })
                     .to_string(),
-                })
+                ))
             }
             "native.fs.write" => {
                 if !request
@@ -932,13 +932,13 @@ impl ToolExecutorPort for NativeToolExecutor {
                 }
                 fs::write(&path, input.content.as_bytes())?;
 
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "path": input.path,
                         "bytes_written": input.content.len(),
                     })
                     .to_string(),
-                })
+                ))
             }
             "native.fs.list" => {
                 ensure_filesystem_read(&request)?;
@@ -986,9 +986,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     "filesystem_listing_summary",
                 )?;
 
-                Ok(ToolExecutionResult {
-                    output_json: output.to_string(),
-                })
+                Ok(ToolExecutionResult::succeeded(output.to_string()))
             }
             "native.fs.glob" => {
                 ensure_filesystem_read(&request)?;
@@ -1039,9 +1037,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     "filesystem_glob_summary",
                 )?;
 
-                Ok(ToolExecutionResult {
-                    output_json: output.to_string(),
-                })
+                Ok(ToolExecutionResult::succeeded(output.to_string()))
             }
             "native.fs.grep" => {
                 ensure_filesystem_read(&request)?;
@@ -1120,9 +1116,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                     "filesystem_grep_summary",
                 )?;
 
-                Ok(ToolExecutionResult {
-                    output_json: output.to_string(),
-                })
+                Ok(ToolExecutionResult::succeeded(output.to_string()))
             }
             "native.shell.run" => {
                 if !request
@@ -1170,8 +1164,8 @@ impl ToolExecutorPort for NativeToolExecutor {
                 {
                     Ok(output) => output?,
                     Err(_) => {
-                        return Ok(ToolExecutionResult {
-                            output_json: serde_json::json!({
+                        return Ok(ToolExecutionResult::succeeded(
+                            serde_json::json!({
                                 "exit_code": -1,
                                 "stdout": "",
                                 "stderr": "",
@@ -1186,15 +1180,15 @@ impl ToolExecutorPort for NativeToolExecutor {
                                 "shell_reason_code": shell_classification.reason_code,
                             })
                             .to_string(),
-                        });
+                        ));
                     }
                 };
 
                 let (stdout, stdout_truncated) = truncate_output(&output.stdout);
                 let (stderr, stderr_truncated) = truncate_output(&output.stderr);
 
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "exit_code": output.status.code().unwrap_or(-1),
                         "stdout": stdout,
                         "stderr": stderr,
@@ -1209,7 +1203,7 @@ impl ToolExecutorPort for NativeToolExecutor {
                         "shell_reason_code": shell_classification.reason_code,
                     })
                     .to_string(),
-                })
+                ))
             }
             other => Err(anyhow!("unsupported native tool: {other}")),
         }

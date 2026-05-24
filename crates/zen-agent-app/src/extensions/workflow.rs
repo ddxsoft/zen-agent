@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use zen_agent_domain::{
-    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageDescriptor, SkillPackageFormat, SkillPackageReadinessReasonCode,
-    SkillPackageRuntimeState, SkillPackageScanVerdict, SkillPackageSourceKind,
-    SkillPackageStateRecord,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    LocalExecutableSourceSnapshot, SkillLinkedFileDescriptor, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageFormat,
+    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanVerdict,
+    SkillPackageSourceKind, SkillPackageStateRecord,
 };
 
 use crate::{
@@ -333,6 +334,34 @@ pub(crate) fn runtime_state_from_snapshot(
         "disabled" => SkillPackageRuntimeState::Disabled,
         _ => SkillPackageRuntimeState::Enabled,
     }
+}
+
+pub(crate) fn overlay_skill_package_state_on_executable_sources(
+    mut sources: Vec<LocalExecutableSourceSnapshot>,
+    states: &BTreeMap<String, SkillPackageStateRecord>,
+) -> Vec<LocalExecutableSourceSnapshot> {
+    for source in &mut sources {
+        if source.source_kind != ExecutableSourceKind::SkillPackageLocal {
+            continue;
+        }
+        let Some(state) = states.get(&source.source_id) else {
+            continue;
+        };
+        if state.runtime_state != SkillPackageRuntimeState::Disabled {
+            continue;
+        }
+
+        source.enabled = false;
+        source.state = ExecutableSourceState::Disabled;
+        source.reason_code = ExecutableSourceReasonCode::ConfigDisabled;
+        source.next_action =
+            Some("Enable the skill package before using executable tools.".to_owned());
+        for tool in &mut source.tools {
+            tool.state = ExecutableSourceState::Disabled;
+            tool.reason_code = ExecutableSourceReasonCode::ConfigDisabled;
+        }
+    }
+    sources
 }
 
 fn build_linked_file_snapshot(file: SkillLinkedFileDescriptor) -> SkillPackageLinkedFileSnapshot {

@@ -23,15 +23,15 @@ impl ToolExecutorPort for LegacyToolCompatibilityExecutor {
         match request.tool_name.as_str() {
             "legacy.echo" => {
                 let input: EchoInput = serde_json::from_str(&request.input_json)?;
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "echoed_text": input.text,
                         "tool_mode": "legacy_compat",
                         "compatibility_adapter": "p4-m3",
                         "sandbox_profile": request.context.sandbox_profile.name,
                     })
                     .to_string(),
-                })
+                ))
             }
             "echo" => Err(anyhow!(
                 "tool alias `echo` retired in p5-m4; use `legacy.echo` or `native.echo`"

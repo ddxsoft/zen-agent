@@ -409,6 +409,136 @@ Main body.
         package.linked_files[0].scan_state,
         SkillLinkedFileScanState::Warn
     );
+    let sources = catalog.list_local_executable_sources().await?;
+    assert!(sources
+        .iter()
+        .all(|source| source.source_id != "skill.scripted"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_exposes_declared_skill_executable_source() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("executable");
+    std::fs::create_dir_all(package_dir.join("scripts"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.executable
+description: Skill with declared executable.
+version: 1.0.0
+category: automation
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("scripts").join("echo.ps1"),
+        "Write-Output ok",
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Skill Echo",
+                "normalized_tool_name": "skill.executable.echo",
+                "command": "scripts/echo.ps1",
+                "args": ["--json"],
+                "working_dir_ref": "package_root",
+                "input_schema_version": "local_executable.input.v1",
+                "output_contract_version": "local_executable.output.v1",
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 3000,
+                "default_compaction_rule": "local_executable_summary",
+                "concurrency_safe": true,
+                "required_env_names": ["SKILL_ECHO_TOKEN"],
+                "required_config_keys": ["skill.echo.mode"],
+                "trust_policy_ref": "trust.skill.executable",
+                "redaction_marker": "[REDACTED:skill.executable]"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.executable")
+        .expect("declared executable source");
+
+    assert_eq!(source.source_kind.as_str(), "skill_package.local");
+    assert_eq!(source.source_version, "1.0.0");
+    assert!(source.enabled);
+    assert_eq!(source.state.as_str(), "catalog_visible");
+    assert_eq!(
+        source.reason_code.as_str(),
+        "executable_source.catalog.visible"
+    );
+    assert_eq!(source.required_sandbox_capabilities, vec!["local_process"]);
+    assert_eq!(source.requires_approval_count, 1);
+    assert_eq!(source.tool_count, 1);
+    let tool = &source.tools[0];
+    assert_eq!(tool.normalized_tool_name, "skill.executable.echo");
+    assert_eq!(tool.source.as_str(), "skill_package");
+    assert_eq!(tool.entrypoint.command, "scripts/echo.ps1");
+    assert_eq!(tool.entrypoint.args, vec!["--json"]);
+    assert_eq!(tool.permission_level.as_str(), "execute");
+    assert_eq!(tool.required_env_names, vec!["SKILL_ECHO_TOKEN"]);
+    assert_eq!(tool.required_config_keys, vec!["skill.echo.mode"]);
+    assert_eq!(tool.redaction_marker, "[REDACTED:skill.executable]");
+    Ok(())
+}
+
+#[tokio::test]
+async fn filesystem_skill_catalog_keeps_invalid_skill_executable_manifest_fail_closed() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("invalid-executable");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.invalid-executable
+description: Skill with invalid executable.
+version: 1.0.0
+category: automation
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        r#"{"tools":[{"stable_id":"bad","normalized_tool_name":"skill.invalid.bad","command":"../escape.ps1","permission_level":"execute"}]}"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.invalid-executable")
+        .expect("invalid executable source");
+
+    assert!(!source.enabled);
+    assert_eq!(source.state.as_str(), "invalid_manifest");
+    assert_eq!(
+        source.reason_code.as_str(),
+        "executable_source.manifest.missing_tool_metadata"
+    );
+    assert_eq!(source.tool_count, 0);
+    assert!(source.tools.is_empty());
+    assert!(source.next_action.is_some());
     Ok(())
 }
 

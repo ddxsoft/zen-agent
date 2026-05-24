@@ -46,6 +46,35 @@ fn compact_output(
         return compact_filesystem_json_output(tool_name, original_output_json);
     }
 
+    if tool_name.starts_with("skill.") {
+        let parsed: serde_json::Value = serde_json::from_str(original_output_json)?;
+        if parsed.get("contract_kind").and_then(|value| value.as_str())
+            == Some("local_executable_tool_output")
+        {
+            return Ok((
+                ToolOutputCompactionRule::JsonFieldPrune,
+                json!({
+                    "contract_kind": "local_executable_tool_output",
+                    "summary_kind": "local_executable_summary",
+                    "source_kind": parsed.get("source_kind").cloned().unwrap_or(serde_json::Value::Null),
+                    "source_id": parsed.get("source_id").cloned().unwrap_or(serde_json::Value::Null),
+                    "source_version": parsed.get("source_version").cloned().unwrap_or(serde_json::Value::Null),
+                    "tool_name": parsed.get("tool_name").cloned().unwrap_or(serde_json::Value::Null),
+                    "exit_status": parsed.get("exit_status").cloned().unwrap_or(serde_json::json!(-1)),
+                    "original_bytes": parsed.get("original_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "returned_bytes": parsed.get("returned_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "max_result_bytes": parsed.get("max_result_bytes").cloned().unwrap_or(serde_json::json!(0)),
+                    "truncated": parsed.get("truncated").cloned().unwrap_or(serde_json::json!(false)),
+                    "reason_code": parsed.get("reason_code").cloned().unwrap_or(serde_json::Value::Null),
+                    "redaction_marker": parsed.get("redaction_marker").cloned().unwrap_or(serde_json::Value::Null),
+                    "failure_chain": parsed.get("failure_chain").cloned().unwrap_or(serde_json::Value::Null),
+                    "recovery_hint": parsed.get("recovery_hint").cloned().unwrap_or(serde_json::Value::Null),
+                })
+                .to_string(),
+            ));
+        }
+    }
+
     if tool_name != "native.shell.run" {
         return Ok((
             ToolOutputCompactionRule::None,

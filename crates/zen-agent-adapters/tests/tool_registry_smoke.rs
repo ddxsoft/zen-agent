@@ -1,11 +1,13 @@
 use anyhow::Result;
 use zen_agent_adapters::{
-    CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
-    ToolRegistrySource,
+    local_skill_executable_registry_source_from_snapshot, CompositeToolRegistry,
+    LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };
 use zen_agent_domain::{
-    ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope,
-    ToolSource, ToolSpec,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, ToolAvailability, ToolBackend, ToolCategory,
+    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
@@ -492,5 +494,133 @@ async fn composite_registry_conflicts_hide_duplicate_mcp_tools() -> Result<()> {
         conflicts[0].source_names,
         vec!["mcp:a".to_owned(), "mcp:b".to_owned()]
     );
+    Ok(())
+}
+
+fn skill_executable_source(
+    tool_name: &str,
+    state: ExecutableSourceState,
+) -> LocalExecutableSourceSnapshot {
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::SkillPackageLocal,
+        source_id: "skill.executable".to_owned(),
+        source_version: "1.0.0".to_owned(),
+        tool_stable_id: "echo".to_owned(),
+        display_name: "Skill Echo".to_owned(),
+        normalized_tool_name: tool_name.to_owned(),
+        source: ToolSource::SkillPackage,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: "scripts/echo.ps1".to_owned(),
+            args: vec!["--json".to_owned()],
+            working_dir_ref: Some("package_root".to_owned()),
+        },
+        input_schema_version: "local_executable.input.v1".to_owned(),
+        output_contract_version: "local_executable.output.v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "skill.local".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes: Some(8192),
+        timeout_ms: 3_000,
+        default_compaction_rule: "local_executable_summary".to_owned(),
+        concurrency_safe: true,
+        required_env_names: vec!["SKILL_ECHO_TOKEN".to_owned()],
+        required_config_keys: vec!["skill.echo.mode".to_owned()],
+        trust_policy_ref: Some("trust.skill.executable".to_owned()),
+        state,
+        reason_code: ExecutableSourceReasonCode::CatalogVisible,
+        redaction_marker: "[REDACTED:skill.executable]".to_owned(),
+    };
+
+    LocalExecutableSourceSnapshot {
+        source_kind: ExecutableSourceKind::SkillPackageLocal,
+        source_id: "skill.executable".to_owned(),
+        source_version: "1.0.0".to_owned(),
+        display_name: "Skill executable".to_owned(),
+        enabled: true,
+        state,
+        reason_code: ExecutableSourceReasonCode::CatalogVisible,
+        trust_policy_ref: Some("trust.skill.executable".to_owned()),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_count: 1,
+        tool_count: 1,
+        tools: vec![manifest],
+        next_action: None,
+    }
+}
+
+#[tokio::test]
+async fn skill_executable_source_projects_tool_spec_metadata() -> Result<()> {
+    let source = skill_executable_source(
+        "skill.executable.echo",
+        ExecutableSourceState::CatalogVisible,
+    );
+    let registry_source =
+        local_skill_executable_registry_source_from_snapshot(&source).expect("registry source");
+
+    assert_eq!(registry_source.source_name, "skill.executable");
+    assert_eq!(registry_source.tools.len(), 1);
+    let tool = &registry_source.tools[0];
+    assert_eq!(tool.name, "skill.executable.echo");
+    assert_eq!(tool.backend, ToolBackend::LocalSkillExecutable);
+    assert_eq!(tool.source, ToolSource::SkillPackage);
+    assert_eq!(tool.category, ToolCategory::Integration);
+    assert_eq!(tool.permission_level, ToolPermissionLevel::Execute);
+    assert_eq!(tool.toolset, "skill.local");
+    assert_eq!(tool.required_sandbox_capabilities, vec!["local_process"]);
+    assert!(tool.requires_approval_hint);
+    assert_eq!(tool.availability, ToolAvailability::Available);
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_merges_skill_executable_source_with_static_sources() -> Result<()> {
+    let source = skill_executable_source(
+        "skill.executable.echo",
+        ExecutableSourceState::CatalogVisible,
+    );
+    let registry_source =
+        local_skill_executable_registry_source_from_snapshot(&source).expect("registry source");
+    let registry = StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(vec![registry_source]);
+
+    let tool = registry
+        .get_tool("skill.executable.echo")
+        .await?
+        .expect("skill executable tool");
+
+    assert_eq!(tool.backend, ToolBackend::LocalSkillExecutable);
+    assert_eq!(tool.source, ToolSource::SkillPackage);
+    assert!(registry.list_conflicts().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn skill_executable_registry_excludes_trust_blocked_source() -> Result<()> {
+    let source =
+        skill_executable_source("skill.executable.echo", ExecutableSourceState::TrustBlocked);
+    let registry_source =
+        local_skill_executable_registry_source_from_snapshot(&source).expect("registry source");
+
+    assert!(registry_source.tools.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn composite_registry_conflicts_hide_duplicate_skill_executable_tool() -> Result<()> {
+    let source = skill_executable_source("native.echo", ExecutableSourceState::CatalogVisible);
+    let registry_source =
+        local_skill_executable_registry_source_from_snapshot(&source).expect("registry source");
+    let registry = StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(vec![registry_source]);
+
+    assert!(registry.get_tool("native.echo").await?.is_none());
+    let conflicts = registry.list_conflicts().await?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].tool_name, "native.echo");
+    assert!(conflicts[0]
+        .source_names
+        .contains(&"static_builtin".to_owned()));
+    assert!(conflicts[0]
+        .source_names
+        .contains(&"skill.executable".to_owned()));
     Ok(())
 }

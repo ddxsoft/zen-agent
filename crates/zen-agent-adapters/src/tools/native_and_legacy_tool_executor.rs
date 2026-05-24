@@ -5,13 +5,17 @@ use async_trait::async_trait;
 use zen_agent_domain::ToolBackend;
 use zen_agent_ports::{McpClientPort, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
-use super::{LegacyToolCompatibilityExecutor, McpToolExecutor, NativeToolExecutor};
+use super::{
+    LegacyToolCompatibilityExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
+    NativeToolExecutor,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct NativeAndLegacyToolExecutor {
     native: NativeToolExecutor,
     legacy: LegacyToolCompatibilityExecutor,
     mcp: Option<McpToolExecutor>,
+    local_skill: Option<LocalSkillExecutableToolExecutor>,
 }
 
 impl NativeAndLegacyToolExecutor {
@@ -20,6 +24,7 @@ impl NativeAndLegacyToolExecutor {
             native: NativeToolExecutor::for_p4_m3(),
             legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
             mcp: None,
+            local_skill: None,
         }
     }
 
@@ -28,6 +33,18 @@ impl NativeAndLegacyToolExecutor {
             native: NativeToolExecutor::for_p4_m3(),
             legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
             mcp: Some(McpToolExecutor::new(mcp_client)),
+            local_skill: None,
+        }
+    }
+
+    pub fn for_p4_m3_with_local_skill_executor(
+        local_skill: LocalSkillExecutableToolExecutor,
+    ) -> Self {
+        Self {
+            native: NativeToolExecutor::for_p4_m3(),
+            legacy: LegacyToolCompatibilityExecutor::for_p4_m3(),
+            mcp: None,
+            local_skill: Some(local_skill),
         }
     }
 }
@@ -53,6 +70,12 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
             ToolBackend::LocalPluginExecutable => Err(anyhow!(
                 "local plugin executable backend is catalog-only in v0.6.6 M2"
             )),
+            ToolBackend::LocalSkillExecutable => self
+                .local_skill
+                .as_ref()
+                .ok_or_else(|| anyhow!("local skill executable backend is not configured"))?
+                .execute_tool(request)
+                .await,
         }
     }
 }

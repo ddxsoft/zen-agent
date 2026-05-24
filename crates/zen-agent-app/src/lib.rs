@@ -25,10 +25,12 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
-    local_plugin_executable_registry_source_from_snapshot, normalize_mcp_catalog,
+    local_plugin_executable_registry_source_from_snapshot,
+    local_skill_executable_registry_source_from_snapshot, normalize_mcp_catalog,
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
-    FakeMcpToolOutput, McpCatalogInput, McpStdioClient, NativeAndLegacyToolExecutor,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
+    FakeMcpToolOutput, FilesystemSkillCatalog, LocalSkillExecutableToolExecutor, McpCatalogInput,
+    McpStdioClient, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StaticExtensionCatalog,
     StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
@@ -1012,6 +1014,125 @@ pub async fn build_sqlite_backed_app_service_with_conflicted_plugin_executable_c
         "zen-agent-plugin-conflict-registry",
     )
     .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test(
+) -> anyhow::Result<
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
+> {
+    let workspace_root = unique_temp_workspace_root("zen-agent-skill-executable");
+    let workspace_skills_dir = workspace_root.join("skills");
+    let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
+    let package_dir = workspace_skills_dir.join("safe-execution");
+    let scripts_dir = package_dir.join("scripts");
+    std::fs::create_dir_all(&scripts_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.safe-execution
+description: Safe local executable skill fixture.
+version: 1.0.0
+category: automation
+---
+
+Use this fixture only for bounded local executable smoke tests.
+"#,
+    )?;
+    let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+    let command_body = if cfg!(windows) {
+        "@echo off\r\necho skill executable ok\r\n"
+    } else {
+        "#!/bin/sh\necho skill executable ok\n"
+    };
+    let command_path = scripts_dir.join(command_name);
+    std::fs::write(&command_path, command_body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&command_path)?.permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&command_path, permissions)?;
+    }
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Safe Skill Echo",
+                "normalized_tool_name": "skill.safe-execution.echo",
+                "command": format!("scripts/{command_name}"),
+                "args": [],
+                "working_dir_ref": "package_root",
+                "input_schema_version": "local_executable.input.v1",
+                "output_contract_version": "local_executable.output.v1",
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 3000,
+                "default_compaction_rule": "local_executable_summary",
+                "concurrency_safe": true,
+                "required_env_names": ["SKILL_ECHO_TOKEN"],
+                "required_config_keys": ["skill.echo.mode"],
+                "trust_policy_ref": "trust.skill.safe-execution",
+                "redaction_marker": "[REDACTED:skill.safe-execution]"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let extension_catalog =
+        FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir);
+    let executable_sources = extension_catalog.list_local_executable_sources().await?;
+    let registry_sources = executable_sources
+        .iter()
+        .filter_map(local_plugin_executable_registry_source_from_snapshot)
+        .chain(
+            executable_sources
+                .iter()
+                .filter_map(local_skill_executable_registry_source_from_snapshot),
+        )
+        .collect::<Vec<_>>();
+    let local_skill_executor = LocalSkillExecutableToolExecutor::new(executable_sources);
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-skill-executable-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(registry_sources),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_local_skill_executor(local_skill_executor),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        extension_catalog,
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        package_dir,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone())))
 }
 
 async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(

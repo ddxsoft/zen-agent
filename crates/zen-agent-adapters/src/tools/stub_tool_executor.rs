@@ -17,12 +17,12 @@ impl ToolExecutorPort for StubToolExecutor {
         match request.tool_name.as_str() {
             "echo" => {
                 let input: EchoInput = serde_json::from_str(&request.input_json)?;
-                Ok(ToolExecutionResult {
-                    output_json: serde_json::json!({
+                Ok(ToolExecutionResult::succeeded(
+                    serde_json::json!({
                         "echoed_text": input.text,
                     })
                     .to_string(),
-                })
+                ))
             }
             other => Err(anyhow!("unsupported tool: {other}")),
         }

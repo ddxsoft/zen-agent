@@ -5,11 +5,14 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use zen_agent_domain::{
-    ExtensionAccessMode, GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ExtensionAccessMode,
+    GatewayDescriptor, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
     SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
+    ToolSource,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -48,6 +51,46 @@ struct SkillPackageFrontmatter {
     required_environment_variables: Vec<String>,
     #[serde(default, rename = "required_config")]
     required_config_keys: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillExecutableDeclarationFile {
+    #[serde(default)]
+    tools: Vec<SkillExecutableToolDeclaration>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillExecutableToolDeclaration {
+    stable_id: Option<String>,
+    display_name: Option<String>,
+    normalized_tool_name: Option<String>,
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    working_dir_ref: Option<String>,
+    input_schema_version: Option<String>,
+    output_contract_version: Option<String>,
+    permission_level: Option<String>,
+    toolset: Option<String>,
+    #[serde(default)]
+    required_sandbox_capabilities: Vec<String>,
+    #[serde(default)]
+    requires_approval_hint: bool,
+    max_result_bytes: Option<usize>,
+    timeout_ms: Option<u64>,
+    default_compaction_rule: Option<String>,
+    #[serde(default = "default_concurrency_safe")]
+    concurrency_safe: bool,
+    #[serde(default)]
+    required_env_names: Vec<String>,
+    #[serde(default)]
+    required_config_keys: Vec<String>,
+    trust_policy_ref: Option<String>,
+    redaction_marker: Option<String>,
+}
+
+fn default_concurrency_safe() -> bool {
+    true
 }
 
 impl FilesystemSkillCatalog {
@@ -143,6 +186,226 @@ impl FilesystemSkillCatalog {
             }
         }
         missing
+    }
+
+    fn permission_level_from_manifest(raw: &str) -> Option<ToolPermissionLevel> {
+        match raw {
+            "none" => Some(ToolPermissionLevel::None),
+            "read" => Some(ToolPermissionLevel::Read),
+            "write" => Some(ToolPermissionLevel::Write),
+            "execute" => Some(ToolPermissionLevel::Execute),
+            "dangerous" => Some(ToolPermissionLevel::Dangerous),
+            _ => None,
+        }
+    }
+
+    fn validate_executable_command_path(package_dir: &Path, command: &str) -> Result<String> {
+        let relative = Self::validate_view_relative_path(command)?;
+        let package_root = package_dir.canonicalize()?;
+        let command_path = package_dir.join(&relative);
+        let command_canonical = command_path.canonicalize()?;
+        if !command_canonical.starts_with(&package_root) {
+            return Err(anyhow!("skill executable command escapes package root"));
+        }
+        if !command_canonical.is_file() {
+            return Err(anyhow!("skill executable command is not a file"));
+        }
+        Ok(Self::slash_path(&relative))
+    }
+
+    fn executable_source_for_package(
+        &self,
+        package: &SkillPackageDescriptor,
+    ) -> Result<Option<LocalExecutableSourceSnapshot>> {
+        if package.format != SkillPackageFormat::DirectorySkillPackage || !package.is_attachable {
+            return Ok(None);
+        }
+        let Some(package_dir) = self.package_dir_for_view(package)? else {
+            return Ok(None);
+        };
+        let manifest_path = package_dir.join("EXECUTABLES.json");
+        if !manifest_path.is_file() {
+            return Ok(None);
+        }
+
+        let source_id = package.metadata.name.clone();
+        let source_version = package.metadata.version.clone();
+        let display_name = package.metadata.description.clone();
+        let invalid_source = |reason_code: ExecutableSourceReasonCode,
+                              next_action: &str|
+         -> LocalExecutableSourceSnapshot {
+            LocalExecutableSourceSnapshot {
+                source_kind: ExecutableSourceKind::SkillPackageLocal,
+                source_id: source_id.clone(),
+                source_version: source_version.clone(),
+                display_name: display_name.clone(),
+                enabled: false,
+                state: ExecutableSourceState::InvalidManifest,
+                reason_code,
+                trust_policy_ref: None,
+                required_sandbox_capabilities: Vec::new(),
+                requires_approval_count: 0,
+                tool_count: 0,
+                tools: Vec::new(),
+                next_action: Some(next_action.to_owned()),
+            }
+        };
+
+        let raw = std::fs::read_to_string(&manifest_path)?;
+        let declaration: SkillExecutableDeclarationFile = match serde_json::from_str(&raw) {
+            Ok(declaration) => declaration,
+            Err(_) => {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestInvalidShape,
+                    "Fix EXECUTABLES.json shape before enabling skill executable tools.",
+                )));
+            }
+        };
+        if declaration.tools.is_empty() {
+            return Ok(Some(invalid_source(
+                ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                "Declare at least one executable tool.",
+            )));
+        }
+
+        let mut tools = Vec::new();
+        for tool in declaration.tools {
+            let Some(stable_id) = tool.stable_id.filter(|value| !value.trim().is_empty()) else {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                    "Add stable_id to every executable tool declaration.",
+                )));
+            };
+            let Some(display_name) = tool.display_name.filter(|value| !value.trim().is_empty())
+            else {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                    "Add display_name to every executable tool declaration.",
+                )));
+            };
+            let Some(normalized_tool_name) = tool
+                .normalized_tool_name
+                .filter(|value| !value.trim().is_empty())
+            else {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                    "Add normalized_tool_name to every executable tool declaration.",
+                )));
+            };
+            let Some(command) = tool.command.filter(|value| !value.trim().is_empty()) else {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                    "Add command to every executable tool declaration.",
+                )));
+            };
+            let command = match Self::validate_executable_command_path(&package_dir, &command) {
+                Ok(command) => command,
+                Err(_) => {
+                    return Ok(Some(invalid_source(
+                        ExecutableSourceReasonCode::ManifestInvalidShape,
+                        "Use a relative command path inside the skill package.",
+                    )));
+                }
+            };
+            if tool.args.iter().any(|arg| {
+                arg.contains("$(") || arg.contains("${") || arg.contains('%') || arg.contains('`')
+            }) {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestInvalidShape,
+                    "Use structured literal args without shell interpolation.",
+                )));
+            }
+            if tool
+                .required_env_names
+                .iter()
+                .chain(tool.required_config_keys.iter())
+                .any(|value| value.contains('=') || value.contains(':'))
+            {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestInvalidShape,
+                    "Executable declarations may list env/config names only, not values.",
+                )));
+            }
+
+            let Some(permission_level) = tool
+                .permission_level
+                .as_deref()
+                .and_then(Self::permission_level_from_manifest)
+            else {
+                return Ok(Some(invalid_source(
+                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                    "Use a valid permission_level for every executable tool declaration.",
+                )));
+            };
+
+            tools.push(LocalExecutableToolManifestSnapshot {
+                source_kind: ExecutableSourceKind::SkillPackageLocal,
+                source_id: source_id.clone(),
+                source_version: source_version.clone(),
+                tool_stable_id: stable_id,
+                display_name,
+                normalized_tool_name,
+                source: ToolSource::SkillPackage,
+                entrypoint: LocalExecutableEntrypointRef {
+                    command,
+                    args: tool.args,
+                    working_dir_ref: tool.working_dir_ref,
+                },
+                input_schema_version: tool
+                    .input_schema_version
+                    .unwrap_or_else(|| "local_executable.input.v1".to_owned()),
+                output_contract_version: tool
+                    .output_contract_version
+                    .unwrap_or_else(|| "local_executable.output.v1".to_owned()),
+                permission_level,
+                toolset: tool
+                    .toolset
+                    .unwrap_or_else(|| "skill.local_executable".to_owned()),
+                required_sandbox_capabilities: tool.required_sandbox_capabilities,
+                requires_approval_hint: tool.requires_approval_hint,
+                max_result_bytes: tool.max_result_bytes.or(Some(8192)),
+                timeout_ms: tool.timeout_ms.unwrap_or(3_000),
+                default_compaction_rule: tool
+                    .default_compaction_rule
+                    .unwrap_or_else(|| "local_executable_summary".to_owned()),
+                concurrency_safe: tool.concurrency_safe,
+                required_env_names: tool.required_env_names,
+                required_config_keys: tool.required_config_keys,
+                trust_policy_ref: tool.trust_policy_ref,
+                state: ExecutableSourceState::CatalogVisible,
+                reason_code: ExecutableSourceReasonCode::CatalogVisible,
+                redaction_marker: tool
+                    .redaction_marker
+                    .unwrap_or_else(|| format!("[REDACTED:{}]", source_id)),
+            });
+        }
+
+        let required_sandbox_capabilities = tools
+            .iter()
+            .flat_map(|tool| tool.required_sandbox_capabilities.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let requires_approval_count = tools
+            .iter()
+            .filter(|tool| tool.requires_approval_hint)
+            .count();
+        let trust_policy_ref = tools.iter().find_map(|tool| tool.trust_policy_ref.clone());
+        Ok(Some(LocalExecutableSourceSnapshot {
+            source_kind: ExecutableSourceKind::SkillPackageLocal,
+            source_id,
+            source_version,
+            display_name,
+            enabled: true,
+            state: ExecutableSourceState::CatalogVisible,
+            reason_code: ExecutableSourceReasonCode::CatalogVisible,
+            trust_policy_ref,
+            required_sandbox_capabilities,
+            requires_approval_count,
+            tool_count: tools.len(),
+            tools,
+            next_action: None,
+        }))
     }
 
     fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
@@ -643,6 +906,16 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
 
     async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
         self.static_catalog.list_plugins().await
+    }
+
+    async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
+        let mut sources = self.static_catalog.list_local_executable_sources().await?;
+        for package in self.merged_packages()? {
+            if let Some(source) = self.executable_source_for_package(&package)? {
+                sources.push(source);
+            }
+        }
+        Ok(sources)
     }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {

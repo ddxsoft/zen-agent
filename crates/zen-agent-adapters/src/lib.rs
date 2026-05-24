@@ -19,7 +19,8 @@ pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
 pub use extensions::{
-    local_plugin_executable_tool_spec_from_manifest, FilesystemSkillCatalog, StaticExtensionCatalog,
+    local_plugin_executable_tool_spec_from_manifest,
+    local_skill_executable_tool_spec_from_manifest, FilesystemSkillCatalog, StaticExtensionCatalog,
 };
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_catalog::{
@@ -40,11 +41,12 @@ pub use tools::{
     classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
     classify_shell_command as classify_shell_command_for_test, classify_workspace_path,
     classify_workspace_path as classify_workspace_path_for_test,
-    local_plugin_executable_registry_source_from_snapshot, BuiltinToolOutputCompactor,
+    local_plugin_executable_registry_source_from_snapshot,
+    local_skill_executable_registry_source_from_snapshot, BuiltinToolOutputCompactor,
     CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
-    McpToolExecutor, NativeAndLegacyToolExecutor, NativeToolExecutor, PathSafetyClassification,
-    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
-    ToolRegistrySource,
+    LocalSkillExecutableToolExecutor, McpToolExecutor, NativeAndLegacyToolExecutor,
+    NativeToolExecutor, PathSafetyClassification, ShellCommandClassification,
+    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

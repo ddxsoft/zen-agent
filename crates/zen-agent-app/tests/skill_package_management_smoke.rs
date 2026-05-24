@@ -416,6 +416,80 @@ Blocked.
     Ok(())
 }
 
+#[tokio::test]
+async fn disabled_skill_package_marks_executable_source_disabled_in_readiness() -> Result<()> {
+    let fixture = SkillPackageFixture::new("executable-disabled")?;
+    fixture.write_skill(
+        "executable",
+        r#"---
+name: skill.executable
+description: Executable package.
+version: 1.0.0
+category: test
+---
+Executable body.
+"#,
+    )?;
+    let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+    fixture.write_file(
+        &format!("executable/scripts/{command_name}"),
+        if cfg!(windows) {
+            "@echo off\r\necho ok\r\n"
+        } else {
+            "#!/bin/sh\necho ok\n"
+        },
+    )?;
+    fixture.write_file(
+        "executable/EXECUTABLES.json",
+        &serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Skill Echo",
+                "normalized_tool_name": "skill.executable.echo",
+                "command": format!("scripts/{command_name}"),
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true
+            }]
+        })
+        .to_string(),
+    )?;
+    let service = fixture.build_service().await?;
+    service
+        .extensions()
+        .disable_skill_package(
+            "skill.executable".to_owned(),
+            Some("operator disabled".to_owned()),
+        )
+        .await?;
+
+    let checks = service
+        .extensions()
+        .inspect_local_executable_source_readiness_checks()
+        .await?;
+    let local = checks
+        .iter()
+        .find(|check| check.check_id == "executable_sources.local")
+        .expect("local executable check");
+    let evidence: serde_json::Value = serde_json::from_str(&local.evidence_json)?;
+    assert_eq!(evidence["disabled_count"], 1);
+    let source = evidence["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["source_id"] == "skill.executable")
+        })
+        .expect("skill executable source");
+    assert_eq!(source["state"], "disabled");
+    assert_eq!(
+        source["reason_code"],
+        "executable_source.config.disabled"
+    );
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

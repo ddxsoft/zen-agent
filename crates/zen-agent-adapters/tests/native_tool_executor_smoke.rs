@@ -1,6 +1,13 @@
 use anyhow::Result;
-use zen_agent_adapters::{BuiltinToolOutputCompactor, NativeToolExecutor};
-use zen_agent_domain::{SandboxProfile, ToolBackend, ToolOutputCompactionRule};
+use zen_agent_adapters::{
+    BuiltinToolOutputCompactor, LocalSkillExecutableToolExecutor, NativeToolExecutor,
+};
+use zen_agent_domain::{
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+    LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, SandboxProfile, ToolBackend, ToolOutputCompactionRule,
+    ToolPermissionLevel, ToolSource,
+};
 use zen_agent_ports::{
     ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
     ToolOutputCompactorPort,
@@ -323,6 +330,202 @@ fn test_context_with_root(
         sandbox_profile,
         ..ToolExecutionContext::test_default()
     }
+}
+
+fn skill_executable_source(command: &str, max_result_bytes: Option<usize>) -> LocalExecutableSourceSnapshot {
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::SkillPackageLocal,
+        source_id: "skill.executable".to_owned(),
+        source_version: "1.0.0".to_owned(),
+        tool_stable_id: "echo".to_owned(),
+        display_name: "Skill Echo".to_owned(),
+        normalized_tool_name: "skill.executable.echo".to_owned(),
+        source: ToolSource::SkillPackage,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: command.to_owned(),
+            args: Vec::new(),
+            working_dir_ref: Some("package_root".to_owned()),
+        },
+        input_schema_version: "local_executable.input.v1".to_owned(),
+        output_contract_version: "local_executable.output.v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "skill.local".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes,
+        timeout_ms: 3_000,
+        default_compaction_rule: "local_executable_summary".to_owned(),
+        concurrency_safe: true,
+        required_env_names: vec!["SKILL_ECHO_TOKEN".to_owned()],
+        required_config_keys: vec!["skill.echo.mode".to_owned()],
+        trust_policy_ref: Some("trust.skill.executable".to_owned()),
+        state: ExecutableSourceState::CatalogVisible,
+        reason_code: ExecutableSourceReasonCode::CatalogVisible,
+        redaction_marker: "[REDACTED:skill.executable]".to_owned(),
+    };
+    LocalExecutableSourceSnapshot {
+        source_kind: ExecutableSourceKind::SkillPackageLocal,
+        source_id: "skill.executable".to_owned(),
+        source_version: "1.0.0".to_owned(),
+        display_name: "Skill executable".to_owned(),
+        enabled: true,
+        state: ExecutableSourceState::CatalogVisible,
+        reason_code: ExecutableSourceReasonCode::CatalogVisible,
+        trust_policy_ref: Some("trust.skill.executable".to_owned()),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_count: 1,
+        tool_count: 1,
+        tools: vec![manifest],
+        next_action: None,
+    }
+}
+
+#[cfg(windows)]
+fn write_command(path: &std::path::Path, body: &str) -> Result<()> {
+    std::fs::write(path, format!("@echo off\r\n{body}\r\n"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn write_command(path: &std::path::Path, body: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(path, permissions)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_skill_executable_tool_returns_bounded_success_evidence() -> Result<()> {
+    let workspace = unique_workspace("skill-exec-success")?;
+    let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+    write_command(&workspace.join(command_name), "echo local skill ok")?;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(
+        command_name,
+        Some(8192),
+    )]);
+
+    let result = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "skill.executable.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_root(&workspace, SandboxProfile::local_process()),
+            backend: Some(ToolBackend::LocalSkillExecutable),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(output["contract_kind"], "local_executable_tool_output");
+    assert_eq!(output["source_kind"], "skill_package.local");
+    assert_eq!(output["tool_name"], "skill.executable.echo");
+    assert_eq!(
+        output["reason_code"],
+        "executable_source.execution.succeeded"
+    );
+    assert!(output["stdout"].as_str().unwrap_or_default().contains("local skill ok"));
+    assert_eq!(output["redaction_marker"], "[REDACTED:skill.executable]");
+    assert!(!result.is_failed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_skill_executable_tool_fails_closed_without_local_process_sandbox() -> Result<()> {
+    let workspace = unique_workspace("skill-exec-sandbox")?;
+    let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+    write_command(&workspace.join(command_name), "echo should-not-run")?;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(
+        command_name,
+        Some(8192),
+    )]);
+
+    let result = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "skill.executable.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_root(&workspace, SandboxProfile::no_external_access()),
+            backend: Some(ToolBackend::LocalSkillExecutable),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert_eq!(
+        output["reason_code"],
+        "executable_source.sandbox.missing_capability"
+    );
+    assert!(result.is_failed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_skill_executable_tool_preserves_failure_evidence() -> Result<()> {
+    let workspace = unique_workspace("skill-exec-failure")?;
+    let command_name = if cfg!(windows) { "fail.cmd" } else { "fail.sh" };
+    write_command(
+        &workspace.join(command_name),
+        if cfg!(windows) {
+            "echo boom 1>&2\r\nexit /b 7"
+        } else {
+            "echo boom >&2\nexit 7"
+        },
+    )?;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(
+        command_name,
+        Some(8192),
+    )]);
+
+    let result = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "skill.executable.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_root(&workspace, SandboxProfile::local_process()),
+            backend: Some(ToolBackend::LocalSkillExecutable),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(result.is_failed());
+    assert_eq!(output["exit_status"], 7);
+    assert_eq!(
+        output["reason_code"],
+        "executable_source.execution.failed"
+    );
+    assert_eq!(
+        output["failure_chain"],
+        "local executable returned non-zero status"
+    );
+    assert_eq!(
+        output["recovery_hint"],
+        "Inspect stderr and executable arguments."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_skill_executable_tool_marks_truncated_output() -> Result<()> {
+    let workspace = unique_workspace("skill-exec-truncated")?;
+    let command_name = if cfg!(windows) { "long.cmd" } else { "long.sh" };
+    write_command(&workspace.join(command_name), "echo abcdefghijklmnopqrstuvwxyz")?;
+    let executor = LocalSkillExecutableToolExecutor::new(vec![skill_executable_source(
+        command_name,
+        Some(8),
+    )]);
+
+    let result = executor
+        .execute_tool(ToolExecutionRequest {
+            tool_name: "skill.executable.echo".to_owned(),
+            input_json: "{}".to_owned(),
+            context: test_context_with_root(&workspace, SandboxProfile::local_process()),
+            backend: Some(ToolBackend::LocalSkillExecutable),
+        })
+        .await?;
+
+    let output: serde_json::Value = serde_json::from_str(&result.output_json)?;
+    assert!(!result.is_failed());
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["returned_bytes"], 8);
+    assert_eq!(output["reason_code"], "executable_source.output.truncated");
+    Ok(())
 }
 
 #[tokio::test]

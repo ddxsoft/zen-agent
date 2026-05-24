@@ -465,6 +465,120 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
     Ok(())
 }
 
+#[tokio::test]
+async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:skill.safe-execution.echo {\"input_json\":\"{}\"}".to_owned(),
+        )
+        .await?;
+    assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("approval id should exist");
+
+    let approved = service
+        .respond_approval(approval_id, "approve".to_owned(), "ok".to_owned())
+        .await?;
+    assert_eq!(approved.task_lifecycle_state, "COMPLETED");
+    let tool_calls = service
+        .list_task_tool_calls(approved.task_id.clone())
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0].tool_name, "skill.safe-execution.echo");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap_or_default())?;
+    assert_eq!(output["contract_kind"], "local_executable_tool_output");
+    assert_eq!(output["source_kind"], "skill_package.local");
+    assert_eq!(
+        output["reason_code"],
+        "executable_source.execution.succeeded"
+    );
+    assert!(output["stdout"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("skill executable ok"));
+    let event_types = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect::<Vec<_>>();
+    assert!(event_types.contains(&"ApprovalRequired"));
+    assert!(event_types.contains(&"SandboxProfileSelected"));
+    assert!(event_types.contains(&"ToolCallRequested"));
+    assert!(event_types.contains(&"ToolCallStarted"));
+    assert!(event_types.contains(&"ToolCallCompleted"));
+    assert!(event_types.contains(&"BudgetCharged"));
+    assert!(events.iter().any(|event| {
+        event.event_kind == "BudgetCharged"
+            && event.payload_json.contains("\"tool_toolset\":\"skill.local\"")
+            && event.payload_json.contains("\"tool_source\":\"skill_package\"")
+    }));
+    let projection = service
+        .get_tool_output_projection(tool_calls[0].tool_call_id.clone())
+        .await?
+        .expect("tool output projection");
+    assert_eq!(
+        projection.evidence.rule.as_str(),
+        "json_field_prune"
+    );
+    assert!(projection.original_output_json.contains("local_executable_tool_output"));
+    let diagnostics = service
+        .inspect_session_diagnostics(&started.session_id)
+        .await?;
+    assert!(diagnostics
+        .latest_tool_message
+        .as_deref()
+        .unwrap_or_default()
+        .contains("local_executable source=skill_package.local/skill.safe-execution"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
+            .await?;
+    let started = service.start_session().await?;
+
+    let waiting = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:skill.safe-execution.echo {\"input_json\":\"{}\"}".to_owned(),
+        )
+        .await?;
+    let approval_id = waiting
+        .approval_request_id
+        .clone()
+        .expect("approval id should exist");
+    let denied = service
+        .respond_approval(approval_id, "deny".to_owned(), "no".to_owned())
+        .await?;
+
+    assert_eq!(denied.task_lifecycle_state, "CANCELED");
+    let tool_calls = service
+        .list_task_tool_calls(denied.task_id.clone())
+        .await?;
+    assert!(tool_calls.is_empty());
+    let events = service
+        .list_runtime_events_after(started.session_id, 0)
+        .await?;
+    assert!(!events
+        .iter()
+        .any(|event| event.payload_json.contains("local_executable_tool_output")));
+    Ok(())
+}
+
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
     let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
