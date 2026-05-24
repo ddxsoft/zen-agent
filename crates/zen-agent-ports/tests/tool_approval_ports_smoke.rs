@@ -113,12 +113,10 @@ impl ApprovalRequestStorePort for NoopToolApprovalPorts {
 #[async_trait]
 impl ToolExecutorPort for NoopToolApprovalPorts {
     async fn execute_tool(&self, request: ToolExecutionRequest) -> Result<ToolExecutionResult> {
-        Ok(ToolExecutionResult {
-            output_json: format!(
-                r#"{{"tool":"{}","input":{}}}"#,
-                request.tool_name, request.input_json
-            ),
-        })
+        Ok(ToolExecutionResult::succeeded(format!(
+            r#"{{"tool":"{}","input":{}}}"#,
+            request.tool_name, request.input_json
+        )))
     }
 }
 

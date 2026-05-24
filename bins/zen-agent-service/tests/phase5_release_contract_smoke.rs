@@ -758,3 +758,46 @@ fn v0_6_5_m4_docs_freeze_mcp_skills_operator_limits_rollback_and_matrix() {
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_6_6_m4_docs_freeze_executable_pilot_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.6/2026-05-24-zen-agent-v0.6.6-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.6/2026-05-24-zen-agent-v0.6.6-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-24-zen-agent-v0.6.6-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-24-zen-agent-v0.6.6-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-24-zen-agent-v0.6.6-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-24-zen-agent-v0.6.6-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("### V0.6.6-M4："));
+    assert!(milestones.contains(
+        "2026-05-24-zen-agent-v0.6.6-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.6.6` | local plugin and skill executable pilot release closure, operator docs, rollback boundary, compatibility/coverage matrix, and serialized regression | `V0.6.6-M4`"));
+    assert!(hermes.contains("local plugin and skill executable pilot"));
+    assert!(hermes.contains("no remote marketplace"));
+    assert!(hermes.contains("no OAuth"));
+    assert!(hermes.contains("no MCP HTTP/SSE"));
+    assert!(hermes.contains("no write/patch/git"));
+    assert!(hermes.contains("no hook execution"));
+    assert!(hermes.contains("no subagent"));
+    assert!(hermes.contains("no browser"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("Executable Source Readiness"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}
