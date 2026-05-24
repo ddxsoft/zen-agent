@@ -3,9 +3,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use zen_agent_domain::ToolBackend;
-use zen_agent_ports::{
-    McpClientPort, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort,
-};
+use zen_agent_ports::{McpClientPort, ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
 use super::{LegacyToolCompatibilityExecutor, McpToolExecutor, NativeToolExecutor};
 
@@ -45,12 +43,16 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
         match backend {
             ToolBackend::NativeBuiltin => self.native.execute_tool(request).await,
             ToolBackend::LegacyCompat => self.legacy.execute_tool(request).await,
-            ToolBackend::McpStdio => self
-                .mcp
-                .as_ref()
-                .ok_or_else(|| anyhow!("mcp stdio backend is not configured"))?
-                .execute_tool(request)
-                .await,
+            ToolBackend::McpStdio => {
+                self.mcp
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("mcp stdio backend is not configured"))?
+                    .execute_tool(request)
+                    .await
+            }
+            ToolBackend::LocalPluginExecutable => Err(anyhow!(
+                "local plugin executable backend is catalog-only in v0.6.6 M2"
+            )),
         }
     }
 }

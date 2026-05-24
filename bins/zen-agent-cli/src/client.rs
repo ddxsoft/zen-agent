@@ -455,6 +455,27 @@ pub struct ToolDiagnosticsEntrySnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceDiagnosticsSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub source_version: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub state: String,
+    pub reason_code: String,
+    pub trust_policy_ref: Option<String>,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_count: u32,
+    pub tool_count: u32,
+    pub normalized_tool_names: Vec<String>,
+    pub required_env_names: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub conflict_tool_names: Vec<String>,
+    pub conflict_source_names: Vec<String>,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDiagnosticsSnapshot {
     pub registered_tool_count: u32,
     pub visible_tool_count: u32,
@@ -462,6 +483,7 @@ pub struct ToolDiagnosticsSnapshot {
     pub toolsets: Vec<String>,
     pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
     pub conflicts: Vec<ToolRegistryConflictSnapshot>,
+    pub executable_sources: Vec<ExecutableSourceDiagnosticsSnapshot>,
     pub mcp_runtime: Option<McpRuntimeDiagnosticsSnapshot>,
 }
 
@@ -3891,9 +3913,38 @@ fn map_tool_diagnostics_snapshot(
             .into_iter()
             .map(map_tool_registry_conflict_snapshot)
             .collect(),
+        executable_sources: snapshot
+            .executable_sources
+            .into_iter()
+            .map(map_executable_source_diagnostics_snapshot)
+            .collect(),
         mcp_runtime: snapshot
             .mcp_runtime
             .map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_executable_source_diagnostics_snapshot(
+    source: zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot,
+) -> ExecutableSourceDiagnosticsSnapshot {
+    ExecutableSourceDiagnosticsSnapshot {
+        source_kind: source.source_kind,
+        source_id: source.source_id,
+        source_version: source.source_version,
+        display_name: source.display_name,
+        enabled: source.enabled,
+        state: source.state,
+        reason_code: source.reason_code,
+        trust_policy_ref: source.trust_policy_ref,
+        required_sandbox_capabilities: source.required_sandbox_capabilities,
+        requires_approval_count: source.requires_approval_count,
+        tool_count: source.tool_count,
+        normalized_tool_names: source.normalized_tool_names,
+        required_env_names: source.required_env_names,
+        required_config_keys: source.required_config_keys,
+        conflict_tool_names: source.conflict_tool_names,
+        conflict_source_names: source.conflict_source_names,
+        next_action: source.next_action,
     }
 }
 

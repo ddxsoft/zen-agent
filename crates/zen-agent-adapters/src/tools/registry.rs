@@ -2,8 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolSpec};
+use zen_agent_domain::{
+    ExecutableSourceKind, ExecutableSourceState, LocalExecutableSourceSnapshot, ToolCategory,
+    ToolInputSchema, ToolPermissionLevel, ToolSpec,
+};
 use zen_agent_ports::{ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery};
+
+use crate::extensions::local_plugin_executable_tool_spec_from_manifest;
 
 fn filter_tools(tools: &[ToolSpec], query: ToolSpecQuery) -> Vec<ToolSpec> {
     tools
@@ -299,6 +304,17 @@ impl StaticToolRegistry {
             inner: CompositeToolRegistry::from_sources(sources),
         }
     }
+
+    pub fn for_v0_6_6_m2_with_plugin_sources(plugin_sources: Vec<ToolRegistrySource>) -> Self {
+        let mut sources = vec![
+            StaticNativeToolRegistry::for_v0_5_5_m2().into_source(),
+            LegacyCompatToolRegistry::for_v0_5_5_m2().into_source(),
+        ];
+        sources.extend(plugin_sources);
+        Self {
+            inner: CompositeToolRegistry::from_sources(sources),
+        }
+    }
 }
 
 impl Default for StaticToolRegistry {
@@ -320,4 +336,36 @@ impl ToolRegistryPort for StaticToolRegistry {
     async fn list_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
         self.inner.list_conflicts().await
     }
+}
+
+pub fn local_plugin_executable_registry_source_from_snapshot(
+    source: &LocalExecutableSourceSnapshot,
+) -> Option<ToolRegistrySource> {
+    if source.source_kind != ExecutableSourceKind::PluginLocal {
+        return None;
+    }
+
+    let tools = source
+        .tools
+        .iter()
+        .filter(|manifest| manifest.source_kind == ExecutableSourceKind::PluginLocal)
+        .filter(|manifest| is_registry_candidate_state(manifest.state))
+        .map(local_plugin_executable_tool_spec_from_manifest)
+        .collect::<Vec<_>>();
+
+    Some(ToolRegistrySource {
+        source_name: source.source_id.clone(),
+        tools,
+    })
+}
+
+fn is_registry_candidate_state(state: ExecutableSourceState) -> bool {
+    matches!(
+        state,
+        ExecutableSourceState::CatalogVisible
+            | ExecutableSourceState::Disabled
+            | ExecutableSourceState::SetupNeeded
+            | ExecutableSourceState::ApprovalRequired
+            | ExecutableSourceState::Degraded
+    )
 }

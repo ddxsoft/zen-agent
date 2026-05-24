@@ -1010,6 +1010,27 @@ fn cli_status_formats_m4_tool_diagnostics() {
                 visibility_reason: "tool is model-visible".to_owned(),
             }],
             conflicts: vec![],
+            executable_sources: vec![
+                zen_agent_cli::client::ExecutableSourceDiagnosticsSnapshot {
+                    source_kind: "plugin.local".to_owned(),
+                    source_id: "plugin.local.echo".to_owned(),
+                    source_version: "0.1.0".to_owned(),
+                    display_name: "Echo Plugin".to_owned(),
+                    enabled: true,
+                    state: "catalog_visible".to_owned(),
+                    reason_code: "executable_source.catalog.visible".to_owned(),
+                    trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                    required_sandbox_capabilities: vec!["local_process".to_owned()],
+                    requires_approval_count: 1,
+                    tool_count: 1,
+                    normalized_tool_names: vec!["plugin.echo.run".to_owned()],
+                    required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                    required_config_keys: vec!["echo.endpoint".to_owned()],
+                    conflict_tool_names: vec![],
+                    conflict_source_names: vec![],
+                    next_action: None,
+                },
+            ],
             mcp_runtime: Some(zen_agent_cli::client::McpRuntimeDiagnosticsSnapshot {
                 configured_server_count: 1,
                 active_connection_count: 1,
@@ -1062,6 +1083,14 @@ fn cli_status_formats_m4_tool_diagnostics() {
     assert!(rendered.contains("outcome=SUCCEEDED"));
     assert!(rendered.contains("original=128"));
     assert!(rendered.contains("truncation=mcp.output.truncated"));
+    assert!(rendered.contains("executable_sources:"));
+    assert!(rendered.contains("plugin.local.echo"));
+    assert!(rendered.contains("plugin.echo.run"));
+    assert!(rendered.contains("catalog_visible"));
+    assert!(rendered.contains("trust.plugin.local.echo"));
+    assert!(rendered.contains("local_process"));
+    assert!(rendered.contains("ECHO_TOKEN"));
+    assert!(!rendered.contains("SECRET_VALUE"));
 }
 
 #[test]

@@ -59,6 +59,7 @@ pub(crate) fn runtime_visible_tool_sandbox_capabilities() -> Vec<String> {
         "workspace_write".to_owned(),
         "shell_command".to_owned(),
         "mcp_stdio".to_owned(),
+        "local_process".to_owned(),
     ]
 }
 
@@ -198,7 +199,8 @@ fn pre_model_filter_reason(
 #[cfg(test)]
 mod tests {
     use zen_agent_domain::{
-        ToolAvailability, ToolCategory, ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSpec,
+        ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel,
+        ToolScope, ToolSpec,
     };
 
     use super::{
@@ -368,5 +370,26 @@ mod tests {
         );
 
         assert_eq!(resolution.visible_tools.len(), 1);
+    }
+
+    #[test]
+    fn resolver_allows_local_plugin_process_capability_when_granted() {
+        let plugin = tool("plugin.echo.run")
+            .with_backend(ToolBackend::LocalPluginExecutable)
+            .with_category(ToolCategory::Integration)
+            .with_permission_level(ToolPermissionLevel::Execute)
+            .with_toolset("plugin.local")
+            .with_required_sandbox_capabilities(vec!["local_process".to_owned()]);
+
+        let resolution = resolve_visible_tools(
+            vec![plugin],
+            VisibleToolResolverContext {
+                sandbox_capabilities: vec!["local_process".to_owned()],
+                ..VisibleToolResolverContext::default()
+            },
+        );
+
+        assert_eq!(resolution.visible_tools[0].name, "plugin.echo.run");
+        assert_eq!(resolution.decisions[0].reason_code, VISIBLE);
     }
 }

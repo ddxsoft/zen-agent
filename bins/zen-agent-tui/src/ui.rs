@@ -2590,6 +2590,25 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             tool.name, tool.permission_level, tool.toolset, tool.visibility_reason_code
         )
     }));
+    if !tool_diagnostics.executable_sources.is_empty() {
+        lines.push("Executable sources:".to_owned());
+        lines.extend(tool_diagnostics.executable_sources.iter().map(|source| {
+            format!(
+                "{} {} state={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
+                source.source_id,
+                source.source_kind,
+                source.state,
+                source.normalized_tool_names.join(","),
+                source.trust_policy_ref.as_deref().unwrap_or("none"),
+                source.required_sandbox_capabilities.join(","),
+                source.required_env_names.join(","),
+                source.required_config_keys.join(","),
+                source.next_action.as_deref().unwrap_or("none"),
+                source.conflict_tool_names.join(","),
+                source.conflict_source_names.join(",")
+            )
+        }));
+    }
     if let Some(mcp) = &tool_diagnostics.mcp_runtime {
         if let Some(read) = &mcp.latest_resource_read {
             lines.push(format!(

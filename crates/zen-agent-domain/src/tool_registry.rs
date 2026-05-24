@@ -20,6 +20,7 @@ pub enum ToolBackend {
     NativeBuiltin,
     LegacyCompat,
     McpStdio,
+    LocalPluginExecutable,
 }
 
 impl ToolBackend {
@@ -28,6 +29,7 @@ impl ToolBackend {
             Self::NativeBuiltin => "native_builtin",
             Self::LegacyCompat => "legacy_compat",
             Self::McpStdio => "mcp_stdio",
+            Self::LocalPluginExecutable => "local_plugin_executable",
         }
     }
 }

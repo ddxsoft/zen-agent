@@ -75,6 +75,27 @@ pub struct ToolDiagnosticsEntrySnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceDiagnosticsSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub source_version: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub state: String,
+    pub reason_code: String,
+    pub trust_policy_ref: Option<String>,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval_count: u32,
+    pub tool_count: u32,
+    pub normalized_tool_names: Vec<String>,
+    pub required_env_names: Vec<String>,
+    pub required_config_keys: Vec<String>,
+    pub conflict_tool_names: Vec<String>,
+    pub conflict_source_names: Vec<String>,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDiagnosticsSnapshot {
     pub registered_tool_count: u32,
     pub visible_tool_count: u32,
@@ -82,6 +103,7 @@ pub struct ToolDiagnosticsSnapshot {
     pub toolsets: Vec<String>,
     pub tools: Vec<ToolDiagnosticsEntrySnapshot>,
     pub conflicts: Vec<ToolRegistryConflictSnapshot>,
+    pub executable_sources: Vec<ExecutableSourceDiagnosticsSnapshot>,
     pub mcp_runtime: Option<McpRuntimeDiagnosticsSnapshot>,
 }
 

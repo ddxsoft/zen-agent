@@ -15,7 +15,7 @@ pub use native_tool_executor::{
 };
 pub use output_compactor::BuiltinToolOutputCompactor;
 pub use registry::{
-    CompositeToolRegistry, LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry,
-    ToolRegistrySource,
+    local_plugin_executable_registry_source_from_snapshot, CompositeToolRegistry,
+    LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };
 pub use stub_tool_executor::StubToolExecutor;

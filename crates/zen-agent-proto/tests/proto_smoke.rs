@@ -1097,6 +1097,25 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
             visibility_reason: "tool is model-visible".to_owned(),
         }],
         conflicts: vec![],
+        executable_sources: vec![zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot {
+            source_kind: "plugin.local".to_owned(),
+            source_id: "plugin.local.echo".to_owned(),
+            source_version: "0.1.0".to_owned(),
+            display_name: "Echo Plugin".to_owned(),
+            enabled: true,
+            state: "catalog_visible".to_owned(),
+            reason_code: "executable_source.catalog.visible".to_owned(),
+            trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+            required_sandbox_capabilities: vec!["local_process".to_owned()],
+            requires_approval_count: 1,
+            tool_count: 1,
+            normalized_tool_names: vec!["plugin.echo.run".to_owned()],
+            required_env_names: vec!["ECHO_TOKEN".to_owned()],
+            required_config_keys: vec!["echo.endpoint".to_owned()],
+            conflict_tool_names: vec![],
+            conflict_source_names: vec![],
+            next_action: None,
+        }],
         mcp_runtime: Some(zen_agent_proto::control::McpRuntimeDiagnosticsSnapshot {
             configured_server_count: 1,
             active_connection_count: 1,
@@ -1139,6 +1158,14 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
 
     let tool_diagnostics = reply.tool_diagnostics.unwrap();
     assert_eq!(tool_diagnostics.registered_tool_count, 8);
+    assert_eq!(
+        tool_diagnostics.executable_sources[0].source_id,
+        "plugin.local.echo"
+    );
+    assert_eq!(
+        tool_diagnostics.executable_sources[0].normalized_tool_names,
+        vec!["plugin.echo.run"]
+    );
     let mcp = tool_diagnostics.mcp_runtime.expect("mcp runtime");
     let server = &mcp.servers[0];
     assert_eq!(server.server_id, "docs");

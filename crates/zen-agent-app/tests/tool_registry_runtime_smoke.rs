@@ -379,3 +379,128 @@ async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibili
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_registry_exposes_catalog_visible_plugin_executable_tool() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+
+    let plugin = tools
+        .iter()
+        .find(|tool| tool.name == "plugin.echo.run")
+        .expect("plugin executable tool");
+    assert_eq!(plugin.backend.as_str(), "local_plugin_executable");
+    assert_eq!(plugin.source.as_str(), "plugin");
+    assert_eq!(plugin.availability.as_str(), "available");
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_resolves_catalog_visible_plugin_executable_tool_for_model() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let tools = service.list_visible_tools_for_model().await?;
+
+    assert!(tools.iter().any(|tool| {
+        tool.name == "plugin.echo.run"
+            && tool.backend.as_str() == "local_plugin_executable"
+            && tool.source.as_str() == "plugin"
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_registry_hides_conflicted_plugin_executable_tool() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let conflicts = service.list_tool_registry_conflicts().await?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].tool_name, "native.echo");
+    assert!(conflicts[0]
+        .source_names
+        .contains(&"static_builtin".to_owned()));
+    assert!(conflicts[0]
+        .source_names
+        .contains(&"plugin.local.echo".to_owned()));
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+    assert!(tools
+        .iter()
+        .all(|tool| tool.name != "native.echo" || tool.source.as_str() != "plugin"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action() -> Result<()>
+{
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    let source = diagnostics
+        .executable_sources
+        .iter()
+        .find(|source| source.source_id == "plugin.local.echo")
+        .expect("plugin source diagnostics");
+    assert_eq!(source.source_kind, "plugin.local");
+    assert_eq!(source.state, "catalog_visible");
+    assert_eq!(source.reason_code, "executable_source.catalog.visible");
+    assert_eq!(
+        source.trust_policy_ref.as_deref(),
+        Some("trust.plugin.local.echo")
+    );
+    assert_eq!(source.required_sandbox_capabilities, vec!["local_process"]);
+    assert_eq!(source.normalized_tool_names, vec!["plugin.echo.run"]);
+    assert_eq!(source.required_env_names, vec!["ECHO_TOKEN"]);
+    assert_eq!(source.required_config_keys, vec!["echo.endpoint"]);
+    assert_eq!(source.next_action, None);
+
+    let tool = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "plugin.echo.run")
+        .expect("plugin tool diagnostics");
+    assert_eq!(tool.source, "plugin");
+    assert!(tool.model_visible);
+    assert_eq!(tool.visibility_reason_code, "VISIBLE");
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    let source = diagnostics
+        .executable_sources
+        .iter()
+        .find(|source| source.source_id == "plugin.local.echo")
+        .expect("plugin source diagnostics");
+    assert_eq!(source.conflict_tool_names, vec!["native.echo"]);
+    assert_eq!(
+        source.conflict_source_names,
+        vec!["plugin.local.echo", "static_builtin"]
+    );
+    assert!(!diagnostics
+        .tools
+        .iter()
+        .any(|tool| tool.name == "native.echo" && tool.source == "plugin"));
+    Ok(())
+}

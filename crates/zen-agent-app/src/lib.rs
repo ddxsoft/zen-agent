@@ -25,11 +25,11 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use zen_agent_adapters::{
-    normalize_mcp_catalog, BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor,
-    FakeMcpResourceContent, FakeMcpToolOutput, McpCatalogInput, McpStdioClient,
-    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
-    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
-    StaticToolRegistry, StubChatModel,
+    local_plugin_executable_registry_source_from_snapshot, normalize_mcp_catalog,
+    BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
+    FakeMcpToolOutput, McpCatalogInput, McpStdioClient, NativeAndLegacyToolExecutor,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
+    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -180,9 +180,10 @@ pub use stewardship::workflow::schedules::{
 };
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
-    ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
-    ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, ExecutableSourceDiagnosticsSnapshot,
+    RememberedApprovalDecisionSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
+    TaskRuntimeSnapshot, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
+    ToolRegistryConflictSnapshot,
 };
 
 #[derive(Debug, Clone)]
@@ -981,6 +982,74 @@ pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
         store.clone(),
         StaticSandboxProfileCatalog::for_p4_m4(),
         StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone())))
+}
+
+pub async fn build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
+        StaticExtensionCatalog::for_v0_6_6_m2_local_plugin_executable(),
+        "zen-agent-plugin-registry",
+    )
+    .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_conflicted_plugin_executable_catalog_for_test(
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
+        StaticExtensionCatalog::for_v0_6_6_m2_conflicted_local_plugin_executable(),
+        "zen-agent-plugin-conflict-registry",
+    )
+    .await
+}
+
+async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
+    extension_catalog: StaticExtensionCatalog,
+    db_prefix: &str,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    let workspace_root = unique_temp_workspace_root(db_prefix);
+    std::fs::create_dir_all(&workspace_root)?;
+    let db_path =
+        std::env::temp_dir().join(format!("{db_prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let plugin_sources = extension_catalog
+        .list_local_executable_sources()
+        .await?
+        .iter()
+        .filter_map(local_plugin_executable_registry_source_from_snapshot)
+        .collect::<Vec<_>>();
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_6_m2_with_plugin_sources(plugin_sources),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        extension_catalog,
         store.clone(),
         store.clone(),
         store.clone(),

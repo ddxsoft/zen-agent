@@ -304,6 +304,25 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
                 ));
             }
         }
+        if !tool_diagnostics.executable_sources.is_empty() {
+            lines.push("executable_sources:".to_owned());
+            for source in &tool_diagnostics.executable_sources {
+                lines.push(format!(
+                    "  {} {} state={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
+                    source.source_id,
+                    source.source_kind,
+                    source.state,
+                    source.normalized_tool_names.join(","),
+                    source.trust_policy_ref.as_deref().unwrap_or("none"),
+                    source.required_sandbox_capabilities.join(","),
+                    source.required_env_names.join(","),
+                    source.required_config_keys.join(","),
+                    source.next_action.as_deref().unwrap_or("none"),
+                    source.conflict_tool_names.join(","),
+                    source.conflict_source_names.join(",")
+                ));
+            }
+        }
         for tool in &tool_diagnostics.tools {
             lines.push(format!(
                 "tool: {} source={} category={} permission={} toolset={} availability={} visibility={}",

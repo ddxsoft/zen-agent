@@ -743,6 +743,25 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 visibility_reason: "tool is model-visible".to_owned(),
             }],
             conflicts: vec![],
+            executable_sources: vec![zen_agent_tui::client::ExecutableSourceDiagnosticsSnapshot {
+                source_kind: "plugin.local".to_owned(),
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: "catalog_visible".to_owned(),
+                reason_code: "executable_source.catalog.visible".to_owned(),
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                normalized_tool_names: vec!["plugin.echo.run".to_owned()],
+                required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                required_config_keys: vec!["echo.endpoint".to_owned()],
+                conflict_tool_names: vec![],
+                conflict_source_names: vec![],
+                next_action: None,
+            }],
             mcp_runtime: Some(zen_agent_tui::client::McpRuntimeDiagnosticsSnapshot {
                 configured_server_count: 1,
                 active_connection_count: 1,
@@ -794,6 +813,14 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     assert!(tool_rendered.contains("raw=search_docs"));
     assert!(tool_rendered.contains("original=128"));
     assert!(tool_rendered.contains("truncation=mcp.output.truncated"));
+    assert!(tool_rendered.contains("Executable sources:"));
+    assert!(tool_rendered.contains("plugin.local.echo"));
+    assert!(tool_rendered.contains("plugin.echo.run"));
+    assert!(tool_rendered.contains("catalog_visible"));
+    assert!(tool_rendered.contains("trust.plugin.local.echo"));
+    assert!(tool_rendered.contains("local_process"));
+    assert!(tool_rendered.contains("ECHO_TOKEN"));
+    assert!(!tool_rendered.contains("SECRET_VALUE"));
 }
 
 #[test]

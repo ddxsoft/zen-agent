@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use zen_agent_domain::ToolSpec;
+use zen_agent_domain::{LocalExecutableSourceSnapshot, ToolSpec};
 use zen_agent_ports::ToolRegistryConflict;
 
 use crate::mcp::diagnostics::{
@@ -9,7 +9,8 @@ use crate::mcp::diagnostics::{
 };
 use crate::task::{
     snapshot::{
-        ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
+        ExecutableSourceDiagnosticsSnapshot, ToolDiagnosticsEntrySnapshot,
+        ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
     },
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
@@ -20,19 +21,21 @@ pub(crate) fn build_tool_diagnostics_snapshot(
     visible_resolution: VisibleToolResolution,
     conflicts: Vec<ToolRegistryConflict>,
 ) -> ToolDiagnosticsSnapshot {
-    build_tool_diagnostics_snapshot_with_mcp_evidence(
+    build_tool_diagnostics_snapshot_with_runtime_evidence(
         registered_tools,
         visible_resolution,
         conflicts,
         McpRuntimeDiagnosticsInput::default(),
+        Vec::new(),
     )
 }
 
-pub(crate) fn build_tool_diagnostics_snapshot_with_mcp_evidence(
+pub(crate) fn build_tool_diagnostics_snapshot_with_runtime_evidence(
     registered_tools: Vec<ToolSpec>,
     visible_resolution: VisibleToolResolution,
     conflicts: Vec<ToolRegistryConflict>,
     mut mcp_evidence: McpRuntimeDiagnosticsInput,
+    executable_sources: Vec<LocalExecutableSourceSnapshot>,
 ) -> ToolDiagnosticsSnapshot {
     let decisions = visible_resolution
         .decisions
@@ -89,7 +92,10 @@ pub(crate) fn build_tool_diagnostics_snapshot_with_mcp_evidence(
             }
         })
         .collect::<Vec<_>>();
+    let executable_source_diagnostics =
+        build_executable_source_diagnostics_snapshots(executable_sources, &conflicts);
     let conflict_snapshots = conflicts
+        .clone()
         .into_iter()
         .map(|conflict| ToolRegistryConflictSnapshot {
             tool_name: conflict.tool_name,
@@ -105,8 +111,73 @@ pub(crate) fn build_tool_diagnostics_snapshot_with_mcp_evidence(
         toolsets,
         tools,
         conflicts: conflict_snapshots,
+        executable_sources: executable_source_diagnostics,
         mcp_runtime,
     }
+}
+
+pub(crate) fn build_executable_source_diagnostics_snapshots(
+    sources: Vec<LocalExecutableSourceSnapshot>,
+    conflicts: &[ToolRegistryConflict],
+) -> Vec<ExecutableSourceDiagnosticsSnapshot> {
+    sources
+        .into_iter()
+        .map(|source| {
+            let normalized_tool_names = source
+                .tools
+                .iter()
+                .map(|tool| tool.normalized_tool_name.clone())
+                .collect::<Vec<_>>();
+            let conflict_tool_names = conflicts
+                .iter()
+                .filter(|conflict| normalized_tool_names.contains(&conflict.tool_name))
+                .map(|conflict| conflict.tool_name.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let conflict_source_names = conflicts
+                .iter()
+                .filter(|conflict| normalized_tool_names.contains(&conflict.tool_name))
+                .flat_map(|conflict| conflict.source_names.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let required_env_names = source
+                .tools
+                .iter()
+                .flat_map(|tool| tool.required_env_names.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let required_config_keys = source
+                .tools
+                .iter()
+                .flat_map(|tool| tool.required_config_keys.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+
+            ExecutableSourceDiagnosticsSnapshot {
+                source_kind: source.source_kind.as_str().to_owned(),
+                source_id: source.source_id,
+                source_version: source.source_version,
+                display_name: source.display_name,
+                enabled: source.enabled,
+                state: source.state.as_str().to_owned(),
+                reason_code: source.reason_code.as_str().to_owned(),
+                trust_policy_ref: source.trust_policy_ref,
+                required_sandbox_capabilities: source.required_sandbox_capabilities,
+                requires_approval_count: source.requires_approval_count as u32,
+                tool_count: source.tool_count as u32,
+                normalized_tool_names,
+                required_env_names,
+                required_config_keys,
+                conflict_tool_names,
+                conflict_source_names,
+                next_action: source.next_action,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

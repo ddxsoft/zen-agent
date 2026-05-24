@@ -1,10 +1,13 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    GatewayDescriptor, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
+    LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
     SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
+    ToolSource,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -15,6 +18,7 @@ pub struct StaticExtensionCatalog {
     gateways: Vec<GatewayDescriptor>,
     plugins: Vec<PluginDescriptor>,
     skills: Vec<SkillDescriptor>,
+    local_executable_sources: Vec<LocalExecutableSourceSnapshot>,
 }
 
 impl StaticExtensionCatalog {
@@ -52,7 +56,72 @@ impl StaticExtensionCatalog {
                     )],
                 ),
             ],
+            local_executable_sources: Vec::new(),
         }
+    }
+
+    pub fn for_v0_6_6_m2_local_plugin_executable() -> Self {
+        let manifest = LocalExecutableToolManifestSnapshot {
+            source_kind: ExecutableSourceKind::PluginLocal,
+            source_id: "plugin.local.echo".to_owned(),
+            source_version: "0.1.0".to_owned(),
+            tool_stable_id: "plugin.local.echo/run".to_owned(),
+            display_name: "Echo Plugin Run".to_owned(),
+            normalized_tool_name: "plugin.echo.run".to_owned(),
+            source: ToolSource::Plugin,
+            entrypoint: LocalExecutableEntrypointRef {
+                command: "echo-plugin".to_owned(),
+                args: vec!["run".to_owned(), "--json".to_owned()],
+                working_dir_ref: Some("plugin_root".to_owned()),
+            },
+            input_schema_version: "json_schema.v1".to_owned(),
+            output_contract_version: "tool_output.v1".to_owned(),
+            permission_level: ToolPermissionLevel::Execute,
+            toolset: "plugin.local".to_owned(),
+            required_sandbox_capabilities: vec!["local_process".to_owned()],
+            requires_approval_hint: true,
+            max_result_bytes: Some(8192),
+            timeout_ms: 3_000,
+            default_compaction_rule: "executable_text_summary".to_owned(),
+            concurrency_safe: false,
+            required_env_names: vec!["ECHO_TOKEN".to_owned()],
+            required_config_keys: vec!["echo.endpoint".to_owned()],
+            trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+            state: ExecutableSourceState::CatalogVisible,
+            reason_code: ExecutableSourceReasonCode::CatalogVisible,
+            redaction_marker: "[REDACTED:plugin.local.echo]".to_owned(),
+        };
+
+        Self {
+            local_executable_sources: vec![LocalExecutableSourceSnapshot {
+                source_kind: ExecutableSourceKind::PluginLocal,
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: ExecutableSourceState::CatalogVisible,
+                reason_code: ExecutableSourceReasonCode::CatalogVisible,
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                tools: vec![manifest],
+                next_action: None,
+            }],
+            ..Self::for_p5_m1()
+        }
+    }
+
+    pub fn for_v0_6_6_m2_conflicted_local_plugin_executable() -> Self {
+        let mut catalog = Self::for_v0_6_6_m2_local_plugin_executable();
+        let source = catalog
+            .local_executable_sources
+            .first_mut()
+            .expect("local plugin executable fixture");
+        let tool = source.tools.first_mut().expect("plugin executable tool");
+        tool.normalized_tool_name = "native.echo".to_owned();
+        tool.tool_stable_id = "plugin.local.echo/native-echo-shadow".to_owned();
+        catalog
     }
 
     fn skill_package_from_static_skill(skill: SkillDescriptor) -> SkillPackageDescriptor {
@@ -114,6 +183,10 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
 
     async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>> {
         Ok(self.plugins.clone())
+    }
+
+    async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
+        Ok(self.local_executable_sources.clone())
     }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {

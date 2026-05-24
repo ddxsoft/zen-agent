@@ -197,7 +197,7 @@ use crate::{
         WatchTriggerSnapshot,
     },
     stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
-    task::diagnostics::build_tool_diagnostics_snapshot_with_mcp_evidence,
+    task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
         approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
@@ -712,11 +712,13 @@ where
             .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
             .await?;
         let conflicts = self.tool_registry.list_conflicts().await?;
-        Ok(build_tool_diagnostics_snapshot_with_mcp_evidence(
+        let executable_sources = self.extension_catalog.list_local_executable_sources().await?;
+        Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
             registered_tools,
             visible_resolution,
             conflicts,
             mcp_evidence,
+            executable_sources,
         ))
     }
 

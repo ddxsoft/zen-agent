@@ -76,7 +76,7 @@ use zen_agent_proto::control::{
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    ExportSkillPackageReply, ExportSkillPackageRequest,
+    ExecutableSourceDiagnosticsSnapshot, ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
@@ -4495,6 +4495,29 @@ fn map_tool_diagnostics_snapshot(
                 tool_name: conflict.tool_name,
                 source_names: conflict.source_names,
                 reason: conflict.reason,
+            })
+            .collect(),
+        executable_sources: snapshot
+            .executable_sources
+            .into_iter()
+            .map(|source| ExecutableSourceDiagnosticsSnapshot {
+                source_kind: source.source_kind,
+                source_id: source.source_id,
+                source_version: source.source_version,
+                display_name: source.display_name,
+                enabled: source.enabled,
+                state: source.state,
+                reason_code: source.reason_code,
+                trust_policy_ref: source.trust_policy_ref,
+                required_sandbox_capabilities: source.required_sandbox_capabilities,
+                requires_approval_count: source.requires_approval_count,
+                tool_count: source.tool_count,
+                normalized_tool_names: source.normalized_tool_names,
+                required_env_names: source.required_env_names,
+                required_config_keys: source.required_config_keys,
+                conflict_tool_names: source.conflict_tool_names,
+                conflict_source_names: source.conflict_source_names,
+                next_action: source.next_action,
             })
             .collect(),
         mcp_runtime: snapshot
