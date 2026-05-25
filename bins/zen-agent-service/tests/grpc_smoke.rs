@@ -181,6 +181,23 @@ Use workspace evidence before guessing.
         package_dir.join("references").join("guide.md"),
         "reference guide",
     )?;
+    let scripted_dir = layout.profile_dir.join("skills").join("scripted");
+    std::fs::create_dir_all(scripted_dir.join("scripts"))?;
+    std::fs::write(
+        scripted_dir.join("SKILL.md"),
+        r#"---
+name: skill.grpc-scripted
+description: Scripted skill.
+version: 1.0.0
+category: research
+---
+Use scripts carefully.
+"#,
+    )?;
+    std::fs::write(
+        scripted_dir.join("scripts").join("setup.ps1"),
+        "Write-Host setup",
+    )?;
 
     let (endpoint, shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
     let mut client = ExtensionControlClient::connect(endpoint).await?;
@@ -196,6 +213,13 @@ Use workspace evidence before guessing.
         .expect("viewable package");
     assert_eq!(viewable.runtime_state, "enabled");
     assert_eq!(viewable.scan_verdict, "Allow");
+    let scripted = listed
+        .packages
+        .iter()
+        .find(|package| package.name == "skill.grpc-scripted")
+        .expect("scripted package");
+    assert_eq!(scripted.authoring_status, "warnings");
+    assert_eq!(scripted.authoring_warning_count, 1);
 
     let inspected = client
         .inspect_skill_package(InspectSkillPackageRequest {
@@ -210,6 +234,22 @@ Use workspace evidence before guessing.
         inspected.linked_files[0].relative_path,
         "references/guide.md"
     );
+    let scripted_inspect = client
+        .inspect_skill_package(InspectSkillPackageRequest {
+            skill_name: "skill.grpc-scripted".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .package
+        .expect("inspect scripted package");
+    let authoring = scripted_inspect
+        .authoring_diagnostics
+        .expect("authoring diagnostics");
+    assert_eq!(authoring.status, "warnings");
+    assert!(authoring.issues.iter().any(|issue| {
+        issue.reason_code == "skill.authoring.linked_file.script_present"
+            && issue.next_action.contains("Review")
+    }));
 
     let viewed = client
         .view_skill_package_file(ViewSkillPackageFileRequest {

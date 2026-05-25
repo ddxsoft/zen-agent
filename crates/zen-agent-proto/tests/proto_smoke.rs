@@ -32,7 +32,8 @@ use zen_agent_proto::control::{
     ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
     RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SetSkillPackageStateReply,
     SetSkillPackageStateRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
+    SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics, SkillCandidateSource,
+    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
     ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
@@ -377,6 +378,10 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
         unsafe_linked_file_count: 0,
         oversized_linked_file_count: 0,
         redaction_marker: "names_only".to_owned(),
+        authoring_status: "warnings".to_owned(),
+        authoring_issue_count: 1,
+        authoring_error_count: 0,
+        authoring_warning_count: 1,
     };
     let listed = ListSkillPackagesReply {
         packages: vec![summary],
@@ -413,10 +418,47 @@ fn proto_exposes_v054_m3_skill_package_management_contract() {
     assert_eq!(listed.packages[0].attach_decision, "attachable");
     assert_eq!(listed.packages[0].script_warning_count, 0);
     assert_eq!(listed.packages[0].redaction_marker, "names_only");
+    assert_eq!(listed.packages[0].authoring_status, "warnings");
+    assert_eq!(listed.packages[0].authoring_warning_count, 1);
     assert!(inspected.package.is_none());
     assert_eq!(viewed.relative_path, "SKILL.md");
     assert_eq!(updated.runtime_state, "disabled");
     assert_eq!(explained.reason_code, "disabled");
+}
+
+#[test]
+fn proto_exposes_skill_authoring_diagnostics_contract() {
+    let issue = SkillAuthoringDiagnosticIssue {
+        severity: "warning".to_owned(),
+        reason_code: "skill.authoring.linked_file.script_present".to_owned(),
+        source: "scripts/setup.ps1".to_owned(),
+        message: "A script file is present in the skill package.".to_owned(),
+        next_action: "Review the script before enabling tool execution.".to_owned(),
+    };
+    let diagnostics = SkillAuthoringDiagnostics {
+        skill_name: "skill.scripted".to_owned(),
+        package_path: "skills/scripted".to_owned(),
+        status: "warnings".to_owned(),
+        issue_count: 1,
+        issues: vec![issue],
+    };
+    let inspected = InspectSkillPackageReply {
+        package: Some(zen_agent_proto::control::SkillPackageInspectSnapshot {
+            authoring_diagnostics: Some(diagnostics),
+            ..Default::default()
+        }),
+    };
+
+    let diagnostics = inspected
+        .package
+        .expect("package")
+        .authoring_diagnostics
+        .expect("authoring diagnostics");
+    assert_eq!(diagnostics.status, "warnings");
+    assert_eq!(
+        diagnostics.issues[0].reason_code,
+        "skill.authoring.linked_file.script_present"
+    );
 }
 
 #[test]

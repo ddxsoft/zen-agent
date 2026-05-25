@@ -207,6 +207,10 @@ message SkillPackageSummary {
   uint32 unsafe_linked_file_count = 20;
   uint32 oversized_linked_file_count = 21;
   string redaction_marker = 22;
+  string authoring_status = 23;
+  uint32 authoring_issue_count = 24;
+  uint32 authoring_error_count = 25;
+  uint32 authoring_warning_count = 26;
 }
 
 message SkillPackageLinkedFile {
@@ -215,6 +219,22 @@ message SkillPackageLinkedFile {
   uint64 size_bytes = 3;
   string scan_state = 4;
   repeated string reasons = 5;
+}
+
+message SkillAuthoringDiagnosticIssue {
+  string severity = 1;
+  string reason_code = 2;
+  string source = 3;
+  string message = 4;
+  string next_action = 5;
+}
+
+message SkillAuthoringDiagnostics {
+  string skill_name = 1;
+  string package_path = 2;
+  string status = 3;
+  uint32 issue_count = 4;
+  repeated SkillAuthoringDiagnosticIssue issues = 5;
 }
 
 message SkillPackageInspectSnapshot {
@@ -247,6 +267,7 @@ message SkillPackageInspectSnapshot {
   uint32 unsafe_linked_file_count = 27;
   uint32 oversized_linked_file_count = 28;
   string redaction_marker = 29;
+  SkillAuthoringDiagnostics authoring_diagnostics = 30;
 }
 
 message ListSkillPackagesRequest {}

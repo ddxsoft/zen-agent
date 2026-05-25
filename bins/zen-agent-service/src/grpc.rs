@@ -137,7 +137,8 @@ use zen_agent_proto::control::{
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillCandidateContentBlock,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
@@ -437,6 +438,10 @@ impl ExtensionControl for ControlPlaneGrpc {
                     unsafe_linked_file_count: package.unsafe_linked_file_count,
                     oversized_linked_file_count: package.oversized_linked_file_count,
                     redaction_marker: package.redaction_marker,
+                    authoring_status: package.authoring_status,
+                    authoring_issue_count: package.authoring_issue_count as u32,
+                    authoring_error_count: package.authoring_error_count as u32,
+                    authoring_warning_count: package.authoring_warning_count as u32,
                 })
                 .collect(),
         }))
@@ -495,6 +500,25 @@ impl ExtensionControl for ControlPlaneGrpc {
                 unsafe_linked_file_count: package.unsafe_linked_file_count,
                 oversized_linked_file_count: package.oversized_linked_file_count,
                 redaction_marker: package.redaction_marker,
+                authoring_diagnostics: package.authoring_diagnostics.map(|diagnostics| {
+                    SkillAuthoringDiagnostics {
+                        skill_name: diagnostics.skill_name,
+                        package_path: diagnostics.package_path,
+                        status: diagnostics.status,
+                        issue_count: diagnostics.issue_count as u32,
+                        issues: diagnostics
+                            .issues
+                            .into_iter()
+                            .map(|issue| SkillAuthoringDiagnosticIssue {
+                                severity: issue.severity,
+                                reason_code: issue.reason_code,
+                                source: issue.source.unwrap_or_default(),
+                                message: issue.message,
+                                next_action: issue.next_action,
+                            })
+                            .collect(),
+                    }
+                }),
             }),
         }))
     }
