@@ -7,6 +7,7 @@ mod coder_tools;
 mod compatibility;
 mod context_projection;
 mod credential;
+mod ecosystem;
 mod extensions;
 mod external_source_trust;
 mod gateway;
@@ -69,6 +70,10 @@ pub use context_projection::{
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,
     CredentialReference, CredentialScope, CredentialSource, CredentialState,
+};
+pub use ecosystem::{
+    EcosystemReasonCode, EcosystemRollbackPosture, EcosystemSourceKind, EcosystemSourceState,
+    EcosystemToolVisibility,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, LocalExecutableEntrypointRef,
