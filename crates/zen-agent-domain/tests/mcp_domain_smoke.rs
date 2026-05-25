@@ -1,8 +1,20 @@
 use zen_agent_domain::{
     McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
     McpReadinessReasonCode, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    McpServerReadinessState,
+    McpServerReadinessState, McpTransport,
 };
+
+#[test]
+fn mcp_transport_strings_and_parse_are_stable() {
+    assert_eq!(McpTransport::Stdio.as_str(), "stdio");
+    assert_eq!(McpTransport::Http.as_str(), "http");
+    assert_eq!(McpTransport::Sse.as_str(), "sse");
+
+    assert_eq!(McpTransport::parse("stdio").unwrap(), McpTransport::Stdio);
+    assert_eq!(McpTransport::parse("http").unwrap(), McpTransport::Http);
+    assert_eq!(McpTransport::parse("sse").unwrap(), McpTransport::Sse);
+    assert!(McpTransport::parse("websocket").is_err());
+}
 
 #[test]
 fn mcp_readiness_state_strings_are_stable() {
@@ -89,6 +101,38 @@ fn mcp_reason_code_strings_are_stable() {
     assert_eq!(
         McpReadinessReasonCode::OutputTruncated.as_str(),
         "mcp.output.truncated"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::TransportUnsupported.as_str(),
+        "mcp.transport.unsupported"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::EndpointInvalid.as_str(),
+        "mcp.transport.endpoint.invalid"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::TlsRequired.as_str(),
+        "mcp.transport.tls_required"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::LocalhostDenied.as_str(),
+        "mcp.transport.localhost_denied"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::NetworkEgressDenied.as_str(),
+        "mcp.transport.network_egress_denied"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::CredentialRefMissing.as_str(),
+        "mcp.transport.credential_ref_missing"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::TrustTransportDenied.as_str(),
+        "mcp.trust.transport_denied"
+    );
+    assert_eq!(
+        McpReadinessReasonCode::TrustNetworkEgressDenied.as_str(),
+        "mcp.trust.network_egress_denied"
     );
 }
 

@@ -53,12 +53,25 @@ impl McpServerId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpTransport {
     Stdio,
+    Http,
+    Sse,
 }
 
 impl McpTransport {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Stdio => "stdio",
+            Self::Http => "http",
+            Self::Sse => "sse",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "stdio" => Ok(Self::Stdio),
+            "http" => Ok(Self::Http),
+            "sse" => Ok(Self::Sse),
+            _ => Err(anyhow!("unsupported mcp transport: {value}")),
         }
     }
 }
@@ -141,6 +154,14 @@ pub enum McpReadinessReasonCode {
     ResourceReadSucceeded,
     ToolInvokeSucceeded,
     OutputTruncated,
+    TransportUnsupported,
+    EndpointInvalid,
+    TlsRequired,
+    LocalhostDenied,
+    NetworkEgressDenied,
+    CredentialRefMissing,
+    TrustTransportDenied,
+    TrustNetworkEgressDenied,
 }
 
 impl McpReadinessReasonCode {
@@ -161,6 +182,14 @@ impl McpReadinessReasonCode {
             Self::ResourceReadSucceeded => "mcp.resource.read_succeeded",
             Self::ToolInvokeSucceeded => "mcp.tool.invoke_succeeded",
             Self::OutputTruncated => "mcp.output.truncated",
+            Self::TransportUnsupported => "mcp.transport.unsupported",
+            Self::EndpointInvalid => "mcp.transport.endpoint.invalid",
+            Self::TlsRequired => "mcp.transport.tls_required",
+            Self::LocalhostDenied => "mcp.transport.localhost_denied",
+            Self::NetworkEgressDenied => "mcp.transport.network_egress_denied",
+            Self::CredentialRefMissing => "mcp.transport.credential_ref_missing",
+            Self::TrustTransportDenied => "mcp.trust.transport_denied",
+            Self::TrustNetworkEgressDenied => "mcp.trust.network_egress_denied",
         }
     }
 }
