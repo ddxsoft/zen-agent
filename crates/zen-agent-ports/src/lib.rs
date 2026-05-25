@@ -9,6 +9,7 @@ mod coder_tools;
 mod compatibility;
 mod context_projection_store;
 mod credential_pool;
+mod ecosystem;
 mod extension_catalog;
 mod external_source_trust_store;
 mod gateway_binding_store;
@@ -54,6 +55,7 @@ pub use credential_pool::{
     CredentialLookupRequest, CredentialMetadataSnapshot, CredentialPoolPort,
     CredentialReadinessQuery, CredentialReadinessSnapshot,
 };
+pub use ecosystem::{EcosystemCatalogPort, EcosystemSnapshotQuery};
 pub use extension_catalog::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };
