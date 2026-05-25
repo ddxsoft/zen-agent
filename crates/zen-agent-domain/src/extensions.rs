@@ -271,6 +271,150 @@ impl SkillPackageReadinessReasonCode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillAuthoringDiagnosticSeverity {
+    Info,
+    Warning,
+    Error,
+}
+
+impl SkillAuthoringDiagnosticSeverity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillAuthoringDiagnosticStatus {
+    Clean,
+    Warnings,
+    Blocked,
+}
+
+impl SkillAuthoringDiagnosticStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Warnings => "warnings",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillAuthoringDiagnosticReasonCode {
+    SkillMdMissing,
+    SkillMdFrontmatterInvalid,
+    SkillMetadataMissing,
+    SkillStableNameInvalid,
+    SkillDescriptionMissing,
+    SkillLifecycleStateInvalid,
+    SkillAttachabilityUnclear,
+    LinkedFileUnsafe,
+    LinkedFileOversized,
+    ScriptFilePresent,
+    ExecutableManifestInvalid,
+    ExecutableManifestMissingToolMetadata,
+    ExecutableEntrypointInvalid,
+    ExecutableEnvValuePresent,
+    ExecutableSecretValuePresent,
+    ExecutableSandboxMissing,
+    ExecutableApprovalHintMissing,
+    ExecutableMaxResultBytesMissing,
+    ExecutableCompactionRuleMissing,
+    ExecutableTrustPolicyMissing,
+}
+
+impl SkillAuthoringDiagnosticReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SkillMdMissing => "skill.authoring.skill_md.missing",
+            Self::SkillMdFrontmatterInvalid => "skill.authoring.skill_md.frontmatter_invalid",
+            Self::SkillMetadataMissing => "skill.authoring.metadata.missing",
+            Self::SkillStableNameInvalid => "skill.authoring.metadata.stable_name_invalid",
+            Self::SkillDescriptionMissing => "skill.authoring.metadata.description_missing",
+            Self::SkillLifecycleStateInvalid => "skill.authoring.lifecycle.invalid",
+            Self::SkillAttachabilityUnclear => "skill.authoring.attachability.unclear",
+            Self::LinkedFileUnsafe => "skill.authoring.linked_file.unsafe",
+            Self::LinkedFileOversized => "skill.authoring.linked_file.oversized",
+            Self::ScriptFilePresent => "skill.authoring.linked_file.script_present",
+            Self::ExecutableManifestInvalid => "skill.authoring.executable.manifest_invalid",
+            Self::ExecutableManifestMissingToolMetadata => {
+                "skill.authoring.executable.manifest_missing_tool_metadata"
+            }
+            Self::ExecutableEntrypointInvalid => "skill.authoring.executable.entrypoint_invalid",
+            Self::ExecutableEnvValuePresent => "skill.authoring.executable.env_value_present",
+            Self::ExecutableSecretValuePresent => "skill.authoring.executable.secret_value_present",
+            Self::ExecutableSandboxMissing => "skill.authoring.executable.sandbox_missing",
+            Self::ExecutableApprovalHintMissing => {
+                "skill.authoring.executable.approval_hint_missing"
+            }
+            Self::ExecutableMaxResultBytesMissing => {
+                "skill.authoring.executable.max_result_bytes_missing"
+            }
+            Self::ExecutableCompactionRuleMissing => {
+                "skill.authoring.executable.compaction_rule_missing"
+            }
+            Self::ExecutableTrustPolicyMissing => "skill.authoring.executable.trust_policy_missing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillAuthoringDiagnosticIssue {
+    pub severity: SkillAuthoringDiagnosticSeverity,
+    pub reason_code: SkillAuthoringDiagnosticReasonCode,
+    pub source: Option<String>,
+    pub message: String,
+    pub next_action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillAuthoringDiagnostics {
+    pub skill_name: String,
+    pub package_path: String,
+    pub status: SkillAuthoringDiagnosticStatus,
+    pub issues: Vec<SkillAuthoringDiagnosticIssue>,
+}
+
+impl SkillAuthoringDiagnostics {
+    pub fn status_for_issues(
+        issues: &[SkillAuthoringDiagnosticIssue],
+    ) -> SkillAuthoringDiagnosticStatus {
+        if issues
+            .iter()
+            .any(|issue| issue.severity == SkillAuthoringDiagnosticSeverity::Error)
+        {
+            SkillAuthoringDiagnosticStatus::Blocked
+        } else if issues
+            .iter()
+            .any(|issue| issue.severity == SkillAuthoringDiagnosticSeverity::Warning)
+        {
+            SkillAuthoringDiagnosticStatus::Warnings
+        } else {
+            SkillAuthoringDiagnosticStatus::Clean
+        }
+    }
+
+    pub fn new(
+        skill_name: impl Into<String>,
+        package_path: impl Into<String>,
+        issues: Vec<SkillAuthoringDiagnosticIssue>,
+    ) -> Self {
+        let status = Self::status_for_issues(&issues);
+        Self {
+            skill_name: skill_name.into(),
+            package_path: package_path.into(),
+            status,
+            issues,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillPackageStateRecord {
     pub workspace_id: WorkspaceId,

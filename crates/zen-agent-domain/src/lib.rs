@@ -73,12 +73,14 @@ pub use credential::{
 };
 pub use ecosystem::{
     EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
-    EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot,
-    EcosystemToolVisibility, LocalEcosystemSnapshot,
+    EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot, EcosystemToolVisibility,
+    LocalEcosystemSnapshot,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, LocalExecutableEntrypointRef,
     LocalExecutableSourceSnapshot, LocalExecutableToolManifestSnapshot, PluginDescriptor,
+    SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnosticReasonCode,
+    SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnosticStatus, SkillAuthoringDiagnostics,
     SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
     SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
