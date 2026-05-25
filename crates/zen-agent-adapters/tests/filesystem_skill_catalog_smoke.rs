@@ -1,5 +1,8 @@
 use anyhow::Result;
-use zen_agent_domain::{SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageScanVerdict};
+use zen_agent_domain::{
+    SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageScanVerdict,
+};
 use zen_agent_ports::{ExtensionCatalogPort, SkillPackageExportRequest};
 
 #[tokio::test]
@@ -539,6 +542,229 @@ Main body.
     assert_eq!(source.tool_count, 0);
     assert!(source.tools.is_empty());
     assert!(source.next_action.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_missing_skill_md() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(workspace_dir.join("missing"))?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostics = catalog.list_skill_authoring_diagnostics().await?;
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.skill_name == "invalid:skills/missing")
+        .expect("missing skill md diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::SkillMdMissing
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Error
+            && issue.next_action.contains("Add SKILL.md")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_invalid_frontmatter() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("bad-yaml");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        "---
+name: [unterminated
+---
+
+Body.
+",
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "invalid:skills/bad-yaml")
+        .expect("invalid frontmatter diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::SkillMdFrontmatterInvalid
+            && issue.next_action.contains("frontmatter")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_missing_description() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("missing-description");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.missing-description
+version: 1.0.0
+category: research
+---
+
+Body.
+"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "invalid:skills/missing-description")
+        .expect("missing description diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::SkillDescriptionMissing
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Error
+            && issue.next_action.contains("description")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_invalid_stable_name() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("bad-name");
+    std::fs::create_dir_all(&profile_dir)?;
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: Skill Bad Name
+description: Bad name.
+version: 1.0.0
+category: research
+---
+
+Body.
+"#,
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "Skill Bad Name")
+        .expect("invalid stable name diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Error
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_script_warning() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("scripted");
+    std::fs::create_dir_all(package_dir.join("scripts"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.authoring-scripted
+description: Scripted skill.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("scripts").join("setup.ps1"),
+        "Write-Host ok",
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.authoring-scripted")
+        .expect("script diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::ScriptFilePresent
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Warning
+            && issue.source.as_deref() == Some("scripts/setup.ps1")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_do_not_echo_secret_like_values() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("secret");
+    std::fs::create_dir_all(package_dir.join("scripts"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.secret-authoring
+description: Secret fixture.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("scripts").join("echo.ps1"),
+        "Write-Output ok",
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.secret.echo",
+                "command": "scripts/echo.ps1",
+                "permission_level": "execute",
+                "required_env_names": ["TOKEN=sk-secret-fixture"]
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.secret-authoring")
+        .expect("secret diagnostic");
+    let rendered = serde_json::to_string(&diagnostic)?;
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::ExecutableSecretValuePresent
+    }));
+    assert!(!rendered.contains("sk-secret-fixture"));
+    assert!(!rendered.contains("TOKEN="));
     Ok(())
 }
 

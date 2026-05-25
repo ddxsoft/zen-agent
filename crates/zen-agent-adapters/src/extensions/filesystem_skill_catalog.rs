@@ -7,12 +7,13 @@ use std::path::{Component, Path, PathBuf};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ExtensionAccessMode,
     GatewayDescriptor, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
-    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
-    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
-    ToolSource,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity,
+    SkillAuthoringDiagnostics, SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor,
+    SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageConditionSummary,
+    SkillPackageDescriptor, SkillPackageFileViewDescriptor, SkillPackageFormat,
+    SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict,
+    SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel, ToolSource,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -186,6 +187,117 @@ impl FilesystemSkillCatalog {
             }
         }
         missing
+    }
+
+    fn skill_authoring_issue(
+        severity: SkillAuthoringDiagnosticSeverity,
+        reason_code: SkillAuthoringDiagnosticReasonCode,
+        source: Option<String>,
+        message: impl Into<String>,
+        next_action: impl Into<String>,
+    ) -> SkillAuthoringDiagnosticIssue {
+        SkillAuthoringDiagnosticIssue {
+            severity,
+            reason_code,
+            source,
+            message: message.into(),
+            next_action: next_action.into(),
+        }
+    }
+
+    fn is_valid_skill_stable_name(name: &str) -> bool {
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+            return false;
+        }
+        if name.contains("..") {
+            return false;
+        }
+        name.chars().all(|ch| {
+            ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | '.')
+        })
+    }
+
+    fn contains_secret_like_value(value: &str) -> bool {
+        let lowered = value.to_ascii_lowercase();
+        lowered.contains("sk-")
+            || lowered.contains("token=")
+            || lowered.contains("secret=")
+            || lowered.contains("password=")
+            || lowered.contains("apikey=")
+            || lowered.contains("api_key=")
+            || lowered.contains("bearer ")
+            || lowered.contains("-----begin")
+    }
+
+    fn add_manifest_value_issues(
+        declaration: &SkillExecutableDeclarationFile,
+        issues: &mut Vec<SkillAuthoringDiagnosticIssue>,
+    ) {
+        for tool in &declaration.tools {
+            for value in tool
+                .required_env_names
+                .iter()
+                .chain(tool.required_config_keys.iter())
+            {
+                if Self::contains_secret_like_value(value) {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableSecretValuePresent,
+                        Some("EXECUTABLES.json".to_owned()),
+                        "Manifest includes a secret-like value where only a key name is allowed.",
+                        "Store only the environment or config key name in the manifest; keep values outside the package.",
+                    ));
+                } else if value.contains('=') || value.contains(':') {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableEnvValuePresent,
+                        Some("EXECUTABLES.json".to_owned()),
+                        "Manifest includes a value where only an environment or config key name is allowed.",
+                        "Store only the environment or config key name in the manifest; keep values outside the package.",
+                    ));
+                }
+            }
+        }
+    }
+
+    fn add_manifest_authoring_issues(
+        package_dir: &Path,
+        issues: &mut Vec<SkillAuthoringDiagnosticIssue>,
+    ) -> Result<()> {
+        let manifest_path = package_dir.join("EXECUTABLES.json");
+        if !manifest_path.is_file() {
+            return Ok(());
+        }
+        let raw = std::fs::read_to_string(&manifest_path)?;
+        let declaration: SkillExecutableDeclarationFile = match serde_json::from_str(&raw) {
+            Ok(declaration) => declaration,
+            Err(_) => {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable manifest shape is invalid.",
+                    "Fix EXECUTABLES.json shape before enabling skill executable tools.",
+                ));
+                return Ok(());
+            }
+        };
+
+        if declaration.tools.is_empty() {
+            issues.push(Self::skill_authoring_issue(
+                SkillAuthoringDiagnosticSeverity::Error,
+                SkillAuthoringDiagnosticReasonCode::ExecutableManifestMissingToolMetadata,
+                Some("EXECUTABLES.json".to_owned()),
+                "Executable manifest does not declare any tools.",
+                "Declare at least one executable tool.",
+            ));
+        }
+        Self::add_manifest_value_issues(&declaration, issues);
+        Ok(())
     }
 
     fn permission_level_from_manifest(raw: &str) -> Option<ToolPermissionLevel> {
@@ -892,6 +1004,206 @@ impl FilesystemSkillCatalog {
             truncated,
         })
     }
+
+    fn build_skill_authoring_diagnostics(
+        &self,
+        package: &SkillPackageDescriptor,
+    ) -> Result<SkillAuthoringDiagnostics> {
+        let package_path = package
+            .source
+            .relative_package_path
+            .clone()
+            .unwrap_or_else(|| package.source.root_label.clone());
+        let mut issues = Vec::new();
+
+        if !Self::is_valid_skill_stable_name(&package.metadata.name)
+            && !package.metadata.name.starts_with("invalid:")
+        {
+            issues.push(Self::skill_authoring_issue(
+                SkillAuthoringDiagnosticSeverity::Error,
+                SkillAuthoringDiagnosticReasonCode::SkillStableNameInvalid,
+                Some("SKILL.md".to_owned()),
+                "Skill package name is not a valid stable local skill name.",
+                "Use lowercase ASCII letters, digits, hyphen, underscore, or dot, starting with a letter or digit.",
+            ));
+        }
+
+        if package.metadata.description.trim().is_empty() {
+            issues.push(Self::skill_authoring_issue(
+                SkillAuthoringDiagnosticSeverity::Error,
+                SkillAuthoringDiagnosticReasonCode::SkillDescriptionMissing,
+                Some("SKILL.md".to_owned()),
+                "Skill package description is missing.",
+                "Add a non-empty description to SKILL.md frontmatter.",
+            ));
+        }
+
+        for reason in &package.scan.reasons {
+            if reason.contains("malformed frontmatter") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::SkillMdFrontmatterInvalid,
+                    Some("SKILL.md".to_owned()),
+                    "SKILL.md frontmatter is malformed.",
+                    "Fix SKILL.md frontmatter syntax.",
+                ));
+            } else if reason.contains("missing required field: description") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::SkillDescriptionMissing,
+                    Some("SKILL.md".to_owned()),
+                    "Skill package description is missing.",
+                    "Add a non-empty description to SKILL.md frontmatter.",
+                ));
+            } else if reason.contains("missing required field") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::SkillMetadataMissing,
+                    Some("SKILL.md".to_owned()),
+                    "Skill package metadata is incomplete.",
+                    "Add all required SKILL.md frontmatter fields.",
+                ));
+            } else if reason.contains("oversized linked file") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::LinkedFileOversized,
+                    None,
+                    "A linked skill file exceeds the allowed size.",
+                    "Reduce the linked file size or remove it from the skill package.",
+                ));
+            } else if reason.contains("script file present") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ScriptFilePresent,
+                    None,
+                    "A script file is present in the skill package.",
+                    "Review the script and executable manifest before enabling tool execution.",
+                ));
+            } else if reason.contains("symlink") || reason.contains("prompt injection pattern") {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe,
+                    None,
+                    "A linked skill file failed safety scanning.",
+                    "Remove or rewrite the unsafe linked file.",
+                ));
+            }
+        }
+
+        for linked_file in &package.linked_files {
+            for reason in &linked_file.reasons {
+                if reason.contains("oversized linked file") {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::LinkedFileOversized,
+                        Some(linked_file.relative_path.clone()),
+                        "A linked skill file exceeds the allowed size.",
+                        "Reduce the linked file size or remove it from the skill package.",
+                    ));
+                } else if reason.contains("script file present") {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Warning,
+                        SkillAuthoringDiagnosticReasonCode::ScriptFilePresent,
+                        Some(linked_file.relative_path.clone()),
+                        "A script file is present in the skill package.",
+                        "Review the script and executable manifest before enabling tool execution.",
+                    ));
+                } else if reason.contains("symlink") || reason.contains("prompt injection pattern")
+                {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe,
+                        Some(linked_file.relative_path.clone()),
+                        "A linked skill file failed safety scanning.",
+                        "Remove or rewrite the unsafe linked file.",
+                    ));
+                }
+            }
+        }
+
+        if let Some(package_dir) = self.package_dir_for_view(package)? {
+            if let Some(source) = self.executable_source_for_package(package)? {
+                if source.reason_code == ExecutableSourceReasonCode::ManifestInvalidShape {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableManifestInvalid,
+                        Some("EXECUTABLES.json".to_owned()),
+                        "Executable manifest shape is invalid.",
+                        "Fix EXECUTABLES.json shape before enabling skill executable tools.",
+                    ));
+                } else if source.reason_code
+                    == ExecutableSourceReasonCode::ManifestMissingToolMetadata
+                {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableManifestMissingToolMetadata,
+                        Some("EXECUTABLES.json".to_owned()),
+                        "Executable manifest is missing required tool metadata.",
+                        "Add required metadata to every executable tool declaration.",
+                    ));
+                }
+            }
+            Self::add_manifest_authoring_issues(&package_dir, &mut issues)?;
+        }
+
+        issues.sort_by(|left, right| {
+            (
+                left.reason_code.as_str(),
+                left.source.as_deref().unwrap_or_default(),
+            )
+                .cmp(&(
+                    right.reason_code.as_str(),
+                    right.source.as_deref().unwrap_or_default(),
+                ))
+        });
+        issues.dedup_by(|left, right| {
+            left.reason_code == right.reason_code
+                && left.source == right.source
+                && left.severity == right.severity
+        });
+
+        Ok(SkillAuthoringDiagnostics::new(
+            package.metadata.name.clone(),
+            package_path,
+            issues,
+        ))
+    }
+
+    fn missing_skill_md_diagnostics_from_dir(
+        path: &Path,
+        source_kind: SkillPackageSourceKind,
+        root_label: &str,
+    ) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let mut diagnostics = Vec::new();
+        let mut entries = std::fs::read_dir(path)?.collect::<std::result::Result<Vec<_>, _>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let entry_name = entry.file_name().to_string_lossy().to_string();
+            if entry.path().join("SKILL.md").is_file() {
+                continue;
+            }
+            let relative_package_path = Self::relative_package_path(root_label, &entry_name);
+            let _ = source_kind;
+            diagnostics.push(SkillAuthoringDiagnostics::new(
+                format!("invalid:{relative_package_path}"),
+                relative_package_path,
+                vec![Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Error,
+                    SkillAuthoringDiagnosticReasonCode::SkillMdMissing,
+                    Some("SKILL.md".to_owned()),
+                    "Skill package directory is missing SKILL.md.",
+                    "Add SKILL.md with valid frontmatter and package instructions.",
+                )],
+            ));
+        }
+        Ok(diagnostics)
+    }
 }
 
 #[async_trait]
@@ -944,6 +1256,26 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
             .merged_packages()?
             .into_iter()
             .find(|package| package.metadata.name == skill_name))
+    }
+
+    async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        let mut diagnostics = Vec::new();
+        for package in self.merged_packages()? {
+            diagnostics.push(self.build_skill_authoring_diagnostics(&package)?);
+        }
+        diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
+            &self.profile_skills_dir,
+            SkillPackageSourceKind::Profile,
+            "profile",
+        )?);
+        diagnostics.extend(Self::missing_skill_md_diagnostics_from_dir(
+            &self.workspace_skills_dir,
+            SkillPackageSourceKind::Workspace,
+            "workspace",
+        )?);
+        diagnostics.sort_by(|left, right| left.skill_name.cmp(&right.skill_name));
+        diagnostics.dedup_by(|left, right| left.skill_name == right.skill_name);
+        Ok(diagnostics)
     }
 
     async fn view_skill_package_file(
