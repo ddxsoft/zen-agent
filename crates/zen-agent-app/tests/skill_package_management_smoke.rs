@@ -610,6 +610,86 @@ Executable body.
     Ok(())
 }
 
+#[tokio::test]
+async fn executable_skill_package_is_disabled_until_explicit_enable() -> Result<()> {
+    let fixture = SkillPackageFixture::new("executable-explicit-enable")?;
+    fixture.write_skill(
+        "executable",
+        r#"---
+name: skill.executable-explicit
+description: Executable package.
+version: 1.0.0
+category: test
+---
+Executable body.
+"#,
+    )?;
+    fixture.write_file("executable/bin/echo.ps1", "Write-Output ok")?;
+    fixture.write_file(
+        "executable/EXECUTABLES.json",
+        &serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Skill Echo",
+                "normalized_tool_name": "skill.executable.explicit.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "default_compaction_rule": "local_executable_summary",
+                "trust_policy_ref": "trust.skill.executable-explicit"
+            }]
+        })
+        .to_string(),
+    )?;
+    let service = fixture.build_service().await?;
+
+    let checks = service
+        .extensions()
+        .inspect_local_executable_source_readiness_checks()
+        .await?;
+    let local = checks
+        .iter()
+        .find(|check| check.check_id == "executable_sources.local")
+        .expect("local executable check");
+    let evidence: serde_json::Value = serde_json::from_str(&local.evidence_json)?;
+    let source = evidence["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["source_id"] == "skill.executable-explicit")
+        })
+        .expect("skill executable source");
+    assert_eq!(source["state"], "disabled");
+
+    service
+        .extensions()
+        .enable_skill_package("skill.executable-explicit".to_owned())
+        .await?;
+    let checks = service
+        .extensions()
+        .inspect_local_executable_source_readiness_checks()
+        .await?;
+    let local = checks
+        .iter()
+        .find(|check| check.check_id == "executable_sources.local")
+        .expect("local executable check");
+    let evidence: serde_json::Value = serde_json::from_str(&local.evidence_json)?;
+    let source = evidence["sources"]
+        .as_array()
+        .and_then(|sources| {
+            sources
+                .iter()
+                .find(|source| source["source_id"] == "skill.executable-explicit")
+        })
+        .expect("skill executable source");
+    assert_eq!(source["state"], "catalog_visible");
+    Ok(())
+}
+
 struct SkillPackageFixture {
     root: PathBuf,
     profile_skills_dir: PathBuf,

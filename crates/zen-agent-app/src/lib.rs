@@ -47,7 +47,8 @@ use zen_agent_domain::{
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
     AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, McpClientPort, MemoryEvidenceStorePort,
-    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, StewardshipStorePort,
+    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, SkillPackageStateStorePort,
+    StewardshipStorePort,
 };
 
 pub use app::runtime::ZenAgentApp;
@@ -1023,6 +1024,21 @@ pub async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_t
 ) -> anyhow::Result<
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
 > {
+    build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(false).await
+}
+
+pub async fn build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test(
+) -> anyhow::Result<
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
+> {
+    build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(true).await
+}
+
+async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(
+    explicitly_enabled: bool,
+) -> anyhow::Result<
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
+> {
     let workspace_root = unique_temp_workspace_root("zen-agent-skill-executable");
     let workspace_skills_dir = workspace_root.join("skills");
     let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
@@ -1085,9 +1101,33 @@ Use this fixture only for bounded local executable smoke tests.
         .to_string(),
     )?;
 
-    let extension_catalog =
-        FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir);
-    let executable_sources = extension_catalog.list_local_executable_sources().await?;
+    let extension_catalog = FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir);
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-skill-executable-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    if explicitly_enabled {
+        store
+            .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
+                workspace_id: build_bootstrap_workspace(),
+                skill_name: "skill.safe-execution".to_owned(),
+                runtime_state: zen_agent_domain::SkillPackageRuntimeState::Enabled,
+                disabled_reason: None,
+                updated_at: time::OffsetDateTime::now_utc(),
+            })
+            .await?;
+    }
+    let states = crate::extensions::workflow::state_records_by_skill_name(
+        store
+            .list_skill_package_states(&build_bootstrap_workspace())
+            .await?,
+    );
+    let executable_sources = crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
+        extension_catalog.list_local_executable_sources().await?,
+        &states,
+    );
     let registry_sources = executable_sources
         .iter()
         .filter_map(local_plugin_executable_registry_source_from_snapshot)
@@ -1098,12 +1138,6 @@ Use this fixture only for bounded local executable smoke tests.
         )
         .collect::<Vec<_>>();
     let local_skill_executor = LocalSkillExecutableToolExecutor::new(executable_sources);
-    let db_path = std::env::temp_dir().join(format!(
-        "zen-agent-skill-executable-{}.sqlite3",
-        uuid::Uuid::new_v4()
-    ));
-    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
-    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
 
     Ok(SessionRuntimeAppService::new(
         store.clone(),

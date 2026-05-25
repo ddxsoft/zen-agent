@@ -530,3 +530,33 @@ async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
         .any(|tool| tool.name == "native.echo" && tool.source == "plugin"));
     Ok(())
 }
+
+#[tokio::test]
+async fn runtime_registry_hides_skill_executable_tool_until_explicit_enable() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
+        .await?;
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+
+    assert!(tools
+        .iter()
+        .all(|tool| tool.name != "skill.safe-execution.echo"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_registry_registers_skill_executable_tool_when_explicitly_enabled() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test(
+        )
+        .await?;
+
+    let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
+
+    assert!(tools.iter().any(|tool| {
+        tool.name == "skill.safe-execution.echo"
+            && tool.backend.as_str() == "local_skill_executable"
+            && tool.source.as_str() == "skill_package"
+    }));
+    Ok(())
+}

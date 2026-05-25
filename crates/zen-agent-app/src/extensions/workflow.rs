@@ -407,18 +407,25 @@ pub(crate) fn overlay_skill_package_state_on_executable_sources(
         if source.source_kind != ExecutableSourceKind::SkillPackageLocal {
             continue;
         }
-        let Some(state) = states.get(&source.source_id) else {
-            continue;
-        };
-        if state.runtime_state != SkillPackageRuntimeState::Disabled {
+        let explicit_state = states.get(&source.source_id);
+        if explicit_state
+            .map(|state| state.runtime_state == SkillPackageRuntimeState::Enabled)
+            .unwrap_or(false)
+        {
             continue;
         }
 
         source.enabled = false;
         source.state = ExecutableSourceState::Disabled;
         source.reason_code = ExecutableSourceReasonCode::ConfigDisabled;
-        source.next_action =
-            Some("Enable the skill package before using executable tools.".to_owned());
+        source.next_action = Some(
+            explicit_state
+                .and_then(|state| state.disabled_reason.clone())
+                .unwrap_or_else(|| {
+                    "Skill executable source must be explicitly enabled before tools are available."
+                        .to_owned()
+                }),
+        );
         for tool in &mut source.tools {
             tool.state = ExecutableSourceState::Disabled;
             tool.reason_code = ExecutableSourceReasonCode::ConfigDisabled;

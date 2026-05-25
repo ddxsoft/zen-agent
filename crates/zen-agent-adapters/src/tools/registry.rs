@@ -529,7 +529,7 @@ pub fn local_skill_executable_registry_source_from_snapshot(
         .tools
         .iter()
         .filter(|manifest| manifest.source_kind == ExecutableSourceKind::SkillPackageLocal)
-        .filter(|manifest| is_registry_candidate_state(manifest.state))
+        .filter(|manifest| manifest.state == ExecutableSourceState::CatalogVisible)
         .map(local_skill_executable_tool_spec_from_manifest)
         .collect::<Vec<_>>();
 
