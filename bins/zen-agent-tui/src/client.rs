@@ -27,6 +27,8 @@ use zen_agent_proto::control::{
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot,
+    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
+    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
@@ -44,10 +46,7 @@ use zen_agent_proto::control::{
     ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
     ListProviderProfilesRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest,
-    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
-    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot,
-    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -516,6 +515,7 @@ pub struct EcosystemSourceSnapshot {
     pub rollback_posture: String,
     pub latest_evidence: String,
     pub next_actions: Vec<String>,
+    pub recoverable: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -577,6 +577,11 @@ pub struct ExecutableSourceDiagnosticsSnapshot {
     pub conflict_tool_names: Vec<String>,
     pub conflict_source_names: Vec<String>,
     pub next_action: Option<String>,
+    pub lifecycle_state: String,
+    pub latest_lifecycle_reason_code: String,
+    pub latest_lifecycle_reason: String,
+    pub recoverable: bool,
+    pub rollback_posture: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -603,6 +608,82 @@ pub struct McpServerDiagnosticsSnapshot {
     pub conflict_owners: Vec<String>,
     pub reason_code: String,
     pub degraded_reason: String,
+    pub latest_check_reason_code: String,
+    pub latest_check_message: String,
+    pub latest_check_checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerCheckEvidenceSnapshot {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub server_id: String,
+    pub config_digest: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub message: String,
+    pub credential_refs: Vec<String>,
+    pub trust_state: String,
+    pub startup_result: String,
+    pub timeout_ms: u64,
+    pub tool_count: u32,
+    pub resource_count: u32,
+    pub degraded_resource_count: u32,
+    pub degraded_tool_count: u32,
+    pub redaction_marker: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerOperatorSnapshot {
+    pub server_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub config_digest: String,
+    pub startup_policy: String,
+    pub read_only: bool,
+    pub credential_refs: Vec<String>,
+    pub trust_state: String,
+    pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_resource_uri_prefixes: Vec<String>,
+    pub latest_check: Option<McpServerCheckEvidenceSnapshot>,
+    pub next_action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceLifecycleEvidenceSnapshot {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub source_kind: String,
+    pub source_id: String,
+    pub tool_names: Vec<String>,
+    pub action: String,
+    pub previous_state: String,
+    pub next_state: String,
+    pub reason_code: String,
+    pub reason: String,
+    pub operator_intent_id: String,
+    pub trust_state: String,
+    pub credential_refs: Vec<String>,
+    pub manifest_digest: String,
+    pub tool_metadata_digest: String,
+    pub rollback_posture: String,
+    pub next_action: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceLifecycleSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub state: String,
+    pub recoverable: bool,
+    pub rollback_posture: String,
+    pub latest_transition: Option<ExecutableSourceLifecycleEvidenceSnapshot>,
+    pub next_action: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2578,9 +2659,7 @@ fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot) -> LocalE
     }
 }
 
-fn map_ecosystem_source_snapshot(
-    source: ProtoEcosystemSourceSnapshot,
-) -> EcosystemSourceSnapshot {
+fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot) -> EcosystemSourceSnapshot {
     EcosystemSourceSnapshot {
         source_id: source.source_id,
         display_name: source.display_name,
@@ -2594,6 +2673,7 @@ fn map_ecosystem_source_snapshot(
         rollback_posture: source.rollback_posture,
         latest_evidence: source.latest_evidence,
         next_actions: source.next_actions,
+        recoverable: source.recoverable,
     }
 }
 
@@ -2631,6 +2711,11 @@ fn map_executable_source_diagnostics_snapshot(
         conflict_tool_names: source.conflict_tool_names,
         conflict_source_names: source.conflict_source_names,
         next_action: source.next_action,
+        lifecycle_state: source.lifecycle_state,
+        latest_lifecycle_reason_code: source.latest_lifecycle_reason_code,
+        latest_lifecycle_reason: source.latest_lifecycle_reason,
+        recoverable: source.recoverable,
+        rollback_posture: source.rollback_posture,
     }
 }
 
@@ -2670,6 +2755,9 @@ fn map_mcp_server_diagnostics_snapshot(
         conflict_owners: snapshot.conflict_owners,
         reason_code: snapshot.reason_code,
         degraded_reason: snapshot.degraded_reason,
+        latest_check_reason_code: snapshot.latest_check_reason_code,
+        latest_check_message: snapshot.latest_check_message,
+        latest_check_checked_at: snapshot.latest_check_checked_at,
     }
 }
 

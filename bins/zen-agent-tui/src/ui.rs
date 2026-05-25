@@ -2563,9 +2563,20 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             ) + mcp_summary.as_deref().unwrap_or(""),
         );
         if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+            let latest_check_count = mcp
+                .servers
+                .iter()
+                .filter(|server| !server.latest_check_reason_code.is_empty())
+                .count();
+            if latest_check_count > 0 {
+                lines.push(format!(
+                    "mcp.operator: servers={} latest_checks={}",
+                    mcp.configured_server_count, latest_check_count
+                ));
+            }
             lines.extend(mcp.servers.iter().map(|server| {
                 format!(
-                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
+                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} latest_check={} check_message={} checked_at={}",
                     server.server_id,
                     server.connection_state,
                     server.catalog_state,
@@ -2581,6 +2592,21 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
                         "none"
                     } else {
                         &server.reason_code
+                    },
+                    if server.latest_check_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &server.latest_check_reason_code
+                    },
+                    if server.latest_check_message.is_empty() {
+                        "none"
+                    } else {
+                        &server.latest_check_message
+                    },
+                    if server.latest_check_checked_at.is_empty() {
+                        "none"
+                    } else {
+                        &server.latest_check_checked_at
                     }
                 )
             }));
@@ -2592,13 +2618,39 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             )
         }));
         if !tool_diagnostics.executable_sources.is_empty() {
+            let recoverable_count = tool_diagnostics
+                .executable_sources
+                .iter()
+                .filter(|source| source.recoverable)
+                .count();
             lines.push("Executable sources:".to_owned());
+            lines.push(format!(
+                "executable.lifecycle: sources={} recoverable={}",
+                tool_diagnostics.executable_sources.len(),
+                recoverable_count
+            ));
             lines.extend(tool_diagnostics.executable_sources.iter().map(|source| {
                 format!(
-                    "{} {} state={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
+                    "{} {} state={} lifecycle={} recoverable={} rollback={} latest_lifecycle={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
                     source.source_id,
                     source.source_kind,
                     source.state,
+                    if source.lifecycle_state.is_empty() {
+                        "none"
+                    } else {
+                        &source.lifecycle_state
+                    },
+                    source.recoverable,
+                    if source.rollback_posture.is_empty() {
+                        "none"
+                    } else {
+                        &source.rollback_posture
+                    },
+                    if source.latest_lifecycle_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &source.latest_lifecycle_reason_code
+                    },
                     source.normalized_tool_names.join(","),
                     source.trust_policy_ref.as_deref().unwrap_or("none"),
                     source.required_sandbox_capabilities.join(","),
@@ -2666,8 +2718,27 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         ));
         lines.extend(ecosystem.sources.iter().map(|source| {
             format!(
-                "ecosystem.source {} kind={} state={} reason={}",
-                source.source_id, source.source_kind, source.state, source.reason_code
+                "ecosystem.source {} kind={} state={} reason={} lifecycle={} recoverable={} rollback={} next_action={}",
+                source.source_id,
+                source.source_kind,
+                source.state,
+                source.reason_code,
+                if source.lifecycle_state.is_empty() {
+                    "none"
+                } else {
+                    &source.lifecycle_state
+                },
+                source.recoverable,
+                if source.rollback_posture.is_empty() {
+                    "none"
+                } else {
+                    &source.rollback_posture
+                },
+                if source.next_actions.is_empty() {
+                    "none".to_owned()
+                } else {
+                    source.next_actions.join(",")
+                }
             )
         }));
     }

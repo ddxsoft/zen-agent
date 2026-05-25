@@ -775,6 +775,11 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 conflict_tool_names: vec![],
                 conflict_source_names: vec![],
                 next_action: None,
+                lifecycle_state: "catalog_visible".to_owned(),
+                latest_lifecycle_reason_code: String::new(),
+                latest_lifecycle_reason: String::new(),
+                recoverable: false,
+                rollback_posture: "none".to_owned(),
             }],
             mcp_runtime: Some(zen_agent_tui::client::McpRuntimeDiagnosticsSnapshot {
                 configured_server_count: 1,
@@ -792,6 +797,9 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                     conflict_owners: vec![],
                     reason_code: "mcp.catalog.conflict".to_owned(),
                     degraded_reason: String::new(),
+                    latest_check_reason_code: String::new(),
+                    latest_check_message: String::new(),
+                    latest_check_checked_at: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_tui::client::McpToolInvokeOutcomeSnapshot {
@@ -810,7 +818,7 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
-    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 80);
+    let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
     let tool_rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
 
     assert!(rendered.contains("Tool Catalog"));
@@ -835,6 +843,143 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     assert!(tool_rendered.contains("local_process"));
     assert!(tool_rendered.contains("ECHO_TOKEN"));
     assert!(!tool_rendered.contains("SECRET_VALUE"));
+}
+
+#[test]
+fn tui_renders_mcp_operator_snapshot() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {
+            registered_tool_count: 1,
+            visible_tool_count: 1,
+            conflict_count: 0,
+            toolsets: vec![],
+            tools: vec![],
+            conflicts: vec![],
+            executable_sources: vec![],
+            mcp_runtime: Some(zen_agent_tui::client::McpRuntimeDiagnosticsSnapshot {
+                configured_server_count: 1,
+                active_connection_count: 1,
+                degraded_connection_count: 0,
+                conflict_count: 0,
+                servers: vec![zen_agent_tui::client::McpServerDiagnosticsSnapshot {
+                    server_id: "docs".to_owned(),
+                    connection_state: "ready".to_owned(),
+                    catalog_state: "catalog_visible".to_owned(),
+                    trust_state: "trusted".to_owned(),
+                    read_only: true,
+                    tool_count: 1,
+                    resource_count: 2,
+                    conflict_owners: vec![],
+                    reason_code: "mcp.operator.check.succeeded".to_owned(),
+                    degraded_reason: String::new(),
+                    latest_check_reason_code: "mcp.operator.check.succeeded".to_owned(),
+                    latest_check_message: "startup=started".to_owned(),
+                    latest_check_checked_at: "2026-05-25T00:00:00Z".to_owned(),
+                }],
+                latest_resource_read: None,
+                latest_tool_invoke: None,
+            }),
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
+
+    assert!(rendered.contains("mcp.operator: servers=1 latest_checks=1"));
+    assert!(rendered.contains("mcp.server docs state=ready"));
+    assert!(rendered.contains("latest_check=mcp.operator.check.succeeded"));
+    assert!(rendered.contains("check_message=startup=started"));
+    assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
+}
+
+#[test]
+fn tui_renders_executable_lifecycle_snapshot() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {
+            registered_tool_count: 1,
+            visible_tool_count: 0,
+            conflict_count: 0,
+            toolsets: vec![],
+            tools: vec![],
+            conflicts: vec![],
+            executable_sources: vec![zen_agent_tui::client::ExecutableSourceDiagnosticsSnapshot {
+                source_kind: "skill_package.local".to_owned(),
+                source_id: "local-echo-tool".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Local Echo".to_owned(),
+                enabled: true,
+                state: "degraded".to_owned(),
+                reason_code: "executable_source.lifecycle.runtime_degraded".to_owned(),
+                trust_policy_ref: Some("trust.skill.local-echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                normalized_tool_names: vec!["skill.local_echo.run".to_owned()],
+                required_env_names: vec!["SKILL_TOKEN".to_owned()],
+                required_config_keys: vec!["skill.echo.mode".to_owned()],
+                conflict_tool_names: vec![],
+                conflict_source_names: vec![],
+                next_action: Some(
+                    "Recover after fixing the manifest or disable the source.".to_owned(),
+                ),
+                lifecycle_state: "degraded".to_owned(),
+                latest_lifecycle_reason_code: "executable_source.lifecycle.runtime_degraded"
+                    .to_owned(),
+                latest_lifecycle_reason: "manifest missing".to_owned(),
+                recoverable: true,
+                rollback_posture: "evidence_only".to_owned(),
+            }],
+            mcp_runtime: None,
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
+
+    assert!(rendered.contains("executable.lifecycle: sources=1 recoverable=1"));
+    assert!(rendered.contains("local-echo-tool skill_package.local state=degraded"));
+    assert!(rendered.contains("lifecycle=degraded"));
+    assert!(rendered.contains("recoverable=true"));
+    assert!(rendered.contains("rollback=evidence_only"));
+    assert!(rendered.contains("latest_lifecycle=executable_source.lifecycle.runtime_degraded"));
+    assert!(!rendered.contains("SKILL_TOKEN_VALUE"));
+}
+
+#[test]
+fn tui_status_includes_m3_evidence_counts() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        local_ecosystem: Some(zen_agent_tui::client::LocalEcosystemSnapshot {
+            ecosystem_ready: false,
+            source_count: 2,
+            visible_tool_count: 1,
+            hidden_tool_count: 1,
+            mcp_server_count: 1,
+            degraded_count: 1,
+            sources: vec![zen_agent_tui::client::EcosystemSourceSnapshot {
+                source_id: "skill.local-echo".to_owned(),
+                display_name: "Local Echo".to_owned(),
+                source_kind: "skill_package.local".to_owned(),
+                state: "degraded".to_owned(),
+                reason_code: "executable_source.lifecycle.runtime_degraded".to_owned(),
+                lifecycle_state: "degraded".to_owned(),
+                rollback_posture: "evidence_only".to_owned(),
+                recoverable: true,
+                next_actions: vec!["Recover after fixing the manifest.".to_owned()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
+
+    assert!(rendered.contains("ecosystem: sources=2 visible=1 hidden=1"));
+    assert!(rendered.contains("degraded=1"));
+    assert!(rendered.contains("lifecycle=degraded"));
+    assert!(rendered.contains("recoverable=true"));
+    assert!(rendered.contains("rollback=evidence_only"));
+    assert!(rendered.contains("next_action=Recover after fixing the manifest."));
 }
 
 #[test]
