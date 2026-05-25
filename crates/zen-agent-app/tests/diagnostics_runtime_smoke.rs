@@ -408,6 +408,7 @@ fn mcp_static_readiness_includes_per_server_state_and_trust_evidence() -> anyhow
                 trust_policy_ref: Some("trust.mcp.docs".to_owned()),
                 trust_state: "trusted".to_owned(),
                 allow_local_process: true,
+                allow_network_egress: false,
                 next_action: None,
             }],
             conflict_owners: vec![],
@@ -456,6 +457,7 @@ fn mcp_static_readiness_blocks_trust_blocked_servers() {
                 trust_policy_ref: Some("trust.mcp.docs".to_owned()),
                 trust_state: "blocked".to_owned(),
                 allow_local_process: false,
+                allow_network_egress: false,
                 next_action: Some("Review MCP trust policy for docs.".to_owned()),
             }],
             conflict_owners: vec![],
@@ -1360,6 +1362,73 @@ read_only = true
     assert!(mcp.evidence_json.contains("\"transport\":\"stdio\""));
     assert!(mcp.evidence_json.contains("\"read_only\":true"));
     assert!(!mcp.evidence_json.contains("DOCS_TOKEN_VALUE"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_accepts_mcp_http_config_without_connecting_endpoint() -> Result<()> {
+    let workspace = unique_workspace("mcp-http-static-readiness")?;
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs-http.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+credential_ref = "credential.mcp.docs"
+header_ref_names = ["Authorization"]
+timeout_secs = 8
+connect_timeout_secs = 3
+request_timeout_secs = 8
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["search_"]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
+read_only = true
+"#,
+    )?;
+
+    let database_url = temp_db_url("mcp-http-static-readiness");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    store
+        .upsert_trust_policy(mcp_trust_policy_with_transport(
+            "00000000-0000-0000-0000-000000000711",
+            "mcp.docs_http",
+            SourceTransport::Http,
+            true,
+            ExternalSourceTrustReadinessState::Trusted,
+        )?)
+        .await?;
+
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace,
+            StubChatModel,
+        )
+        .await?;
+
+    let before_events = service.list_runtime_events_after("missing".to_owned(), 0).await;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp readiness");
+
+    assert_eq!(readiness.side_effects, "none");
+    assert_eq!(mcp.reason_code, "readiness.mcp.static_ready");
+    assert!(mcp.evidence_json.contains("\"transport\":\"http\""));
+    assert!(mcp.evidence_json.contains("docs_http"));
+    assert!(mcp.evidence_json.contains("credential.mcp.docs"));
+    assert!(!mcp.evidence_json.contains("sk-live-secret"));
+    assert!(before_events.is_err() || readiness.side_effects == "none");
     Ok(())
 }
 
@@ -4140,6 +4209,30 @@ fn mcp_trust_policy(
         SourceDiagnosticsVisibility::RedactedSummary,
         TrustApprovalRequirement::Default,
         Some("credential_refs_redacted".to_owned()),
+        readiness_state,
+    )
+}
+
+fn mcp_trust_policy_with_transport(
+    policy_id: &str,
+    source_id: &str,
+    transport: SourceTransport,
+    allow_network_egress: bool,
+    readiness_state: ExternalSourceTrustReadinessState,
+) -> Result<ExternalSourceTrustPolicy> {
+    ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new(source_id)?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![transport],
+        allow_network_egress,
+        transport == SourceTransport::Stdio,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("mcp-redaction".to_owned()),
         readiness_state,
     )
 }

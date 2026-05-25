@@ -392,6 +392,7 @@ pub struct McpServerStaticReadinessInput {
     pub trust_policy_ref: Option<String>,
     pub trust_state: String,
     pub allow_local_process: bool,
+    pub allow_network_egress: bool,
     pub next_action: Option<String>,
 }
 
@@ -404,6 +405,7 @@ pub struct McpServerStaticReadinessConfigInput {
     pub read_only: bool,
     pub startup_policy: String,
     pub env_keys: Vec<String>,
+    pub credential_refs: Vec<String>,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
 }
@@ -469,12 +471,14 @@ pub fn build_mcp_server_static_readiness_input(
             .env_keys
             .iter()
             .map(|key| format!("env:{key}"))
+            .chain(config.credential_refs)
             .collect(),
         allowed_tool_name_prefixes: config.allowed_tool_name_prefixes,
         allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes,
         trust_policy_ref: trust.trust_policy_ref.clone(),
         trust_state: trust.readiness_state.clone(),
         allow_local_process: trust.allow_local_process,
+        allow_network_egress: trust.allow_network_egress,
         next_action: trust
             .reason_code
             .as_ref()
@@ -500,6 +504,7 @@ pub fn build_invalid_mcp_server_static_readiness_input(
         trust_policy_ref: None,
         trust_state: "unknown".to_owned(),
         allow_local_process: false,
+        allow_network_egress: false,
         next_action: Some(format!(
             "Fix invalid MCP config {}: {}",
             error.file_name, error.message
@@ -1714,6 +1719,7 @@ pub fn build_mcp_static_readiness_check(input: McpStaticReadinessInput) -> Readi
                 "trust_policy_ref": server.trust_policy_ref,
                 "trust_state": server.trust_state,
                 "allow_local_process": server.allow_local_process,
+                "allow_network_egress": server.allow_network_egress,
                 "next_action": server.next_action,
             })).collect::<Vec<_>>(),
             "mcp_conflict_owners": input.conflict_owners,

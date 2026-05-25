@@ -1298,7 +1298,15 @@ where
                 let mut servers = Vec::new();
                 for config in &report.configs {
                     let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
-                    let trust_source = self.mcp_trust_readiness_source(source_id).await?;
+                    let requested_transport = match config.transport.as_str() {
+                        "stdio" => SourceTransport::Stdio,
+                        "http" => SourceTransport::Http,
+                        "sse" => SourceTransport::Sse,
+                        _ => SourceTransport::Stdio,
+                    };
+                    let trust_source = self
+                        .mcp_trust_readiness_source(source_id, requested_transport)
+                        .await?;
                     servers.push(build_mcp_server_static_readiness_input(
                         McpServerStaticReadinessConfigInput {
                             server_id: config.server_id.clone(),
@@ -1308,6 +1316,11 @@ where
                             read_only: config.read_only,
                             startup_policy: config.startup_policy.clone(),
                             env_keys: config.env_keys.clone(),
+                            credential_refs: config
+                                .credential_ref
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>(),
                             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
                             allowed_resource_uri_prefixes: config
                                 .allowed_resource_uri_prefixes
@@ -1383,12 +1396,13 @@ where
     async fn mcp_trust_readiness_source(
         &self,
         source_id: ExternalSourceId,
+        transport: SourceTransport,
     ) -> Result<ExternalSourceTrustReadinessSourceInput> {
         self.trust_readiness_source(ExternalSourceTrustRequirement {
             source_kind: ExternalSourceKind::Mcp,
             source_id,
             requested_credential_scope: Some(CredentialScope::Mcp),
-            requested_transport: Some(SourceTransport::Stdio),
+            requested_transport: Some(transport),
         })
         .await
     }
