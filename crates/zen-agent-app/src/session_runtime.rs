@@ -7736,6 +7736,27 @@ where
             })
             .await
             .ok();
+        let local_ecosystem = tool_diagnostics
+            .as_ref()
+            .map(|tool_diagnostics| {
+                build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+                    sources: Vec::new(),
+                    tools: tool_diagnostics
+                        .tools
+                        .iter()
+                        .map(|tool| EcosystemToolProjectionInput {
+                            tool_name: tool.name.clone(),
+                            source_id: tool.source.clone(),
+                            model_visible: tool.model_visible,
+                            reason_code: tool.visibility_reason_code.clone(),
+                            requires_approval: tool.requires_approval_hint,
+                            required_sandbox_capabilities: tool
+                                .required_sandbox_capabilities
+                                .clone(),
+                        })
+                        .collect(),
+                })
+            });
 
         Ok(SessionDiagnosticsSnapshot {
             session,
@@ -7743,6 +7764,7 @@ where
             latest_approval,
             latest_background_job,
             tool_diagnostics,
+            local_ecosystem,
             budget_usage,
             runtime_events,
             latest_runtime_sequence_no,

@@ -1,6 +1,7 @@
 use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
+use zen_agent_domain::LocalEcosystemSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRuntimeSnapshot {
@@ -56,6 +57,7 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_approval: Option<ApprovalRequestSnapshot>,
     pub latest_background_job: Option<BackgroundJobSnapshot>,
     pub tool_diagnostics: Option<ToolDiagnosticsSnapshot>,
+    pub local_ecosystem: Option<LocalEcosystemSnapshot>,
     pub budget_usage: BudgetUsageAppSnapshot,
     pub runtime_events: Vec<RuntimeEventDeltaSnapshot>,
     pub latest_runtime_sequence_no: i64,

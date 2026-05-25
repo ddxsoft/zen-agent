@@ -870,6 +870,28 @@ async fn hook_lifecycle_readiness_uses_registry_without_side_effects() -> Result
 }
 
 #[tokio::test]
+async fn session_diagnostics_include_local_ecosystem_summary() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    let diagnostics = service
+        .inspect_session(started.session_id, 0, 32)
+        .await
+        .expect("diagnostics");
+
+    let ecosystem = diagnostics
+        .local_ecosystem
+        .expect("local ecosystem diagnostics");
+
+    assert_eq!(ecosystem.side_effects, "none");
+    assert_eq!(
+        ecosystem.visible_tool_count + ecosystem.hidden_tool_count,
+        ecosystem.tools.len() as u32
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn hook_lifecycle_readiness_blocks_external_hook_actions_from_registry() -> Result<()> {
     let db_url = temp_db_url("hook-readiness-registry-blocked");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
