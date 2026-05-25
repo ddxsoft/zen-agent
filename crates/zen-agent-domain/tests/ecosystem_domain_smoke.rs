@@ -1,6 +1,6 @@
 use zen_agent_domain::{
-    EcosystemReasonCode, EcosystemRollbackPosture, EcosystemSourceKind, EcosystemSourceState,
-    EcosystemToolVisibility,
+    EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
+    EcosystemSourceState, EcosystemToolVisibility,
 };
 
 #[test]
@@ -121,4 +121,44 @@ fn ecosystem_vocabulary_string_values_are_stable() {
     assert_eq!(EcosystemRollbackPosture::EvidenceOnly.as_str(), "evidence_only");
     assert_eq!(EcosystemRollbackPosture::Available.as_str(), "available");
     assert_eq!(EcosystemRollbackPosture::Blocked.as_str(), "blocked");
+}
+
+#[test]
+fn ecosystem_reason_mapping_normalizes_existing_source_reasons() {
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.catalog.conflict").ecosystem_reason,
+        EcosystemReasonCode::CatalogConflict
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.server.trust_blocked").ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("skill.package.disabled").ecosystem_reason,
+        EcosystemReasonCode::SourceConfigDisabled
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("skill.package.setup_needed").ecosystem_reason,
+        EcosystemReasonCode::SourceManifestMissingMetadata
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("executable_source.catalog.conflict")
+            .ecosystem_reason,
+        EcosystemReasonCode::CatalogConflict
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("executable_source.trust.blocked")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+}
+
+#[test]
+fn ecosystem_reason_mapping_preserves_original_reason() {
+    let mapping = EcosystemReasonMapping::from_source_reason("custom.source.reason");
+    assert_eq!(mapping.original_reason_code, "custom.source.reason");
+    assert_eq!(
+        mapping.ecosystem_reason,
+        EcosystemReasonCode::RuntimeDegraded
+    );
 }

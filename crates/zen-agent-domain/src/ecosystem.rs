@@ -120,6 +120,52 @@ impl EcosystemReasonCode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EcosystemReasonMapping {
+    pub original_reason_code: String,
+    pub ecosystem_reason: EcosystemReasonCode,
+}
+
+impl EcosystemReasonMapping {
+    pub fn from_source_reason(reason_code: impl Into<String>) -> Self {
+        let original_reason_code = reason_code.into();
+        let ecosystem_reason = match original_reason_code.as_str() {
+            "mcp.catalog.conflict" | "executable_source.catalog.conflict" => {
+                EcosystemReasonCode::CatalogConflict
+            }
+            "mcp.server.trust_blocked"
+            | "mcp.trust.blocked"
+            | "skill.package.trust_blocked"
+            | "executable_source.trust.blocked" => EcosystemReasonCode::SourceTrustBlocked,
+            "skill.package.disabled" | "executable_source.config.disabled" => {
+                EcosystemReasonCode::SourceConfigDisabled
+            }
+            "skill.package.setup_needed"
+            | "executable_source.manifest.missing_tool_metadata" => {
+                EcosystemReasonCode::SourceManifestMissingMetadata
+            }
+            "mcp.config.invalid" | "mcp.static_config.invalid" => {
+                EcosystemReasonCode::SourceConfigInvalid
+            }
+            "mcp.credential.missing" => EcosystemReasonCode::SourceCredentialMissing,
+            "executable_source.sandbox.missing_capability" => {
+                EcosystemReasonCode::SourceSandboxBlocked
+            }
+            "executable_source.approval.required" => {
+                EcosystemReasonCode::SourceApprovalRequired
+            }
+            "mcp.catalog.visible"
+            | "skill.package.ready"
+            | "executable_source.catalog.visible" => EcosystemReasonCode::CatalogVisible,
+            _ => EcosystemReasonCode::RuntimeDegraded,
+        };
+        Self {
+            original_reason_code,
+            ecosystem_reason,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EcosystemRollbackPosture {
     Unavailable,
