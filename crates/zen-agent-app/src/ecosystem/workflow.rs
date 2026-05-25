@@ -14,7 +14,7 @@ pub fn build_local_ecosystem_snapshot(input: LocalEcosystemBuildInput) -> LocalE
     let mcp_server_count = input
         .sources
         .iter()
-        .filter(|source| source.source_kind == "mcp.stdio")
+        .filter(|source| source.source_kind.starts_with("mcp."))
         .count() as u32;
     let skill_package_count = input
         .sources

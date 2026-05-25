@@ -138,6 +138,57 @@ fn local_ecosystem_marks_degraded_executable_source_recoverable() {
 }
 
 #[test]
+fn local_ecosystem_counts_mcp_http_and_sse_sources_as_mcp_servers() {
+    let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+        sources: vec![
+            EcosystemSourceProjectionInput {
+                source_id: "mcp.docs_http".to_owned(),
+                display_name: "Docs HTTP".to_owned(),
+                source_kind: "mcp.http".to_owned(),
+                state: "catalog_hidden".to_owned(),
+                reason_code: "mcp.transport.credential_ref_missing".to_owned(),
+                trust_state: Some("needs_review".to_owned()),
+                credential_refs: vec!["credential.mcp.docs".to_owned()],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: Some("evidence_only".to_owned()),
+                latest_evidence: Some("static readiness".to_owned()),
+                next_action: Some("Add credential ref for docs_http.".to_owned()),
+            },
+            EcosystemSourceProjectionInput {
+                source_id: "mcp.docs_sse".to_owned(),
+                display_name: "Docs SSE".to_owned(),
+                source_kind: "mcp.sse".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "mcp.trust.transport_denied".to_owned(),
+                trust_state: Some("blocked".to_owned()),
+                credential_refs: vec![],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: Some("evidence_only".to_owned()),
+                latest_evidence: Some("static readiness".to_owned()),
+                next_action: Some("Review MCP trust policy for docs_sse.".to_owned()),
+            },
+        ],
+        tools: vec![],
+    });
+
+    assert!(!snapshot.ecosystem_ready);
+    assert_eq!(snapshot.mcp_server_count, 2);
+    assert_eq!(snapshot.credential_missing_count, 0);
+    assert_eq!(snapshot.trust_blocked_count, 1);
+    assert_eq!(snapshot.sources[0].source_kind, "mcp.http");
+    assert_eq!(
+        snapshot.sources[0].reason_code,
+        "ecosystem.source.credential.missing"
+    );
+    assert_eq!(
+        snapshot.sources[1].reason_code,
+        "ecosystem.source.trust.blocked"
+    );
+}
+
+#[test]
 fn ecosystem_readiness_reports_side_effect_free_summary() {
     let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
         sources: vec![],
