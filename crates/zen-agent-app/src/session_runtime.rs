@@ -104,6 +104,9 @@ use crate::{
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
+    ecosystem::{
+        build_local_ecosystem_snapshot, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
+    },
     external_source_trust::{
         build_external_source_trust_readiness_input, build_trust_readiness_source,
         ExternalSourceTrustRequirement,
@@ -135,15 +138,15 @@ use crate::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
             build_basic_readiness_snapshot, build_credential_readiness_check,
-            build_external_source_trust_readiness_check, build_hook_lifecycle_readiness_check,
-            build_invalid_mcp_server_static_readiness_input,
+            build_ecosystem_readiness_check, build_external_source_trust_readiness_check,
+            build_hook_lifecycle_readiness_check, build_invalid_mcp_server_static_readiness_input,
             build_mcp_server_static_readiness_input, build_mcp_static_readiness_check,
             build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
             build_prompt_context_readiness_check, build_provider_readiness_check,
             build_readiness_snapshot, build_shell_readiness_check,
             build_skill_lifecycle_readiness_check, build_skill_package_catalog_readiness_check,
             build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            CredentialReadinessInput, CredentialReadinessReferenceInput,
+            CredentialReadinessInput, CredentialReadinessReferenceInput, EcosystemReadinessInput,
             ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
             McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
             McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
@@ -953,6 +956,24 @@ where
             requested_tool_visible,
             requested_tool_conflicted,
             hidden_reason_codes,
+        }));
+        let ecosystem_snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+            sources: Vec::new(),
+            tools: tool_diagnostics
+                .tools
+                .iter()
+                .map(|tool| EcosystemToolProjectionInput {
+                    tool_name: tool.name.clone(),
+                    source_id: tool.source.clone(),
+                    model_visible: tool.model_visible,
+                    reason_code: tool.visibility_reason_code.clone(),
+                    requires_approval: tool.requires_approval_hint,
+                    required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
+                })
+                .collect(),
+        });
+        checks.push(build_ecosystem_readiness_check(EcosystemReadinessInput {
+            snapshot: ecosystem_snapshot,
         }));
         checks.extend(
             self.extensions()

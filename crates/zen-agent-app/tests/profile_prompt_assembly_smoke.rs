@@ -161,6 +161,23 @@ async fn dropped_buffered_and_sealed_evidence_are_not_injected_until_policy_allo
 }
 
 #[tokio::test]
+async fn readiness_includes_ecosystem_local_without_runtime_side_effects() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let ecosystem = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "ecosystem.local")
+        .expect("ecosystem readiness check");
+
+    assert!(ecosystem.message.contains("side_effects=none"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn goal_view_retrieval_prefers_goal_scoped_evidence_over_workspace_fallback() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;

@@ -2,8 +2,8 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    LocalExecutableSourceSnapshot, McpReadinessReasonCode, McpServerReadinessState,
-    ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
+    LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, McpReadinessReasonCode,
+    McpServerReadinessState, ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
 };
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
@@ -216,6 +216,11 @@ pub struct LocalExecutableSourceReadinessInput {
     pub required_env_names: Vec<String>,
     pub required_config_keys: Vec<String>,
     pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcosystemReadinessInput {
+    pub snapshot: LocalEcosystemSnapshot,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1351,6 +1356,67 @@ pub fn build_skill_executable_readiness_check(
             "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         None,
+    )
+}
+
+pub fn build_ecosystem_readiness_check(input: EcosystemReadinessInput) -> ReadinessCheckSnapshot {
+    let snapshot = input.snapshot;
+    let blocking_count =
+        snapshot.invalid_count + snapshot.trust_blocked_count + snapshot.credential_missing_count;
+    let warning_count =
+        snapshot.degraded_count + snapshot.conflicted_count + snapshot.hidden_tool_count;
+
+    let (state, reason_code, next_action) = if blocking_count > 0 {
+        (
+            ReadinessState::Blocked,
+            "readiness.ecosystem.local.blocked",
+            snapshot.next_actions.first().cloned(),
+        )
+    } else if !snapshot.ecosystem_ready || warning_count > 0 {
+        (
+            ReadinessState::Warning,
+            "readiness.ecosystem.local.warning",
+            snapshot.next_actions.first().cloned(),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            "readiness.ecosystem.local.ready",
+            None,
+        )
+    };
+
+    readiness_check(
+        "ecosystem.local",
+        ReadinessCheckCategory::Diagnostics,
+        state,
+        reason_code,
+        format!(
+            "local ecosystem snapshot sources={} visible_tools={} hidden_tools={} side_effects={}",
+            snapshot.source_count,
+            snapshot.visible_tool_count,
+            snapshot.hidden_tool_count,
+            snapshot.side_effects
+        ),
+        serde_json::json!({
+            "ecosystem_ready": snapshot.ecosystem_ready,
+            "source_count": snapshot.source_count,
+            "visible_tool_count": snapshot.visible_tool_count,
+            "hidden_tool_count": snapshot.hidden_tool_count,
+            "mcp_server_count": snapshot.mcp_server_count,
+            "skill_package_count": snapshot.skill_package_count,
+            "plugin_source_count": snapshot.plugin_source_count,
+            "invalid_count": snapshot.invalid_count,
+            "trust_blocked_count": snapshot.trust_blocked_count,
+            "credential_missing_count": snapshot.credential_missing_count,
+            "degraded_count": snapshot.degraded_count,
+            "conflicted_count": snapshot.conflicted_count,
+            "side_effects": snapshot.side_effects,
+            "next_actions": snapshot.next_actions,
+            "sources": snapshot.sources,
+            "tools": snapshot.tools,
+        }),
+        next_action,
     )
 }
 

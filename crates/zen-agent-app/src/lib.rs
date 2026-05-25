@@ -10,7 +10,7 @@ mod learning;
 mod mcp;
 mod memory;
 mod provider_profile;
-mod readiness;
+pub mod readiness;
 mod service_shell;
 mod session;
 mod session_runtime;

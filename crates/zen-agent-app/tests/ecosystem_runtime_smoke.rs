@@ -2,6 +2,9 @@ use zen_agent_app::ecosystem::{
     build_local_ecosystem_snapshot, EcosystemSourceProjectionInput, EcosystemToolProjectionInput,
     LocalEcosystemBuildInput,
 };
+use zen_agent_app::readiness::workflow::{
+    build_ecosystem_readiness_check, EcosystemReadinessInput,
+};
 
 #[test]
 fn local_ecosystem_snapshot_counts_sources_and_hidden_tools() {
@@ -92,4 +95,21 @@ fn local_ecosystem_snapshot_maps_conflicts_to_hidden_tools() {
     assert_eq!(snapshot.conflicted_count, 1);
     assert_eq!(snapshot.tools[0].visibility, "hidden");
     assert_eq!(snapshot.tools[0].reason_code, "ecosystem.catalog.conflict");
+}
+
+#[test]
+fn ecosystem_readiness_reports_side_effect_free_summary() {
+    let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+        sources: vec![],
+        tools: vec![],
+    });
+
+    let check = build_ecosystem_readiness_check(EcosystemReadinessInput { snapshot });
+
+    assert_eq!(check.check_id, "ecosystem.local");
+    assert_eq!(check.state, "ready");
+    assert!(check.message.contains("sources=0"));
+    assert!(check.message.contains("visible_tools=0"));
+    assert!(check.message.contains("side_effects=none"));
+    assert!(check.next_action.is_none());
 }
