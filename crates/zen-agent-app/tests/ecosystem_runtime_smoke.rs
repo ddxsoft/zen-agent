@@ -19,7 +19,10 @@ fn local_ecosystem_snapshot_counts_sources_and_hidden_tools() {
                 trust_state: Some("trusted".to_owned()),
                 credential_refs: vec![],
                 lifecycle_state: Some("enabled".to_owned()),
+                recoverable: false,
+                rollback_posture: Some("none".to_owned()),
                 latest_evidence: Some("static catalog".to_owned()),
+                next_action: None,
             },
             EcosystemSourceProjectionInput {
                 source_id: "plugin.echo".to_owned(),
@@ -30,7 +33,10 @@ fn local_ecosystem_snapshot_counts_sources_and_hidden_tools() {
                 trust_state: Some("blocked".to_owned()),
                 credential_refs: vec!["plugin.echo.token".to_owned()],
                 lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: Some("evidence_only".to_owned()),
                 latest_evidence: Some("readiness".to_owned()),
+                next_action: None,
             },
         ],
         tools: vec![
@@ -79,7 +85,10 @@ fn local_ecosystem_snapshot_maps_conflicts_to_hidden_tools() {
             trust_state: Some("trusted".to_owned()),
             credential_refs: vec![],
             lifecycle_state: Some("enabled".to_owned()),
+            recoverable: false,
+            rollback_posture: Some("none".to_owned()),
             latest_evidence: Some("catalog conflict".to_owned()),
+            next_action: None,
         }],
         tools: vec![EcosystemToolProjectionInput {
             tool_name: "mcp.docs.search".to_owned(),
@@ -95,6 +104,37 @@ fn local_ecosystem_snapshot_maps_conflicts_to_hidden_tools() {
     assert_eq!(snapshot.conflicted_count, 1);
     assert_eq!(snapshot.tools[0].visibility, "hidden");
     assert_eq!(snapshot.tools[0].reason_code, "ecosystem.catalog.conflict");
+}
+
+#[test]
+fn local_ecosystem_marks_degraded_executable_source_recoverable() {
+    let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+        sources: vec![EcosystemSourceProjectionInput {
+            source_id: "plugin.echo".to_owned(),
+            display_name: "Echo Plugin".to_owned(),
+            source_kind: "plugin.local_executable".to_owned(),
+            state: "degraded".to_owned(),
+            reason_code: "executable_source.lifecycle.runtime_degraded".to_owned(),
+            trust_state: Some("trust.plugin.echo".to_owned()),
+            credential_refs: vec!["ECHO_TOKEN".to_owned()],
+            lifecycle_state: Some("degraded".to_owned()),
+            recoverable: true,
+            rollback_posture: Some("recoverable".to_owned()),
+            latest_evidence: Some("executable_source.lifecycle.runtime_degraded".to_owned()),
+            next_action: Some("recover".to_owned()),
+        }],
+        tools: vec![],
+    });
+
+    assert!(!snapshot.ecosystem_ready);
+    assert_eq!(snapshot.degraded_count, 1);
+    assert!(snapshot.sources[0].recoverable);
+    assert_eq!(snapshot.sources[0].rollback_posture, "recoverable");
+    assert_eq!(
+        snapshot.sources[0].latest_evidence.as_deref(),
+        Some("executable_source.lifecycle.runtime_degraded")
+    );
+    assert_eq!(snapshot.sources[0].next_actions, vec!["recover".to_owned()]);
 }
 
 #[test]

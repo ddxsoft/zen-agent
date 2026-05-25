@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use zen_agent_domain::{LocalExecutableSourceSnapshot, ToolSpec};
+use zen_agent_domain::{
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleReasonCode,
+    LocalExecutableSourceSnapshot, ToolSpec,
+};
 use zen_agent_ports::ToolRegistryConflict;
 
 use crate::mcp::diagnostics::{
@@ -9,8 +12,8 @@ use crate::mcp::diagnostics::{
 };
 use crate::task::{
     snapshot::{
-        ExecutableSourceDiagnosticsSnapshot, ToolDiagnosticsEntrySnapshot,
-        ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
+        ExecutableSourceDiagnosticsSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
+        ToolRegistryConflictSnapshot,
     },
     workflow::visible_tools::{VisibleToolDecision, VisibleToolResolution, VISIBLE},
 };
@@ -27,6 +30,7 @@ pub(crate) fn build_tool_diagnostics_snapshot(
         conflicts,
         McpRuntimeDiagnosticsInput::default(),
         Vec::new(),
+        Vec::new(),
     )
 }
 
@@ -36,6 +40,7 @@ pub(crate) fn build_tool_diagnostics_snapshot_with_runtime_evidence(
     conflicts: Vec<ToolRegistryConflict>,
     mut mcp_evidence: McpRuntimeDiagnosticsInput,
     executable_sources: Vec<LocalExecutableSourceSnapshot>,
+    executable_lifecycle_evidence: Vec<ExecutableSourceLifecycleEvidence>,
 ) -> ToolDiagnosticsSnapshot {
     let decisions = visible_resolution
         .decisions
@@ -92,8 +97,11 @@ pub(crate) fn build_tool_diagnostics_snapshot_with_runtime_evidence(
             }
         })
         .collect::<Vec<_>>();
-    let executable_source_diagnostics =
-        build_executable_source_diagnostics_snapshots(executable_sources, &conflicts);
+    let executable_source_diagnostics = build_executable_source_diagnostics_snapshots(
+        executable_sources,
+        &conflicts,
+        executable_lifecycle_evidence,
+    );
     let conflict_snapshots = conflicts
         .clone()
         .into_iter()
@@ -119,10 +127,29 @@ pub(crate) fn build_tool_diagnostics_snapshot_with_runtime_evidence(
 pub(crate) fn build_executable_source_diagnostics_snapshots(
     sources: Vec<LocalExecutableSourceSnapshot>,
     conflicts: &[ToolRegistryConflict],
+    lifecycle_evidence: Vec<ExecutableSourceLifecycleEvidence>,
 ) -> Vec<ExecutableSourceDiagnosticsSnapshot> {
+    let lifecycle_by_source = lifecycle_evidence
+        .into_iter()
+        .map(|evidence| {
+            (
+                (evidence.source_kind.clone(), evidence.source_id.clone()),
+                evidence,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     sources
         .into_iter()
         .map(|source| {
+            let source_kind = source.source_kind.as_str().to_owned();
+            let source_id = source.source_id.clone();
+            let lifecycle = lifecycle_by_source.get(&(source_kind.clone(), source_id.clone()));
+            let recoverable = lifecycle
+                .map(|evidence| {
+                    evidence.reason_code
+                        == ExecutableSourceLifecycleReasonCode::RuntimeDegraded.as_str()
+                })
+                .unwrap_or(false);
             let normalized_tool_names = source
                 .tools
                 .iter()
@@ -158,8 +185,8 @@ pub(crate) fn build_executable_source_diagnostics_snapshots(
                 .collect::<Vec<_>>();
 
             ExecutableSourceDiagnosticsSnapshot {
-                source_kind: source.source_kind.as_str().to_owned(),
-                source_id: source.source_id,
+                source_kind,
+                source_id,
                 source_version: source.source_version,
                 display_name: source.display_name,
                 enabled: source.enabled,
@@ -174,7 +201,17 @@ pub(crate) fn build_executable_source_diagnostics_snapshots(
                 required_config_keys,
                 conflict_tool_names,
                 conflict_source_names,
-                next_action: source.next_action,
+                lifecycle_state: lifecycle.map(|evidence| evidence.next_state.clone()),
+                latest_lifecycle_reason_code: lifecycle
+                    .map(|evidence| evidence.reason_code.clone()),
+                latest_lifecycle_reason: lifecycle.map(|evidence| evidence.reason.clone()),
+                recoverable,
+                rollback_posture: lifecycle
+                    .map(|evidence| evidence.rollback_posture.clone())
+                    .unwrap_or_else(|| "none".to_owned()),
+                next_action: lifecycle
+                    .and_then(|evidence| evidence.next_action.clone())
+                    .or(source.next_action),
             }
         })
         .collect()

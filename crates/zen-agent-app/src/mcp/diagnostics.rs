@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use zen_agent_domain::{
-    McpReadinessReasonCode, McpServerReadinessState, ToolPermissionLevel, ToolSpec,
+    McpReadinessReasonCode, McpServerCheckEvidence, McpServerReadinessState, ToolPermissionLevel,
+    ToolSpec,
 };
 use zen_agent_ports::ToolRegistryConflict;
 
@@ -27,6 +28,7 @@ pub struct McpRuntimeDiagnosticsInput {
     pub registered_tools: Vec<ToolSpec>,
     pub conflicts: Vec<ToolRegistryConflict>,
     pub catalog_sources: Vec<McpCatalogDiagnosticsInput>,
+    pub latest_server_checks: Vec<McpServerCheckEvidence>,
     pub latest_resource_read: Option<McpResourceReadOutcomeSnapshot>,
     pub latest_tool_invoke: Option<McpToolInvokeOutcomeSnapshot>,
 }
@@ -120,7 +122,10 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
         .iter()
         .filter(|conflict| conflict.tool_name.starts_with("mcp."))
         .collect::<Vec<_>>();
-    if server_tool_counts.is_empty() && mcp_conflicts.is_empty() && input.catalog_sources.is_empty()
+    if server_tool_counts.is_empty()
+        && mcp_conflicts.is_empty()
+        && input.catalog_sources.is_empty()
+        && input.latest_server_checks.is_empty()
     {
         return None;
     }
@@ -140,10 +145,16 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
         .into_iter()
         .map(|catalog| (catalog.server_id.clone(), catalog))
         .collect::<BTreeMap<_, _>>();
+    let latest_check_by_server = input
+        .latest_server_checks
+        .into_iter()
+        .map(|check| (check.server_id.clone(), check))
+        .collect::<BTreeMap<_, _>>();
     let server_ids = server_tool_counts
         .keys()
         .chain(conflict_owners.keys())
         .chain(catalog_by_server.keys())
+        .chain(latest_check_by_server.keys())
         .cloned()
         .collect::<BTreeSet<_>>();
 
@@ -151,6 +162,7 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
         .into_iter()
         .map(|server_id| {
             let catalog = catalog_by_server.get(&server_id);
+            let latest_check = latest_check_by_server.get(&server_id);
             let owners = conflict_owners
                 .get(&server_id)
                 .map(|owners| owners.iter().cloned().collect::<Vec<_>>())
@@ -168,11 +180,15 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
                 });
             let reason_code = if has_conflict {
                 Some(McpReadinessReasonCode::CatalogConflict.as_str().to_owned())
+            } else if let Some(latest_check) = latest_check {
+                Some(latest_check.reason_code.clone())
             } else {
                 degraded_reason_code
             };
             let catalog_state = if has_conflict {
                 McpServerReadinessState::Conflicted.as_str().to_owned()
+            } else if let Some(latest_check) = latest_check {
+                latest_check.runtime_state.clone()
             } else {
                 catalog
                     .map(|catalog| catalog.catalog_state.clone())
@@ -180,6 +196,8 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
             };
             let connection_state = if has_conflict {
                 McpServerReadinessState::Conflicted.as_str().to_owned()
+            } else if let Some(latest_check) = latest_check {
+                latest_check.runtime_state.clone()
             } else {
                 catalog
                     .map(|catalog| catalog.connection_state.clone())
@@ -199,6 +217,9 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
                 conflict_owners: owners,
                 reason_code,
                 degraded_reason,
+                latest_check_reason_code: latest_check.map(|check| check.reason_code.clone()),
+                latest_check_message: latest_check.map(|check| check.message.clone()),
+                latest_check_checked_at: latest_check.map(|check| check.checked_at.clone()),
             }
         })
         .collect::<Vec<_>>();

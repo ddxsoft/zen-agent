@@ -7,9 +7,7 @@ use super::snapshot::{
     EcosystemSourceProjectionInput, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
 };
 
-pub fn build_local_ecosystem_snapshot(
-    input: LocalEcosystemBuildInput,
-) -> LocalEcosystemSnapshot {
+pub fn build_local_ecosystem_snapshot(input: LocalEcosystemBuildInput) -> LocalEcosystemSnapshot {
     let source_count = input.sources.len() as u32;
     let visible_tool_count = input.tools.iter().filter(|tool| tool.model_visible).count() as u32;
     let hidden_tool_count = input.tools.len() as u32 - visible_tool_count;
@@ -43,7 +41,12 @@ pub fn build_local_ecosystem_snapshot(
         .sources
         .iter()
         .filter(|source| source_needs_action(source.state.as_str()))
-        .map(|source| format!("Review local ecosystem source {}", source.source_id))
+        .map(|source| {
+            source
+                .next_action
+                .clone()
+                .unwrap_or_else(|| format!("Review local ecosystem source {}", source.source_id))
+        })
         .collect::<Vec<_>>();
 
     let sources = input
@@ -85,10 +88,16 @@ pub fn build_local_ecosystem_snapshot(
 fn build_source_snapshot(input: EcosystemSourceProjectionInput) -> EcosystemSourceSnapshot {
     let mapping = EcosystemReasonMapping::from_source_reason(input.reason_code);
     let next_actions = if source_needs_action(input.state.as_str()) {
-        vec![format!("Review local ecosystem source {}", input.source_id)]
+        vec![input
+            .next_action
+            .clone()
+            .unwrap_or_else(|| format!("Review local ecosystem source {}", input.source_id))]
     } else {
         Vec::new()
     };
+    let rollback_posture = input
+        .rollback_posture
+        .unwrap_or_else(|| EcosystemRollbackPosture::EvidenceOnly.as_str().to_owned());
 
     EcosystemSourceSnapshot {
         source_id: input.source_id,
@@ -100,7 +109,8 @@ fn build_source_snapshot(input: EcosystemSourceProjectionInput) -> EcosystemSour
         trust_state: input.trust_state,
         credential_refs: input.credential_refs,
         lifecycle_state: input.lifecycle_state,
-        rollback_posture: EcosystemRollbackPosture::EvidenceOnly.as_str().to_owned(),
+        recoverable: input.recoverable,
+        rollback_posture,
         latest_evidence: input.latest_evidence,
         next_actions,
     }

@@ -353,9 +353,15 @@ fn coder_mutation_readiness_reports_m3_patch_and_readonly_git_available() -> any
     assert_eq!(check.reason_code, "coder.git.readonly");
     assert!(check.evidence_json.contains("\"edit_available\":true"));
     assert!(check.evidence_json.contains("\"patch_available\":true"));
-    assert!(check.evidence_json.contains("\"git_readonly_available\":true"));
-    assert!(check.evidence_json.contains("\"tool_name\":\"native.fs.patch\""));
-    assert!(check.evidence_json.contains("\"tool_name\":\"native.git.status\""));
+    assert!(check
+        .evidence_json
+        .contains("\"git_readonly_available\":true"));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.fs.patch\""));
+    assert!(check
+        .evidence_json
+        .contains("\"tool_name\":\"native.git.status\""));
     assert_eq!(check.next_action, None);
     Ok(())
 }
@@ -1474,6 +1480,71 @@ async fn diagnostics_reports_mcp_runtime_surface() -> anyhow::Result<()> {
     assert_eq!(mcp.servers[0].tool_count, 1);
     assert_eq!(mcp.latest_resource_read, None);
     assert_eq!(mcp.latest_tool_invoke, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn local_ecosystem_includes_latest_mcp_check_evidence() -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_operator_for_test(
+        unique_workspace("mcp-operator-ecosystem-evidence")?,
+    )
+    .await?;
+
+    let evidence = service.check_mcp_server_for_operator("docs").await?;
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let mcp = diagnostics.mcp_runtime.expect("mcp diagnostics");
+    let docs = mcp
+        .servers
+        .iter()
+        .find(|server| server.server_id == "docs")
+        .expect("docs server diagnostics");
+
+    assert_eq!(
+        docs.latest_check_reason_code.as_deref(),
+        Some("mcp.operator.check.succeeded")
+    );
+    assert_eq!(
+        docs.latest_check_checked_at.as_deref(),
+        Some(evidence.checked_at.as_str())
+    );
+    assert_eq!(docs.connection_state, "ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_diagnostics_include_latest_executable_lifecycle_transition() -> anyhow::Result<()>
+{
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test()
+            .await?;
+    service
+        .extensions()
+        .degrade_executable_source(
+            "plugin.local".to_owned(),
+            "plugin.local.echo".to_owned(),
+            "runtime probe failed".to_owned(),
+        )
+        .await?;
+    let started = service.start_session().await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+    let ecosystem = diagnostics
+        .local_ecosystem
+        .expect("local ecosystem diagnostics");
+    let source = ecosystem
+        .sources
+        .iter()
+        .find(|source| source.source_id == "plugin.local.echo")
+        .expect("plugin executable source");
+
+    assert_eq!(source.lifecycle_state.as_deref(), Some("degraded"));
+    assert!(source.recoverable);
+    assert_eq!(source.rollback_posture, "recoverable");
+    assert_eq!(
+        source.latest_evidence.as_deref(),
+        Some("executable_source.lifecycle.runtime_degraded")
+    );
+    assert_eq!(source.next_actions, vec!["recover".to_owned()]);
     Ok(())
 }
 

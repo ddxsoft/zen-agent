@@ -140,8 +140,7 @@ impl EcosystemReasonMapping {
             "skill.package.disabled" | "executable_source.config.disabled" => {
                 EcosystemReasonCode::SourceConfigDisabled
             }
-            "skill.package.setup_needed"
-            | "executable_source.manifest.missing_tool_metadata" => {
+            "skill.package.setup_needed" | "executable_source.manifest.missing_tool_metadata" => {
                 EcosystemReasonCode::SourceManifestMissingMetadata
             }
             "mcp.config.invalid" | "mcp.static_config.invalid" => {
@@ -151,12 +150,10 @@ impl EcosystemReasonMapping {
             "executable_source.sandbox.missing_capability" => {
                 EcosystemReasonCode::SourceSandboxBlocked
             }
-            "executable_source.approval.required" => {
-                EcosystemReasonCode::SourceApprovalRequired
+            "executable_source.approval.required" => EcosystemReasonCode::SourceApprovalRequired,
+            "mcp.catalog.visible" | "skill.package.ready" | "executable_source.catalog.visible" => {
+                EcosystemReasonCode::CatalogVisible
             }
-            "mcp.catalog.visible"
-            | "skill.package.ready"
-            | "executable_source.catalog.visible" => EcosystemReasonCode::CatalogVisible,
             _ => EcosystemReasonCode::RuntimeDegraded,
         };
         Self {
@@ -220,6 +217,7 @@ pub struct EcosystemSourceSnapshot {
     pub trust_state: Option<String>,
     pub credential_refs: Vec<String>,
     pub lifecycle_state: Option<String>,
+    pub recoverable: bool,
     pub rollback_posture: String,
     pub latest_evidence: Option<String>,
     pub next_actions: Vec<String>,

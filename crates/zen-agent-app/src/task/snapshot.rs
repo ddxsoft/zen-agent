@@ -92,6 +92,11 @@ pub struct ExecutableSourceDiagnosticsSnapshot {
     pub required_config_keys: Vec<String>,
     pub conflict_tool_names: Vec<String>,
     pub conflict_source_names: Vec<String>,
+    pub lifecycle_state: Option<String>,
+    pub latest_lifecycle_reason_code: Option<String>,
+    pub latest_lifecycle_reason: Option<String>,
+    pub recoverable: bool,
+    pub rollback_posture: String,
     pub next_action: Option<String>,
 }
 

@@ -57,15 +57,15 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
-    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
-    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
-    PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
-    SkillCandidateStorePort, SkillPackageExportRequest, SkillPackageStateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
+    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
     ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
@@ -106,7 +106,8 @@ use crate::{
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
     ecosystem::{
-        build_local_ecosystem_snapshot, EcosystemToolProjectionInput, LocalEcosystemBuildInput,
+        build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
+        EcosystemToolProjectionInput, LocalEcosystemBuildInput,
     },
     external_source_trust::{
         build_external_source_trust_readiness_input, build_trust_readiness_source,
@@ -781,20 +782,48 @@ where
 
     async fn inspect_tool_diagnostics_with_mcp_evidence(
         &self,
-        mcp_evidence: McpRuntimeDiagnosticsInput,
+        mut mcp_evidence: McpRuntimeDiagnosticsInput,
     ) -> Result<ToolDiagnosticsSnapshot> {
         let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
         let visible_resolution = self
             .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
             .await?;
         let conflicts = self.tool_registry.list_conflicts().await?;
-        let executable_sources = self.extension_catalog.list_local_executable_sources().await?;
+        let executable_sources = self
+            .extension_catalog
+            .list_local_executable_sources()
+            .await?;
+        let workspace_id = build_bootstrap_workspace();
+        if let Some(store) = self.mcp_operator_store_ref() {
+            for config in &self.mcp_operator_config_catalog_ref().configs {
+                if let Some(evidence) = store
+                    .latest_mcp_server_check_evidence(&workspace_id, &config.server_id)
+                    .await?
+                {
+                    mcp_evidence.latest_server_checks.push(evidence);
+                }
+            }
+        }
+        let executable_lifecycle_evidence =
+            if let Some(store) = self.executable_source_lifecycle_store_ref() {
+                store
+                    .list_executable_source_lifecycle_evidence(ExecutableSourceLifecycleQuery {
+                        workspace_id,
+                        source_kind: None,
+                        source_id: None,
+                        limit: 500,
+                    })
+                    .await?
+            } else {
+                Vec::new()
+            };
         Ok(build_tool_diagnostics_snapshot_with_runtime_evidence(
             registered_tools,
             visible_resolution,
             conflicts,
             mcp_evidence,
             executable_sources,
+            executable_lifecycle_evidence,
         ))
     }
 
@@ -7808,27 +7837,46 @@ where
             })
             .await
             .ok();
-        let local_ecosystem = tool_diagnostics
-            .as_ref()
-            .map(|tool_diagnostics| {
-                build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
-                    sources: Vec::new(),
-                    tools: tool_diagnostics
-                        .tools
-                        .iter()
-                        .map(|tool| EcosystemToolProjectionInput {
-                            tool_name: tool.name.clone(),
-                            source_id: tool.source.clone(),
-                            model_visible: tool.model_visible,
-                            reason_code: tool.visibility_reason_code.clone(),
-                            requires_approval: tool.requires_approval_hint,
-                            required_sandbox_capabilities: tool
-                                .required_sandbox_capabilities
-                                .clone(),
-                        })
-                        .collect(),
-                })
-            });
+        let local_ecosystem = tool_diagnostics.as_ref().map(|tool_diagnostics| {
+            build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+                sources: tool_diagnostics
+                    .executable_sources
+                    .iter()
+                    .map(|source| EcosystemSourceProjectionInput {
+                        source_id: source.source_id.clone(),
+                        display_name: source.display_name.clone(),
+                        source_kind: source.source_kind.clone(),
+                        state: source
+                            .lifecycle_state
+                            .clone()
+                            .unwrap_or_else(|| source.state.clone()),
+                        reason_code: source
+                            .latest_lifecycle_reason_code
+                            .clone()
+                            .unwrap_or_else(|| source.reason_code.clone()),
+                        trust_state: source.trust_policy_ref.clone(),
+                        credential_refs: source.required_env_names.clone(),
+                        lifecycle_state: source.lifecycle_state.clone(),
+                        recoverable: source.recoverable,
+                        rollback_posture: Some(source.rollback_posture.clone()),
+                        latest_evidence: source.latest_lifecycle_reason_code.clone(),
+                        next_action: source.next_action.clone(),
+                    })
+                    .collect(),
+                tools: tool_diagnostics
+                    .tools
+                    .iter()
+                    .map(|tool| EcosystemToolProjectionInput {
+                        tool_name: tool.name.clone(),
+                        source_id: tool.source.clone(),
+                        model_visible: tool.model_visible,
+                        reason_code: tool.visibility_reason_code.clone(),
+                        requires_approval: tool.requires_approval_hint,
+                        required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
+                    })
+                    .collect(),
+            })
+        });
 
         Ok(SessionDiagnosticsSnapshot {
             session,

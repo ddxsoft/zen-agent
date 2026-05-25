@@ -14,7 +14,10 @@ pub struct EcosystemSourceProjectionInput {
     pub trust_state: Option<String>,
     pub credential_refs: Vec<String>,
     pub lifecycle_state: Option<String>,
+    pub recoverable: bool,
+    pub rollback_posture: Option<String>,
     pub latest_evidence: Option<String>,
+    pub next_action: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

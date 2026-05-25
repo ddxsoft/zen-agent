@@ -24,6 +24,9 @@ pub struct McpServerDiagnosticsSnapshot {
     pub conflict_owners: Vec<String>,
     pub reason_code: Option<String>,
     pub degraded_reason: Option<String>,
+    pub latest_check_reason_code: Option<String>,
+    pub latest_check_message: Option<String>,
+    pub latest_check_checked_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

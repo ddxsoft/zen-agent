@@ -1,7 +1,7 @@
 use zen_agent_domain::{
-    EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture,
-    EcosystemSourceKind, EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot,
-    EcosystemToolVisibility, LocalEcosystemSnapshot,
+    EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
+    EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot, EcosystemToolVisibility,
+    LocalEcosystemSnapshot,
 };
 
 #[test]
@@ -22,7 +22,10 @@ fn ecosystem_vocabulary_string_values_are_stable() {
 
     assert_eq!(EcosystemSourceState::Configured.as_str(), "configured");
     assert_eq!(EcosystemSourceState::Disabled.as_str(), "disabled");
-    assert_eq!(EcosystemSourceState::InvalidConfig.as_str(), "invalid_config");
+    assert_eq!(
+        EcosystemSourceState::InvalidConfig.as_str(),
+        "invalid_config"
+    );
     assert_eq!(
         EcosystemSourceState::InvalidManifest.as_str(),
         "invalid_manifest"
@@ -33,13 +36,22 @@ fn ecosystem_vocabulary_string_values_are_stable() {
         EcosystemSourceState::CredentialMissing.as_str(),
         "credential_missing"
     );
-    assert_eq!(EcosystemSourceState::SandboxBlocked.as_str(), "sandbox_blocked");
+    assert_eq!(
+        EcosystemSourceState::SandboxBlocked.as_str(),
+        "sandbox_blocked"
+    );
     assert_eq!(
         EcosystemSourceState::ApprovalRequired.as_str(),
         "approval_required"
     );
-    assert_eq!(EcosystemSourceState::CatalogVisible.as_str(), "catalog_visible");
-    assert_eq!(EcosystemSourceState::CatalogHidden.as_str(), "catalog_hidden");
+    assert_eq!(
+        EcosystemSourceState::CatalogVisible.as_str(),
+        "catalog_visible"
+    );
+    assert_eq!(
+        EcosystemSourceState::CatalogHidden.as_str(),
+        "catalog_hidden"
+    );
     assert_eq!(EcosystemSourceState::Degraded.as_str(), "degraded");
     assert_eq!(EcosystemSourceState::Conflicted.as_str(), "conflicted");
     assert_eq!(EcosystemSourceState::Recoverable.as_str(), "recoverable");
@@ -118,8 +130,14 @@ fn ecosystem_vocabulary_string_values_are_stable() {
         "ecosystem.rollback.blocked"
     );
 
-    assert_eq!(EcosystemRollbackPosture::Unavailable.as_str(), "unavailable");
-    assert_eq!(EcosystemRollbackPosture::EvidenceOnly.as_str(), "evidence_only");
+    assert_eq!(
+        EcosystemRollbackPosture::Unavailable.as_str(),
+        "unavailable"
+    );
+    assert_eq!(
+        EcosystemRollbackPosture::EvidenceOnly.as_str(),
+        "evidence_only"
+    );
     assert_eq!(EcosystemRollbackPosture::Available.as_str(), "available");
     assert_eq!(EcosystemRollbackPosture::Blocked.as_str(), "blocked");
 }
@@ -191,6 +209,7 @@ fn ecosystem_snapshot_serializes_stable_fields() {
             trust_state: Some("blocked".to_owned()),
             credential_refs: vec!["mcp.docs.token".to_owned()],
             lifecycle_state: Some("configured".to_owned()),
+            recoverable: false,
             rollback_posture: EcosystemRollbackPosture::EvidenceOnly.as_str().to_owned(),
             latest_evidence: Some("readiness static check".to_owned()),
             next_actions: vec!["review trust policy".to_owned()],
