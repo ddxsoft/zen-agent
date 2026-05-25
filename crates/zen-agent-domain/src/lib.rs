@@ -77,16 +77,17 @@ pub use ecosystem::{
     LocalEcosystemSnapshot,
 };
 pub use extensions::{
-    ExtensionAccessMode, GatewayDescriptor, LocalExecutableEntrypointRef,
-    LocalExecutableSourceSnapshot, LocalExecutableToolManifestSnapshot, PluginDescriptor,
-    SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnosticReasonCode,
-    SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnosticStatus, SkillAuthoringDiagnostics,
-    SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
-    SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
-    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
-    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
-    SkillPackageStateRecord,
+    ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot, ExtensionAccessMode,
+    GatewayDescriptor, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity,
+    SkillAuthoringDiagnosticStatus, SkillAuthoringDiagnostics, SkillContextBlock, SkillDescriptor,
+    SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
+    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
 };
 pub use external_source_trust::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,

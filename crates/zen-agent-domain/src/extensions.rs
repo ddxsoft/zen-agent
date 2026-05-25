@@ -105,6 +105,87 @@ pub struct LocalExecutableSourceSnapshot {
     pub next_action: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutableSourceLifecycleAction {
+    Enable,
+    Disable,
+    Degrade,
+    Recover,
+    RecordRollback,
+}
+
+impl ExecutableSourceLifecycleAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+            Self::Degrade => "degrade",
+            Self::Recover => "recover",
+            Self::RecordRollback => "record_rollback",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExecutableSourceLifecycleReasonCode {
+    OperatorEnabled,
+    OperatorDisabled,
+    RuntimeDegraded,
+    RuntimeRecovered,
+    RollbackEvidenceRecorded,
+    RollbackBlocked,
+    ManifestDigestChanged,
+}
+
+impl ExecutableSourceLifecycleReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OperatorEnabled => "executable_source.lifecycle.operator_enabled",
+            Self::OperatorDisabled => "executable_source.lifecycle.operator_disabled",
+            Self::RuntimeDegraded => "executable_source.lifecycle.runtime_degraded",
+            Self::RuntimeRecovered => "executable_source.lifecycle.runtime_recovered",
+            Self::RollbackEvidenceRecorded => {
+                "executable_source.lifecycle.rollback_evidence_recorded"
+            }
+            Self::RollbackBlocked => "executable_source.lifecycle.rollback_blocked",
+            Self::ManifestDigestChanged => "executable_source.lifecycle.manifest_digest_changed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutableSourceLifecycleEvidence {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub source_kind: String,
+    pub source_id: String,
+    pub tool_names: Vec<String>,
+    pub action: String,
+    pub previous_state: String,
+    pub next_state: String,
+    pub reason_code: String,
+    pub reason: String,
+    pub operator_intent_id: Option<String>,
+    pub trust_state: Option<String>,
+    pub credential_refs: Vec<String>,
+    pub manifest_digest: String,
+    pub tool_metadata_digest: String,
+    pub rollback_posture: String,
+    pub next_action: Option<String>,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExecutableSourceLifecycleSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub state: String,
+    pub recoverable: bool,
+    pub rollback_posture: String,
+    pub latest_transition: Option<ExecutableSourceLifecycleEvidence>,
+    pub next_action: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillContextBlock {
     pub title: String,
