@@ -57,16 +57,16 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
-    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookLifecycleReadinessQuery, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
+    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
+    PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
+    SkillCandidateStorePort, SkillPackageExportRequest, SkillPackageStateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -459,6 +459,18 @@ impl std::fmt::Debug for OptionalMcpOperatorStore {
 }
 
 #[derive(Clone, Default)]
+struct OptionalExecutableSourceLifecycleStore(Option<Arc<dyn ExecutableSourceLifecycleStorePort>>);
+
+impl std::fmt::Debug for OptionalExecutableSourceLifecycleStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalExecutableSourceLifecycleStore")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
 struct OptionalExternalSourceTrustPolicyStore(Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>);
 
 impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
@@ -552,6 +564,7 @@ pub struct SessionRuntimeAppService<
     mcp_client: OptionalMcpClient,
     mcp_operator_store: OptionalMcpOperatorStore,
     mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    executable_source_lifecycle_store: OptionalExecutableSourceLifecycleStore,
     external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
     hook_registry: OptionalHookRegistry,
     hook_lifecycle_observer: OptionalHookLifecycleObserver,
@@ -624,6 +637,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             mcp_client: OptionalMcpClient::default(),
             mcp_operator_store: OptionalMcpOperatorStore::default(),
             mcp_operator_config_catalog: McpOperatorConfigCatalogInput::default(),
+            executable_source_lifecycle_store: OptionalExecutableSourceLifecycleStore::default(),
             external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore::default(),
             hook_registry: OptionalHookRegistry::default(),
             hook_lifecycle_observer: OptionalHookLifecycleObserver::default(),
@@ -650,6 +664,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         catalog: McpOperatorConfigCatalogInput,
     ) -> Self {
         self.mcp_operator_config_catalog = catalog;
+        self
+    }
+
+    pub fn with_executable_source_lifecycle_store(
+        mut self,
+        store: Arc<dyn ExecutableSourceLifecycleStorePort>,
+    ) -> Self {
+        self.executable_source_lifecycle_store =
+            OptionalExecutableSourceLifecycleStore(Some(store));
         self
     }
 
@@ -702,6 +725,12 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 
     pub(crate) fn mcp_operator_config_catalog_ref(&self) -> &McpOperatorConfigCatalogInput {
         &self.mcp_operator_config_catalog
+    }
+
+    pub(crate) fn executable_source_lifecycle_store_ref(
+        &self,
+    ) -> Option<&dyn ExecutableSourceLifecycleStorePort> {
+        self.executable_source_lifecycle_store.0.as_deref()
     }
 }
 

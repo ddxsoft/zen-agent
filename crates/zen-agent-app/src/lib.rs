@@ -79,6 +79,7 @@ pub use channel::snapshot::{
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
 };
+pub use extensions::lifecycle::ExecutableSourceRollbackEvidenceRequest;
 pub use extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot,
     SkillPackageReadinessPackageSnapshot, SkillPackageReadinessSnapshot, SkillSnapshot,
@@ -1172,7 +1173,8 @@ Use this fixture only for bounded local executable smoke tests.
         package_dir,
         PersonalBudgetLimit::session_tool_units(16),
     )
-    .with_external_source_trust_policy_store(Arc::new(store.clone())))
+    .with_external_source_trust_policy_store(Arc::new(store.clone()))
+    .with_executable_source_lifecycle_store(Arc::new(store.clone())))
 }
 
 async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
@@ -1222,7 +1224,8 @@ async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test
         workspace_root,
         PersonalBudgetLimit::session_tool_units(16),
     )
-    .with_external_source_trust_policy_store(Arc::new(store.clone())))
+    .with_external_source_trust_policy_store(Arc::new(store.clone()))
+    .with_executable_source_lifecycle_store(Arc::new(store.clone())))
 }
 
 pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(

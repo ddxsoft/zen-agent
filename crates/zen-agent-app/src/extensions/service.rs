@@ -1,29 +1,38 @@
 use anyhow::{anyhow, Result};
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
-use zen_agent_domain::{SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId};
+use zen_agent_domain::{
+    ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot,
+    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
+};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExecutableSourceLifecycleQuery,
+    ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
+    LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
+    SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
     build_bootstrap_workspace,
     extensions::{
+        lifecycle::{
+            build_executable_source_lifecycle_evidence, build_executable_source_lifecycle_snapshot,
+            ensure_recoverable_manifest, overlay_executable_lifecycle_on_sources,
+            ExecutableSourceRollbackEvidenceRequest,
+        },
         snapshot::{
             ExtensionsCatalogSnapshot, SkillPackageExplanationSnapshot,
             SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
             SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
         workflow::{
-            build_skill_authoring_diagnostics_snapshot,
-            build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
-            build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
+            build_skill_authoring_diagnostics_snapshot, build_skill_package_inspect_snapshot,
+            build_skill_package_readiness_snapshot, build_skill_package_state_snapshot,
+            build_skill_package_summary_snapshot,
             overlay_skill_package_state_on_executable_sources, runtime_state_from_snapshot,
             state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
@@ -344,6 +353,149 @@ where
         ])
     }
 
+    pub async fn list_executable_source_lifecycles(
+        &self,
+    ) -> Result<Vec<ExecutableSourceLifecycleSnapshot>> {
+        let sources = self
+            .local_executable_sources_with_lifecycle_overlay()
+            .await?;
+        let store = self.executable_lifecycle_store()?;
+        let workspace_id = operator_workspace_id();
+        let mut snapshots = Vec::new();
+        for source in sources {
+            let latest = store
+                .latest_executable_source_lifecycle_evidence(
+                    &workspace_id,
+                    source.source_kind.as_str(),
+                    &source.source_id,
+                )
+                .await?;
+            snapshots.push(build_executable_source_lifecycle_snapshot(&source, latest));
+        }
+        snapshots.sort_by(|left, right| {
+            (left.source_kind.as_str(), left.source_id.as_str())
+                .cmp(&(right.source_kind.as_str(), right.source_id.as_str()))
+        });
+        Ok(snapshots)
+    }
+
+    pub async fn inspect_executable_source_lifecycle(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleSnapshot> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let latest = self
+            .executable_lifecycle_store()?
+            .latest_executable_source_lifecycle_evidence(
+                &operator_workspace_id(),
+                &source_kind,
+                &source_id,
+            )
+            .await?;
+        Ok(build_executable_source_lifecycle_snapshot(&source, latest))
+    }
+
+    pub async fn enable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Enable,
+            ExecutableSourceLifecycleReasonCode::OperatorEnabled,
+            "operator enabled executable source".to_owned(),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub async fn disable_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: Option<String>,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Disable,
+            ExecutableSourceLifecycleReasonCode::OperatorDisabled,
+            reason.unwrap_or_else(|| "operator disabled executable source".to_owned()),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub async fn degrade_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+        reason: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Degrade,
+            ExecutableSourceLifecycleReasonCode::RuntimeDegraded,
+            reason,
+            "recoverable".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub async fn recover_executable_source(
+        &self,
+        source_kind: String,
+        source_id: String,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let latest = self
+            .executable_lifecycle_store()?
+            .latest_executable_source_lifecycle_evidence(
+                &operator_workspace_id(),
+                &source_kind,
+                &source_id,
+            )
+            .await?;
+        ensure_recoverable_manifest(&source, latest.as_ref())?;
+        self.record_executable_source_lifecycle_transition(
+            source_kind,
+            source_id,
+            ExecutableSourceLifecycleAction::Recover,
+            ExecutableSourceLifecycleReasonCode::RuntimeRecovered,
+            "runtime recovered and manifest digest is unchanged".to_owned(),
+            "none".to_owned(),
+            None,
+        )
+        .await
+    }
+
+    pub async fn record_executable_source_rollback_evidence(
+        &self,
+        request: ExecutableSourceRollbackEvidenceRequest,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        self.record_executable_source_lifecycle_transition(
+            request.source_kind,
+            request.source_id,
+            ExecutableSourceLifecycleAction::RecordRollback,
+            ExecutableSourceLifecycleReasonCode::RollbackEvidenceRecorded,
+            request.reason,
+            request.rollback_posture,
+            request.operator_intent_id,
+        )
+        .await
+    }
+
     async fn set_skill_package_state(
         &self,
         skill_name: String,
@@ -386,6 +538,114 @@ where
             .get_skill_package_state(&operator_workspace_id(), skill_name)
             .await?;
         Ok(build_skill_package_state_snapshot(record, skill_name))
+    }
+
+    async fn record_executable_source_lifecycle_transition(
+        &self,
+        source_kind: String,
+        source_id: String,
+        action: ExecutableSourceLifecycleAction,
+        reason_code: ExecutableSourceLifecycleReasonCode,
+        reason: String,
+        rollback_posture: String,
+        operator_intent_id: Option<String>,
+    ) -> Result<ExecutableSourceLifecycleEvidence> {
+        let source = self
+            .require_local_executable_source(&source_kind, &source_id)
+            .await?;
+        let store = self.executable_lifecycle_store()?;
+        let workspace_id = operator_workspace_id();
+        let previous = store
+            .latest_executable_source_lifecycle_evidence(&workspace_id, &source_kind, &source_id)
+            .await?;
+        let evidence = build_executable_source_lifecycle_evidence(
+            workspace_id.0,
+            &source,
+            previous.as_ref(),
+            action,
+            reason_code,
+            reason,
+            operator_intent_id,
+            rollback_posture,
+        )?;
+        store
+            .record_executable_source_lifecycle_evidence(evidence.clone())
+            .await?;
+        Ok(evidence)
+    }
+
+    async fn require_local_executable_source(
+        &self,
+        source_kind: &str,
+        source_id: &str,
+    ) -> Result<zen_agent_domain::LocalExecutableSourceSnapshot> {
+        self.local_executable_sources_without_lifecycle_overlay()
+            .await?
+            .into_iter()
+            .find(|source| {
+                source.source_kind.as_str() == source_kind && source.source_id == source_id
+            })
+            .ok_or_else(|| anyhow!("local executable source not found: {source_kind}/{source_id}"))
+    }
+
+    async fn local_executable_sources_without_lifecycle_overlay(
+        &self,
+    ) -> Result<Vec<zen_agent_domain::LocalExecutableSourceSnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let states = state_records_by_skill_name(
+            self.runtime
+                .skill_package_state_store_ref()
+                .list_skill_package_states(&workspace_id)
+                .await?,
+        );
+        Ok(overlay_skill_package_state_on_executable_sources(
+            self.runtime
+                .extension_catalog_ref()
+                .list_local_executable_sources()
+                .await?,
+            &states,
+        ))
+    }
+
+    async fn local_executable_sources_with_lifecycle_overlay(
+        &self,
+    ) -> Result<Vec<zen_agent_domain::LocalExecutableSourceSnapshot>> {
+        let workspace_id = operator_workspace_id();
+        let sources = self
+            .local_executable_sources_without_lifecycle_overlay()
+            .await?;
+        let Some(store) = self.runtime.executable_source_lifecycle_store_ref() else {
+            return Ok(sources);
+        };
+        let evidence = store
+            .list_executable_source_lifecycle_evidence(ExecutableSourceLifecycleQuery {
+                workspace_id,
+                source_kind: None,
+                source_id: None,
+                limit: 500,
+            })
+            .await?;
+        let latest_by_source = evidence
+            .into_iter()
+            .map(|evidence| {
+                (
+                    (evidence.source_kind.clone(), evidence.source_id.clone()),
+                    evidence,
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        Ok(overlay_executable_lifecycle_on_sources(
+            sources,
+            &latest_by_source,
+        ))
+    }
+
+    fn executable_lifecycle_store(
+        &self,
+    ) -> Result<&dyn zen_agent_ports::ExecutableSourceLifecycleStorePort> {
+        self.runtime
+            .executable_source_lifecycle_store_ref()
+            .ok_or_else(|| anyhow!("executable source lifecycle store is not configured"))
     }
 }
 
