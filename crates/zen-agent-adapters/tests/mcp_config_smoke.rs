@@ -42,7 +42,7 @@ read_only = true
 }
 
 #[test]
-fn mcp_config_loader_rejects_non_stdio_and_non_read_only_servers() -> Result<()> {
+fn mcp_config_loader_rejects_unsupported_transport_and_non_read_only_stdio_servers() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");
     fs::create_dir_all(&mcp_dir)?;
@@ -52,7 +52,7 @@ fn mcp_config_loader_rejects_non_stdio_and_non_read_only_servers() -> Result<()>
 server_id = "bad"
 display_name = "Bad Server"
 enabled = true
-transport = "http"
+transport = "websocket"
 command = "node"
 args = []
 timeout_secs = 8
@@ -65,8 +65,183 @@ read_only = false
 
     assert!(report.configs.is_empty());
     assert_eq!(report.errors.len(), 1);
-    assert_eq!(report.errors[0].reason_code, "mcp.config.invalid_transport");
-    assert!(report.errors[0].message.contains("stdio"));
+    assert_eq!(report.errors[0].reason_code, "mcp.transport.unsupported");
+    assert!(report.errors[0].message.contains("unsupported mcp transport"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_accepts_https_server_with_names_only_refs() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs-http.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+credential_ref = "credential.mcp.docs"
+header_ref_names = ["Authorization"]
+timeout_secs = 8
+connect_timeout_secs = 3
+request_timeout_secs = 8
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["search_"]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    let config = &report.configs[0];
+    assert_eq!(config.server_id, "docs_http");
+    assert_eq!(config.transport, "http");
+    assert_eq!(
+        config.endpoint_url.as_deref(),
+        Some("https://mcp.example.test/rpc")
+    );
+    assert_eq!(config.credential_ref.as_deref(), Some("credential.mcp.docs"));
+    assert_eq!(config.header_ref_names, vec!["Authorization".to_owned()]);
+    assert!(!format!("{config:?}").contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_accepts_sse_server_with_bounded_timeouts() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("docs-sse.toml"),
+        r#"
+server_id = "docs_sse"
+display_name = "Docs SSE"
+enabled = true
+transport = "sse"
+endpoint_url = "https://mcp.example.test/events"
+credential_ref = "credential.mcp.docs"
+header_ref_names = ["Authorization"]
+timeout_secs = 8
+connect_timeout_secs = 3
+request_timeout_secs = 8
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["search_"]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    assert_eq!(report.configs[0].transport, "sse");
+    assert_eq!(report.configs[0].max_response_bytes, 65536);
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_public_http_without_tls() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("plain-http.toml"),
+        r#"
+server_id = "plain_http"
+enabled = true
+transport = "http"
+endpoint_url = "http://mcp.example.test/rpc"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].reason_code, "mcp.transport.tls_required");
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_localhost_without_explicit_allow() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("local.toml"),
+        r#"
+server_id = "local_http"
+enabled = true
+transport = "http"
+endpoint_url = "http://localhost:8080/rpc"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].reason_code, "mcp.transport.localhost_denied");
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_missing_endpoint_and_secret_like_refs() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("missing-endpoint.toml"),
+        r#"
+server_id = "missing_endpoint"
+enabled = true
+transport = "http"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    fs::write(
+        mcp_dir.join("secret-ref.toml"),
+        r#"
+server_id = "secret_ref"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+credential_ref = "sk-live-secret"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 2);
+    assert_eq!(
+        report.errors[0].reason_code,
+        "mcp.transport.endpoint.invalid"
+    );
+    assert_eq!(
+        report.errors[1].reason_code,
+        "mcp.transport.credential_ref_missing"
+    );
     Ok(())
 }
 

@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
-use zen_agent_domain::McpServerId;
+use zen_agent_domain::{McpServerId, McpTransport};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerConfig {
@@ -10,11 +10,18 @@ pub struct McpServerConfig {
     pub display_name: String,
     pub enabled: bool,
     pub transport: String,
-    pub command: String,
+    pub command: Option<String>,
+    pub endpoint_url: Option<String>,
     pub args: Vec<String>,
     pub working_dir: Option<String>,
     pub env_keys: Vec<String>,
+    pub credential_ref: Option<String>,
+    pub header_ref_names: Vec<String>,
     pub timeout_secs: u64,
+    pub connect_timeout_secs: u64,
+    pub request_timeout_secs: u64,
+    pub max_response_bytes: u64,
+    pub allow_localhost: bool,
     pub startup_policy: String,
     pub allowed_tool_name_prefixes: Vec<String>,
     pub allowed_resource_uri_prefixes: Vec<String>,
@@ -41,11 +48,18 @@ struct RawMcpServerConfig {
     display_name: Option<String>,
     enabled: Option<bool>,
     transport: String,
-    command: String,
+    command: Option<String>,
+    endpoint_url: Option<String>,
     args: Option<Vec<String>>,
     working_dir: Option<String>,
     env_keys: Option<Vec<String>>,
+    credential_ref: Option<String>,
+    header_ref_names: Option<Vec<String>>,
     timeout_secs: Option<u64>,
+    connect_timeout_secs: Option<u64>,
+    request_timeout_secs: Option<u64>,
+    max_response_bytes: Option<u64>,
+    allow_localhost: Option<bool>,
     startup_policy: Option<String>,
     allowed_tool_name_prefixes: Option<Vec<String>>,
     allowed_resource_uri_prefixes: Option<Vec<String>>,
@@ -96,30 +110,84 @@ pub fn load_mcp_server_configs_from_dir(path: &Path) -> Result<McpConfigLoadRepo
 fn load_one(path: &Path) -> Result<McpServerConfig> {
     let raw: RawMcpServerConfig = toml::from_str(&fs::read_to_string(path)?)?;
     McpServerId::new(raw.server_id.clone())?;
-    if raw.transport != "stdio" {
-        return Err(anyhow!("mcp transport must be stdio in v0.6.2 M1"));
-    }
+    let transport = McpTransport::parse(&raw.transport)?;
     if raw.read_only != Some(true) {
-        return Err(anyhow!("mcp read_only must be true in v0.6.2"));
-    }
-    if raw.command.trim().is_empty() {
-        return Err(anyhow!("mcp command must not be empty"));
+        return Err(anyhow!("mcp read_only must be true"));
     }
     let timeout_secs = raw.timeout_secs.unwrap_or(8);
     if timeout_secs == 0 || timeout_secs > 60 {
         return Err(anyhow!("mcp timeout_secs must be between 1 and 60"));
+    }
+    let connect_timeout_secs = raw.connect_timeout_secs.unwrap_or(timeout_secs.min(8));
+    if connect_timeout_secs == 0 || connect_timeout_secs > timeout_secs {
+        return Err(anyhow!(
+            "mcp connect_timeout_secs must be between 1 and timeout_secs"
+        ));
+    }
+    let request_timeout_secs = raw.request_timeout_secs.unwrap_or(timeout_secs);
+    if request_timeout_secs == 0 || request_timeout_secs > 60 {
+        return Err(anyhow!("mcp request_timeout_secs must be between 1 and 60"));
+    }
+    let max_response_bytes = raw.max_response_bytes.unwrap_or(1_048_576);
+    if max_response_bytes == 0 || max_response_bytes > 10_485_760 {
+        return Err(anyhow!(
+            "mcp max_response_bytes must be between 1 and 10485760"
+        ));
+    }
+
+    let mut command = None;
+    let mut endpoint_url = None;
+    match transport {
+        McpTransport::Stdio => {
+            let raw_command = raw
+                .command
+                .clone()
+                .ok_or_else(|| anyhow!("mcp command must not be empty"))?;
+            if raw_command.trim().is_empty() {
+                return Err(anyhow!("mcp command must not be empty"));
+            }
+            command = Some(raw_command);
+        }
+        McpTransport::Http | McpTransport::Sse => {
+            endpoint_url = Some(validate_remote_endpoint(
+                transport.as_str(),
+                raw.endpoint_url.as_deref(),
+                raw.allow_localhost.unwrap_or(false),
+            )?);
+            if raw.credential_ref.as_deref().is_some_and(looks_secret_like)
+                || raw
+                    .header_ref_names
+                    .iter()
+                    .flatten()
+                    .any(|value| looks_secret_like(value))
+                || raw
+                    .env_keys
+                    .iter()
+                    .flatten()
+                    .any(|value| looks_secret_like(value))
+            {
+                return Err(anyhow!("mcp credential refs must be names only"));
+            }
+        }
     }
 
     Ok(McpServerConfig {
         server_id: raw.server_id,
         display_name: raw.display_name.unwrap_or_else(|| "MCP Server".to_owned()),
         enabled: raw.enabled.unwrap_or(true),
-        transport: raw.transport,
-        command: raw.command,
+        transport: transport.as_str().to_owned(),
+        command,
+        endpoint_url,
         args: raw.args.unwrap_or_default(),
         working_dir: raw.working_dir,
         env_keys: raw.env_keys.unwrap_or_default(),
+        credential_ref: raw.credential_ref,
+        header_ref_names: raw.header_ref_names.unwrap_or_default(),
         timeout_secs,
+        connect_timeout_secs,
+        request_timeout_secs,
+        max_response_bytes,
+        allow_localhost: raw.allow_localhost.unwrap_or(false),
         startup_policy: raw.startup_policy.unwrap_or_else(|| "manual".to_owned()),
         allowed_tool_name_prefixes: raw.allowed_tool_name_prefixes.unwrap_or_default(),
         allowed_resource_uri_prefixes: raw.allowed_resource_uri_prefixes.unwrap_or_default(),
@@ -128,8 +196,16 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
 }
 
 fn classify_config_error(message: &str) -> &'static str {
-    if message.contains("transport") {
-        "mcp.config.invalid_transport"
+    if message.contains("unsupported mcp transport") {
+        "mcp.transport.unsupported"
+    } else if message.contains("requires TLS") {
+        "mcp.transport.tls_required"
+    } else if message.contains("localhost") {
+        "mcp.transport.localhost_denied"
+    } else if message.contains("endpoint_url") {
+        "mcp.transport.endpoint.invalid"
+    } else if message.contains("credential refs") {
+        "mcp.transport.credential_ref_missing"
     } else if message.contains("read_only") {
         "mcp.config.read_only_required"
     } else if message.contains("command") {
@@ -139,4 +215,55 @@ fn classify_config_error(message: &str) -> &'static str {
     } else {
         "mcp.config.invalid_shape"
     }
+}
+
+fn validate_remote_endpoint(
+    transport: &str,
+    endpoint_url: Option<&str>,
+    allow_localhost: bool,
+) -> Result<String> {
+    let endpoint_url = endpoint_url
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("mcp {transport} endpoint_url must be set"))?;
+    let (scheme, rest) = endpoint_url
+        .split_once("://")
+        .ok_or_else(|| anyhow!("mcp {transport} endpoint_url must include scheme"))?;
+    if scheme != "https" && scheme != "http" {
+        return Err(anyhow!("mcp {transport} endpoint_url scheme is invalid"));
+    }
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or(authority)
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim_matches(['[', ']']);
+    if host.is_empty() {
+        return Err(anyhow!("mcp {transport} endpoint_url host is invalid"));
+    }
+    let localhost = matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost");
+    if localhost && !allow_localhost {
+        return Err(anyhow!(
+            "mcp {transport} endpoint_url localhost is denied unless allow_localhost is true"
+        ));
+    }
+    if scheme == "http" && !localhost {
+        return Err(anyhow!("mcp {transport} endpoint_url requires TLS"));
+    }
+    Ok(endpoint_url.to_owned())
+}
+
+fn looks_secret_like(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("sk-")
+        || lower.contains("token=")
+        || lower.contains("secret=")
+        || lower.contains("password=")
+        || lower.contains("apikey=")
+        || lower.contains("api_key=")
+        || lower.starts_with("bearer ")
+        || lower.contains("-----begin")
 }
