@@ -388,6 +388,92 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS mcp_server_state_overrides (
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL,
+            disabled_reason TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, server_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS mcp_server_check_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            config_digest TEXT NOT NULL,
+            runtime_state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            message TEXT NOT NULL,
+            credential_refs_json TEXT NOT NULL,
+            trust_state TEXT,
+            startup_result TEXT NOT NULL,
+            timeout_ms INTEGER NOT NULL,
+            tool_count INTEGER NOT NULL,
+            resource_count INTEGER NOT NULL,
+            degraded_resource_count INTEGER NOT NULL,
+            degraded_tool_count INTEGER NOT NULL,
+            redaction_marker TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_mcp_server_check_evidence_latest
+        ON mcp_server_check_evidence(workspace_id, server_id, checked_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS executable_source_lifecycle_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            tool_names_json TEXT NOT NULL,
+            action TEXT NOT NULL,
+            previous_state TEXT NOT NULL,
+            next_state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            operator_intent_id TEXT,
+            trust_state TEXT,
+            credential_refs_json TEXT NOT NULL,
+            manifest_digest TEXT NOT NULL,
+            tool_metadata_digest TEXT NOT NULL,
+            rollback_posture TEXT NOT NULL,
+            next_action TEXT,
+            recorded_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_executable_source_lifecycle_latest
+        ON executable_source_lifecycle_evidence(workspace_id, source_kind, source_id, recorded_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS skill_registry_entries (
             skill_registry_entry_id TEXT PRIMARY KEY,
             stable_name TEXT NOT NULL UNIQUE,
