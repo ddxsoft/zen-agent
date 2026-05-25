@@ -166,6 +166,77 @@ impl EcosystemReasonMapping {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalEcosystemSnapshot {
+    pub ecosystem_ready: bool,
+    pub source_count: u32,
+    pub visible_tool_count: u32,
+    pub hidden_tool_count: u32,
+    pub mcp_server_count: u32,
+    pub skill_package_count: u32,
+    pub plugin_source_count: u32,
+    pub invalid_count: u32,
+    pub trust_blocked_count: u32,
+    pub credential_missing_count: u32,
+    pub degraded_count: u32,
+    pub conflicted_count: u32,
+    pub side_effects: String,
+    pub next_actions: Vec<String>,
+    pub sources: Vec<EcosystemSourceSnapshot>,
+    pub tools: Vec<EcosystemToolSnapshot>,
+}
+
+impl Default for LocalEcosystemSnapshot {
+    fn default() -> Self {
+        Self {
+            ecosystem_ready: true,
+            source_count: 0,
+            visible_tool_count: 0,
+            hidden_tool_count: 0,
+            mcp_server_count: 0,
+            skill_package_count: 0,
+            plugin_source_count: 0,
+            invalid_count: 0,
+            trust_blocked_count: 0,
+            credential_missing_count: 0,
+            degraded_count: 0,
+            conflicted_count: 0,
+            side_effects: "none".to_owned(),
+            next_actions: Vec::new(),
+            sources: Vec::new(),
+            tools: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EcosystemSourceSnapshot {
+    pub source_id: String,
+    pub display_name: String,
+    pub source_kind: String,
+    pub state: String,
+    pub reason_code: String,
+    pub original_reason_code: Option<String>,
+    pub trust_state: Option<String>,
+    pub credential_refs: Vec<String>,
+    pub lifecycle_state: Option<String>,
+    pub rollback_posture: String,
+    pub latest_evidence: Option<String>,
+    pub next_actions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EcosystemToolSnapshot {
+    pub tool_name: String,
+    pub source_id: String,
+    pub visibility: String,
+    pub reason_code: String,
+    pub original_reason_code: Option<String>,
+    pub requires_approval: bool,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub next_actions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EcosystemRollbackPosture {
     Unavailable,

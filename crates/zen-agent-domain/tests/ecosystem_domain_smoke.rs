@@ -1,6 +1,7 @@
 use zen_agent_domain::{
-    EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
-    EcosystemSourceState, EcosystemToolVisibility,
+    EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture,
+    EcosystemSourceKind, EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot,
+    EcosystemToolVisibility, LocalEcosystemSnapshot,
 };
 
 #[test]
@@ -160,5 +161,58 @@ fn ecosystem_reason_mapping_preserves_original_reason() {
     assert_eq!(
         mapping.ecosystem_reason,
         EcosystemReasonCode::RuntimeDegraded
+    );
+}
+
+#[test]
+fn ecosystem_snapshot_serializes_stable_fields() {
+    let snapshot = LocalEcosystemSnapshot {
+        ecosystem_ready: false,
+        source_count: 2,
+        visible_tool_count: 1,
+        hidden_tool_count: 1,
+        mcp_server_count: 1,
+        skill_package_count: 1,
+        plugin_source_count: 0,
+        invalid_count: 0,
+        trust_blocked_count: 1,
+        credential_missing_count: 0,
+        degraded_count: 0,
+        conflicted_count: 0,
+        side_effects: "none".to_owned(),
+        next_actions: vec!["add trust policy for mcp.docs".to_owned()],
+        sources: vec![EcosystemSourceSnapshot {
+            source_id: "mcp.docs".to_owned(),
+            display_name: "Docs MCP".to_owned(),
+            source_kind: "mcp.stdio".to_owned(),
+            state: EcosystemSourceState::TrustBlocked.as_str().to_owned(),
+            reason_code: EcosystemReasonCode::SourceTrustBlocked.as_str().to_owned(),
+            original_reason_code: Some("mcp.server.trust_blocked".to_owned()),
+            trust_state: Some("blocked".to_owned()),
+            credential_refs: vec!["mcp.docs.token".to_owned()],
+            lifecycle_state: Some("configured".to_owned()),
+            rollback_posture: EcosystemRollbackPosture::EvidenceOnly.as_str().to_owned(),
+            latest_evidence: Some("readiness static check".to_owned()),
+            next_actions: vec!["review trust policy".to_owned()],
+        }],
+        tools: vec![EcosystemToolSnapshot {
+            tool_name: "mcp.docs.search".to_owned(),
+            source_id: "mcp.docs".to_owned(),
+            visibility: EcosystemToolVisibility::Hidden.as_str().to_owned(),
+            reason_code: EcosystemReasonCode::SourceTrustBlocked.as_str().to_owned(),
+            original_reason_code: Some("mcp.server.trust_blocked".to_owned()),
+            requires_approval: false,
+            required_sandbox_capabilities: vec!["network".to_owned()],
+            next_actions: vec!["review trust policy".to_owned()],
+        }],
+    };
+
+    let value = serde_json::to_value(&snapshot).expect("serialize");
+    assert_eq!(value["side_effects"], "none");
+    assert_eq!(value["sources"][0]["source_kind"], "mcp.stdio");
+    assert_eq!(value["tools"][0]["visibility"], "hidden");
+    assert_eq!(
+        value["tools"][0]["reason_code"],
+        "ecosystem.source.trust.blocked"
     );
 }

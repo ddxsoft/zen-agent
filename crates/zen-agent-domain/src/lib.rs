@@ -73,7 +73,8 @@ pub use credential::{
 };
 pub use ecosystem::{
     EcosystemReasonCode, EcosystemReasonMapping, EcosystemRollbackPosture, EcosystemSourceKind,
-    EcosystemSourceState, EcosystemToolVisibility,
+    EcosystemSourceSnapshot, EcosystemSourceState, EcosystemToolSnapshot,
+    EcosystemToolVisibility, LocalEcosystemSnapshot,
 };
 pub use extensions::{
     ExtensionAccessMode, GatewayDescriptor, LocalExecutableEntrypointRef,
