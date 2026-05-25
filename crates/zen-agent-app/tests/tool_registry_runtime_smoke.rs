@@ -134,6 +134,12 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.fs.edit",
+            "native.fs.patch",
+            "native.git.status",
+            "native.git.log",
+            "native.git.diff",
+            "native.git.show",
             "legacy.echo",
         ]
     );
@@ -154,6 +160,12 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.fs.edit",
+            "native.fs.patch",
+            "native.git.status",
+            "native.git.log",
+            "native.git.diff",
+            "native.git.show",
         ]
     );
 
@@ -171,6 +183,8 @@ async fn runtime_registry_exposes_existing_tool_metadata_without_behavior_change
             ("native.fs.list", ToolPermissionLevel::Read),
             ("native.fs.glob", ToolPermissionLevel::Read),
             ("native.fs.grep", ToolPermissionLevel::Read),
+            ("native.fs.edit", ToolPermissionLevel::Write),
+            ("native.fs.patch", ToolPermissionLevel::Write),
         ]
     );
 
@@ -192,7 +206,7 @@ async fn runtime_registry_uses_composite_registry_without_normal_conflicts() -> 
     assert!(conflicts.is_empty());
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 14);
     assert!(tools
         .iter()
         .any(|tool| tool.source.as_str() == "static_builtin"));
@@ -221,6 +235,12 @@ async fn runtime_resolves_visible_tools_from_composite_registry() -> Result<()> 
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.fs.edit",
+            "native.fs.patch",
+            "native.git.status",
+            "native.git.log",
+            "native.git.diff",
+            "native.git.show",
             "legacy.echo",
         ]
     );
@@ -248,6 +268,12 @@ async fn visible_tools_preserve_existing_high_frequency_subset() -> Result<()> {
             "native.fs.glob",
             "native.fs.grep",
             "native.shell.run",
+            "native.fs.edit",
+            "native.fs.patch",
+            "native.git.status",
+            "native.git.log",
+            "native.git.diff",
+            "native.git.show",
         ]
     );
     Ok(())
@@ -259,12 +285,12 @@ async fn runtime_exposes_tool_diagnostics_with_visibility_and_metadata() -> Resu
 
     let diagnostics = service.inspect_tool_diagnostics().await?;
 
-    assert_eq!(diagnostics.registered_tool_count, 8);
-    assert_eq!(diagnostics.visible_tool_count, 8);
+    assert_eq!(diagnostics.registered_tool_count, 14);
+    assert_eq!(diagnostics.visible_tool_count, 14);
     assert_eq!(diagnostics.conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "legacy", "shell"]
+        vec!["core", "filesystem", "git", "legacy", "shell"]
     );
     let fs_read = diagnostics
         .tools

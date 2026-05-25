@@ -801,3 +801,47 @@ fn v0_6_6_m4_docs_freeze_executable_pilot_operator_limits_rollback_and_matrix() 
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_6_7_m4_docs_freeze_coder_mutation_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.7/2026-05-24-zen-agent-v0.6.7-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.6/v0.6.7/2026-05-25-zen-agent-v0.6.7-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.6.7-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.6.7-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.6.7-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.6.7-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("### V0.6.7-M4："));
+    assert!(milestones.contains(
+        "2026-05-25-zen-agent-v0.6.7-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.6.7` | previewed coder mutation release closure, operator docs, rollback boundary, compatibility/coverage matrix, and serialized regression | `V0.6.7-M4`"));
+    assert!(hermes.contains("previewed coder mutation baseline"));
+    assert!(hermes.contains("no mutating Git"));
+    assert!(hermes.contains("no remote SCM/PR"));
+    assert!(hermes.contains("no automatic rollback"));
+    assert!(hermes.contains("no package manager mutation"));
+    assert!(hermes.contains("no AST-aware refactor"));
+    assert!(hermes.contains("no arbitrary shell repair"));
+    assert!(hermes.contains("no subagent"));
+    assert!(hermes.contains("no browser"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("Coder Mutation Readiness"));
+    assert!(limitations.contains("no Git commit/push/reset"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}

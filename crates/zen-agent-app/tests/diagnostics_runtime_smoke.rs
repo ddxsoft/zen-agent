@@ -1644,8 +1644,8 @@ async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     assert_eq!(tools.category, "tools");
     assert_eq!(tools.state, "ready");
     assert_eq!(tools.reason_code, "readiness.tools.ready");
-    assert!(tools.evidence_json.contains("\"registered_tool_count\":8"));
-    assert!(tools.evidence_json.contains("\"visible_tool_count\":8"));
+    assert!(tools.evidence_json.contains("\"registered_tool_count\":14"));
+    assert!(tools.evidence_json.contains("\"visible_tool_count\":14"));
     assert!(tools.evidence_json.contains("\"conflict_count\":0"));
     assert!(tools.evidence_json.contains("\"filesystem\""));
     Ok(())
@@ -3592,8 +3592,8 @@ async fn session_diagnostics_include_tool_catalog_visibility_metadata() -> Resul
     let diagnostics = service.inspect_session(started.session_id, 0, 20).await?;
 
     let tool_diagnostics = diagnostics.tool_diagnostics.expect("tool diagnostics");
-    assert_eq!(tool_diagnostics.registered_tool_count, 8);
-    assert_eq!(tool_diagnostics.visible_tool_count, 8);
+    assert_eq!(tool_diagnostics.registered_tool_count, 14);
+    assert_eq!(tool_diagnostics.visible_tool_count, 14);
     assert!(tool_diagnostics.tools.iter().any(|tool| {
         tool.name == "native.shell.run"
             && tool.permission_level == "execute"
@@ -3640,12 +3640,12 @@ async fn aggregated_diagnostics_include_tool_catalog_counts() -> Result<()> {
         })
         .await?;
 
-    assert_eq!(diagnostics.tool_registered_count, 8);
-    assert_eq!(diagnostics.tool_visible_count, 8);
+    assert_eq!(diagnostics.tool_registered_count, 14);
+    assert_eq!(diagnostics.tool_visible_count, 14);
     assert_eq!(diagnostics.tool_conflict_count, 0);
     assert_eq!(
         diagnostics.toolsets,
-        vec!["core", "filesystem", "legacy", "shell"]
+        vec!["core", "filesystem", "git", "legacy", "shell"]
     );
     Ok(())
 }
