@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, SkillDescriptor,
-    SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, SkillAuthoringDiagnostics,
+    SkillDescriptor, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,21 @@ pub trait ExtensionCatalogPort: Send + Sync {
     async fn list_skill_packages(&self) -> Result<Vec<SkillPackageDescriptor>>;
 
     async fn get_skill_package(&self, skill_name: &str) -> Result<Option<SkillPackageDescriptor>>;
+
+    async fn list_skill_authoring_diagnostics(&self) -> Result<Vec<SkillAuthoringDiagnostics>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_skill_authoring_diagnostics(
+        &self,
+        skill_name: &str,
+    ) -> Result<Option<SkillAuthoringDiagnostics>> {
+        Ok(self
+            .list_skill_authoring_diagnostics()
+            .await?
+            .into_iter()
+            .find(|diagnostics| diagnostics.skill_name == skill_name))
+    }
 
     async fn view_skill_package_file(
         &self,
