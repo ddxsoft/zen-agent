@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use zen_agent_domain::{SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId};
 use zen_agent_ports::{
@@ -20,6 +21,7 @@ use crate::{
             SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
         workflow::{
+            build_skill_authoring_diagnostics_snapshot,
             build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
             build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
             overlay_skill_package_state_on_executable_sources, runtime_state_from_snapshot,
@@ -167,6 +169,12 @@ where
             .extension_catalog_ref()
             .list_skill_packages()
             .await?;
+        let authoring_by_skill = authoring_diagnostics_by_skill_name(
+            self.runtime
+                .extension_catalog_ref()
+                .list_skill_authoring_diagnostics()
+                .await?,
+        );
 
         Ok(packages
             .into_iter()
@@ -175,10 +183,12 @@ where
                     states.get(&package.metadata.name).cloned(),
                     package.metadata.name.clone(),
                 );
+                let authoring = authoring_by_skill.get(&package.metadata.name).cloned();
                 build_skill_package_summary_snapshot(
                     package,
                     state,
                     SkillPackageEvidenceSnapshot::default(),
+                    authoring,
                 )
             })
             .collect())
@@ -190,10 +200,17 @@ where
     ) -> Result<SkillPackageInspectSnapshot> {
         let package = self.require_skill_package(&skill_name).await?;
         let state = self.skill_package_state_snapshot(&skill_name).await?;
+        let authoring = self
+            .runtime
+            .extension_catalog_ref()
+            .get_skill_authoring_diagnostics(&skill_name)
+            .await?
+            .map(build_skill_authoring_diagnostics_snapshot);
         Ok(build_skill_package_inspect_snapshot(
             package,
             state,
             SkillPackageEvidenceSnapshot::default(),
+            authoring,
         ))
     }
 
@@ -374,6 +391,20 @@ where
 
 fn operator_workspace_id() -> WorkspaceId {
     build_bootstrap_workspace()
+}
+
+fn authoring_diagnostics_by_skill_name(
+    diagnostics: Vec<zen_agent_domain::SkillAuthoringDiagnostics>,
+) -> BTreeMap<String, crate::extensions::snapshot::SkillAuthoringDiagnosticsSnapshot> {
+    diagnostics
+        .into_iter()
+        .map(|diagnostics| {
+            (
+                diagnostics.skill_name.clone(),
+                build_skill_authoring_diagnostics_snapshot(diagnostics),
+            )
+        })
+        .collect()
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>

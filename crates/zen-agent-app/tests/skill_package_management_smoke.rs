@@ -417,6 +417,126 @@ Blocked.
 }
 
 #[tokio::test]
+async fn extensions_service_projects_skill_authoring_summary_counts() -> Result<()> {
+    let fixture = SkillPackageFixture::new("authoring-summary")?;
+    fixture.write_skill(
+        "scripted",
+        r#"---
+name: skill.authoring-summary
+description: Authoring summary package.
+version: 1.0.0
+category: test
+---
+Authoring body.
+"#,
+    )?;
+    fixture.write_file("scripted/scripts/setup.ps1", "Write-Host setup")?;
+    let service = fixture.build_service().await?;
+
+    let listed = service.extensions().list_skill_packages().await?;
+    let summary = listed
+        .iter()
+        .find(|package| package.name == "skill.authoring-summary")
+        .expect("authoring summary package");
+
+    assert_eq!(summary.authoring_status, "warnings");
+    assert_eq!(summary.authoring_warning_count, 1);
+    assert_eq!(summary.authoring_error_count, 0);
+    assert_eq!(summary.authoring_issue_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn extensions_service_projects_skill_authoring_inspect_next_actions() -> Result<()> {
+    let fixture = SkillPackageFixture::new("authoring-inspect")?;
+    fixture.write_skill(
+        "invalid-executable",
+        r#"---
+name: skill.authoring-inspect
+description: Authoring inspect package.
+version: 1.0.0
+category: test
+---
+Authoring body.
+"#,
+    )?;
+    fixture.write_file("invalid-executable/bin/echo.ps1", "Write-Output ok")?;
+    fixture.write_file(
+        "invalid-executable/EXECUTABLES.json",
+        &serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.authoring.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute",
+                "required_env_names": ["MODE=value"]
+            }]
+        })
+        .to_string(),
+    )?;
+    let service = fixture.build_service().await?;
+
+    let inspected = service
+        .extensions()
+        .inspect_skill_package("skill.authoring-inspect".to_owned())
+        .await?;
+    let diagnostics = inspected
+        .authoring_diagnostics
+        .expect("authoring diagnostics");
+
+    assert_eq!(diagnostics.status, "blocked");
+    assert!(diagnostics.issues.iter().any(|issue| {
+        issue.reason_code == "skill.authoring.executable.env_value_present"
+            && issue.next_action.contains("key name")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn extensions_service_redacts_secret_like_authoring_values() -> Result<()> {
+    let fixture = SkillPackageFixture::new("authoring-secret")?;
+    fixture.write_skill(
+        "secret",
+        r#"---
+name: skill.authoring-secret
+description: Authoring secret package.
+version: 1.0.0
+category: test
+---
+Authoring body.
+"#,
+    )?;
+    fixture.write_file("secret/bin/echo.ps1", "Write-Output ok")?;
+    fixture.write_file(
+        "secret/EXECUTABLES.json",
+        &serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.secret.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute",
+                "required_env_names": ["TOKEN=sk-secret-app-fixture"]
+            }]
+        })
+        .to_string(),
+    )?;
+    let service = fixture.build_service().await?;
+
+    let inspected = service
+        .extensions()
+        .inspect_skill_package("skill.authoring-secret".to_owned())
+        .await?;
+    let rendered = format!("{inspected:?}");
+
+    assert!(rendered.contains("skill.authoring.executable.secret_value_present"));
+    assert!(!rendered.contains("sk-secret-app-fixture"));
+    assert!(!rendered.contains("TOKEN="));
+    Ok(())
+}
+
+#[tokio::test]
 async fn disabled_skill_package_marks_executable_source_disabled_in_readiness() -> Result<()> {
     let fixture = SkillPackageFixture::new("executable-disabled")?;
     fixture.write_skill(

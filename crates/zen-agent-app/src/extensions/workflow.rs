@@ -3,13 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableSourceSnapshot, SkillLinkedFileDescriptor, SkillLinkedFileKind,
-    SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageFormat,
-    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanVerdict,
-    SkillPackageSourceKind, SkillPackageStateRecord,
+    SkillLinkedFileScanState, SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics,
+    SkillPackageDescriptor, SkillPackageFormat, SkillPackageReadinessReasonCode,
+    SkillPackageRuntimeState, SkillPackageScanVerdict, SkillPackageSourceKind,
+    SkillPackageStateRecord,
 };
 
 use crate::{
     extensions::snapshot::{
+        SkillAuthoringDiagnosticIssueSnapshot, SkillAuthoringDiagnosticsSnapshot,
         SkillPackageInspectSnapshot, SkillPackageLinkedFileSnapshot,
         SkillPackageReadinessPackageSnapshot, SkillPackageReadinessSnapshot,
         SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
@@ -65,6 +67,7 @@ pub(crate) fn build_skill_package_summary_snapshot(
     package: SkillPackageDescriptor,
     state: SkillPackageStateSnapshot,
     evidence: SkillPackageEvidenceSnapshot,
+    authoring_diagnostics: Option<SkillAuthoringDiagnosticsSnapshot>,
 ) -> SkillPackageSummarySnapshot {
     let readiness_state = readiness_state(&package);
     let linked_file_counts = linked_file_readiness_counts(&package);
@@ -74,6 +77,7 @@ pub(crate) fn build_skill_package_summary_snapshot(
     } else {
         "skipped".to_owned()
     };
+    let authoring_counts = authoring_counts(authoring_diagnostics.as_ref());
     SkillPackageSummarySnapshot {
         name: package.metadata.name,
         description: package.metadata.description,
@@ -97,6 +101,13 @@ pub(crate) fn build_skill_package_summary_snapshot(
         unsafe_linked_file_count: linked_file_counts.unsafe_linked_file_count,
         oversized_linked_file_count: linked_file_counts.oversized_linked_file_count,
         redaction_marker: "names_only".to_owned(),
+        authoring_status: authoring_diagnostics
+            .as_ref()
+            .map(|diagnostics| diagnostics.status.clone())
+            .unwrap_or_else(|| "clean".to_owned()),
+        authoring_issue_count: authoring_counts.issue_count,
+        authoring_error_count: authoring_counts.error_count,
+        authoring_warning_count: authoring_counts.warning_count,
     }
 }
 
@@ -104,6 +115,7 @@ pub(crate) fn build_skill_package_inspect_snapshot(
     package: SkillPackageDescriptor,
     state: SkillPackageStateSnapshot,
     evidence: SkillPackageEvidenceSnapshot,
+    authoring_diagnostics: Option<SkillAuthoringDiagnosticsSnapshot>,
 ) -> SkillPackageInspectSnapshot {
     let readiness_state = readiness_state(&package);
     let linked_file_counts = linked_file_readiness_counts(&package);
@@ -147,6 +159,57 @@ pub(crate) fn build_skill_package_inspect_snapshot(
         unsafe_linked_file_count: linked_file_counts.unsafe_linked_file_count,
         oversized_linked_file_count: linked_file_counts.oversized_linked_file_count,
         redaction_marker: "names_only".to_owned(),
+        authoring_diagnostics,
+    }
+}
+
+pub(crate) fn build_skill_authoring_diagnostics_snapshot(
+    diagnostics: SkillAuthoringDiagnostics,
+) -> SkillAuthoringDiagnosticsSnapshot {
+    SkillAuthoringDiagnosticsSnapshot {
+        skill_name: diagnostics.skill_name,
+        package_path: diagnostics.package_path,
+        status: diagnostics.status.as_str().to_owned(),
+        issue_count: diagnostics.issues.len(),
+        issues: diagnostics
+            .issues
+            .into_iter()
+            .map(|issue| SkillAuthoringDiagnosticIssueSnapshot {
+                severity: issue.severity.as_str().to_owned(),
+                reason_code: issue.reason_code.as_str().to_owned(),
+                source: issue.source,
+                message: issue.message,
+                next_action: issue.next_action,
+            })
+            .collect(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SkillAuthoringCounts {
+    issue_count: usize,
+    error_count: usize,
+    warning_count: usize,
+}
+
+fn authoring_counts(
+    diagnostics: Option<&SkillAuthoringDiagnosticsSnapshot>,
+) -> SkillAuthoringCounts {
+    let Some(diagnostics) = diagnostics else {
+        return SkillAuthoringCounts::default();
+    };
+    SkillAuthoringCounts {
+        issue_count: diagnostics.issue_count,
+        error_count: diagnostics
+            .issues
+            .iter()
+            .filter(|issue| issue.severity == SkillAuthoringDiagnosticSeverity::Error.as_str())
+            .count(),
+        warning_count: diagnostics
+            .issues
+            .iter()
+            .filter(|issue| issue.severity == SkillAuthoringDiagnosticSeverity::Warning.as_str())
+            .count(),
     }
 }
 

@@ -50,6 +50,24 @@ pub struct SkillPackageLinkedFileSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringDiagnosticIssueSnapshot {
+    pub severity: String,
+    pub reason_code: String,
+    pub source: Option<String>,
+    pub message: String,
+    pub next_action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringDiagnosticsSnapshot {
+    pub skill_name: String,
+    pub package_path: String,
+    pub status: String,
+    pub issue_count: usize,
+    pub issues: Vec<SkillAuthoringDiagnosticIssueSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageSummarySnapshot {
     pub name: String,
     pub description: String,
@@ -73,6 +91,10 @@ pub struct SkillPackageSummarySnapshot {
     pub unsafe_linked_file_count: u32,
     pub oversized_linked_file_count: u32,
     pub redaction_marker: String,
+    pub authoring_status: String,
+    pub authoring_issue_count: usize,
+    pub authoring_error_count: usize,
+    pub authoring_warning_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +128,7 @@ pub struct SkillPackageInspectSnapshot {
     pub unsafe_linked_file_count: u32,
     pub oversized_linked_file_count: u32,
     pub redaction_marker: String,
+    pub authoring_diagnostics: Option<SkillAuthoringDiagnosticsSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
