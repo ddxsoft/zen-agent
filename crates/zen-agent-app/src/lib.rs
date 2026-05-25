@@ -1391,7 +1391,7 @@ pub async fn build_sqlite_backed_app_service_with_mcp_operator_for_test(
             display_name: "Docs".to_owned(),
             enabled: true,
             transport: "stdio".to_owned(),
-            command: "fake-docs".to_owned(),
+            command: Some("fake-docs".to_owned()),
             args: vec!["--stdio".to_owned()],
             working_dir: None,
             env_keys: vec!["DOCS_TOKEN".to_owned()],

@@ -323,12 +323,15 @@ impl ControlPlaneGrpc {
             mcp_report
                 .configs
                 .iter()
-                .map(|mcp| McpStdioServerConfig {
-                    server_id: mcp.server_id.clone(),
-                    command: mcp.command.clone(),
-                    args: mcp.args.clone(),
-                    working_dir: mcp.working_dir.clone().map(Into::into),
-                    timeout_secs: mcp.timeout_secs,
+                .filter(|mcp| mcp.transport == "stdio")
+                .filter_map(|mcp| {
+                    Some(McpStdioServerConfig {
+                        server_id: mcp.server_id.clone(),
+                        command: mcp.command.clone()?,
+                        args: mcp.args.clone(),
+                        working_dir: mcp.working_dir.clone().map(Into::into),
+                        timeout_secs: mcp.timeout_secs,
+                    })
                 })
                 .collect(),
         ));

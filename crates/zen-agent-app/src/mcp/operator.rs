@@ -22,7 +22,7 @@ pub struct McpOperatorConfigInput {
     pub display_name: String,
     pub enabled: bool,
     pub transport: String,
-    pub command: String,
+    pub command: Option<String>,
     pub args: Vec<String>,
     pub working_dir: Option<String>,
     pub env_keys: Vec<String>,
