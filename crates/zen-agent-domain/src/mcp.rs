@@ -164,3 +164,129 @@ impl McpReadinessReasonCode {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOperatorAction {
+    List,
+    Inspect,
+    Enable,
+    Disable,
+    Check,
+}
+
+impl McpOperatorAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Inspect => "inspect",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+            Self::Check => "check",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOperatorServerRuntimeState {
+    Enabled,
+    Disabled,
+    Checking,
+    Ready,
+    Degraded,
+    Blocked,
+}
+
+impl McpOperatorServerRuntimeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enabled => "enabled",
+            Self::Disabled => "disabled",
+            Self::Checking => "checking",
+            Self::Ready => "ready",
+            Self::Degraded => "degraded",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum McpOperatorReasonCode {
+    ConfigReady,
+    ConfigDisabled,
+    ConfigInvalid,
+    TrustBlocked,
+    CredentialMissing,
+    CheckStarted,
+    CheckSucceeded,
+    CheckFailed,
+    CatalogConflict,
+    ResourceDegraded,
+    ToolDegraded,
+}
+
+impl McpOperatorReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigReady => "mcp.operator.config.ready",
+            Self::ConfigDisabled => "mcp.operator.config.disabled",
+            Self::ConfigInvalid => "mcp.operator.config.invalid",
+            Self::TrustBlocked => "mcp.operator.trust.blocked",
+            Self::CredentialMissing => "mcp.operator.credential.missing",
+            Self::CheckStarted => "mcp.operator.check.started",
+            Self::CheckSucceeded => "mcp.operator.check.succeeded",
+            Self::CheckFailed => "mcp.operator.check.failed",
+            Self::CatalogConflict => "mcp.operator.catalog.conflict",
+            Self::ResourceDegraded => "mcp.operator.resource.degraded",
+            Self::ToolDegraded => "mcp.operator.tool.degraded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerEnabledOverride {
+    pub workspace_id: String,
+    pub server_id: String,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerCheckEvidence {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub server_id: String,
+    pub config_digest: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub message: String,
+    pub credential_refs: Vec<String>,
+    pub trust_state: Option<String>,
+    pub startup_result: String,
+    pub timeout_ms: u64,
+    pub tool_count: u32,
+    pub resource_count: u32,
+    pub degraded_resource_count: u32,
+    pub degraded_tool_count: u32,
+    pub redaction_marker: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerOperatorSnapshot {
+    pub server_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub config_digest: String,
+    pub startup_policy: String,
+    pub read_only: bool,
+    pub credential_refs: Vec<String>,
+    pub trust_state: Option<String>,
+    pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_resource_uri_prefixes: Vec<String>,
+    pub latest_check: Option<McpServerCheckEvidence>,
+    pub next_action: Option<String>,
+}

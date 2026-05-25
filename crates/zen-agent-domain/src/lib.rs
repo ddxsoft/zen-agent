@@ -110,7 +110,9 @@ pub use llm::{
     ModelMessageRole, ModelToolCall,
 };
 pub use mcp::{
-    McpConnectionState, McpReadOnlyMode, McpReadinessReasonCode, McpServerId,
+    McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
+    McpOperatorServerRuntimeState, McpReadOnlyMode, McpReadinessReasonCode,
+    McpServerCheckEvidence, McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot,
     McpServerReadinessState, McpTransport,
 };
 pub use memory::{

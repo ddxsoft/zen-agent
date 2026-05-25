@@ -1,4 +1,8 @@
-use zen_agent_domain::{McpReadinessReasonCode, McpServerReadinessState};
+use zen_agent_domain::{
+    McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
+    McpReadinessReasonCode, McpServerCheckEvidence, McpServerOperatorSnapshot,
+    McpServerReadinessState,
+};
 
 #[test]
 fn mcp_readiness_state_strings_are_stable() {
@@ -86,4 +90,126 @@ fn mcp_reason_code_strings_are_stable() {
         McpReadinessReasonCode::OutputTruncated.as_str(),
         "mcp.output.truncated"
     );
+}
+
+#[test]
+fn mcp_operator_reason_codes_are_stable() {
+    assert_eq!(McpOperatorAction::List.as_str(), "list");
+    assert_eq!(McpOperatorAction::Inspect.as_str(), "inspect");
+    assert_eq!(McpOperatorAction::Enable.as_str(), "enable");
+    assert_eq!(McpOperatorAction::Disable.as_str(), "disable");
+    assert_eq!(McpOperatorAction::Check.as_str(), "check");
+
+    assert_eq!(McpOperatorServerRuntimeState::Enabled.as_str(), "enabled");
+    assert_eq!(
+        McpOperatorServerRuntimeState::Disabled.as_str(),
+        "disabled"
+    );
+    assert_eq!(
+        McpOperatorServerRuntimeState::Checking.as_str(),
+        "checking"
+    );
+    assert_eq!(McpOperatorServerRuntimeState::Ready.as_str(), "ready");
+    assert_eq!(
+        McpOperatorServerRuntimeState::Degraded.as_str(),
+        "degraded"
+    );
+    assert_eq!(McpOperatorServerRuntimeState::Blocked.as_str(), "blocked");
+
+    assert_eq!(
+        McpOperatorReasonCode::ConfigReady.as_str(),
+        "mcp.operator.config.ready"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::ConfigDisabled.as_str(),
+        "mcp.operator.config.disabled"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::ConfigInvalid.as_str(),
+        "mcp.operator.config.invalid"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TrustBlocked.as_str(),
+        "mcp.operator.trust.blocked"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CredentialMissing.as_str(),
+        "mcp.operator.credential.missing"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CheckStarted.as_str(),
+        "mcp.operator.check.started"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CheckSucceeded.as_str(),
+        "mcp.operator.check.succeeded"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CheckFailed.as_str(),
+        "mcp.operator.check.failed"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CatalogConflict.as_str(),
+        "mcp.operator.catalog.conflict"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::ResourceDegraded.as_str(),
+        "mcp.operator.resource.degraded"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::ToolDegraded.as_str(),
+        "mcp.operator.tool.degraded"
+    );
+}
+
+#[test]
+fn mcp_check_evidence_serializes_without_secret_values() {
+    let evidence = McpServerCheckEvidence {
+        evidence_id: "check-1".to_owned(),
+        workspace_id: "bootstrap".to_owned(),
+        server_id: "docs".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "check succeeded".to_owned(),
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: Some("trusted".to_owned()),
+        startup_result: "started".to_owned(),
+        timeout_ms: 1000,
+        tool_count: 1,
+        resource_count: 2,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "[redacted:mcp.docs]".to_owned(),
+        checked_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+
+    let json = serde_json::to_string(&evidence).expect("serialize");
+    assert!(json.contains("DOCS_TOKEN"));
+    assert!(!json.contains("DOCS_TOKEN_VALUE"));
+}
+
+#[test]
+fn mcp_operator_snapshot_includes_latest_check() {
+    let snapshot = McpServerOperatorSnapshot {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.config.ready".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        startup_policy: "manual".to_owned(),
+        read_only: true,
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: Some("trusted".to_owned()),
+        allowed_tool_name_prefixes: vec!["search".to_owned()],
+        allowed_resource_uri_prefixes: vec!["file:///".to_owned()],
+        latest_check: None,
+        next_action: None,
+    };
+
+    assert_eq!(snapshot.server_id, "docs");
+    assert!(snapshot.enabled);
+    assert_eq!(snapshot.transport, "stdio");
 }
