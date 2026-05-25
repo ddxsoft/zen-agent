@@ -54,6 +54,10 @@ fn status_screen_renders_control_plane_snapshot() {
                 unsafe_linked_file_count: 0,
                 oversized_linked_file_count: 0,
                 redaction_marker: "names_only".to_owned(),
+                authoring_status: "clean".to_owned(),
+                authoring_issue_count: 0,
+                authoring_error_count: 0,
+                authoring_warning_count: 0,
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.disabled".to_owned(),
@@ -72,6 +76,10 @@ fn status_screen_renders_control_plane_snapshot() {
                 unsafe_linked_file_count: 0,
                 oversized_linked_file_count: 0,
                 redaction_marker: "names_only".to_owned(),
+                authoring_status: "clean".to_owned(),
+                authoring_issue_count: 0,
+                authoring_error_count: 0,
+                authoring_warning_count: 0,
             },
             zen_agent_tui::client::SkillPackageSummarySnapshot {
                 name: "skill.setup-needed".to_owned(),
@@ -90,6 +98,10 @@ fn status_screen_renders_control_plane_snapshot() {
                 unsafe_linked_file_count: 0,
                 oversized_linked_file_count: 0,
                 redaction_marker: "names_only".to_owned(),
+                authoring_status: "warnings".to_owned(),
+                authoring_issue_count: 1,
+                authoring_error_count: 0,
+                authoring_warning_count: 1,
             },
         ],
     };
@@ -103,6 +115,7 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("GetSession"));
     assert!(rendered.contains("SubmitPrompt"));
     assert!(rendered.contains("reason=skill.package.ready"));
+    assert!(rendered.contains("authoring=clean(0)"));
     assert!(rendered.contains("scripts=0"));
     assert!(rendered.contains("GetSessionTranscript"));
     assert!(rendered.contains("WatchSessionEvents"));
@@ -130,6 +143,7 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("skill.setup-needed"));
     assert!(rendered.contains("setup_needed"));
     assert!(rendered.contains("missing_env"));
+    assert!(rendered.contains("authoring=warnings(1)"));
 }
 
 #[test]

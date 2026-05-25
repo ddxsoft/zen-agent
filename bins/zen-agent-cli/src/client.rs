@@ -745,6 +745,10 @@ pub struct SkillPackageSummarySnapshot {
     pub unsafe_linked_file_count: u32,
     pub oversized_linked_file_count: u32,
     pub redaction_marker: String,
+    pub authoring_status: String,
+    pub authoring_issue_count: u32,
+    pub authoring_error_count: u32,
+    pub authoring_warning_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -754,6 +758,24 @@ pub struct SkillPackageLinkedFileSnapshot {
     pub size_bytes: u64,
     pub scan_state: String,
     pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringDiagnosticIssueSnapshot {
+    pub severity: String,
+    pub reason_code: String,
+    pub source: String,
+    pub message: String,
+    pub next_action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAuthoringDiagnosticsSnapshot {
+    pub skill_name: String,
+    pub package_path: String,
+    pub status: String,
+    pub issue_count: u32,
+    pub issues: Vec<SkillAuthoringDiagnosticIssueSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -781,6 +803,7 @@ pub struct SkillPackageInspectSnapshot {
     pub unsafe_linked_file_count: u32,
     pub oversized_linked_file_count: u32,
     pub redaction_marker: String,
+    pub authoring_diagnostics: Option<SkillAuthoringDiagnosticsSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1672,6 +1695,10 @@ pub async fn list_skill_packages(endpoint: String) -> Result<Vec<SkillPackageSum
             unsafe_linked_file_count: package.unsafe_linked_file_count,
             oversized_linked_file_count: package.oversized_linked_file_count,
             redaction_marker: package.redaction_marker,
+            authoring_status: package.authoring_status,
+            authoring_issue_count: package.authoring_issue_count,
+            authoring_error_count: package.authoring_error_count,
+            authoring_warning_count: package.authoring_warning_count,
         })
         .collect())
 }
@@ -1721,6 +1748,25 @@ pub async fn inspect_skill_package(
         unsafe_linked_file_count: package.unsafe_linked_file_count,
         oversized_linked_file_count: package.oversized_linked_file_count,
         redaction_marker: package.redaction_marker,
+        authoring_diagnostics: package.authoring_diagnostics.map(|diagnostics| {
+            SkillAuthoringDiagnosticsSnapshot {
+                skill_name: diagnostics.skill_name,
+                package_path: diagnostics.package_path,
+                status: diagnostics.status,
+                issue_count: diagnostics.issue_count,
+                issues: diagnostics
+                    .issues
+                    .into_iter()
+                    .map(|issue| SkillAuthoringDiagnosticIssueSnapshot {
+                        severity: issue.severity,
+                        reason_code: issue.reason_code,
+                        source: issue.source,
+                        message: issue.message,
+                        next_action: issue.next_action,
+                    })
+                    .collect(),
+            }
+        }),
     })
 }
 

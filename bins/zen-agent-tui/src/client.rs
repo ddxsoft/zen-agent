@@ -101,6 +101,10 @@ pub struct SkillPackageSummarySnapshot {
     pub unsafe_linked_file_count: u32,
     pub oversized_linked_file_count: u32,
     pub redaction_marker: String,
+    pub authoring_status: String,
+    pub authoring_issue_count: u32,
+    pub authoring_error_count: u32,
+    pub authoring_warning_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1120,6 +1124,10 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
             unsafe_linked_file_count: package.unsafe_linked_file_count,
             oversized_linked_file_count: package.oversized_linked_file_count,
             redaction_marker: package.redaction_marker,
+            authoring_status: package.authoring_status,
+            authoring_issue_count: package.authoring_issue_count,
+            authoring_error_count: package.authoring_error_count,
+            authoring_warning_count: package.authoring_warning_count,
         })
         .collect();
 

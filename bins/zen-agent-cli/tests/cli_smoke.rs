@@ -219,6 +219,23 @@ Use workspace evidence before guessing.
         package_dir.join("references").join("guide.md"),
         "reference guide",
     )?;
+    let scripted_dir = layout.profile_dir.join("skills").join("scripted");
+    std::fs::create_dir_all(scripted_dir.join("scripts"))?;
+    std::fs::write(
+        scripted_dir.join("SKILL.md"),
+        r#"---
+name: skill.cli-scripted
+description: Scripted skill.
+version: 1.0.0
+category: research
+---
+Use scripts carefully.
+"#,
+    )?;
+    std::fs::write(
+        scripted_dir.join("scripts").join("setup.ps1"),
+        "Write-Host setup",
+    )?;
     let (shutdown_tx, server_task) = spawn_profile_service(&layout.profile_dir).await?;
     let endpoint = profile_endpoint(&layout)?;
 
@@ -229,7 +246,10 @@ Use workspace evidence before guessing.
     assert!(listed.contains("reason_code: skill.package.ready"));
     assert!(listed.contains("attach_decision: attachable"));
     assert!(listed.contains("script_warnings: 0"));
+    assert!(listed.contains("authoring: clean issues=0 errors=0 warnings=0"));
     assert!(listed.contains("redaction: names_only"));
+    assert!(listed.contains("skill_package: skill.cli-scripted"));
+    assert!(listed.contains("authoring: warnings issues=1 errors=0 warnings=1"));
 
     let inspected = zen_agent_cli::run_skill_packages_inspect_command(
         endpoint.clone(),
@@ -240,6 +260,17 @@ Use workspace evidence before guessing.
     assert!(inspected.contains("linked_files: references/guide.md"));
     assert!(inspected.contains("reason_code: skill.package.ready"));
     assert!(inspected.contains("attach_decision: attachable"));
+    assert!(inspected.contains("authoring: clean issues=0"));
+
+    let scripted = zen_agent_cli::run_skill_packages_inspect_command(
+        endpoint.clone(),
+        "skill.cli-scripted".to_owned(),
+    )
+    .await?;
+    assert!(scripted.contains("authoring: warnings issues=1"));
+    assert!(scripted.contains("skill.authoring.linked_file.script_present"));
+    assert!(scripted.contains("next_action: Review"));
+    assert!(!scripted.contains("sk-live-secret"));
 
     let viewed = zen_agent_cli::run_skill_packages_view_command(
         endpoint.clone(),

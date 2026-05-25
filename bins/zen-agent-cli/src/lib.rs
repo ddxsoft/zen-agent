@@ -1827,7 +1827,7 @@ pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String>
         .into_iter()
         .map(|package| {
             format!(
-                "skill_package: {}\n  state: {}\n  source: {}\n  format: {}\n  scan_verdict: {}\n  readiness: {}\n  reason_code: {}\n  attach_decision: {}\n  script_warnings: {}\n  unsafe_linked_files: {}\n  oversized_linked_files: {}\n  redaction: {}\n  is_attachable: {}\n  linked_file_count: {}\n  disabled_reason: {}",
+                "skill_package: {}\n  state: {}\n  source: {}\n  format: {}\n  scan_verdict: {}\n  readiness: {}\n  reason_code: {}\n  attach_decision: {}\n  script_warnings: {}\n  unsafe_linked_files: {}\n  oversized_linked_files: {}\n  authoring: {} issues={} errors={} warnings={}\n  redaction: {}\n  is_attachable: {}\n  linked_file_count: {}\n  disabled_reason: {}",
                 package.name,
                 package.runtime_state,
                 package.source,
@@ -1839,6 +1839,10 @@ pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String>
                 package.script_warning_count,
                 package.unsafe_linked_file_count,
                 package.oversized_linked_file_count,
+                package.authoring_status,
+                package.authoring_issue_count,
+                package.authoring_error_count,
+                package.authoring_warning_count,
                 package.redaction_marker,
                 package.is_attachable,
                 package.linked_file_count,
@@ -1865,6 +1869,23 @@ pub async fn run_skill_packages_inspect_command(
         })
         .collect::<Vec<_>>()
         .join(",");
+    let authoring = package
+        .authoring_diagnostics
+        .as_ref()
+        .map(|diagnostics| {
+            let mut lines = vec![format!(
+                "  authoring: {} issues={}",
+                diagnostics.status, diagnostics.issue_count
+            )];
+            lines.extend(diagnostics.issues.iter().map(|issue| {
+                format!(
+                    "  authoring_issue: {} severity={} source={} next_action: {}",
+                    issue.reason_code, issue.severity, issue.source, issue.next_action
+                )
+            }));
+            lines.join("\n")
+        })
+        .unwrap_or_else(|| "  authoring: clean issues=0".to_owned());
     Ok(format!(
         concat!(
             "skill_package: {}\n",
@@ -1886,7 +1907,8 @@ pub async fn run_skill_packages_inspect_command(
             "  required_environment_variables: {}\n",
             "  required_config_keys: {}\n",
             "  linked_files: {}\n",
-            "  disabled_reason: {}"
+            "  disabled_reason: {}\n",
+            "{}"
         ),
         package.name,
         package.description,
@@ -1908,6 +1930,7 @@ pub async fn run_skill_packages_inspect_command(
         package.required_config_keys.join(","),
         linked_files,
         package.disabled_reason,
+        authoring,
     ))
 }
 

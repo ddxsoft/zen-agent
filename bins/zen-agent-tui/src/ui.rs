@@ -531,12 +531,14 @@ fn render_skill_package_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
                 " | note=not attachable".to_owned()
             };
             format!(
-                "{} | state={} | readiness={}{} | scripts={} | reason={}",
+                "{} | state={} | readiness={}{} | scripts={} | authoring={}({}) | reason={}",
                 package.name,
                 package.runtime_state,
                 package.readiness_state,
                 note,
                 package.script_warning_count,
+                package.authoring_status,
+                package.authoring_issue_count,
                 package.reason_code
             )
         })
