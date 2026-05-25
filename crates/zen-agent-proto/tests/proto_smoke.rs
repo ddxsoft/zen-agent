@@ -89,6 +89,44 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
 }
 
 #[test]
+fn proto_exposes_local_ecosystem_snapshot_contract() {
+    let snapshot = zen_agent_proto::control::LocalEcosystemSnapshot {
+        ecosystem_ready: false,
+        source_count: 1,
+        visible_tool_count: 0,
+        hidden_tool_count: 1,
+        mcp_server_count: 1,
+        skill_package_count: 0,
+        plugin_source_count: 0,
+        invalid_count: 0,
+        trust_blocked_count: 1,
+        credential_missing_count: 0,
+        degraded_count: 0,
+        conflicted_count: 0,
+        side_effects: "none".to_owned(),
+        next_actions: vec!["review trust policy".to_owned()],
+        sources: vec![zen_agent_proto::control::EcosystemSourceSnapshot {
+            source_id: "mcp.docs".to_owned(),
+            display_name: "Docs MCP".to_owned(),
+            source_kind: "mcp.stdio".to_owned(),
+            state: "trust_blocked".to_owned(),
+            reason_code: "ecosystem.source.trust.blocked".to_owned(),
+            original_reason_code: "mcp.server.trust_blocked".to_owned(),
+            trust_state: "blocked".to_owned(),
+            credential_refs: vec!["mcp.docs.token".to_owned()],
+            lifecycle_state: "configured".to_owned(),
+            rollback_posture: "evidence_only".to_owned(),
+            latest_evidence: "readiness".to_owned(),
+            next_actions: vec!["review trust policy".to_owned()],
+        }],
+        tools: vec![],
+    };
+
+    assert_eq!(snapshot.side_effects, "none");
+    assert_eq!(snapshot.sources[0].source_kind, "mcp.stdio");
+}
+
+#[test]
 fn trust_policy_proto_snapshots_are_constructible() {
     let policy = ExternalSourceTrustPolicySnapshot {
         source_kind: "provider".to_owned(),

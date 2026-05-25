@@ -52,6 +52,20 @@ fn env_lock() -> MutexGuard<'static, ()> {
     ENV_LOCK.lock().expect("env lock poisoned")
 }
 
+#[test]
+fn grpc_maps_local_ecosystem_snapshot_without_client_side_truth() {
+    let app_snapshot = zen_agent_domain::LocalEcosystemSnapshot {
+        side_effects: "none".to_owned(),
+        source_count: 1,
+        ..zen_agent_domain::LocalEcosystemSnapshot::default()
+    };
+
+    let proto = zen_agent_service::grpc::map_local_ecosystem_snapshot_for_test(app_snapshot);
+
+    assert_eq!(proto.side_effects, "none");
+    assert_eq!(proto.source_count, 1);
+}
+
 #[tokio::test]
 async fn grpc_health_check_responds_serving() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;

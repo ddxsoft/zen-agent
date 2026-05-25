@@ -777,6 +777,51 @@ message ToolDiagnosticsSnapshot {
   repeated ExecutableSourceDiagnosticsSnapshot executable_sources = 8;
 }
 
+message EcosystemSourceSnapshot {
+  string source_id = 1;
+  string display_name = 2;
+  string source_kind = 3;
+  string state = 4;
+  string reason_code = 5;
+  string original_reason_code = 6;
+  string trust_state = 7;
+  repeated string credential_refs = 8;
+  string lifecycle_state = 9;
+  string rollback_posture = 10;
+  string latest_evidence = 11;
+  repeated string next_actions = 12;
+}
+
+message EcosystemToolSnapshot {
+  string tool_name = 1;
+  string source_id = 2;
+  string visibility = 3;
+  string reason_code = 4;
+  string original_reason_code = 5;
+  bool requires_approval = 6;
+  repeated string required_sandbox_capabilities = 7;
+  repeated string next_actions = 8;
+}
+
+message LocalEcosystemSnapshot {
+  bool ecosystem_ready = 1;
+  uint32 source_count = 2;
+  uint32 visible_tool_count = 3;
+  uint32 hidden_tool_count = 4;
+  uint32 mcp_server_count = 5;
+  uint32 skill_package_count = 6;
+  uint32 plugin_source_count = 7;
+  uint32 invalid_count = 8;
+  uint32 trust_blocked_count = 9;
+  uint32 credential_missing_count = 10;
+  uint32 degraded_count = 11;
+  uint32 conflicted_count = 12;
+  string side_effects = 13;
+  repeated string next_actions = 14;
+  repeated EcosystemSourceSnapshot sources = 15;
+  repeated EcosystemToolSnapshot tools = 16;
+}
+
 message ApprovalRequestSnapshot {
   string approval_request_id = 1;
   string task_id = 2;
@@ -1333,6 +1378,7 @@ message GetSessionDiagnosticsReply {
   string latest_retry_trigger_error = 90;
   uint32 latest_retry_input_units_before = 91;
   uint32 latest_retry_input_units_after = 92;
+  optional LocalEcosystemSnapshot local_ecosystem = 93;
 }
 
 message GetTaskDiagnosticsRequest {

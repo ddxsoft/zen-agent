@@ -76,7 +76,8 @@ use zen_agent_proto::control::{
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    ExecutableSourceDiagnosticsSnapshot, ExportSkillPackageReply, ExportSkillPackageRequest,
+    EcosystemSourceSnapshot, EcosystemToolSnapshot, ExecutableSourceDiagnosticsSnapshot,
+    ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
@@ -115,10 +116,10 @@ use zen_agent_proto::control::{
     ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
     ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
     ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
-    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot, McpServerDiagnosticsSnapshot,
-    McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
-    PollChannelTransportReply, PollChannelTransportRequest,
+    LocalEcosystemSnapshot, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
+    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
@@ -3018,6 +3019,7 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_retry_input_units_after: snapshot
                 .latest_retry_input_units_after
                 .unwrap_or_default(),
+            local_ecosystem: snapshot.local_ecosystem.map(map_local_ecosystem_snapshot),
         }))
     }
 
@@ -4524,6 +4526,65 @@ fn map_tool_diagnostics_snapshot(
             .mcp_runtime
             .map(map_mcp_runtime_diagnostics_snapshot),
     }
+}
+
+fn map_local_ecosystem_snapshot(
+    snapshot: zen_agent_domain::LocalEcosystemSnapshot,
+) -> LocalEcosystemSnapshot {
+    LocalEcosystemSnapshot {
+        ecosystem_ready: snapshot.ecosystem_ready,
+        source_count: snapshot.source_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        hidden_tool_count: snapshot.hidden_tool_count,
+        mcp_server_count: snapshot.mcp_server_count,
+        skill_package_count: snapshot.skill_package_count,
+        plugin_source_count: snapshot.plugin_source_count,
+        invalid_count: snapshot.invalid_count,
+        trust_blocked_count: snapshot.trust_blocked_count,
+        credential_missing_count: snapshot.credential_missing_count,
+        degraded_count: snapshot.degraded_count,
+        conflicted_count: snapshot.conflicted_count,
+        side_effects: snapshot.side_effects,
+        next_actions: snapshot.next_actions,
+        sources: snapshot
+            .sources
+            .into_iter()
+            .map(|source| EcosystemSourceSnapshot {
+                source_id: source.source_id,
+                display_name: source.display_name,
+                source_kind: source.source_kind,
+                state: source.state,
+                reason_code: source.reason_code,
+                original_reason_code: source.original_reason_code.unwrap_or_default(),
+                trust_state: source.trust_state.unwrap_or_default(),
+                credential_refs: source.credential_refs,
+                lifecycle_state: source.lifecycle_state.unwrap_or_default(),
+                rollback_posture: source.rollback_posture,
+                latest_evidence: source.latest_evidence.unwrap_or_default(),
+                next_actions: source.next_actions,
+            })
+            .collect(),
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(|tool| EcosystemToolSnapshot {
+                tool_name: tool.tool_name,
+                source_id: tool.source_id,
+                visibility: tool.visibility,
+                reason_code: tool.reason_code,
+                original_reason_code: tool.original_reason_code.unwrap_or_default(),
+                requires_approval: tool.requires_approval,
+                required_sandbox_capabilities: tool.required_sandbox_capabilities,
+                next_actions: tool.next_actions,
+            })
+            .collect(),
+    }
+}
+
+pub fn map_local_ecosystem_snapshot_for_test(
+    snapshot: zen_agent_domain::LocalEcosystemSnapshot,
+) -> LocalEcosystemSnapshot {
+    map_local_ecosystem_snapshot(snapshot)
 }
 
 fn credential_pool_from_config(config: &ResolvedServiceConfig) -> Result<LocalCredentialPool> {
