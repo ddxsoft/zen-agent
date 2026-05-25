@@ -1607,6 +1607,63 @@ fn v0_6_7_release_closure_links_coder_mutation_limits_and_rollback() {
     assert!(design.contains("Write/Patch/Git Mutating Coder Tools Baseline"));
 }
 
+#[test]
+fn v0_7_0_release_closure_links_ecosystem_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.0/2026-05-25-zen-agent-v0.7.0-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.0/2026-05-25-zen-agent-v0.7.0-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.0/2026-05-25-zen-agent-v0.7.0-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.0-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-25-zen-agent-v0.7.0-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("Local Tools Ecosystem Productization"));
+    assert!(closure.contains("local ecosystem snapshot"));
+    assert!(closure.contains("skill authoring diagnostics"));
+    assert!(closure.contains("MCP operator workflow"));
+    assert!(closure.contains("executable source lifecycle"));
+    assert!(closure.contains("service-owned snapshots"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(operator.contains("Inspect Local Ecosystem"));
+    assert!(operator.contains("Skill Authoring Diagnostics"));
+    assert!(operator.contains("MCP Server Operator Workflow"));
+    assert!(operator.contains("Executable Source Lifecycle"));
+    assert!(operator.contains("Rollback Evidence"));
+    assert!(limitations.contains("no MCP HTTP/SSE"));
+    assert!(limitations.contains("no MCP OAuth"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no subagent"));
+    assert!(limitations.contains("no scheduler"));
+    assert!(limitations.contains("no browser"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("source config snapshots"));
+    assert!(rollback.contains("manifest digests"));
+    assert!(rollback.contains("lifecycle history"));
+    assert!(rollback.contains("tool outcome evidence"));
+    assert!(rollback.contains("credential refs"));
+    assert!(rollback.contains("trust policy rows"));
+    assert!(validation.contains("Serialized Workspace Validation"));
+    assert!(design.contains("Skills + MCP"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

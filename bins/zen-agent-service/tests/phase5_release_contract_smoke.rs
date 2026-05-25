@@ -845,3 +845,55 @@ fn v0_6_7_m4_docs_freeze_coder_mutation_operator_limits_rollback_and_matrix() {
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_7_0_m4_docs_freeze_ecosystem_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.0/2026-05-25-zen-agent-v0.7.0-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.0/2026-05-25-zen-agent-v0.7.0-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.0-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("M4 | Release Closure"));
+    assert!(milestones.contains(
+        "2026-05-25-zen-agent-v0.7.0-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.7.0` |"));
+    assert!(matrix.contains("`V0.7.0-M4`"));
+    assert!(hermes.contains("local tools ecosystem productization"));
+    assert!(hermes.contains("no Hermes/OpenHarness parity"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m1-local-ecosystem-snapshot-notes.md"));
+    assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m2-skill-authoring-readiness-notes.md"));
+    assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m3-mcp-operator-workflow-and-executable-lifecycle-notes.md"));
+    assert!(operator.contains("## Inspect Local Ecosystem"));
+    assert!(limitations.contains("no MCP HTTP/SSE"));
+    assert!(limitations.contains("no MCP OAuth"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no subagent"));
+    assert!(limitations.contains("no scheduler"));
+    assert!(limitations.contains("no browser/computer"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(limitations.contains("no Git mutation"));
+    assert!(limitations.contains("no package manager mutation"));
+    assert!(limitations.contains("no AST-aware refactor"));
+    assert!(limitations.contains("no arbitrary shell repair"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}
