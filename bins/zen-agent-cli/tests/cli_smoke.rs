@@ -95,6 +95,162 @@ fn cli_formats_trust_policy_list_without_secret_values() {
     assert!(!rendered.contains("secret_value"));
 }
 
+#[test]
+fn cli_formats_mcp_operator_list_and_inspect() {
+    let server = zen_agent_cli::client::McpServerOperatorSnapshot {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        config_digest: "sha256:docs".to_owned(),
+        startup_policy: "manual".to_owned(),
+        read_only: true,
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
+        allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
+        latest_check: Some(zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
+            evidence_id: "evidence-1".to_owned(),
+            workspace_id: "default".to_owned(),
+            server_id: "docs".to_owned(),
+            config_digest: "sha256:docs".to_owned(),
+            runtime_state: "ready".to_owned(),
+            reason_code: "mcp.operator.check.succeeded".to_owned(),
+            message: "server check succeeded".to_owned(),
+            credential_refs: vec!["DOCS_TOKEN".to_owned()],
+            trust_state: "trusted".to_owned(),
+            startup_result: "started".to_owned(),
+            timeout_ms: 1000,
+            tool_count: 1,
+            resource_count: 2,
+            degraded_resource_count: 0,
+            degraded_tool_count: 0,
+            redaction_marker: "credential_refs_only".to_owned(),
+            checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        }),
+        next_action: "none".to_owned(),
+    };
+
+    let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));
+    let inspected = zen_agent_cli::format_mcp_server_inspect(&server);
+
+    assert!(listed.contains("server  enabled  state  reason  latest_check"));
+    assert!(listed.contains("docs  true  ready"));
+    assert!(listed.contains("mcp.operator.check.succeeded"));
+    assert!(inspected.contains("MCP Server:"));
+    assert!(inspected.contains("id: docs"));
+    assert!(inspected.contains("transport: stdio"));
+    assert!(inspected.contains("credential refs: DOCS_TOKEN"));
+    assert!(inspected.contains("latest check: tools=1 resources=2 startup=started"));
+    assert!(!inspected.contains("sk-live-secret"));
+}
+
+#[test]
+fn cli_formats_mcp_check_evidence() {
+    let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
+        evidence_id: "evidence-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        server_id: "docs".to_owned(),
+        config_digest: "sha256:docs".to_owned(),
+        runtime_state: "disabled".to_owned(),
+        reason_code: "mcp.operator.check.skipped_disabled".to_owned(),
+        message: "server is disabled".to_owned(),
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        startup_result: "skipped".to_owned(),
+        timeout_ms: 0,
+        tool_count: 0,
+        resource_count: 0,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "credential_refs_only".to_owned(),
+        checked_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
+
+    assert!(rendered.contains("MCP Check:"));
+    assert!(rendered.contains("server: docs"));
+    assert!(rendered.contains("reason: mcp.operator.check.skipped_disabled"));
+    assert!(rendered.contains("credential refs: DOCS_TOKEN"));
+    assert!(rendered.contains("startup: skipped"));
+    assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
+}
+
+#[test]
+fn cli_formats_executable_lifecycle_snapshot() {
+    let snapshot = zen_agent_cli::client::ExecutableSourceLifecycleSnapshot {
+        source_kind: "skill_package.local".to_owned(),
+        source_id: "local-echo-tool".to_owned(),
+        state: "degraded".to_owned(),
+        recoverable: true,
+        rollback_posture: "evidence_only".to_owned(),
+        latest_transition: Some(
+            zen_agent_cli::client::ExecutableSourceLifecycleEvidenceSnapshot {
+                evidence_id: "transition-1".to_owned(),
+                workspace_id: "default".to_owned(),
+                source_kind: "skill_package.local".to_owned(),
+                source_id: "local-echo-tool".to_owned(),
+                tool_names: vec!["skill.echo".to_owned()],
+                action: "degrade".to_owned(),
+                previous_state: "enabled".to_owned(),
+                next_state: "degraded".to_owned(),
+                reason_code: "executable_source.lifecycle.runtime_degraded".to_owned(),
+                reason: "manifest missing".to_owned(),
+                operator_intent_id: "operator:cli".to_owned(),
+                trust_state: "trusted".to_owned(),
+                credential_refs: vec!["SKILL_TOKEN".to_owned()],
+                manifest_digest: "sha256:manifest".to_owned(),
+                tool_metadata_digest: "sha256:tools".to_owned(),
+                rollback_posture: "evidence_only".to_owned(),
+                next_action: "Recover after fixing the manifest or disable the source.".to_owned(),
+                recorded_at: "2026-05-25T00:00:00Z".to_owned(),
+            },
+        ),
+        next_action: "Recover after fixing the manifest or disable the source.".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_executable_source_lifecycle(&snapshot);
+
+    assert!(rendered.contains("Executable Source:"));
+    assert!(rendered.contains("source: skill_package.local/local-echo-tool"));
+    assert!(rendered.contains("state: degraded"));
+    assert!(rendered.contains("recoverable: true"));
+    assert!(rendered.contains("rollback: evidence_only"));
+    assert!(rendered.contains("executable_source.lifecycle.runtime_degraded"));
+    assert!(!rendered.contains("SKILL_TOKEN_VALUE"));
+}
+
+#[test]
+fn cli_m3_outputs_do_not_print_secret_values() {
+    let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
+        evidence_id: "evidence-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        server_id: "docs".to_owned(),
+        config_digest: "sha256:docs".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "checked".to_owned(),
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        startup_result: "started".to_owned(),
+        timeout_ms: 1000,
+        tool_count: 1,
+        resource_count: 1,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "credential_refs_only".to_owned(),
+        checked_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
+    assert!(rendered.contains("DOCS_TOKEN"));
+    assert!(!rendered.contains("sk-live-secret"));
+    assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
+}
+
 #[tokio::test]
 async fn cli_formats_hook_readiness_surface() -> Result<()> {
     let snapshot = zen_agent_cli::client::ReadinessSnapshot {
@@ -1041,27 +1197,30 @@ fn cli_status_formats_m4_tool_diagnostics() {
                 visibility_reason: "tool is model-visible".to_owned(),
             }],
             conflicts: vec![],
-            executable_sources: vec![
-                zen_agent_cli::client::ExecutableSourceDiagnosticsSnapshot {
-                    source_kind: "plugin.local".to_owned(),
-                    source_id: "plugin.local.echo".to_owned(),
-                    source_version: "0.1.0".to_owned(),
-                    display_name: "Echo Plugin".to_owned(),
-                    enabled: true,
-                    state: "catalog_visible".to_owned(),
-                    reason_code: "executable_source.catalog.visible".to_owned(),
-                    trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
-                    required_sandbox_capabilities: vec!["local_process".to_owned()],
-                    requires_approval_count: 1,
-                    tool_count: 1,
-                    normalized_tool_names: vec!["plugin.echo.run".to_owned()],
-                    required_env_names: vec!["ECHO_TOKEN".to_owned()],
-                    required_config_keys: vec!["echo.endpoint".to_owned()],
-                    conflict_tool_names: vec![],
-                    conflict_source_names: vec![],
-                    next_action: None,
-                },
-            ],
+            executable_sources: vec![zen_agent_cli::client::ExecutableSourceDiagnosticsSnapshot {
+                source_kind: "plugin.local".to_owned(),
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: "catalog_visible".to_owned(),
+                reason_code: "executable_source.catalog.visible".to_owned(),
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                normalized_tool_names: vec!["plugin.echo.run".to_owned()],
+                required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                required_config_keys: vec!["echo.endpoint".to_owned()],
+                conflict_tool_names: vec![],
+                conflict_source_names: vec![],
+                next_action: None,
+                lifecycle_state: "catalog_visible".to_owned(),
+                latest_lifecycle_reason_code: String::new(),
+                latest_lifecycle_reason: String::new(),
+                recoverable: false,
+                rollback_posture: "none".to_owned(),
+            }],
             mcp_runtime: Some(zen_agent_cli::client::McpRuntimeDiagnosticsSnapshot {
                 configured_server_count: 1,
                 active_connection_count: 1,
@@ -1078,6 +1237,9 @@ fn cli_status_formats_m4_tool_diagnostics() {
                     conflict_owners: vec![],
                     reason_code: "mcp.catalog.conflict".to_owned(),
                     degraded_reason: String::new(),
+                    latest_check_reason_code: String::new(),
+                    latest_check_message: String::new(),
+                    latest_check_checked_at: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_cli::client::McpToolInvokeOutcomeSnapshot {

@@ -38,6 +38,14 @@ pub(crate) enum Command {
         note: String,
     },
     Extensions,
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
+    ExecutableSource {
+        #[command(subcommand)]
+        command: ExecutableSourceCommand,
+    },
     SkillPackages {
         #[command(subcommand)]
         command: SkillPackageCommand,
@@ -166,6 +174,59 @@ pub(crate) enum Command {
         task_id: String,
         #[arg(long, default_value_t = 3)]
         limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum McpCommand {
+    List,
+    Inspect {
+        server_id: String,
+    },
+    Enable {
+        server_id: String,
+    },
+    Disable {
+        server_id: String,
+        #[arg(long, default_value = "operator disabled")]
+        reason: String,
+    },
+    Check {
+        server_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ExecutableSourceCommand {
+    Inspect {
+        source_kind: String,
+        source_id: String,
+    },
+    Enable {
+        source_kind: String,
+        source_id: String,
+    },
+    Disable {
+        source_kind: String,
+        source_id: String,
+        #[arg(long, default_value = "operator disabled")]
+        reason: String,
+    },
+    Degrade {
+        source_kind: String,
+        source_id: String,
+        #[arg(long, default_value = "operator degraded")]
+        reason: String,
+    },
+    Recover {
+        source_kind: String,
+        source_id: String,
+    },
+    RollbackEvidence {
+        source_kind: String,
+        source_id: String,
+        #[arg(long, default_value = "operator recorded rollback evidence")]
+        reason: String,
     },
 }
 
@@ -650,9 +711,9 @@ pub(crate) enum MemoryCommand {
 mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
-        DelegationCommand, LearningIntentCommand, ProfileCommand, ScheduledAutomationCommand,
-        SkillCandidateCommand, SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand,
-        StewardshipGoalCommand,
+        DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
+        ProfileCommand, ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
+        SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -1214,6 +1275,85 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    fn cli_parses_mcp_operator_commands() {
+        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "list"]);
+        assert!(matches!(
+            cli.command,
+            Command::Mcp {
+                command: McpCommand::List
+            }
+        ));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "mcp", "inspect", "docs"]);
+        assert!(matches!(
+            cli.command,
+            Command::Mcp {
+                command: McpCommand::Inspect { .. }
+            }
+        ));
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "mcp",
+            "disable",
+            "docs",
+            "--reason",
+            "maintenance",
+        ]);
+        match cli.command {
+            Command::Mcp {
+                command: McpCommand::Disable { server_id, reason },
+            } => {
+                assert_eq!(server_id, "docs");
+                assert_eq!(reason, "maintenance");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_parses_executable_lifecycle_commands() {
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "executable-source",
+            "inspect",
+            "skill_package.local",
+            "local-echo-tool",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Command::ExecutableSource {
+                command: ExecutableSourceCommand::Inspect { .. }
+            }
+        ));
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "executable-source",
+            "degrade",
+            "skill_package.local",
+            "local-echo-tool",
+            "--reason",
+            "manifest invalid",
+        ]);
+        match cli.command {
+            Command::ExecutableSource {
+                command:
+                    ExecutableSourceCommand::Degrade {
+                        source_kind,
+                        source_id,
+                        reason,
+                    },
+            } => {
+                assert_eq!(source_kind, "skill_package.local");
+                assert_eq!(source_id, "local-echo-tool");
+                assert_eq!(reason, "manifest invalid");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 }
 
 #[tokio::main]
@@ -1298,6 +1438,146 @@ async fn run_cli(cli: Cli) -> Result<()> {
         Command::Extensions => {
             print!("{}", zen_agent_cli::run_extensions_command(endpoint).await?);
         }
+        Command::Mcp { command } => match command {
+            McpCommand::List => {
+                print!("{}", zen_agent_cli::run_mcp_list_command(endpoint).await?);
+            }
+            McpCommand::Inspect { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_inspect_command(endpoint, server_id).await?
+                );
+            }
+            McpCommand::Enable { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_set_enabled_command(
+                        endpoint,
+                        server_id,
+                        true,
+                        "operator enabled".to_owned(),
+                    )
+                    .await?
+                );
+            }
+            McpCommand::Disable { server_id, reason } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_set_enabled_command(endpoint, server_id, false, reason)
+                        .await?
+                );
+            }
+            McpCommand::Check { server_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_mcp_check_command(endpoint, server_id).await?
+                );
+            }
+        },
+        Command::ExecutableSource { command } => match command {
+            ExecutableSourceCommand::Inspect {
+                source_kind,
+                source_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_inspect_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                    )
+                    .await?
+                );
+            }
+            ExecutableSourceCommand::Enable {
+                source_kind,
+                source_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_lifecycle_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                        "enable".to_owned(),
+                        "operator enabled".to_owned(),
+                        "none".to_owned(),
+                    )
+                    .await?
+                );
+            }
+            ExecutableSourceCommand::Disable {
+                source_kind,
+                source_id,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_lifecycle_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                        "disable".to_owned(),
+                        reason,
+                        "none".to_owned(),
+                    )
+                    .await?
+                );
+            }
+            ExecutableSourceCommand::Degrade {
+                source_kind,
+                source_id,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_lifecycle_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                        "degrade".to_owned(),
+                        reason,
+                        "evidence_only".to_owned(),
+                    )
+                    .await?
+                );
+            }
+            ExecutableSourceCommand::Recover {
+                source_kind,
+                source_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_lifecycle_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                        "recover".to_owned(),
+                        "operator recovered".to_owned(),
+                        "none".to_owned(),
+                    )
+                    .await?
+                );
+            }
+            ExecutableSourceCommand::RollbackEvidence {
+                source_kind,
+                source_id,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_executable_source_lifecycle_command(
+                        endpoint,
+                        source_kind,
+                        source_id,
+                        "rollback_evidence".to_owned(),
+                        reason,
+                        "evidence_only".to_owned(),
+                    )
+                    .await?
+                );
+            }
+        },
         Command::SkillPackages { command } => match command {
             SkillPackageCommand::List => {
                 print!(

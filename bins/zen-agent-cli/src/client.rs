@@ -33,8 +33,12 @@ use zen_agent_proto::control::{
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersRequest, ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest,
-    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
+    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot, EvaluateFollowUpTriggersRequest,
+    ExecutableSourceLifecycleEvidence as ProtoExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot as ProtoExecutableSourceLifecycleSnapshot,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpRequest, ExplainProfileFactRequest,
+    ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
@@ -43,7 +47,8 @@ use zen_agent_proto::control::{
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectSkillPackageRequest, InterruptSessionRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest, InspectSkillPackageRequest,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -52,17 +57,17 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest,
+    ListMcpServersRequest, ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest,
     ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, ManualResumeFollowUpRequest,
-    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
-    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot,
-    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
+    McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
+    McpServerOperatorSnapshot as ProtoMcpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
@@ -82,8 +87,8 @@ use zen_agent_proto::control::{
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
-    SetChannelEnabledRequest, SetSkillPackageStateRequest,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SetChannelEnabledRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
+    SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot, StartSessionRequest,
@@ -465,6 +470,7 @@ pub struct EcosystemSourceSnapshot {
     pub rollback_posture: String,
     pub latest_evidence: String,
     pub next_actions: Vec<String>,
+    pub recoverable: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -526,6 +532,11 @@ pub struct ExecutableSourceDiagnosticsSnapshot {
     pub conflict_tool_names: Vec<String>,
     pub conflict_source_names: Vec<String>,
     pub next_action: Option<String>,
+    pub lifecycle_state: String,
+    pub latest_lifecycle_reason_code: String,
+    pub latest_lifecycle_reason: String,
+    pub recoverable: bool,
+    pub rollback_posture: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,6 +563,82 @@ pub struct McpServerDiagnosticsSnapshot {
     pub conflict_owners: Vec<String>,
     pub reason_code: String,
     pub degraded_reason: String,
+    pub latest_check_reason_code: String,
+    pub latest_check_message: String,
+    pub latest_check_checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerCheckEvidenceSnapshot {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub server_id: String,
+    pub config_digest: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub message: String,
+    pub credential_refs: Vec<String>,
+    pub trust_state: String,
+    pub startup_result: String,
+    pub timeout_ms: u64,
+    pub tool_count: u32,
+    pub resource_count: u32,
+    pub degraded_resource_count: u32,
+    pub degraded_tool_count: u32,
+    pub redaction_marker: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerOperatorSnapshot {
+    pub server_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub runtime_state: String,
+    pub reason_code: String,
+    pub config_digest: String,
+    pub startup_policy: String,
+    pub read_only: bool,
+    pub credential_refs: Vec<String>,
+    pub trust_state: String,
+    pub allowed_tool_name_prefixes: Vec<String>,
+    pub allowed_resource_uri_prefixes: Vec<String>,
+    pub latest_check: Option<McpServerCheckEvidenceSnapshot>,
+    pub next_action: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceLifecycleEvidenceSnapshot {
+    pub evidence_id: String,
+    pub workspace_id: String,
+    pub source_kind: String,
+    pub source_id: String,
+    pub tool_names: Vec<String>,
+    pub action: String,
+    pub previous_state: String,
+    pub next_state: String,
+    pub reason_code: String,
+    pub reason: String,
+    pub operator_intent_id: String,
+    pub trust_state: String,
+    pub credential_refs: Vec<String>,
+    pub manifest_digest: String,
+    pub tool_metadata_digest: String,
+    pub rollback_posture: String,
+    pub next_action: String,
+    pub recorded_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableSourceLifecycleSnapshot {
+    pub source_kind: String,
+    pub source_id: String,
+    pub state: String,
+    pub recoverable: bool,
+    pub rollback_posture: String,
+    pub latest_transition: Option<ExecutableSourceLifecycleEvidenceSnapshot>,
+    pub next_action: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1637,6 +1724,106 @@ pub async fn list_extensions(endpoint: String) -> Result<ExtensionsCatalogSnapsh
             })
             .collect(),
     })
+}
+
+pub async fn list_mcp_servers(endpoint: String) -> Result<Vec<McpServerOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_mcp_servers(ListMcpServersRequest {})
+        .await?
+        .into_inner();
+
+    Ok(reply
+        .servers
+        .into_iter()
+        .map(map_mcp_server_operator_snapshot)
+        .collect())
+}
+
+pub async fn inspect_mcp_server(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpServerOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .inspect_mcp_server(InspectMcpServerRequest { server_id })
+        .await?
+        .into_inner();
+
+    Ok(reply.server.map(map_mcp_server_operator_snapshot))
+}
+
+pub async fn set_mcp_server_enabled(
+    endpoint: String,
+    server_id: String,
+    enabled: bool,
+    reason: String,
+) -> Result<Option<McpServerOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .set_mcp_server_enabled(SetMcpServerEnabledRequest {
+            server_id,
+            enabled,
+            reason,
+        })
+        .await?
+        .into_inner();
+
+    Ok(reply.server.map(map_mcp_server_operator_snapshot))
+}
+
+pub async fn check_mcp_server(
+    endpoint: String,
+    server_id: String,
+) -> Result<Option<McpServerCheckEvidenceSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .check_mcp_server(zen_agent_proto::control::CheckMcpServerRequest { server_id })
+        .await?
+        .into_inner();
+
+    Ok(reply.evidence.map(map_mcp_server_check_evidence))
+}
+
+pub async fn inspect_executable_source_lifecycle(
+    endpoint: String,
+    source_kind: String,
+    source_id: String,
+) -> Result<Option<ExecutableSourceLifecycleSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .inspect_executable_source_lifecycle(InspectExecutableSourceLifecycleRequest {
+            source_kind,
+            source_id,
+        })
+        .await?
+        .into_inner();
+
+    Ok(reply.source.map(map_executable_source_lifecycle_snapshot))
+}
+
+pub async fn set_executable_source_lifecycle(
+    endpoint: String,
+    source_kind: String,
+    source_id: String,
+    action: String,
+    reason: String,
+    rollback_posture: String,
+) -> Result<Option<ExecutableSourceLifecycleSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .set_executable_source_lifecycle(SetExecutableSourceLifecycleRequest {
+            source_kind,
+            source_id,
+            action,
+            reason,
+            rollback_posture,
+            operator_intent_id: "operator:cli".to_owned(),
+        })
+        .await?
+        .into_inner();
+
+    Ok(reply.source.map(map_executable_source_lifecycle_snapshot))
 }
 
 pub async fn submit_gateway_prompt(
@@ -4053,9 +4240,7 @@ fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot) -> LocalE
     }
 }
 
-fn map_ecosystem_source_snapshot(
-    source: ProtoEcosystemSourceSnapshot,
-) -> EcosystemSourceSnapshot {
+fn map_ecosystem_source_snapshot(source: ProtoEcosystemSourceSnapshot) -> EcosystemSourceSnapshot {
     EcosystemSourceSnapshot {
         source_id: source.source_id,
         display_name: source.display_name,
@@ -4069,6 +4254,7 @@ fn map_ecosystem_source_snapshot(
         rollback_posture: source.rollback_posture,
         latest_evidence: source.latest_evidence,
         next_actions: source.next_actions,
+        recoverable: source.recoverable,
     }
 }
 
@@ -4106,6 +4292,11 @@ fn map_executable_source_diagnostics_snapshot(
         conflict_tool_names: source.conflict_tool_names,
         conflict_source_names: source.conflict_source_names,
         next_action: source.next_action,
+        lifecycle_state: source.lifecycle_state,
+        latest_lifecycle_reason_code: source.latest_lifecycle_reason_code,
+        latest_lifecycle_reason: source.latest_lifecycle_reason,
+        recoverable: source.recoverable,
+        rollback_posture: source.rollback_posture,
     }
 }
 
@@ -4145,6 +4336,96 @@ fn map_mcp_server_diagnostics_snapshot(
         conflict_owners: snapshot.conflict_owners,
         reason_code: snapshot.reason_code,
         degraded_reason: snapshot.degraded_reason,
+        latest_check_reason_code: snapshot.latest_check_reason_code,
+        latest_check_message: snapshot.latest_check_message,
+        latest_check_checked_at: snapshot.latest_check_checked_at,
+    }
+}
+
+fn map_mcp_server_check_evidence(
+    evidence: ProtoMcpServerCheckEvidence,
+) -> McpServerCheckEvidenceSnapshot {
+    McpServerCheckEvidenceSnapshot {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        server_id: evidence.server_id,
+        config_digest: evidence.config_digest,
+        runtime_state: evidence.runtime_state,
+        reason_code: evidence.reason_code,
+        message: evidence.message,
+        credential_refs: evidence.credential_refs,
+        trust_state: evidence.trust_state,
+        startup_result: evidence.startup_result,
+        timeout_ms: evidence.timeout_ms,
+        tool_count: evidence.tool_count,
+        resource_count: evidence.resource_count,
+        degraded_resource_count: evidence.degraded_resource_count,
+        degraded_tool_count: evidence.degraded_tool_count,
+        redaction_marker: evidence.redaction_marker,
+        checked_at: evidence.checked_at,
+    }
+}
+
+fn map_mcp_server_operator_snapshot(
+    snapshot: ProtoMcpServerOperatorSnapshot,
+) -> McpServerOperatorSnapshot {
+    McpServerOperatorSnapshot {
+        server_id: snapshot.server_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        runtime_state: snapshot.runtime_state,
+        reason_code: snapshot.reason_code,
+        config_digest: snapshot.config_digest,
+        startup_policy: snapshot.startup_policy,
+        read_only: snapshot.read_only,
+        credential_refs: snapshot.credential_refs,
+        trust_state: snapshot.trust_state,
+        allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,
+        allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
+        latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
+        next_action: snapshot.next_action,
+    }
+}
+
+fn map_executable_source_lifecycle_evidence(
+    evidence: ProtoExecutableSourceLifecycleEvidence,
+) -> ExecutableSourceLifecycleEvidenceSnapshot {
+    ExecutableSourceLifecycleEvidenceSnapshot {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        source_kind: evidence.source_kind,
+        source_id: evidence.source_id,
+        tool_names: evidence.tool_names,
+        action: evidence.action,
+        previous_state: evidence.previous_state,
+        next_state: evidence.next_state,
+        reason_code: evidence.reason_code,
+        reason: evidence.reason,
+        operator_intent_id: evidence.operator_intent_id,
+        trust_state: evidence.trust_state,
+        credential_refs: evidence.credential_refs,
+        manifest_digest: evidence.manifest_digest,
+        tool_metadata_digest: evidence.tool_metadata_digest,
+        rollback_posture: evidence.rollback_posture,
+        next_action: evidence.next_action,
+        recorded_at: evidence.recorded_at,
+    }
+}
+
+fn map_executable_source_lifecycle_snapshot(
+    snapshot: ProtoExecutableSourceLifecycleSnapshot,
+) -> ExecutableSourceLifecycleSnapshot {
+    ExecutableSourceLifecycleSnapshot {
+        source_kind: snapshot.source_kind,
+        source_id: snapshot.source_id,
+        state: snapshot.state,
+        recoverable: snapshot.recoverable,
+        rollback_posture: snapshot.rollback_posture,
+        latest_transition: snapshot
+            .latest_transition
+            .map(map_executable_source_lifecycle_evidence),
+        next_action: snapshot.next_action,
     }
 }
 

@@ -1821,6 +1821,212 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
         .join("\n"))
 }
 
+pub fn format_mcp_server_list(servers: &[client::McpServerOperatorSnapshot]) -> String {
+    let mut lines = vec!["server  enabled  state  reason  latest_check".to_owned()];
+    for server in servers {
+        let latest_check = server
+            .latest_check
+            .as_ref()
+            .map(|check| check.reason_code.as_str())
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("none");
+        lines.push(format!(
+            "{}  {}  {}  {}  {}",
+            server.server_id,
+            server.enabled,
+            server.runtime_state,
+            empty_as_none(&server.reason_code),
+            latest_check
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> String {
+    let latest_check = server
+        .latest_check
+        .as_ref()
+        .map(format_mcp_check_compact)
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        concat!(
+            "MCP Server:\n",
+            "  id: {id}\n",
+            "  display_name: {display_name}\n",
+            "  enabled: {enabled}\n",
+            "  transport: {transport}\n",
+            "  state: {state}\n",
+            "  reason: {reason}\n",
+            "  trust: {trust}\n",
+            "  credential refs: {credential_refs}\n",
+            "  latest check: {latest_check}\n",
+            "  next action: {next_action}\n"
+        ),
+        id = server.server_id,
+        display_name = server.display_name,
+        enabled = server.enabled,
+        transport = server.transport,
+        state = server.runtime_state,
+        reason = empty_as_none(&server.reason_code),
+        trust = empty_as_none(&server.trust_state),
+        credential_refs = join_or_none(&server.credential_refs),
+        latest_check = latest_check,
+        next_action = empty_as_none(&server.next_action),
+    )
+}
+
+pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapshot) -> String {
+    format!(
+        concat!(
+            "MCP Check:\n",
+            "  server: {server}\n",
+            "  state: {state}\n",
+            "  reason: {reason}\n",
+            "  message: {message}\n",
+            "  credential refs: {credential_refs}\n",
+            "  startup: {startup}\n",
+            "  tools: {tools}\n",
+            "  resources: {resources}\n",
+            "  degraded_tools: {degraded_tools}\n",
+            "  degraded_resources: {degraded_resources}\n",
+            "  checked_at: {checked_at}\n"
+        ),
+        server = evidence.server_id,
+        state = evidence.runtime_state,
+        reason = empty_as_none(&evidence.reason_code),
+        message = empty_as_none(&evidence.message),
+        credential_refs = join_or_none(&evidence.credential_refs),
+        startup = empty_as_none(&evidence.startup_result),
+        tools = evidence.tool_count,
+        resources = evidence.resource_count,
+        degraded_tools = evidence.degraded_tool_count,
+        degraded_resources = evidence.degraded_resource_count,
+        checked_at = empty_as_none(&evidence.checked_at),
+    )
+}
+
+pub fn format_executable_source_lifecycle(
+    source: &client::ExecutableSourceLifecycleSnapshot,
+) -> String {
+    let latest = source
+        .latest_transition
+        .as_ref()
+        .map(|transition| {
+            if transition.reason_code.is_empty() {
+                transition.action.clone()
+            } else {
+                transition.reason_code.clone()
+            }
+        })
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        concat!(
+            "Executable Source:\n",
+            "  source: {source_kind}/{source_id}\n",
+            "  state: {state}\n",
+            "  recoverable: {recoverable}\n",
+            "  rollback: {rollback}\n",
+            "  latest transition: {latest}\n",
+            "  next action: {next_action}\n"
+        ),
+        source_kind = source.source_kind,
+        source_id = source.source_id,
+        state = source.state,
+        recoverable = source.recoverable,
+        rollback = empty_as_none(&source.rollback_posture),
+        latest = latest,
+        next_action = empty_as_none(&source.next_action),
+    )
+}
+
+fn format_mcp_check_compact(evidence: &client::McpServerCheckEvidenceSnapshot) -> String {
+    format!(
+        "tools={} resources={} startup={}",
+        evidence.tool_count,
+        evidence.resource_count,
+        empty_as_none(&evidence.startup_result)
+    )
+}
+
+fn empty_as_none(value: &str) -> &str {
+    if value.is_empty() {
+        "none"
+    } else {
+        value
+    }
+}
+
+fn join_or_none(values: &[String]) -> String {
+    if values.is_empty() {
+        "none".to_owned()
+    } else {
+        values.join(",")
+    }
+}
+
+pub async fn run_mcp_list_command(endpoint: String) -> Result<String> {
+    let servers = client::list_mcp_servers(endpoint).await?;
+    Ok(format_mcp_server_list(&servers))
+}
+
+pub async fn run_mcp_inspect_command(endpoint: String, server_id: String) -> Result<String> {
+    let server = client::inspect_mcp_server(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp server not found"))?;
+    Ok(format_mcp_server_inspect(&server))
+}
+
+pub async fn run_mcp_set_enabled_command(
+    endpoint: String,
+    server_id: String,
+    enabled: bool,
+    reason: String,
+) -> Result<String> {
+    let server = client::set_mcp_server_enabled(endpoint, server_id, enabled, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp server not found"))?;
+    Ok(format_mcp_server_inspect(&server))
+}
+
+pub async fn run_mcp_check_command(endpoint: String, server_id: String) -> Result<String> {
+    let evidence = client::check_mcp_server(endpoint, server_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("mcp check evidence not recorded"))?;
+    Ok(format_mcp_check_evidence(&evidence))
+}
+
+pub async fn run_executable_source_inspect_command(
+    endpoint: String,
+    source_kind: String,
+    source_id: String,
+) -> Result<String> {
+    let source = client::inspect_executable_source_lifecycle(endpoint, source_kind, source_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("executable source not found"))?;
+    Ok(format_executable_source_lifecycle(&source))
+}
+
+pub async fn run_executable_source_lifecycle_command(
+    endpoint: String,
+    source_kind: String,
+    source_id: String,
+    action: String,
+    reason: String,
+    rollback_posture: String,
+) -> Result<String> {
+    let source = client::set_executable_source_lifecycle(
+        endpoint,
+        source_kind,
+        source_id,
+        action,
+        reason,
+        rollback_posture,
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("executable source not found"))?;
+    Ok(format_executable_source_lifecycle(&source))
+}
+
 pub async fn run_skill_packages_list_command(endpoint: String) -> Result<String> {
     let packages = client::list_skill_packages(endpoint).await?;
     Ok(packages
