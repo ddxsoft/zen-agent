@@ -1094,6 +1094,36 @@ fn cli_status_formats_m4_tool_diagnostics() {
 }
 
 #[test]
+fn cli_renders_local_ecosystem_diagnostics() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        local_ecosystem: Some(zen_agent_cli::client::LocalEcosystemSnapshot {
+            ecosystem_ready: false,
+            source_count: 1,
+            visible_tool_count: 0,
+            hidden_tool_count: 1,
+            side_effects: "none".to_owned(),
+            next_actions: vec!["review trust policy".to_owned()],
+            sources: vec![zen_agent_cli::client::EcosystemSourceSnapshot {
+                source_id: "mcp.docs".to_owned(),
+                display_name: "Docs MCP".to_owned(),
+                source_kind: "mcp.stdio".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "ecosystem.source.trust.blocked".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+    assert!(rendered.contains("ecosystem: sources=1 visible=0 hidden=1"));
+    assert!(rendered.contains("side_effects=none"));
+    assert!(rendered.contains("mcp.docs"));
+    assert!(rendered.contains("ecosystem.source.trust.blocked"));
+}
+
+#[test]
 fn cli_formats_channel_list_and_delivery_attempts() {
     let channels = vec![zen_agent_cli::client::ChannelSnapshot {
         adapter_id: "feishu.default".to_owned(),

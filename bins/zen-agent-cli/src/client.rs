@@ -57,6 +57,9 @@ use zen_agent_proto::control::{
     ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
     ListWatchTriggersRequest, ManualResumeFollowUpRequest,
+    EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
+    EcosystemToolSnapshot as ProtoEcosystemToolSnapshot,
+    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -248,6 +251,7 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_approval: Option<ApprovalRequestSnapshot>,
     pub latest_background_job: Option<BackgroundJobSnapshot>,
     pub tool_diagnostics: Option<ToolDiagnosticsSnapshot>,
+    pub local_ecosystem: Option<LocalEcosystemSnapshot>,
     pub budget_usage: BudgetUsageSnapshot,
     pub runtime_events: Vec<RuntimeEventSnapshot>,
     pub latest_context_pressure_state: Option<String>,
@@ -341,6 +345,7 @@ impl SessionDiagnosticsSnapshot {
             latest_approval: None,
             latest_background_job: None,
             tool_diagnostics: None,
+            local_ecosystem: None,
             budget_usage: BudgetUsageSnapshot {
                 session_id: String::new(),
                 consumed_tool_units: 0,
@@ -424,6 +429,54 @@ impl SessionDiagnosticsSnapshot {
             learning_degraded_reason: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalEcosystemSnapshot {
+    pub ecosystem_ready: bool,
+    pub source_count: u32,
+    pub visible_tool_count: u32,
+    pub hidden_tool_count: u32,
+    pub mcp_server_count: u32,
+    pub skill_package_count: u32,
+    pub plugin_source_count: u32,
+    pub invalid_count: u32,
+    pub trust_blocked_count: u32,
+    pub credential_missing_count: u32,
+    pub degraded_count: u32,
+    pub conflicted_count: u32,
+    pub side_effects: String,
+    pub next_actions: Vec<String>,
+    pub sources: Vec<EcosystemSourceSnapshot>,
+    pub tools: Vec<EcosystemToolSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EcosystemSourceSnapshot {
+    pub source_id: String,
+    pub display_name: String,
+    pub source_kind: String,
+    pub state: String,
+    pub reason_code: String,
+    pub original_reason_code: String,
+    pub trust_state: String,
+    pub credential_refs: Vec<String>,
+    pub lifecycle_state: String,
+    pub rollback_posture: String,
+    pub latest_evidence: String,
+    pub next_actions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EcosystemToolSnapshot {
+    pub tool_name: String,
+    pub source_id: String,
+    pub visibility: String,
+    pub reason_code: String,
+    pub original_reason_code: String,
+    pub requires_approval: bool,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub next_actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2780,6 +2833,7 @@ pub async fn get_session_diagnostics(
         latest_approval: reply.latest_approval.map(map_approval_snapshot),
         latest_background_job: reply.latest_background_job.map(map_background_job_snapshot),
         tool_diagnostics: reply.tool_diagnostics.map(map_tool_diagnostics_snapshot),
+        local_ecosystem: reply.local_ecosystem.map(map_local_ecosystem_snapshot),
         budget_usage: map_budget_usage_snapshot(reply.budget_usage.expect("budget should exist")),
         runtime_events: reply
             .runtime_events
@@ -3921,6 +3975,67 @@ fn map_tool_diagnostics_snapshot(
         mcp_runtime: snapshot
             .mcp_runtime
             .map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_local_ecosystem_snapshot(snapshot: ProtoLocalEcosystemSnapshot) -> LocalEcosystemSnapshot {
+    LocalEcosystemSnapshot {
+        ecosystem_ready: snapshot.ecosystem_ready,
+        source_count: snapshot.source_count,
+        visible_tool_count: snapshot.visible_tool_count,
+        hidden_tool_count: snapshot.hidden_tool_count,
+        mcp_server_count: snapshot.mcp_server_count,
+        skill_package_count: snapshot.skill_package_count,
+        plugin_source_count: snapshot.plugin_source_count,
+        invalid_count: snapshot.invalid_count,
+        trust_blocked_count: snapshot.trust_blocked_count,
+        credential_missing_count: snapshot.credential_missing_count,
+        degraded_count: snapshot.degraded_count,
+        conflicted_count: snapshot.conflicted_count,
+        side_effects: snapshot.side_effects,
+        next_actions: snapshot.next_actions,
+        sources: snapshot
+            .sources
+            .into_iter()
+            .map(map_ecosystem_source_snapshot)
+            .collect(),
+        tools: snapshot
+            .tools
+            .into_iter()
+            .map(map_ecosystem_tool_snapshot)
+            .collect(),
+    }
+}
+
+fn map_ecosystem_source_snapshot(
+    source: ProtoEcosystemSourceSnapshot,
+) -> EcosystemSourceSnapshot {
+    EcosystemSourceSnapshot {
+        source_id: source.source_id,
+        display_name: source.display_name,
+        source_kind: source.source_kind,
+        state: source.state,
+        reason_code: source.reason_code,
+        original_reason_code: source.original_reason_code,
+        trust_state: source.trust_state,
+        credential_refs: source.credential_refs,
+        lifecycle_state: source.lifecycle_state,
+        rollback_posture: source.rollback_posture,
+        latest_evidence: source.latest_evidence,
+        next_actions: source.next_actions,
+    }
+}
+
+fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToolSnapshot {
+    EcosystemToolSnapshot {
+        tool_name: tool.tool_name,
+        source_id: tool.source_id,
+        visibility: tool.visibility,
+        reason_code: tool.reason_code,
+        original_reason_code: tool.original_reason_code,
+        requires_approval: tool.requires_approval,
+        required_sandbox_capabilities: tool.required_sandbox_capabilities,
+        next_actions: tool.next_actions,
     }
 }
 

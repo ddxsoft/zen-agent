@@ -336,6 +336,28 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             ));
         }
     }
+    if let Some(ecosystem) = &snapshot.local_ecosystem {
+        lines.push(format!(
+            "ecosystem: sources={} visible={} hidden={} invalid={} trust_blocked={} degraded={} conflicted={} side_effects={}",
+            ecosystem.source_count,
+            ecosystem.visible_tool_count,
+            ecosystem.hidden_tool_count,
+            ecosystem.invalid_count,
+            ecosystem.trust_blocked_count,
+            ecosystem.degraded_count,
+            ecosystem.conflicted_count,
+            ecosystem.side_effects
+        ));
+        for source in &ecosystem.sources {
+            lines.push(format!(
+                "ecosystem.source {} kind={} state={} reason={}",
+                source.source_id, source.source_kind, source.state, source.reason_code
+            ));
+        }
+        for action in &ecosystem.next_actions {
+            lines.push(format!("ecosystem.next_action {action}"));
+        }
+    }
     lines.join("\n") + "\n"
 }
 

@@ -2541,114 +2541,133 @@ fn format_compression_retry_surface(snapshot: &SessionDiagnosticsSnapshot) -> St
 }
 
 fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
-    let Some(tool_diagnostics) = &snapshot.tool_diagnostics else {
-        return String::new();
-    };
-    let mcp_summary = tool_diagnostics.mcp_runtime.as_ref().map(|mcp| {
-        format!(
-            " | mcp: servers={} active={} degraded={} conflicts={}",
-            mcp.configured_server_count,
-            mcp.active_connection_count,
-            mcp.degraded_connection_count,
-            mcp.conflict_count
-        )
-    });
-    let mut lines = vec![
-        format!(
-            "registered={} visible={} conflicts={}",
-            tool_diagnostics.registered_tool_count,
-            tool_diagnostics.visible_tool_count,
-            tool_diagnostics.conflict_count
-        ) + mcp_summary.as_deref().unwrap_or(""),
-    ];
-    if let Some(mcp) = &tool_diagnostics.mcp_runtime {
-        lines.extend(mcp.servers.iter().map(|server| {
+    let mut lines = Vec::new();
+    if let Some(tool_diagnostics) = &snapshot.tool_diagnostics {
+        let mcp_summary = tool_diagnostics.mcp_runtime.as_ref().map(|mcp| {
             format!(
-                "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
-                server.server_id,
-                server.connection_state,
-                server.catalog_state,
-                if server.trust_state.is_empty() {
-                    "unknown"
-                } else {
-                    &server.trust_state
-                },
-                server.read_only,
-                server.tool_count,
-                server.resource_count,
-                if server.reason_code.is_empty() {
-                    "none"
-                } else {
-                    &server.reason_code
-                }
+                " | mcp: servers={} active={} degraded={} conflicts={}",
+                mcp.configured_server_count,
+                mcp.active_connection_count,
+                mcp.degraded_connection_count,
+                mcp.conflict_count
+            )
+        });
+        lines.push(
+            format!(
+                "registered={} visible={} conflicts={}",
+                tool_diagnostics.registered_tool_count,
+                tool_diagnostics.visible_tool_count,
+                tool_diagnostics.conflict_count
+            ) + mcp_summary.as_deref().unwrap_or(""),
+        );
+        if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+            lines.extend(mcp.servers.iter().map(|server| {
+                format!(
+                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
+                    server.server_id,
+                    server.connection_state,
+                    server.catalog_state,
+                    if server.trust_state.is_empty() {
+                        "unknown"
+                    } else {
+                        &server.trust_state
+                    },
+                    server.read_only,
+                    server.tool_count,
+                    server.resource_count,
+                    if server.reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &server.reason_code
+                    }
+                )
+            }));
+        }
+        lines.extend(tool_diagnostics.tools.iter().map(|tool| {
+            format!(
+                "{} permission={} toolset={} visibility={}",
+                tool.name, tool.permission_level, tool.toolset, tool.visibility_reason_code
             )
         }));
-    }
-    lines.extend(tool_diagnostics.tools.iter().map(|tool| {
-        format!(
-            "{} permission={} toolset={} visibility={}",
-            tool.name, tool.permission_level, tool.toolset, tool.visibility_reason_code
-        )
-    }));
-    if !tool_diagnostics.executable_sources.is_empty() {
-        lines.push("Executable sources:".to_owned());
-        lines.extend(tool_diagnostics.executable_sources.iter().map(|source| {
-            format!(
-                "{} {} state={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
-                source.source_id,
-                source.source_kind,
-                source.state,
-                source.normalized_tool_names.join(","),
-                source.trust_policy_ref.as_deref().unwrap_or("none"),
-                source.required_sandbox_capabilities.join(","),
-                source.required_env_names.join(","),
-                source.required_config_keys.join(","),
-                source.next_action.as_deref().unwrap_or("none"),
-                source.conflict_tool_names.join(","),
-                source.conflict_source_names.join(",")
-            )
-        }));
-    }
-    if let Some(mcp) = &tool_diagnostics.mcp_runtime {
-        if let Some(read) = &mcp.latest_resource_read {
+        if !tool_diagnostics.executable_sources.is_empty() {
+            lines.push("Executable sources:".to_owned());
+            lines.extend(tool_diagnostics.executable_sources.iter().map(|source| {
+                format!(
+                    "{} {} state={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
+                    source.source_id,
+                    source.source_kind,
+                    source.state,
+                    source.normalized_tool_names.join(","),
+                    source.trust_policy_ref.as_deref().unwrap_or("none"),
+                    source.required_sandbox_capabilities.join(","),
+                    source.required_env_names.join(","),
+                    source.required_config_keys.join(","),
+                    source.next_action.as_deref().unwrap_or("none"),
+                    source.conflict_tool_names.join(","),
+                    source.conflict_source_names.join(",")
+                )
+            }));
+        }
+        if let Some(mcp) = &tool_diagnostics.mcp_runtime {
+            if let Some(read) = &mcp.latest_resource_read {
+                lines.push(format!(
+                    "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    read.server_id,
+                    read.outcome,
+                    read.original_bytes,
+                    read.returned_bytes,
+                    read.truncated,
+                    read.reason_code,
+                    if read.truncation_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &read.truncation_reason_code
+                    }
+                ));
+            }
+            if let Some(invoke) = &mcp.latest_tool_invoke {
+                lines.push(format!(
+                    "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    invoke.normalized_tool_name,
+                    invoke.raw_tool_name,
+                    invoke.outcome,
+                    invoke.original_bytes,
+                    invoke.returned_bytes,
+                    invoke.truncated,
+                    invoke.reason_code,
+                    if invoke.truncation_reason_code.is_empty() {
+                        "none"
+                    } else {
+                        &invoke.truncation_reason_code
+                    }
+                ));
+            }
+        }
+        if !tool_diagnostics.toolsets.is_empty() {
             lines.push(format!(
-                "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
-                read.server_id,
-                read.outcome,
-                read.original_bytes,
-                read.returned_bytes,
-                read.truncated,
-                read.reason_code,
-                if read.truncation_reason_code.is_empty() {
-                    "none"
-                } else {
-                    &read.truncation_reason_code
-                }
+                "toolsets: {}",
+                tool_diagnostics.toolsets.join(", ")
             ));
         }
-        if let Some(invoke) = &mcp.latest_tool_invoke {
-            lines.push(format!(
-                "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
-                invoke.normalized_tool_name,
-                invoke.raw_tool_name,
-                invoke.outcome,
-                invoke.original_bytes,
-                invoke.returned_bytes,
-                invoke.truncated,
-                invoke.reason_code,
-                if invoke.truncation_reason_code.is_empty() {
-                    "none"
-                } else {
-                    &invoke.truncation_reason_code
-                }
-            ));
-        }
     }
-    if !tool_diagnostics.toolsets.is_empty() {
+    if let Some(ecosystem) = &snapshot.local_ecosystem {
         lines.push(format!(
-            "toolsets: {}",
-            tool_diagnostics.toolsets.join(", ")
+            "ecosystem: sources={} visible={} hidden={} invalid={} trust_blocked={} degraded={} conflicted={} side_effects={}",
+            ecosystem.source_count,
+            ecosystem.visible_tool_count,
+            ecosystem.hidden_tool_count,
+            ecosystem.invalid_count,
+            ecosystem.trust_blocked_count,
+            ecosystem.degraded_count,
+            ecosystem.conflicted_count,
+            ecosystem.side_effects
         ));
+        lines.extend(ecosystem.sources.iter().map(|source| {
+            format!(
+                "ecosystem.source {} kind={} state={} reason={}",
+                source.source_id, source.source_kind, source.state, source.reason_code
+            )
+        }));
     }
     lines.join("\n")
 }

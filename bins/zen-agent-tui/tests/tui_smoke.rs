@@ -824,6 +824,34 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
 }
 
 #[test]
+fn tui_renders_local_ecosystem_diagnostics() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        local_ecosystem: Some(zen_agent_tui::client::LocalEcosystemSnapshot {
+            ecosystem_ready: false,
+            source_count: 1,
+            visible_tool_count: 0,
+            hidden_tool_count: 1,
+            side_effects: "none".to_owned(),
+            sources: vec![zen_agent_tui::client::EcosystemSourceSnapshot {
+                source_id: "mcp.docs".to_owned(),
+                display_name: "Docs MCP".to_owned(),
+                source_kind: "mcp.stdio".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "ecosystem.source.trust.blocked".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 80);
+    assert!(rendered.contains("ecosystem: sources=1 visible=0 hidden=1"));
+    assert!(rendered.contains("side_effects=none"));
+    assert!(rendered.contains("mcp.docs"));
+}
+
+#[test]
 fn tui_renders_channel_status_panel() {
     let channels = vec![zen_agent_tui::client::ChannelSnapshot {
         adapter_id: "email.default".to_owned(),
