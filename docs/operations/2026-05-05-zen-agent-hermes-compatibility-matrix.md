@@ -75,5 +75,7 @@
 - `v0.6.6` does not support no remote marketplace, no OAuth, no MCP HTTP/SSE, no write/patch/git, no hook execution, no persistent plugin daemon runtime, no arbitrary script execution, no provider/channel expansion, no subagent execution, and no browser/computer/voice/image/vision tools.
 - `v0.6.7` adds a previewed coder mutation baseline with `native.fs.edit`, `native.fs.patch`, readonly `native.git.status/log/diff/show`, approval preview, rollback hints, and bounded operator evidence. No Hermes parity claim is made.
 - `v0.6.7` does not support no mutating Git, no remote SCM/PR, no automatic rollback, no package manager mutation, no AST-aware refactor, no arbitrary shell repair, no provider/channel expansion, no subagent execution, and no browser/computer/voice/image/vision tools.
+- `v0.7.0` adds local tools ecosystem productization with local ecosystem snapshot, skill authoring diagnostics, stdio MCP operator workflow, executable source lifecycle evidence, and thin service-owned client surfaces. no Hermes/OpenHarness parity is claimed.
+- `v0.7.0` does not support no MCP HTTP/SSE, no MCP OAuth, no remote marketplace, no subagent, no scheduler, no browser/computer, no provider/channel expansion, no automatic rollback, no package manager mutation, no AST-aware refactor, and no arbitrary shell repair.
 - No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目
