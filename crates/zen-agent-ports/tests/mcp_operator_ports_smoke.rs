@@ -1,0 +1,145 @@
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{McpServerCheckEvidence, McpServerEnabledOverride, WorkspaceId};
+use zen_agent_ports::McpOperatorStorePort;
+
+#[derive(Debug, Default, Clone)]
+struct FakeMcpOperatorStore {
+    overrides: Arc<Mutex<BTreeMap<(String, String), McpServerEnabledOverride>>>,
+    evidence: Arc<Mutex<Vec<McpServerCheckEvidence>>>,
+}
+
+#[async_trait]
+impl McpOperatorStorePort for FakeMcpOperatorStore {
+    async fn get_mcp_server_enabled_override(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &str,
+    ) -> Result<Option<McpServerEnabledOverride>> {
+        Ok(self
+            .overrides
+            .lock()
+            .expect("override mutex")
+            .get(&(workspace_id.0.clone(), server_id.to_owned()))
+            .cloned())
+    }
+
+    async fn set_mcp_server_enabled_override(
+        &self,
+        override_record: McpServerEnabledOverride,
+    ) -> Result<()> {
+        self.overrides.lock().expect("override mutex").insert(
+            (
+                override_record.workspace_id.clone(),
+                override_record.server_id.clone(),
+            ),
+            override_record,
+        );
+        Ok(())
+    }
+
+    async fn record_mcp_server_check_evidence(
+        &self,
+        evidence: McpServerCheckEvidence,
+    ) -> Result<()> {
+        self.evidence.lock().expect("evidence mutex").push(evidence);
+        Ok(())
+    }
+
+    async fn latest_mcp_server_check_evidence(
+        &self,
+        workspace_id: &WorkspaceId,
+        server_id: &str,
+    ) -> Result<Option<McpServerCheckEvidence>> {
+        Ok(self
+            .evidence
+            .lock()
+            .expect("evidence mutex")
+            .iter()
+            .rev()
+            .find(|evidence| {
+                evidence.workspace_id == workspace_id.0 && evidence.server_id == server_id
+            })
+            .cloned())
+    }
+}
+
+#[tokio::test]
+async fn mcp_operator_store_round_trips_enabled_override() -> Result<()> {
+    let store = FakeMcpOperatorStore::default();
+    let workspace_id = WorkspaceId("bootstrap".to_owned());
+
+    assert!(store
+        .get_mcp_server_enabled_override(&workspace_id, "docs")
+        .await?
+        .is_none());
+
+    store
+        .set_mcp_server_enabled_override(McpServerEnabledOverride {
+            workspace_id: workspace_id.0.clone(),
+            server_id: "docs".to_owned(),
+            enabled: false,
+            disabled_reason: Some("operator disabled".to_owned()),
+            updated_at: "2026-05-25T00:00:00Z".to_owned(),
+        })
+        .await?;
+
+    let record = store
+        .get_mcp_server_enabled_override(&workspace_id, "docs")
+        .await?
+        .expect("override");
+    assert!(!record.enabled);
+    assert_eq!(record.disabled_reason.as_deref(), Some("operator disabled"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_operator_store_returns_latest_check_evidence() -> Result<()> {
+    let store = FakeMcpOperatorStore::default();
+    let workspace_id = WorkspaceId("bootstrap".to_owned());
+
+    assert!(store
+        .latest_mcp_server_check_evidence(&workspace_id, "missing")
+        .await?
+        .is_none());
+
+    store.record_mcp_server_check_evidence(evidence("one")).await?;
+    store.record_mcp_server_check_evidence(evidence("two")).await?;
+
+    let latest = store
+        .latest_mcp_server_check_evidence(&workspace_id, "docs")
+        .await?
+        .expect("latest evidence");
+    assert_eq!(latest.evidence_id, "two");
+    Ok(())
+}
+
+fn evidence(id: &str) -> McpServerCheckEvidence {
+    McpServerCheckEvidence {
+        evidence_id: id.to_owned(),
+        workspace_id: "bootstrap".to_owned(),
+        server_id: "docs".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "check succeeded".to_owned(),
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: Some("trusted".to_owned()),
+        startup_result: "started".to_owned(),
+        timeout_ms: 1000,
+        tool_count: 1,
+        resource_count: 1,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "[redacted:mcp.docs]".to_owned(),
+        checked_at: match id {
+            "one" => "2026-05-25T00:00:01Z".to_owned(),
+            _ => "2026-05-25T00:00:02Z".to_owned(),
+        },
+    }
+}

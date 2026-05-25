@@ -10,12 +10,14 @@ mod compatibility;
 mod context_projection_store;
 mod credential_pool;
 mod ecosystem;
+mod executable_lifecycle_store;
 mod extension_catalog;
 mod external_source_trust_store;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
 mod mcp_client;
+mod mcp_operator_store;
 mod memory_store;
 mod policy;
 mod profile_store;
@@ -56,6 +58,9 @@ pub use credential_pool::{
     CredentialReadinessQuery, CredentialReadinessSnapshot,
 };
 pub use ecosystem::{EcosystemCatalogPort, EcosystemSnapshotQuery};
+pub use executable_lifecycle_store::{
+    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort,
+};
 pub use extension_catalog::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
 };
@@ -76,6 +81,7 @@ pub use mcp_client::{
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
     McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
 };
+pub use mcp_operator_store::McpOperatorStorePort;
 pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
