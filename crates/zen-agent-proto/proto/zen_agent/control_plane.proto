@@ -732,6 +732,9 @@ message McpServerDiagnosticsSnapshot {
   repeated string conflict_owners = 8;
   string reason_code = 9;
   string degraded_reason = 10;
+  string latest_check_reason_code = 11;
+  string latest_check_message = 12;
+  string latest_check_checked_at = 13;
 }
 
 message McpResourceReadOutcomeSnapshot {
@@ -767,6 +770,76 @@ message McpRuntimeDiagnosticsSnapshot {
   optional McpToolInvokeOutcomeSnapshot latest_tool_invoke = 7;
 }
 
+message McpServerCheckEvidence {
+  string evidence_id = 1;
+  string workspace_id = 2;
+  string server_id = 3;
+  string config_digest = 4;
+  string runtime_state = 5;
+  string reason_code = 6;
+  string message = 7;
+  repeated string credential_refs = 8;
+  string trust_state = 9;
+  string startup_result = 10;
+  uint64 timeout_ms = 11;
+  uint32 tool_count = 12;
+  uint32 resource_count = 13;
+  uint32 degraded_resource_count = 14;
+  uint32 degraded_tool_count = 15;
+  string redaction_marker = 16;
+  string checked_at = 17;
+}
+
+message McpServerOperatorSnapshot {
+  string server_id = 1;
+  string display_name = 2;
+  bool enabled = 3;
+  string transport = 4;
+  string runtime_state = 5;
+  string reason_code = 6;
+  string config_digest = 7;
+  string startup_policy = 8;
+  bool read_only = 9;
+  repeated string credential_refs = 10;
+  string trust_state = 11;
+  repeated string allowed_tool_name_prefixes = 12;
+  repeated string allowed_resource_uri_prefixes = 13;
+  optional McpServerCheckEvidence latest_check = 14;
+  string next_action = 15;
+}
+
+message ListMcpServersRequest {}
+
+message ListMcpServersReply {
+  repeated McpServerOperatorSnapshot servers = 1;
+}
+
+message InspectMcpServerRequest {
+  string server_id = 1;
+}
+
+message InspectMcpServerReply {
+  optional McpServerOperatorSnapshot server = 1;
+}
+
+message SetMcpServerEnabledRequest {
+  string server_id = 1;
+  bool enabled = 2;
+  string reason = 3;
+}
+
+message SetMcpServerEnabledReply {
+  optional McpServerOperatorSnapshot server = 1;
+}
+
+message CheckMcpServerRequest {
+  string server_id = 1;
+}
+
+message CheckMcpServerReply {
+  optional McpServerCheckEvidence evidence = 1;
+}
+
 message ExecutableSourceDiagnosticsSnapshot {
   string source_kind = 1;
   string source_id = 2;
@@ -785,6 +858,65 @@ message ExecutableSourceDiagnosticsSnapshot {
   repeated string conflict_tool_names = 15;
   repeated string conflict_source_names = 16;
   optional string next_action = 17;
+  string lifecycle_state = 18;
+  string latest_lifecycle_reason_code = 19;
+  string latest_lifecycle_reason = 20;
+  bool recoverable = 21;
+  string rollback_posture = 22;
+}
+
+message ExecutableSourceLifecycleEvidence {
+  string evidence_id = 1;
+  string workspace_id = 2;
+  string source_kind = 3;
+  string source_id = 4;
+  repeated string tool_names = 5;
+  string action = 6;
+  string previous_state = 7;
+  string next_state = 8;
+  string reason_code = 9;
+  string reason = 10;
+  string operator_intent_id = 11;
+  string trust_state = 12;
+  repeated string credential_refs = 13;
+  string manifest_digest = 14;
+  string tool_metadata_digest = 15;
+  string rollback_posture = 16;
+  string next_action = 17;
+  string recorded_at = 18;
+}
+
+message ExecutableSourceLifecycleSnapshot {
+  string source_kind = 1;
+  string source_id = 2;
+  string state = 3;
+  bool recoverable = 4;
+  string rollback_posture = 5;
+  optional ExecutableSourceLifecycleEvidence latest_transition = 6;
+  string next_action = 7;
+}
+
+message InspectExecutableSourceLifecycleRequest {
+  string source_kind = 1;
+  string source_id = 2;
+}
+
+message InspectExecutableSourceLifecycleReply {
+  optional ExecutableSourceLifecycleSnapshot source = 1;
+}
+
+message SetExecutableSourceLifecycleRequest {
+  string source_kind = 1;
+  string source_id = 2;
+  string action = 3;
+  string reason = 4;
+  string rollback_posture = 5;
+  string operator_intent_id = 6;
+}
+
+message SetExecutableSourceLifecycleReply {
+  optional ExecutableSourceLifecycleEvidence evidence = 1;
+  optional ExecutableSourceLifecycleSnapshot source = 2;
 }
 
 message ToolDiagnosticsSnapshot {
@@ -811,6 +943,7 @@ message EcosystemSourceSnapshot {
   string rollback_posture = 10;
   string latest_evidence = 11;
   repeated string next_actions = 12;
+  bool recoverable = 13;
 }
 
 message EcosystemToolSnapshot {
@@ -2065,6 +2198,12 @@ service ExtensionControl {
   rpc SetSkillPackageState(SetSkillPackageStateRequest) returns (SetSkillPackageStateReply);
   rpc ExplainSkillPackage(ExplainSkillPackageRequest) returns (ExplainSkillPackageReply);
   rpc SubmitGatewayPrompt(SubmitGatewayPromptRequest) returns (SubmitGatewayPromptReply);
+  rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersReply);
+  rpc InspectMcpServer(InspectMcpServerRequest) returns (InspectMcpServerReply);
+  rpc SetMcpServerEnabled(SetMcpServerEnabledRequest) returns (SetMcpServerEnabledReply);
+  rpc CheckMcpServer(CheckMcpServerRequest) returns (CheckMcpServerReply);
+  rpc InspectExecutableSourceLifecycle(InspectExecutableSourceLifecycleRequest) returns (InspectExecutableSourceLifecycleReply);
+  rpc SetExecutableSourceLifecycle(SetExecutableSourceLifecycleRequest) returns (SetExecutableSourceLifecycleReply);
 }
 
 service ChannelControl {

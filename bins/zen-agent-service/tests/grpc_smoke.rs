@@ -33,13 +33,15 @@ use zen_agent_proto::control::{
     GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectSkillPackageRequest, InterruptSessionRequest, ListExtensionsRequest,
-    ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest, InspectSkillPackageRequest,
+    InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
+    ListMcpServersRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
     ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
     ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
     ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, SetSkillPackageStateRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
     SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
     TickChannelTransportDeliveryRequest, ViewSkillPackageFileRequest, WatchSessionEventsRequest,
@@ -153,6 +155,162 @@ async fn list_extensions_includes_filesystem_skill_titles_from_profile() -> Resu
     assert_eq!(skill.format, "LegacyJsonDescriptor");
     assert_eq!(skill.scan_verdict, "Allow");
     assert!(skill.is_attachable);
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_mcp_operator_lists_inspects_and_checks_disabled_server() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_service().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let listed = client
+        .list_mcp_servers(ListMcpServersRequest {})
+        .await?
+        .into_inner();
+    let docs = listed
+        .servers
+        .iter()
+        .find(|server| server.server_id == "docs")
+        .expect("docs server");
+    assert_eq!(docs.display_name, "Docs");
+    assert!(!docs.enabled);
+    assert_eq!(docs.credential_refs, vec!["DOCS_TOKEN"]);
+
+    let inspected = client
+        .inspect_mcp_server(InspectMcpServerRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .server
+        .expect("server");
+    assert_eq!(inspected.runtime_state, "disabled");
+    assert_eq!(inspected.next_action, "enable");
+
+    let checked = client
+        .check_mcp_server(zen_agent_proto::control::CheckMcpServerRequest {
+            server_id: "docs".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("check evidence");
+    assert_eq!(checked.runtime_state, "disabled");
+    assert_eq!(checked.reason_code, "mcp.operator.config.disabled");
+    assert_eq!(checked.redaction_marker, "credential_refs_only");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_mcp_operator_disable_enable_round_trips_state() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_service().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let enabled = client
+        .set_mcp_server_enabled(SetMcpServerEnabledRequest {
+            server_id: "docs".to_owned(),
+            enabled: true,
+            reason: String::new(),
+        })
+        .await?
+        .into_inner()
+        .server
+        .expect("server");
+    assert!(enabled.enabled);
+    assert_eq!(enabled.next_action, "check");
+
+    let disabled = client
+        .set_mcp_server_enabled(SetMcpServerEnabledRequest {
+            server_id: "docs".to_owned(),
+            enabled: false,
+            reason: "maintenance".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .server
+        .expect("server");
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.runtime_state, "disabled");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_executable_lifecycle_records_recoverable_transition() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_executable_lifecycle_service().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let updated = client
+        .set_executable_source_lifecycle(SetExecutableSourceLifecycleRequest {
+            source_kind: "skill_package.local".to_owned(),
+            source_id: "skill.grpc-executable".to_owned(),
+            action: "degrade".to_owned(),
+            reason: "runtime probe failed".to_owned(),
+            rollback_posture: String::new(),
+            operator_intent_id: String::new(),
+        })
+        .await?
+        .into_inner();
+    let evidence = updated.evidence.expect("evidence");
+    assert_eq!(
+        evidence.reason_code,
+        "executable_source.lifecycle.runtime_degraded"
+    );
+    assert_eq!(evidence.credential_refs, vec!["SKILL_GRPC_TOKEN"]);
+
+    let inspected = client
+        .inspect_executable_source_lifecycle(InspectExecutableSourceLifecycleRequest {
+            source_kind: "skill_package.local".to_owned(),
+            source_id: "skill.grpc-executable".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .source
+        .expect("source");
+    assert_eq!(inspected.state, "degraded");
+    assert!(inspected.recoverable);
+    assert_eq!(inspected.next_action, "recover");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_m3_surfaces_do_not_leak_secret_values() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_executable_lifecycle_service().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let updated = client
+        .set_executable_source_lifecycle(SetExecutableSourceLifecycleRequest {
+            source_kind: "skill_package.local".to_owned(),
+            source_id: "skill.grpc-executable".to_owned(),
+            action: "degrade".to_owned(),
+            reason: "runtime probe failed".to_owned(),
+            rollback_posture: String::new(),
+            operator_intent_id: String::new(),
+        })
+        .await?
+        .into_inner();
+    let evidence = updated.evidence.expect("evidence");
+
+    assert!(evidence
+        .credential_refs
+        .contains(&"SKILL_GRPC_TOKEN".to_owned()));
+    assert!(!evidence
+        .credential_refs
+        .iter()
+        .any(|value| value.contains("sk-live-secret")));
+    assert!(!evidence.manifest_digest.contains("sk-live-secret"));
+    assert!(!evidence.tool_metadata_digest.contains("sk-live-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3721,6 +3879,63 @@ async fn spawn_test_server() -> Result<(
     spawn_profile_service(&layout.profile_dir).await
 }
 
+async fn spawn_mcp_operator_service() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root = std::env::temp_dir().join(format!("zen-agent-grpc-mcp-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs.toml"),
+        r#"
+server_id = "docs"
+display_name = "Docs"
+enabled = false
+transport = "stdio"
+command = "fake-docs"
+args = ["--stdio"]
+env_keys = ["DOCS_TOKEN"]
+timeout_secs = 10
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["mcp.docs."]
+allowed_resource_uri_prefixes = ["mcp://docs/"]
+read_only = true
+"#,
+    )?;
+    spawn_service_with_resolved_config(config).await
+}
+
+async fn spawn_executable_lifecycle_service() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-executable-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    seed_grpc_executable_skill(&layout.profile_dir)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    spawn_service_with_resolved_config(config).await
+}
+
 async fn spawn_test_server_without_background_scheduler() -> Result<(
     String,
     oneshot::Sender<()>,
@@ -3987,6 +4202,62 @@ fn seed_default_skill_descriptors(layout: &zen_agent_core::LocalProfileLayout) -
   "context_blocks":[{"title":"skill.workspace-research","content":"Use existing workspace state and transcript evidence before guessing."}],
   "may_be_runtime_owner":false
 }"#,
+    )?;
+    Ok(())
+}
+
+fn seed_grpc_executable_skill(profile_dir: &std::path::Path) -> Result<()> {
+    let package_dir = profile_dir.join("skills").join("grpc-executable");
+    let scripts_dir = package_dir.join("scripts");
+    std::fs::create_dir_all(&scripts_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.grpc-executable
+description: gRPC executable lifecycle fixture.
+version: 1.0.0
+category: automation
+---
+
+Fixture for lifecycle transport tests.
+"#,
+    )?;
+    let command_name = if cfg!(windows) { "echo.cmd" } else { "echo.sh" };
+    std::fs::write(
+        scripts_dir.join(command_name),
+        if cfg!(windows) {
+            "@echo off\r\necho grpc executable ok\r\n"
+        } else {
+            "#!/bin/sh\necho grpc executable ok\n"
+        },
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "gRPC Executable Echo",
+                "normalized_tool_name": "skill.grpc-executable.echo",
+                "command": format!("scripts/{command_name}"),
+                "args": [],
+                "working_dir_ref": "package_root",
+                "input_schema_version": "local_executable.input.v1",
+                "output_contract_version": "local_executable.output.v1",
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 3000,
+                "default_compaction_rule": "local_executable_summary",
+                "concurrency_safe": true,
+                "required_env_names": ["SKILL_GRPC_TOKEN"],
+                "required_config_keys": ["skill.grpc.mode"],
+                "trust_policy_ref": "trust.skill.grpc-executable",
+                "redaction_marker": "[REDACTED:skill.grpc-executable]"
+            }]
+        })
+        .to_string(),
     )?;
     Ok(())
 }

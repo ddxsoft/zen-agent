@@ -15,14 +15,16 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    CredentialDefinition, FilesystemSkillCatalog, LocalCredentialPool, OpenAiCompatibleChatModel,
+    load_mcp_server_configs_from_dir, CredentialDefinition, FilesystemSkillCatalog,
+    LocalCredentialPool, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
     SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
-    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, ServiceShellAppService,
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, McpOperatorConfigCatalogInput,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput, ServiceShellAppService,
 };
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
@@ -64,19 +66,21 @@ use zen_agent_proto::control::{
     CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
     CancelTaskReply, CancelTaskRequest, ChannelBindingDecisionSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
-    ChannelSnapshot as ProtoChannelSnapshot, CloseStewardshipGoalReply,
-    CloseStewardshipGoalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
-    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
-    CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
+    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateFollowUpReply,
+    CreateFollowUpRequest, CreateProviderProfileReply, CreateProviderProfileRequest,
+    CreateScheduleIntentReply, CreateScheduleIntentRequest, CreateStewardshipGoalReply,
+    CreateStewardshipGoalRequest, CreateWatchTriggerReply, CreateWatchTriggerRequest,
+    DecideAutonomyReply, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
+    EcosystemSourceSnapshot, EcosystemToolSnapshot, EvaluateFollowUpTriggersReply,
+    EvaluateFollowUpTriggersRequest, ExecutableSourceDiagnosticsSnapshot,
+    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
     ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
     ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
     ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    EcosystemSourceSnapshot, EcosystemToolSnapshot, ExecutableSourceDiagnosticsSnapshot,
     ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
@@ -92,8 +96,9 @@ use zen_agent_proto::control::{
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
-    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
-    InterruptSessionRequest,
+    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -107,20 +112,21 @@ use zen_agent_proto::control::{
     ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
     ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
     ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
-    ListLearningIntentsRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
-    ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
-    ListRememberedApprovalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
-    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
-    ListWatchTriggersRequest, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
-    LocalEcosystemSnapshot, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
-    McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
-    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
-    ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ListLearningIntentsRequest, ListMcpServersReply, ListMcpServersRequest,
+    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
+    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
+    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
+    ListScheduleIntentsReply, ListScheduleIntentsRequest, ListScheduledAutomationRunsReply,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
+    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
+    LocalEcosystemSnapshot, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
+    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot, McpServerCheckEvidence,
+    McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
+    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
+    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
+    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
@@ -137,9 +143,10 @@ use zen_agent_proto::control::{
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
-    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
-    SkillAuthoringDiagnostics, SkillCandidateContentBlock,
-    SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
+    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
+    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
+    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
+    SkillCandidateContentBlock, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillCandidateSource as ProtoSkillCandidateSource,
     SkillPackageExportSnapshot as ProtoSkillPackageExportSnapshot, SkillPackageInspectSnapshot,
     SkillPackageLinkedFile, SkillPackageSummary, SkillRegistryEntryReply,
@@ -278,8 +285,55 @@ impl ControlPlaneGrpc {
             inner: Arc::new(RwLock::new(build_chat_model(&config.chat_model)?)),
             status: Arc::new(RwLock::new(initial_status)),
         };
+        let mcp_report = load_mcp_server_configs_from_dir(
+            &config.workspace_root.join(".zen-agent").join("mcp"),
+        )?;
+        let mcp_operator_config_catalog = McpOperatorConfigCatalogInput {
+            configs: mcp_report
+                .configs
+                .iter()
+                .map(|mcp| McpOperatorConfigInput {
+                    server_id: mcp.server_id.clone(),
+                    display_name: mcp.display_name.clone(),
+                    enabled: mcp.enabled,
+                    transport: mcp.transport.clone(),
+                    command: mcp.command.clone(),
+                    args: mcp.args.clone(),
+                    working_dir: mcp.working_dir.clone(),
+                    env_keys: mcp.env_keys.clone(),
+                    timeout_secs: mcp.timeout_secs,
+                    startup_policy: mcp.startup_policy.clone(),
+                    allowed_tool_name_prefixes: mcp.allowed_tool_name_prefixes.clone(),
+                    allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
+                    read_only: mcp.read_only,
+                    trust_state: None,
+                })
+                .collect(),
+            errors: mcp_report
+                .errors
+                .iter()
+                .map(|error| McpOperatorConfigErrorInput {
+                    file_name: error.file_name.clone(),
+                    reason_code: error.reason_code.clone(),
+                    message: error.message.clone(),
+                })
+                .collect(),
+        };
+        let mcp_client = Arc::new(McpStdioClient::new(
+            mcp_report
+                .configs
+                .iter()
+                .map(|mcp| McpStdioServerConfig {
+                    server_id: mcp.server_id.clone(),
+                    command: mcp.command.clone(),
+                    args: mcp.args.clone(),
+                    working_dir: mcp.working_dir.clone().map(Into::into),
+                    timeout_secs: mcp.timeout_secs,
+                })
+                .collect(),
+        ));
         let session_runtime =
-                build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
+            build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &config.database_url,
                     config.workspace_root.clone(),
                     provider_state.clone(),
@@ -289,7 +343,11 @@ impl ControlPlaneGrpc {
                     ),
                 )
                 .await?
-                .with_credential_pool(Arc::new(credential_pool_from_config(config)?));
+                .with_credential_pool(Arc::new(credential_pool_from_config(config)?))
+                .with_mcp_client(mcp_client)
+                .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
+                .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
+                .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()));
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
@@ -628,6 +686,164 @@ impl ExtensionControl for ControlPlaneGrpc {
             task_lifecycle_state: reply.task_lifecycle_state,
             created_session: reply.created_session,
             applied_skills: reply.applied_skills,
+        }))
+    }
+
+    async fn list_mcp_servers(
+        &self,
+        _request: tonic::Request<ListMcpServersRequest>,
+    ) -> Result<tonic::Response<ListMcpServersReply>, tonic::Status> {
+        let servers = self
+            .session_runtime
+            .list_mcp_servers_for_operator()
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(ListMcpServersReply {
+            servers: servers
+                .into_iter()
+                .map(map_mcp_server_operator_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn inspect_mcp_server(
+        &self,
+        request: tonic::Request<InspectMcpServerRequest>,
+    ) -> Result<tonic::Response<InspectMcpServerReply>, tonic::Status> {
+        let server = self
+            .session_runtime
+            .inspect_mcp_server_for_operator(request.into_inner().server_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(InspectMcpServerReply {
+            server: Some(map_mcp_server_operator_snapshot(server)),
+        }))
+    }
+
+    async fn set_mcp_server_enabled(
+        &self,
+        request: tonic::Request<SetMcpServerEnabledRequest>,
+    ) -> Result<tonic::Response<SetMcpServerEnabledReply>, tonic::Status> {
+        let request = request.into_inner();
+        let server = if request.enabled {
+            self.session_runtime
+                .enable_mcp_server_for_operator(request.server_id)
+                .await
+        } else {
+            self.session_runtime
+                .disable_mcp_server_for_operator(
+                    request.server_id,
+                    (!request.reason.is_empty()).then_some(request.reason),
+                )
+                .await
+        }
+        .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(SetMcpServerEnabledReply {
+            server: Some(map_mcp_server_operator_snapshot(server)),
+        }))
+    }
+
+    async fn check_mcp_server(
+        &self,
+        request: tonic::Request<CheckMcpServerRequest>,
+    ) -> Result<tonic::Response<CheckMcpServerReply>, tonic::Status> {
+        let evidence = self
+            .session_runtime
+            .check_mcp_server_for_operator(request.into_inner().server_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(CheckMcpServerReply {
+            evidence: Some(map_mcp_server_check_evidence(evidence)),
+        }))
+    }
+
+    async fn inspect_executable_source_lifecycle(
+        &self,
+        request: tonic::Request<InspectExecutableSourceLifecycleRequest>,
+    ) -> Result<tonic::Response<InspectExecutableSourceLifecycleReply>, tonic::Status> {
+        let request = request.into_inner();
+        let source = self
+            .session_runtime
+            .extensions()
+            .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(
+            InspectExecutableSourceLifecycleReply {
+                source: Some(map_executable_source_lifecycle_snapshot(source)),
+            },
+        ))
+    }
+
+    async fn set_executable_source_lifecycle(
+        &self,
+        request: tonic::Request<SetExecutableSourceLifecycleRequest>,
+    ) -> Result<tonic::Response<SetExecutableSourceLifecycleReply>, tonic::Status> {
+        let request = request.into_inner();
+        let extensions = self.session_runtime.extensions();
+        let evidence = match request.action.as_str() {
+            "enable" => {
+                extensions
+                    .enable_executable_source(
+                        request.source_kind.clone(),
+                        request.source_id.clone(),
+                    )
+                    .await
+            }
+            "disable" => {
+                extensions
+                    .disable_executable_source(
+                        request.source_kind.clone(),
+                        request.source_id.clone(),
+                        (!request.reason.is_empty()).then_some(request.reason.clone()),
+                    )
+                    .await
+            }
+            "degrade" => {
+                extensions
+                    .degrade_executable_source(
+                        request.source_kind.clone(),
+                        request.source_id.clone(),
+                        request.reason.clone(),
+                    )
+                    .await
+            }
+            "recover" => {
+                extensions
+                    .recover_executable_source(
+                        request.source_kind.clone(),
+                        request.source_id.clone(),
+                    )
+                    .await
+            }
+            "record_rollback" | "rollback_evidence" => {
+                extensions
+                    .record_executable_source_rollback_evidence(
+                        zen_agent_app::ExecutableSourceRollbackEvidenceRequest {
+                            source_kind: request.source_kind.clone(),
+                            source_id: request.source_id.clone(),
+                            reason: request.reason.clone(),
+                            rollback_posture: request.rollback_posture.clone(),
+                            operator_intent_id: (!request.operator_intent_id.is_empty())
+                                .then_some(request.operator_intent_id.clone()),
+                        },
+                    )
+                    .await
+            }
+            _ => {
+                return Err(tonic::Status::invalid_argument(
+                    "unknown executable source lifecycle action",
+                ));
+            }
+        }
+        .map_err(map_session_runtime_error)?;
+        let source = extensions
+            .inspect_executable_source_lifecycle(request.source_kind, request.source_id)
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(SetExecutableSourceLifecycleReply {
+            evidence: Some(map_executable_source_lifecycle_evidence(evidence)),
+            source: Some(map_executable_source_lifecycle_snapshot(source)),
         }))
     }
 }
@@ -4544,11 +4760,105 @@ fn map_tool_diagnostics_snapshot(
                 conflict_tool_names: source.conflict_tool_names,
                 conflict_source_names: source.conflict_source_names,
                 next_action: source.next_action,
+                lifecycle_state: source.lifecycle_state.unwrap_or_default(),
+                latest_lifecycle_reason_code: source
+                    .latest_lifecycle_reason_code
+                    .unwrap_or_default(),
+                latest_lifecycle_reason: source.latest_lifecycle_reason.unwrap_or_default(),
+                recoverable: source.recoverable,
+                rollback_posture: source.rollback_posture,
             })
             .collect(),
         mcp_runtime: snapshot
             .mcp_runtime
             .map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_mcp_server_check_evidence(
+    evidence: zen_agent_domain::McpServerCheckEvidence,
+) -> McpServerCheckEvidence {
+    McpServerCheckEvidence {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        server_id: evidence.server_id,
+        config_digest: evidence.config_digest,
+        runtime_state: evidence.runtime_state,
+        reason_code: evidence.reason_code,
+        message: evidence.message,
+        credential_refs: evidence.credential_refs,
+        trust_state: evidence.trust_state.unwrap_or_default(),
+        startup_result: evidence.startup_result,
+        timeout_ms: evidence.timeout_ms,
+        tool_count: evidence.tool_count,
+        resource_count: evidence.resource_count,
+        degraded_resource_count: evidence.degraded_resource_count,
+        degraded_tool_count: evidence.degraded_tool_count,
+        redaction_marker: evidence.redaction_marker,
+        checked_at: evidence.checked_at,
+    }
+}
+
+fn map_mcp_server_operator_snapshot(
+    snapshot: zen_agent_domain::McpServerOperatorSnapshot,
+) -> McpServerOperatorSnapshot {
+    McpServerOperatorSnapshot {
+        server_id: snapshot.server_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        runtime_state: snapshot.runtime_state,
+        reason_code: snapshot.reason_code,
+        config_digest: snapshot.config_digest,
+        startup_policy: snapshot.startup_policy,
+        read_only: snapshot.read_only,
+        credential_refs: snapshot.credential_refs,
+        trust_state: snapshot.trust_state.unwrap_or_default(),
+        allowed_tool_name_prefixes: snapshot.allowed_tool_name_prefixes,
+        allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
+        latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
+        next_action: snapshot.next_action.unwrap_or_default(),
+    }
+}
+
+fn map_executable_source_lifecycle_evidence(
+    evidence: zen_agent_domain::ExecutableSourceLifecycleEvidence,
+) -> ExecutableSourceLifecycleEvidence {
+    ExecutableSourceLifecycleEvidence {
+        evidence_id: evidence.evidence_id,
+        workspace_id: evidence.workspace_id,
+        source_kind: evidence.source_kind,
+        source_id: evidence.source_id,
+        tool_names: evidence.tool_names,
+        action: evidence.action,
+        previous_state: evidence.previous_state,
+        next_state: evidence.next_state,
+        reason_code: evidence.reason_code,
+        reason: evidence.reason,
+        operator_intent_id: evidence.operator_intent_id.unwrap_or_default(),
+        trust_state: evidence.trust_state.unwrap_or_default(),
+        credential_refs: evidence.credential_refs,
+        manifest_digest: evidence.manifest_digest,
+        tool_metadata_digest: evidence.tool_metadata_digest,
+        rollback_posture: evidence.rollback_posture,
+        next_action: evidence.next_action.unwrap_or_default(),
+        recorded_at: evidence.recorded_at,
+    }
+}
+
+fn map_executable_source_lifecycle_snapshot(
+    snapshot: zen_agent_domain::ExecutableSourceLifecycleSnapshot,
+) -> ExecutableSourceLifecycleSnapshot {
+    ExecutableSourceLifecycleSnapshot {
+        source_kind: snapshot.source_kind,
+        source_id: snapshot.source_id,
+        state: snapshot.state,
+        recoverable: snapshot.recoverable,
+        rollback_posture: snapshot.rollback_posture,
+        latest_transition: snapshot
+            .latest_transition
+            .map(map_executable_source_lifecycle_evidence),
+        next_action: snapshot.next_action.unwrap_or_default(),
     }
 }
 
@@ -4586,6 +4896,7 @@ fn map_local_ecosystem_snapshot(
                 rollback_posture: source.rollback_posture,
                 latest_evidence: source.latest_evidence.unwrap_or_default(),
                 next_actions: source.next_actions,
+                recoverable: source.recoverable,
             })
             .collect(),
         tools: snapshot
@@ -4646,6 +4957,9 @@ fn map_mcp_runtime_diagnostics_snapshot(
                 conflict_owners: server.conflict_owners,
                 reason_code: server.reason_code.unwrap_or_default(),
                 degraded_reason: server.degraded_reason.unwrap_or_default(),
+                latest_check_reason_code: server.latest_check_reason_code.unwrap_or_default(),
+                latest_check_message: server.latest_check_message.unwrap_or_default(),
+                latest_check_checked_at: server.latest_check_checked_at.unwrap_or_default(),
             })
             .collect(),
         latest_resource_read: snapshot.latest_resource_read.map(|read| {

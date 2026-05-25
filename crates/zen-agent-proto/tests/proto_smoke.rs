@@ -10,30 +10,36 @@ use zen_agent_proto::control::{
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
-    ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
-    ExplainProfileFactReply, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    ExternalSourceTrustPolicySnapshot, GetProfileFactReply, GetProviderStatusReply,
-    GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest, GetSessionDiagnosticsReply,
-    GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptReply, GetSessionTranscriptRequest, GetSkillCandidateReply,
-    GetSkillCandidateRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
-    GetVersionRequest, HealthCheckRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
-    InterruptSessionReply, InterruptSessionRequest, LearningIntentRouteResultSnapshot,
-    LearningIntentSnapshot, LearningIntentSourceSnapshot, ListExtensionsReply,
-    ListExtensionsRequest, ListExternalSourceTrustPoliciesReply, ListLearningIntentsReply,
-    ListLearningIntentsRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
+    CheckMcpServerReply, CheckMcpServerRequest, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
+    ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
+    ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetProfileFactReply,
+    GetProviderStatusReply, GetProviderStatusRequest, GetReadinessReply, GetReadinessRequest,
+    GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
+    GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
+    GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
+    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
+    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
+    LearningIntentRouteResultSnapshot, LearningIntentSnapshot, LearningIntentSourceSnapshot,
+    ListExtensionsReply, ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
+    ListLearningIntentsReply, ListLearningIntentsRequest, ListMcpServersReply,
+    ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply,
+    ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
-    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot,
-    ReadinessSnapshot, ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, ScheduledAutomationRunSnapshot, SetSkillPackageStateReply,
-    SetSkillPackageStateRequest, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics, SkillCandidateSource,
-    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
+    ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
+    ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
     SwitchModelRequest, SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
     ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
@@ -119,12 +125,133 @@ fn proto_exposes_local_ecosystem_snapshot_contract() {
             rollback_posture: "evidence_only".to_owned(),
             latest_evidence: "readiness".to_owned(),
             next_actions: vec!["review trust policy".to_owned()],
+            recoverable: false,
         }],
         tools: vec![],
     };
 
     assert_eq!(snapshot.side_effects, "none");
     assert_eq!(snapshot.sources[0].source_kind, "mcp.stdio");
+}
+
+#[test]
+fn proto_exposes_mcp_operator_workflow_contract() {
+    let _ = std::any::type_name::<ListMcpServersRequest>();
+    let _ = std::any::type_name::<InspectMcpServerRequest>();
+    let _ = std::any::type_name::<SetMcpServerEnabledRequest>();
+    let _ = std::any::type_name::<CheckMcpServerRequest>();
+    let evidence = McpServerCheckEvidence {
+        evidence_id: "evidence-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        server_id: "docs".to_owned(),
+        config_digest: "sha256:docs".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "ready".to_owned(),
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        startup_result: "initialized".to_owned(),
+        timeout_ms: 10_000,
+        tool_count: 1,
+        resource_count: 2,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "credential_refs_only".to_owned(),
+        checked_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+    let server = McpServerOperatorSnapshot {
+        server_id: "docs".to_owned(),
+        display_name: "Docs".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        config_digest: "sha256:docs".to_owned(),
+        startup_policy: "manual".to_owned(),
+        read_only: true,
+        credential_refs: vec!["DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
+        allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
+        latest_check: Some(evidence.clone()),
+        next_action: "check".to_owned(),
+    };
+    let listed = ListMcpServersReply {
+        servers: vec![server.clone()],
+    };
+    let inspected = InspectMcpServerReply {
+        server: Some(server),
+    };
+    let toggled = SetMcpServerEnabledReply {
+        server: inspected.server.clone(),
+    };
+    let checked = CheckMcpServerReply {
+        evidence: Some(evidence),
+    };
+
+    assert_eq!(listed.servers[0].server_id, "docs");
+    assert_eq!(
+        inspected
+            .server
+            .as_ref()
+            .and_then(|server| server.latest_check.as_ref())
+            .expect("latest check")
+            .credential_refs,
+        vec!["DOCS_TOKEN"]
+    );
+    assert!(toggled.server.as_ref().expect("server").enabled);
+    assert_eq!(
+        checked.evidence.as_ref().expect("evidence").reason_code,
+        "mcp.operator.check.succeeded"
+    );
+}
+
+#[test]
+fn proto_exposes_executable_source_lifecycle_contract() {
+    let _ = std::any::type_name::<InspectExecutableSourceLifecycleRequest>();
+    let _ = std::any::type_name::<SetExecutableSourceLifecycleRequest>();
+    let evidence = ExecutableSourceLifecycleEvidence {
+        evidence_id: "evidence-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        source_kind: "plugin.local".to_owned(),
+        source_id: "plugin.local.echo".to_owned(),
+        tool_names: vec!["plugin.echo.run".to_owned()],
+        action: "degrade".to_owned(),
+        previous_state: "catalog_visible".to_owned(),
+        next_state: "degraded".to_owned(),
+        reason_code: "executable_source.lifecycle.runtime_degraded".to_owned(),
+        reason: "runtime probe failed".to_owned(),
+        operator_intent_id: "intent-1".to_owned(),
+        trust_state: "trust.plugin.local.echo".to_owned(),
+        credential_refs: vec!["ECHO_TOKEN".to_owned()],
+        manifest_digest: "sha256:manifest".to_owned(),
+        tool_metadata_digest: "sha256:tools".to_owned(),
+        rollback_posture: "recoverable".to_owned(),
+        next_action: "recover".to_owned(),
+        recorded_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+    let snapshot = ExecutableSourceLifecycleSnapshot {
+        source_kind: "plugin.local".to_owned(),
+        source_id: "plugin.local.echo".to_owned(),
+        state: "degraded".to_owned(),
+        recoverable: true,
+        rollback_posture: "recoverable".to_owned(),
+        latest_transition: Some(evidence.clone()),
+        next_action: "recover".to_owned(),
+    };
+    let inspected = InspectExecutableSourceLifecycleReply {
+        source: Some(snapshot.clone()),
+    };
+    let updated = SetExecutableSourceLifecycleReply {
+        evidence: Some(evidence),
+        source: Some(snapshot),
+    };
+
+    assert!(inspected.source.as_ref().expect("source").recoverable);
+    assert_eq!(
+        updated.evidence.as_ref().expect("evidence").credential_refs,
+        vec!["ECHO_TOKEN"]
+    );
 }
 
 #[test]
@@ -1177,25 +1304,32 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
             visibility_reason: "tool is model-visible".to_owned(),
         }],
         conflicts: vec![],
-        executable_sources: vec![zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot {
-            source_kind: "plugin.local".to_owned(),
-            source_id: "plugin.local.echo".to_owned(),
-            source_version: "0.1.0".to_owned(),
-            display_name: "Echo Plugin".to_owned(),
-            enabled: true,
-            state: "catalog_visible".to_owned(),
-            reason_code: "executable_source.catalog.visible".to_owned(),
-            trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
-            required_sandbox_capabilities: vec!["local_process".to_owned()],
-            requires_approval_count: 1,
-            tool_count: 1,
-            normalized_tool_names: vec!["plugin.echo.run".to_owned()],
-            required_env_names: vec!["ECHO_TOKEN".to_owned()],
-            required_config_keys: vec!["echo.endpoint".to_owned()],
-            conflict_tool_names: vec![],
-            conflict_source_names: vec![],
-            next_action: None,
-        }],
+        executable_sources: vec![
+            zen_agent_proto::control::ExecutableSourceDiagnosticsSnapshot {
+                source_kind: "plugin.local".to_owned(),
+                source_id: "plugin.local.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Echo Plugin".to_owned(),
+                enabled: true,
+                state: "catalog_visible".to_owned(),
+                reason_code: "executable_source.catalog.visible".to_owned(),
+                trust_policy_ref: Some("trust.plugin.local.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                normalized_tool_names: vec!["plugin.echo.run".to_owned()],
+                required_env_names: vec!["ECHO_TOKEN".to_owned()],
+                required_config_keys: vec!["echo.endpoint".to_owned()],
+                conflict_tool_names: vec![],
+                conflict_source_names: vec![],
+                next_action: None,
+                lifecycle_state: "catalog_visible".to_owned(),
+                latest_lifecycle_reason_code: String::new(),
+                latest_lifecycle_reason: String::new(),
+                recoverable: false,
+                rollback_posture: "none".to_owned(),
+            },
+        ],
         mcp_runtime: Some(zen_agent_proto::control::McpRuntimeDiagnosticsSnapshot {
             configured_server_count: 1,
             active_connection_count: 1,
@@ -1212,6 +1346,9 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 conflict_owners: vec![],
                 reason_code: String::new(),
                 degraded_reason: String::new(),
+                latest_check_reason_code: String::new(),
+                latest_check_message: String::new(),
+                latest_check_checked_at: String::new(),
             }],
             latest_resource_read: None,
             latest_tool_invoke: Some(zen_agent_proto::control::McpToolInvokeOutcomeSnapshot {
