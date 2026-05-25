@@ -98,6 +98,9 @@ pub use learning::snapshot::{
     SkillLifecycleReadinessSnapshot, SkillPackageExportSnapshot, SkillRegistryEntrySnapshot,
     SkillVersionSnapshot,
 };
+pub use mcp::operator::{
+    McpOperatorConfigCatalogInput, McpOperatorConfigErrorInput, McpOperatorConfigInput,
+};
 pub use mcp::resource_read::{read_mcp_resource, ReadMcpResourceRequest};
 pub use mcp::snapshot::{
     McpResourceReadOutcomeSnapshot, McpResourceReadSnapshot, McpRuntimeDiagnosticsSnapshot,
@@ -1311,6 +1314,97 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
         PersonalBudgetLimit::session_tool_units(16),
     )
     .with_mcp_client(mcp_client))
+}
+
+pub async fn build_sqlite_backed_app_service_with_mcp_operator_for_test(
+    workspace_root: PathBuf,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-operator-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let tool = zen_agent_ports::McpToolDescriptor {
+        name: "search_docs".to_owned(),
+        description: "Search docs".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string" } }
+        })
+        .to_string(),
+        read_only: true,
+    };
+    let resource = zen_agent_ports::McpResourceDescriptor {
+        uri: "file:///README.md".to_owned(),
+        name: "Readme".to_owned(),
+        content_type: Some("text/markdown".to_owned()),
+    };
+    let mcp_client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "docs",
+        vec![tool],
+        vec![resource],
+        vec![],
+        vec![],
+    ));
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(mcp_client.clone()),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_mcp_client(mcp_client)
+    .with_mcp_operator_store(Arc::new(store.clone()))
+    .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+        configs: vec![McpOperatorConfigInput {
+            server_id: "docs".to_owned(),
+            display_name: "Docs".to_owned(),
+            enabled: true,
+            transport: "stdio".to_owned(),
+            command: "fake-docs".to_owned(),
+            args: vec!["--stdio".to_owned()],
+            working_dir: None,
+            env_keys: vec!["DOCS_TOKEN".to_owned()],
+            timeout_secs: 10,
+            startup_policy: "manual".to_owned(),
+            allowed_tool_name_prefixes: vec!["mcp.docs.".to_owned()],
+            allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
+            read_only: true,
+            trust_state: Some("trusted".to_owned()),
+        }],
+        errors: vec![McpOperatorConfigErrorInput {
+            file_name: "broken.json".to_owned(),
+            reason_code: "mcp.operator.config.invalid".to_owned(),
+            message: "invalid MCP config fixture".to_owned(),
+        }],
+    }))
 }
 
 pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>(

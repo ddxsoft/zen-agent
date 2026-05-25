@@ -60,12 +60,13 @@ use zen_agent_ports::{
     ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
     GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
     HookLifecycleReadinessQuery, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -130,6 +131,7 @@ use crate::{
     mcp::snapshot::McpResourceReadSnapshot,
     mcp::{
         diagnostics::{build_mcp_tool_invoke_outcome_from_tool_output, McpRuntimeDiagnosticsInput},
+        operator::McpOperatorConfigCatalogInput,
         resource_read::{read_mcp_resource, ReadMcpResourceRequest},
     },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
@@ -445,6 +447,18 @@ impl std::fmt::Debug for OptionalMcpClient {
 }
 
 #[derive(Clone, Default)]
+struct OptionalMcpOperatorStore(Option<Arc<dyn McpOperatorStorePort>>);
+
+impl std::fmt::Debug for OptionalMcpOperatorStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalMcpOperatorStore")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
 struct OptionalExternalSourceTrustPolicyStore(Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>);
 
 impl std::fmt::Debug for OptionalExternalSourceTrustPolicyStore {
@@ -536,6 +550,8 @@ pub struct SessionRuntimeAppService<
     skill_attachment_policy_source: SkillAttachmentPolicySource,
     credential_pool: OptionalCredentialPool,
     mcp_client: OptionalMcpClient,
+    mcp_operator_store: OptionalMcpOperatorStore,
+    mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
     external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
     hook_registry: OptionalHookRegistry,
     hook_lifecycle_observer: OptionalHookLifecycleObserver,
@@ -606,6 +622,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             skill_attachment_policy_source: SkillAttachmentPolicySource::default(),
             credential_pool: OptionalCredentialPool::default(),
             mcp_client: OptionalMcpClient::default(),
+            mcp_operator_store: OptionalMcpOperatorStore::default(),
+            mcp_operator_config_catalog: McpOperatorConfigCatalogInput::default(),
             external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore::default(),
             hook_registry: OptionalHookRegistry::default(),
             hook_lifecycle_observer: OptionalHookLifecycleObserver::default(),
@@ -619,6 +637,19 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 
     pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
         self.mcp_client = OptionalMcpClient(Some(mcp_client));
+        self
+    }
+
+    pub fn with_mcp_operator_store(mut self, store: Arc<dyn McpOperatorStorePort>) -> Self {
+        self.mcp_operator_store = OptionalMcpOperatorStore(Some(store));
+        self
+    }
+
+    pub fn with_mcp_operator_config_catalog(
+        mut self,
+        catalog: McpOperatorConfigCatalogInput,
+    ) -> Self {
+        self.mcp_operator_config_catalog = catalog;
         self
     }
 
@@ -659,6 +690,18 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 
     pub(crate) fn tool_registry_ref(&self) -> &R {
         &self.tool_registry
+    }
+
+    pub(crate) fn mcp_client_for_operator(&self) -> Option<Arc<dyn McpClientPort>> {
+        self.mcp_client.0.clone()
+    }
+
+    pub(crate) fn mcp_operator_store_ref(&self) -> Option<&dyn McpOperatorStorePort> {
+        self.mcp_operator_store.0.as_deref()
+    }
+
+    pub(crate) fn mcp_operator_config_catalog_ref(&self) -> &McpOperatorConfigCatalogInput {
+        &self.mcp_operator_config_catalog
     }
 }
 
