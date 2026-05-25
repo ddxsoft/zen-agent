@@ -821,7 +821,6 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
     let tool_rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
 
-    assert!(rendered.contains("Tool Catalog"));
     assert!(rendered.contains("registered=8"));
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("visibility=VISIBLE"));

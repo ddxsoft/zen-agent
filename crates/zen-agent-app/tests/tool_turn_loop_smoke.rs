@@ -606,9 +606,8 @@ async fn tool_output_compaction_stores_original_and_compacted_projection_separat
 
 #[tokio::test]
 async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
-            .await?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service
@@ -688,9 +687,8 @@ async fn local_skill_executable_tool_runs_after_policy_approval() -> Result<()> 
 
 #[tokio::test]
 async fn local_skill_executable_denied_approval_does_not_execute() -> Result<()> {
-    let service =
-        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
-            .await?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_enabled_skill_executable_catalog_for_test()
+        .await?;
     let started = service.start_session().await?;
 
     let waiting = service

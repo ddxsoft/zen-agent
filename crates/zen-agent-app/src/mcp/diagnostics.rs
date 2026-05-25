@@ -336,6 +336,7 @@ mod tests {
                 degraded_reason: None,
                 degraded_reason_code: None,
             }],
+            latest_server_checks: vec![],
             latest_resource_read: None,
             latest_tool_invoke: None,
         };
