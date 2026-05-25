@@ -296,6 +296,78 @@ impl FilesystemSkillCatalog {
                 "Declare at least one executable tool.",
             ));
         }
+        for tool in &declaration.tools {
+            if let Some(command) = tool.command.as_deref().filter(|value| !value.trim().is_empty())
+            {
+                if Self::validate_executable_command_path(package_dir, command).is_err() {
+                    issues.push(Self::skill_authoring_issue(
+                        SkillAuthoringDiagnosticSeverity::Error,
+                        SkillAuthoringDiagnosticReasonCode::ExecutableEntrypointInvalid,
+                        Some("EXECUTABLES.json".to_owned()),
+                        "Executable entrypoint is invalid or escapes the skill package.",
+                        "Move the executable entrypoint inside the skill package and reference it with a relative path.",
+                    ));
+                }
+            }
+
+            if tool.required_sandbox_capabilities.is_empty() {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableSandboxMissing,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable tool does not declare sandbox capabilities.",
+                    "Declare the minimum sandbox capabilities required by the executable tool.",
+                ));
+            }
+            if !tool.requires_approval_hint {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableApprovalHintMissing,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable tool does not declare an approval hint.",
+                    "Declare when the operator should be asked for approval.",
+                ));
+            }
+            if tool.max_result_bytes.is_none() {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableMaxResultBytesMissing,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable tool does not declare max_result_bytes.",
+                    "Declare max_result_bytes to bound tool output.",
+                ));
+            }
+            if tool
+                .default_compaction_rule
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default()
+                .is_empty()
+            {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableCompactionRuleMissing,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable tool does not declare a default compaction rule.",
+                    "Declare the default result compaction rule.",
+                ));
+            }
+            if tool
+                .trust_policy_ref
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or_default()
+                .is_empty()
+            {
+                issues.push(Self::skill_authoring_issue(
+                    SkillAuthoringDiagnosticSeverity::Warning,
+                    SkillAuthoringDiagnosticReasonCode::ExecutableTrustPolicyMissing,
+                    Some("EXECUTABLES.json".to_owned()),
+                    "Executable tool does not declare a trust policy reference.",
+                    "Declare the trust policy state or policy reference for this executable source.",
+                ));
+            }
+        }
         Self::add_manifest_value_issues(&declaration, issues);
         Ok(())
     }
@@ -1063,7 +1135,7 @@ impl FilesystemSkillCatalog {
                     "Skill package metadata is incomplete.",
                     "Add all required SKILL.md frontmatter fields.",
                 ));
-            } else if reason.contains("oversized linked file") {
+            } else if reason.contains("oversized linked file") && package.linked_files.is_empty() {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::LinkedFileOversized,
@@ -1071,7 +1143,7 @@ impl FilesystemSkillCatalog {
                     "A linked skill file exceeds the allowed size.",
                     "Reduce the linked file size or remove it from the skill package.",
                 ));
-            } else if reason.contains("script file present") {
+            } else if reason.contains("script file present") && package.linked_files.is_empty() {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Warning,
                     SkillAuthoringDiagnosticReasonCode::ScriptFilePresent,
@@ -1079,7 +1151,9 @@ impl FilesystemSkillCatalog {
                     "A script file is present in the skill package.",
                     "Review the script and executable manifest before enabling tool execution.",
                 ));
-            } else if reason.contains("symlink") || reason.contains("prompt injection pattern") {
+            } else if (reason.contains("symlink") || reason.contains("prompt injection pattern"))
+                && package.linked_files.is_empty()
+            {
                 issues.push(Self::skill_authoring_issue(
                     SkillAuthoringDiagnosticSeverity::Error,
                     SkillAuthoringDiagnosticReasonCode::LinkedFileUnsafe,

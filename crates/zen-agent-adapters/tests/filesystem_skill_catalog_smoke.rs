@@ -1,4 +1,5 @@
 use anyhow::Result;
+use std::path::PathBuf;
 use zen_agent_domain::{
     SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageScanVerdict,
@@ -769,6 +770,280 @@ Body.
 }
 
 #[tokio::test]
+async fn authoring_diagnostics_report_executable_entrypoint_escape() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("escape");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(temp.path().join("outside.ps1"), "Write-Output escape")?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.escape-authoring
+description: Escape fixture.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "escape",
+                "display_name": "Escape",
+                "normalized_tool_name": "skill.escape.run",
+                "command": "../outside.ps1",
+                "permission_level": "execute"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.escape-authoring")
+        .expect("entrypoint diagnostic");
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::ExecutableEntrypointInvalid
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Error
+            && issue.next_action.contains("inside the skill package")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_executable_env_value() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("env-value");
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(package_dir.join("bin").join("echo.ps1"), "Write-Output ok")?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.env-value-authoring
+description: Env value fixture.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.env.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute",
+                "required_env_names": ["ECHO_MODE=value"]
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.env-value-authoring")
+        .expect("env value diagnostic");
+    let rendered = serde_json::to_string(&diagnostic)?;
+
+    assert!(diagnostic.issues.iter().any(|issue| {
+        issue.reason_code == SkillAuthoringDiagnosticReasonCode::ExecutableEnvValuePresent
+            && issue.severity == SkillAuthoringDiagnosticSeverity::Error
+    }));
+    assert!(!rendered.contains("ECHO_MODE=value"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authoring_diagnostics_report_missing_executable_policy_metadata() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("policy-missing");
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(package_dir.join("bin").join("echo.ps1"), "Write-Output ok")?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.policy-missing-authoring
+description: Policy metadata fixture.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.policy.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.policy-missing-authoring")
+        .expect("policy metadata diagnostic");
+
+    for reason_code in [
+        SkillAuthoringDiagnosticReasonCode::ExecutableSandboxMissing,
+        SkillAuthoringDiagnosticReasonCode::ExecutableApprovalHintMissing,
+        SkillAuthoringDiagnosticReasonCode::ExecutableMaxResultBytesMissing,
+        SkillAuthoringDiagnosticReasonCode::ExecutableCompactionRuleMissing,
+        SkillAuthoringDiagnosticReasonCode::ExecutableTrustPolicyMissing,
+    ] {
+        assert!(diagnostic.issues.iter().any(|issue| {
+            issue.reason_code == reason_code
+                && issue.severity == SkillAuthoringDiagnosticSeverity::Warning
+        }));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn valid_executable_manifest_has_no_authoring_errors() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("valid-executable");
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(package_dir.join("bin").join("echo.ps1"), "Write-Output ok")?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.valid-executable-authoring
+description: Valid executable fixture.
+version: 1.0.0
+category: automation
+---
+
+Body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "echo",
+                "display_name": "Echo",
+                "normalized_tool_name": "skill.valid.echo",
+                "command": "bin/echo.ps1",
+                "permission_level": "execute",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "default_compaction_rule": "local_executable_summary",
+                "trust_policy_ref": "trust.skill.valid"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "skill.valid-executable-authoring")
+        .expect("valid executable diagnostic");
+
+    assert!(diagnostic
+        .issues
+        .iter()
+        .all(|issue| issue.severity != SkillAuthoringDiagnosticSeverity::Error));
+    Ok(())
+}
+
+#[tokio::test]
+async fn example_context_planner_is_attachable() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+
+    let package = catalog
+        .get_skill_package("context-planner")
+        .await?
+        .expect("context planner example");
+
+    assert!(package.is_attachable);
+    assert_eq!(package.metadata.category, "planning");
+    assert!(package.context_blocks[0]
+        .content
+        .contains("requires no network access"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn example_local_echo_tool_has_authoring_warnings_or_clean_but_no_errors() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+
+    let diagnostic = catalog
+        .list_skill_authoring_diagnostics()
+        .await?
+        .into_iter()
+        .find(|diagnostic| diagnostic.skill_name == "local-echo-tool")
+        .expect("local echo example diagnostics");
+
+    assert!(diagnostic
+        .issues
+        .iter()
+        .all(|issue| issue.severity != SkillAuthoringDiagnosticSeverity::Error));
+    Ok(())
+}
+
+#[tokio::test]
+async fn example_local_echo_tool_exposes_executable_source_descriptor() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    std::fs::create_dir_all(&profile_dir)?;
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "local-echo-tool")
+        .expect("local echo executable source");
+
+    assert_eq!(source.source_kind.as_str(), "skill_package.local");
+    assert_eq!(source.tool_count, 1);
+    assert_eq!(source.tools[0].normalized_tool_name, "local_echo");
+    assert_eq!(source.tools[0].entrypoint.command, "bin/echo.py");
+    Ok(())
+}
+
+#[tokio::test]
 async fn filesystem_skill_catalog_blocks_prompt_injection_patterns() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
@@ -1149,6 +1424,15 @@ async fn filesystem_skill_catalog_export_conflict_requires_overwrite() -> Result
         "new"
     );
     Ok(())
+}
+
+fn examples_skills_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|path| path.parent())
+        .expect("workspace root")
+        .join("examples")
+        .join("skills")
 }
 
 #[cfg(unix)]

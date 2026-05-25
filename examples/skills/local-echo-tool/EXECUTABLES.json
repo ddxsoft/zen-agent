@@ -1,0 +1,27 @@
+{
+  "schema_version": "zen-agent.skill.executables.v1",
+  "tools": [
+    {
+      "stable_id": "local-echo-tool.echo",
+      "display_name": "Local Echo",
+      "normalized_tool_name": "local_echo",
+      "command": "bin/echo.py",
+      "args": [],
+      "working_dir_ref": "package_root",
+      "input_schema_version": "json-schema.draft-07",
+      "output_contract_version": "zen-agent.tool-output.v1",
+      "permission_level": "read",
+      "toolset": "examples.local",
+      "required_sandbox_capabilities": ["filesystem.read"],
+      "requires_approval_hint": true,
+      "max_result_bytes": 4096,
+      "timeout_ms": 5,
+      "default_compaction_rule": "return stdout as plain text up to max_result_bytes",
+      "concurrency_safe": true,
+      "required_env_names": [],
+      "required_config_keys": [],
+      "trust_policy_ref": "examples.local.echo.read_only",
+      "redaction_marker": "[redacted]"
+    }
+  ]
+}
