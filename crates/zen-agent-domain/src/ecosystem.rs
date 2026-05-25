@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EcosystemSourceKind {
     McpStdio,
+    McpHttp,
+    McpSse,
     SkillPackageContext,
     SkillPackageExecutable,
     PluginLocalExecutable,
@@ -10,6 +12,8 @@ impl EcosystemSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::McpStdio => "mcp.stdio",
+            Self::McpHttp => "mcp.http",
+            Self::McpSse => "mcp.sse",
             Self::SkillPackageContext => "skill_package.context",
             Self::SkillPackageExecutable => "skill_package.executable",
             Self::PluginLocalExecutable => "plugin.local_executable",
@@ -146,7 +150,16 @@ impl EcosystemReasonMapping {
             "mcp.config.invalid" | "mcp.static_config.invalid" => {
                 EcosystemReasonCode::SourceConfigInvalid
             }
-            "mcp.credential.missing" => EcosystemReasonCode::SourceCredentialMissing,
+            "mcp.transport.endpoint.invalid"
+            | "mcp.transport.tls_required"
+            | "mcp.transport.localhost_denied"
+            | "mcp.transport.unsupported" => EcosystemReasonCode::SourceConfigInvalid,
+            "mcp.credential.missing" | "mcp.transport.credential_ref_missing" => {
+                EcosystemReasonCode::SourceCredentialMissing
+            }
+            "mcp.trust.transport_denied" | "mcp.trust.network_egress_denied" => {
+                EcosystemReasonCode::SourceTrustBlocked
+            }
             "executable_source.sandbox.missing_capability" => {
                 EcosystemReasonCode::SourceSandboxBlocked
             }

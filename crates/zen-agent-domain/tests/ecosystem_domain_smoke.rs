@@ -7,6 +7,8 @@ use zen_agent_domain::{
 #[test]
 fn ecosystem_vocabulary_string_values_are_stable() {
     assert_eq!(EcosystemSourceKind::McpStdio.as_str(), "mcp.stdio");
+    assert_eq!(EcosystemSourceKind::McpHttp.as_str(), "mcp.http");
+    assert_eq!(EcosystemSourceKind::McpSse.as_str(), "mcp.sse");
     assert_eq!(
         EcosystemSourceKind::SkillPackageContext.as_str(),
         "skill_package.context"
@@ -170,6 +172,25 @@ fn ecosystem_reason_mapping_normalizes_existing_source_reasons() {
             .ecosystem_reason,
         EcosystemReasonCode::SourceTrustBlocked
     );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.transport.endpoint.invalid")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceConfigInvalid
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.transport.credential_ref_missing")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceCredentialMissing
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.trust.transport_denied").ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("mcp.trust.network_egress_denied")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
 }
 
 #[test]
@@ -234,4 +255,61 @@ fn ecosystem_snapshot_serializes_stable_fields() {
         value["tools"][0]["reason_code"],
         "ecosystem.source.trust.blocked"
     );
+}
+
+#[test]
+fn ecosystem_snapshot_can_represent_mcp_http_and_sse_sources() {
+    let snapshot = LocalEcosystemSnapshot {
+        ecosystem_ready: false,
+        source_count: 2,
+        visible_tool_count: 0,
+        hidden_tool_count: 0,
+        mcp_server_count: 2,
+        skill_package_count: 0,
+        plugin_source_count: 0,
+        invalid_count: 1,
+        trust_blocked_count: 1,
+        credential_missing_count: 0,
+        degraded_count: 0,
+        conflicted_count: 0,
+        side_effects: "none".to_owned(),
+        next_actions: vec![],
+        sources: vec![
+            EcosystemSourceSnapshot {
+                source_id: "mcp.docs_http".to_owned(),
+                display_name: "Docs HTTP".to_owned(),
+                source_kind: "mcp.http".to_owned(),
+                state: "invalid_config".to_owned(),
+                reason_code: "ecosystem.source.config.invalid".to_owned(),
+                original_reason_code: Some("mcp.transport.endpoint.invalid".to_owned()),
+                trust_state: None,
+                credential_refs: vec!["DOCS_TOKEN".to_owned()],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: "evidence_only".to_owned(),
+                latest_evidence: Some("readiness static check".to_owned()),
+                next_actions: vec!["Fix MCP endpoint URL.".to_owned()],
+            },
+            EcosystemSourceSnapshot {
+                source_id: "mcp.docs_sse".to_owned(),
+                display_name: "Docs SSE".to_owned(),
+                source_kind: "mcp.sse".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "ecosystem.source.trust.blocked".to_owned(),
+                original_reason_code: Some("mcp.trust.transport_denied".to_owned()),
+                trust_state: Some("blocked".to_owned()),
+                credential_refs: vec![],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: "evidence_only".to_owned(),
+                latest_evidence: Some("readiness static check".to_owned()),
+                next_actions: vec!["Review MCP trust policy.".to_owned()],
+            },
+        ],
+        tools: vec![],
+    };
+
+    let value = serde_json::to_value(&snapshot).expect("serialize");
+    assert_eq!(value["sources"][0]["source_kind"], "mcp.http");
+    assert_eq!(value["sources"][1]["source_kind"], "mcp.sse");
 }
