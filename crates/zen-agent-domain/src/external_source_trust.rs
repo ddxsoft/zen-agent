@@ -220,15 +220,20 @@ impl ExternalSourceTrustPolicy {
                 "secret injection mode requires at least one allowed credential scope"
             ));
         }
-        if self.source_kind == ExternalSourceKind::Mcp
-            && self.allowed_transports.contains(&SourceTransport::Http)
-        {
-            return Err(anyhow!("M4 MCP trust policy must not allow HTTP transport"));
+        let mcp_remote_transport = self.source_kind == ExternalSourceKind::Mcp
+            && (self.allowed_transports.contains(&SourceTransport::Http)
+                || self.allowed_transports.contains(&SourceTransport::Sse));
+        if mcp_remote_transport && !self.allow_network_egress {
+            return Err(anyhow!(
+                "MCP HTTP/SSE trust policy requires explicit network egress"
+            ));
         }
-        if self.source_kind == ExternalSourceKind::Mcp
-            && self.allowed_transports.contains(&SourceTransport::Sse)
+        if mcp_remote_transport
+            && self.secret_injection_mode == SecretInjectionMode::FileReferenceOnly
         {
-            return Err(anyhow!("M4 MCP trust policy must not allow SSE transport"));
+            return Err(anyhow!(
+                "MCP HTTP/SSE trust policy must use env reference or no secret injection"
+            ));
         }
         Ok(())
     }

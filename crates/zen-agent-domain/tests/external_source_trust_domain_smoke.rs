@@ -108,3 +108,75 @@ fn trust_policy_validation_blocks_secret_injection_without_credential_scope() ->
     assert!(invalid.is_err());
     Ok(())
 }
+
+#[test]
+fn mcp_trust_policy_allows_http_when_transport_and_network_egress_are_explicit() -> Result<()> {
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000701")?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new("mcp.docs_http")?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("mcp-http-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    )?;
+
+    assert!(policy.allowed_transports.contains(&SourceTransport::Http));
+    assert!(policy.allow_network_egress);
+    Ok(())
+}
+
+#[test]
+fn mcp_trust_policy_allows_sse_when_transport_and_network_egress_are_explicit() -> Result<()> {
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000702")?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new("mcp.docs_sse")?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Sse],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("mcp-sse-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    )?;
+
+    assert!(policy.allowed_transports.contains(&SourceTransport::Sse));
+    assert!(policy.allow_network_egress);
+    Ok(())
+}
+
+#[test]
+fn mcp_http_or_sse_trust_policy_requires_network_egress() -> Result<()> {
+    let invalid = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000703")?,
+        ExternalSourceKind::Mcp,
+        ExternalSourceId::new("mcp.docs_http")?,
+        vec![CredentialScope::Mcp],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("mcp-http-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    );
+
+    assert!(invalid.is_err());
+    assert!(invalid
+        .unwrap_err()
+        .to_string()
+        .contains("network egress"));
+    Ok(())
+}
