@@ -204,6 +204,34 @@ fn mcp_operator_reason_codes_are_stable() {
         McpOperatorReasonCode::ToolDegraded.as_str(),
         "mcp.operator.tool.degraded"
     );
+    assert_eq!(
+        McpOperatorReasonCode::TransportConnectFailed.as_str(),
+        "mcp.operator.transport.connect_failed"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TransportTlsFailed.as_str(),
+        "mcp.operator.transport.tls_failed"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TransportUnauthorized.as_str(),
+        "mcp.operator.transport.unauthorized"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TransportTimeout.as_str(),
+        "mcp.operator.transport.timeout"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::TransportProtocolInvalid.as_str(),
+        "mcp.operator.transport.protocol_invalid"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::CatalogDegraded.as_str(),
+        "mcp.operator.catalog.degraded"
+    );
+    assert_eq!(
+        McpOperatorReasonCode::OutputTruncated.as_str(),
+        "mcp.operator.output.truncated"
+    );
 }
 
 #[test]
@@ -224,6 +252,12 @@ fn mcp_check_evidence_serializes_without_secret_values() {
         resource_count: 2,
         degraded_resource_count: 0,
         degraded_tool_count: 0,
+        transport: "stdio".to_owned(),
+        endpoint_summary: None,
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        response_byte_bound: 0,
+        transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
     };
@@ -231,6 +265,42 @@ fn mcp_check_evidence_serializes_without_secret_values() {
     let json = serde_json::to_string(&evidence).expect("serialize");
     assert!(json.contains("DOCS_TOKEN"));
     assert!(!json.contains("DOCS_TOKEN_VALUE"));
+}
+
+#[test]
+fn mcp_check_evidence_includes_transport_metadata_without_endpoint_secrets() {
+    let evidence = McpServerCheckEvidence {
+        evidence_id: "check-http-1".to_owned(),
+        workspace_id: "bootstrap".to_owned(),
+        server_id: "docs_http".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "HTTP MCP check succeeded".to_owned(),
+        credential_refs: vec!["credential.mcp.docs".to_owned()],
+        trust_state: Some("trusted".to_owned()),
+        startup_result: "initialized".to_owned(),
+        timeout_ms: 8000,
+        tool_count: 1,
+        resource_count: 2,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        transport: "http".to_owned(),
+        endpoint_summary: Some("https://mcp.example.test".to_owned()),
+        network_egress_posture: "allowed".to_owned(),
+        tls_policy: "required".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: None,
+        redaction_marker: "[redacted:mcp.docs_http]".to_owned(),
+        checked_at: "2026-05-25T00:00:00Z".to_owned(),
+    };
+
+    let json = serde_json::to_string(&evidence).expect("serialize");
+    assert!(json.contains("\"transport\":\"http\""));
+    assert!(json.contains("https://mcp.example.test"));
+    assert!(json.contains("credential.mcp.docs"));
+    assert!(!json.contains("sk-live-secret"));
+    assert!(!json.contains("Authorization: Bearer"));
 }
 
 #[test]

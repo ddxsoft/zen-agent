@@ -251,6 +251,13 @@ pub enum McpOperatorReasonCode {
     CatalogConflict,
     ResourceDegraded,
     ToolDegraded,
+    TransportConnectFailed,
+    TransportTlsFailed,
+    TransportUnauthorized,
+    TransportTimeout,
+    TransportProtocolInvalid,
+    CatalogDegraded,
+    OutputTruncated,
 }
 
 impl McpOperatorReasonCode {
@@ -267,6 +274,13 @@ impl McpOperatorReasonCode {
             Self::CatalogConflict => "mcp.operator.catalog.conflict",
             Self::ResourceDegraded => "mcp.operator.resource.degraded",
             Self::ToolDegraded => "mcp.operator.tool.degraded",
+            Self::TransportConnectFailed => "mcp.operator.transport.connect_failed",
+            Self::TransportTlsFailed => "mcp.operator.transport.tls_failed",
+            Self::TransportUnauthorized => "mcp.operator.transport.unauthorized",
+            Self::TransportTimeout => "mcp.operator.transport.timeout",
+            Self::TransportProtocolInvalid => "mcp.operator.transport.protocol_invalid",
+            Self::CatalogDegraded => "mcp.operator.catalog.degraded",
+            Self::OutputTruncated => "mcp.operator.output.truncated",
         }
     }
 }
@@ -297,6 +311,12 @@ pub struct McpServerCheckEvidence {
     pub resource_count: u32,
     pub degraded_resource_count: u32,
     pub degraded_tool_count: u32,
+    pub transport: String,
+    pub endpoint_summary: Option<String>,
+    pub network_egress_posture: String,
+    pub tls_policy: String,
+    pub response_byte_bound: u64,
+    pub transport_error_category: Option<String>,
     pub redaction_marker: String,
     pub checked_at: String,
 }
