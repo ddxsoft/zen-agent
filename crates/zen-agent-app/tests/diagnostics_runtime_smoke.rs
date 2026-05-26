@@ -1433,6 +1433,63 @@ read_only = true
 }
 
 #[tokio::test]
+async fn readiness_does_not_use_mcp_routing_client_for_http_liveness() -> Result<()> {
+    let workspace = unique_workspace("mcp-http-readiness-no-connect")?;
+    let mcp_dir = workspace.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs-http.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "http://localhost:9/rpc"
+allow_localhost = true
+credential_ref = "credential.mcp.docs"
+header_ref_names = ["Authorization"]
+timeout_secs = 8
+connect_timeout_secs = 1
+request_timeout_secs = 1
+max_response_bytes = 65536
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+    let database_url = temp_db_url("mcp-http-readiness-no-connect");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    store
+        .upsert_trust_policy(mcp_trust_policy_with_transport(
+            "00000000-0000-0000-0000-000000000724",
+            "mcp.docs_http",
+            SourceTransport::Http,
+            true,
+            ExternalSourceTrustReadinessState::Trusted,
+        )?)
+        .await?;
+
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace,
+            StubChatModel,
+        )
+        .await?;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+    let mcp = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "mcp.static_config")
+        .expect("mcp static check");
+    assert_eq!(readiness.side_effects, "none");
+    assert_eq!(mcp.reason_code, "readiness.mcp.static_ready");
+    assert!(mcp.evidence_json.contains("\"transport\":\"http\""));
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_external_source_trust_without_runtime_side_effects() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let session = service.start_session().await?;
