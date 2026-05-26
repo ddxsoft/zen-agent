@@ -195,6 +195,7 @@ fn mcp_normalized_names_are_stable_and_bounded() -> anyhow::Result<()> {
 #[test]
 fn mcp_tool_source_and_backend_strings_are_stable() {
     assert_eq!(ToolSource::Mcp.as_str(), "mcp");
+    assert_eq!(ToolBackend::Mcp.as_str(), "mcp");
     assert_eq!(ToolBackend::McpStdio.as_str(), "mcp_stdio");
 }
 

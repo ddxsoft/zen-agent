@@ -19,6 +19,7 @@ impl ToolExecutionMode {
 pub enum ToolBackend {
     NativeBuiltin,
     LegacyCompat,
+    Mcp,
     McpStdio,
     LocalPluginExecutable,
     LocalSkillExecutable,
@@ -29,6 +30,7 @@ impl ToolBackend {
         match self {
             Self::NativeBuiltin => "native_builtin",
             Self::LegacyCompat => "legacy_compat",
+            Self::Mcp => "mcp",
             Self::McpStdio => "mcp_stdio",
             Self::LocalPluginExecutable => "local_plugin_executable",
             Self::LocalSkillExecutable => "local_skill_executable",

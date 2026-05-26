@@ -2,13 +2,29 @@ use anyhow::Result;
 use zen_agent_adapters::{normalize_mcp_catalog, McpCatalogInput};
 use zen_agent_ports::{McpResourceDescriptor, McpToolDescriptor};
 
+fn read_only_tool(name: &str) -> McpToolDescriptor {
+    McpToolDescriptor {
+        name: name.to_owned(),
+        description: "Search docs".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"]
+        })
+        .to_string(),
+        read_only: true,
+    }
+}
+
 #[test]
 fn mcp_catalog_normalizer_maps_read_only_tools_to_tool_specs() -> Result<()> {
     let source = normalize_mcp_catalog(McpCatalogInput {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
+        transport: "stdio".to_owned(),
         enabled: true,
         connection_state: "ready".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
         tools: vec![McpToolDescriptor {
             name: "search_docs".to_owned(),
             description: "Search docs".to_owned(),
@@ -31,7 +47,7 @@ fn mcp_catalog_normalizer_maps_read_only_tools_to_tool_specs() -> Result<()> {
     let tool = &source.source.tools[0];
     assert_eq!(tool.name, "mcp.docs.search_docs");
     assert_eq!(tool.source.as_str(), "mcp");
-    assert_eq!(tool.backend.as_str(), "mcp_stdio");
+    assert_eq!(tool.backend.as_str(), "mcp");
     assert_eq!(tool.category.as_str(), "integration");
     assert_eq!(tool.permission_level.as_str(), "read");
     assert_eq!(tool.toolset, "mcp:docs");
@@ -46,12 +62,57 @@ fn mcp_catalog_normalizer_maps_read_only_tools_to_tool_specs() -> Result<()> {
 }
 
 #[test]
+fn mcp_catalog_normalizer_preserves_http_transport_metadata() -> Result<()> {
+    let source = normalize_mcp_catalog(McpCatalogInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        transport: "http".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        trust_state: Some("trusted".to_owned()),
+        credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+        tools: vec![read_only_tool("search_docs")],
+        resources: Vec::new(),
+    })?;
+
+    let tool = &source.source.tools[0];
+    assert_eq!(tool.name, "mcp.docs_http.search_docs");
+    assert_eq!(tool.backend.as_str(), "mcp");
+    assert_eq!(tool.required_sandbox_capabilities, vec!["mcp_http"]);
+    assert_eq!(tool.scope.as_str(), "model_visible");
+    assert_eq!(tool.availability.as_str(), "available");
+    Ok(())
+}
+
+#[test]
+fn mcp_catalog_normalizer_hides_trust_blocked_http_tools() -> Result<()> {
+    let source = normalize_mcp_catalog(McpCatalogInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        transport: "http".to_owned(),
+        enabled: true,
+        connection_state: "trust_blocked".to_owned(),
+        trust_state: Some("blocked".to_owned()),
+        credential_refs: Vec::new(),
+        tools: vec![read_only_tool("search_docs")],
+        resources: Vec::new(),
+    })?;
+
+    assert_eq!(source.source.tools[0].availability.as_str(), "disabled");
+    assert_eq!(source.source.tools[0].scope.as_str(), "internal_only");
+    Ok(())
+}
+
+#[test]
 fn mcp_catalog_normalizer_hides_non_read_only_tools() -> Result<()> {
     let source = normalize_mcp_catalog(McpCatalogInput {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
+        transport: "stdio".to_owned(),
         enabled: true,
         connection_state: "ready".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
         tools: vec![McpToolDescriptor {
             name: "write_docs".to_owned(),
             description: "Write docs".to_owned(),

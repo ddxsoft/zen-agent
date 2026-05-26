@@ -59,6 +59,8 @@ pub(crate) fn runtime_visible_tool_sandbox_capabilities() -> Vec<String> {
         "workspace_write".to_owned(),
         "shell_command".to_owned(),
         "mcp_stdio".to_owned(),
+        "mcp_http".to_owned(),
+        "mcp_sse".to_owned(),
         "local_process".to_owned(),
     ]
 }

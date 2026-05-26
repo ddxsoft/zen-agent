@@ -331,8 +331,11 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
     let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
+        transport: "stdio".to_owned(),
         enabled: true,
         connection_state: "ready".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
         tools: vec![McpToolDescriptor {
             name: "search_docs".to_owned(),
             description: "Search docs".to_owned(),
@@ -365,12 +368,94 @@ async fn runtime_can_resolve_visible_mcp_tools_from_composite_registry() -> Resu
 }
 
 #[tokio::test]
+async fn mcp_transport_visibility_exposes_trusted_ready_read_only_http_tool() -> Result<()> {
+    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        transport: "http".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        trust_state: Some("trusted".to_owned()),
+        credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+        tools: vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: serde_json::json!({"type":"object","required":["query"]})
+                .to_string(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        std::env::temp_dir().join(format!("zen-agent-mcp-http-{}", uuid::Uuid::new_v4())),
+        vec![catalog.source],
+    )
+    .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+
+    let tool = visible
+        .iter()
+        .find(|tool| tool.name == "mcp.docs_http.search_docs")
+        .expect("visible http mcp tool");
+    assert_eq!(tool.backend.as_str(), "mcp");
+    assert_eq!(tool.required_sandbox_capabilities, vec!["mcp_http"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_transport_visibility_hides_trust_blocked_http_tool() -> Result<()> {
+    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        transport: "http".to_owned(),
+        enabled: true,
+        connection_state: "trust_blocked".to_owned(),
+        trust_state: Some("blocked".to_owned()),
+        credential_refs: Vec::new(),
+        tools: vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: "{}".to_owned(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        std::env::temp_dir().join(format!(
+            "zen-agent-mcp-http-blocked-{}",
+            uuid::Uuid::new_v4()
+        )),
+        vec![catalog.source],
+    )
+    .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name == "mcp.docs_http.search_docs"));
+    let tool = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "mcp.docs_http.search_docs")
+        .expect("hidden http mcp tool diagnostics");
+    assert!(!tool.model_visible);
+    assert_eq!(tool.visibility_reason_code, "FILTERED_SCOPE");
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility() -> Result<()> {
     let docs = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
         server_id: "shared".to_owned(),
         display_name: "Docs".to_owned(),
+        transport: "stdio".to_owned(),
         enabled: true,
         connection_state: "ready".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
         tools: vec![McpToolDescriptor {
             name: "search".to_owned(),
             description: "Search docs".to_owned(),

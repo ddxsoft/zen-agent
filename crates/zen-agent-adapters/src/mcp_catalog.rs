@@ -11,8 +11,11 @@ use crate::ToolRegistrySource;
 pub struct McpCatalogInput {
     pub server_id: String,
     pub display_name: String,
+    pub transport: String,
     pub enabled: bool,
     pub connection_state: String,
+    pub trust_state: Option<String>,
+    pub credential_refs: Vec<String>,
     pub tools: Vec<McpToolDescriptor>,
     pub resources: Vec<McpResourceDescriptor>,
 }
@@ -34,11 +37,28 @@ pub struct NormalizedMcpCatalog {
 
 pub fn normalize_mcp_catalog(input: McpCatalogInput) -> Result<NormalizedMcpCatalog> {
     let server_id = McpServerId::new(input.server_id.clone())?;
-    let available = input.enabled && input.connection_state == "ready";
+    let available = input.enabled
+        && matches!(
+            input.connection_state.as_str(),
+            "ready" | "catalog_visible"
+        )
+        && input
+            .trust_state
+            .as_deref()
+            .map(|state| state == "trusted")
+            .unwrap_or(true);
+    let sandbox_capability = mcp_sandbox_capability(&input.transport);
     let tools = input
         .tools
         .into_iter()
-        .map(|descriptor| normalize_tool(&server_id, descriptor, available))
+        .map(|descriptor| {
+            normalize_tool(
+                &server_id,
+                descriptor,
+                available,
+                sandbox_capability.clone(),
+            )
+        })
         .collect::<Result<Vec<_>>>()?;
     let resources = input
         .resources
@@ -67,6 +87,7 @@ fn normalize_tool(
     server_id: &McpServerId,
     descriptor: McpToolDescriptor,
     server_available: bool,
+    sandbox_capability: String,
 ) -> Result<ToolSpec> {
     let read_only_visible = server_available && descriptor.read_only;
     let mut spec = ToolSpec::native(
@@ -76,7 +97,7 @@ fn normalize_tool(
             &descriptor.input_schema_json,
         )),
     )
-    .with_backend(ToolBackend::McpStdio)
+    .with_backend(ToolBackend::Mcp)
     .with_category(ToolCategory::Integration)
     .with_permission_level(if descriptor.read_only {
         ToolPermissionLevel::Read
@@ -84,7 +105,7 @@ fn normalize_tool(
         ToolPermissionLevel::Dangerous
     })
     .with_toolset(server_id.source_name())
-    .with_required_sandbox_capabilities(vec!["mcp_stdio".to_owned()])
+    .with_required_sandbox_capabilities(vec![sandbox_capability])
     .with_requires_approval_hint(true)
     .with_max_result_bytes(Some(64 * 1024))
     .with_default_compaction_rule("mcp_tool_result_summary")
@@ -98,6 +119,15 @@ fn normalize_tool(
             .with_availability(ToolAvailability::Disabled);
     }
     Ok(spec)
+}
+
+fn mcp_sandbox_capability(transport: &str) -> String {
+    match transport {
+        "http" => "mcp_http",
+        "sse" => "mcp_sse",
+        _ => "mcp_stdio",
+    }
+    .to_owned()
 }
 
 fn required_fields_from_json_schema(schema: &str) -> Vec<(String, String)> {

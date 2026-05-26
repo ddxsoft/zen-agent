@@ -60,10 +60,10 @@ impl ToolExecutorPort for NativeAndLegacyToolExecutor {
         match backend {
             ToolBackend::NativeBuiltin => self.native.execute_tool(request).await,
             ToolBackend::LegacyCompat => self.legacy.execute_tool(request).await,
-            ToolBackend::McpStdio => {
+            ToolBackend::Mcp | ToolBackend::McpStdio => {
                 self.mcp
                     .as_ref()
-                    .ok_or_else(|| anyhow!("mcp stdio backend is not configured"))?
+                    .ok_or_else(|| anyhow!("mcp backend is not configured"))?
                     .execute_tool(request)
                     .await
             }

@@ -22,6 +22,7 @@ fn tool_spec_freezes_name_mode_and_schema_contract() {
 fn tool_metadata_enum_string_values_are_stable() {
     assert_eq!(ToolBackend::NativeBuiltin.as_str(), "native_builtin");
     assert_eq!(ToolBackend::LegacyCompat.as_str(), "legacy_compat");
+    assert_eq!(ToolBackend::Mcp.as_str(), "mcp");
     assert_eq!(
         ToolBackend::LocalPluginExecutable.as_str(),
         "local_plugin_executable"

@@ -1257,8 +1257,11 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
     let catalog = normalize_mcp_catalog(McpCatalogInput {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
+        transport: "stdio".to_owned(),
         enabled: true,
         connection_state: "ready".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
         tools: vec![tool.clone()],
         resources: vec![resource.clone()],
     })?;
