@@ -136,6 +136,78 @@ impl zen_agent_ports::RemoteRegistryCatalogPort for FileRemoteRegistryCatalog {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct HttpRemoteRegistryCatalog {
+    client: reqwest::Client,
+}
+
+impl Default for HttpRemoteRegistryCatalog {
+    fn default() -> Self {
+        Self {
+            client: reqwest::Client::new(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl zen_agent_ports::RemoteRegistryCatalogPort for HttpRemoteRegistryCatalog {
+    async fn refresh_registry_catalog(
+        &self,
+        request: zen_agent_ports::RemoteRegistryRefreshRequest,
+    ) -> Result<RemoteRegistryRefreshOutcome> {
+        let source = request.source;
+        let response = match self
+            .client
+            .get(&source.index_url)
+            .timeout(std::time::Duration::from_secs(source.request_timeout_secs))
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) if error.is_timeout() => {
+                return Ok(failed_outcome(
+                    source,
+                    RemoteRegistryReasonCode::FetchTimeout,
+                    "timeout".to_owned(),
+                ));
+            }
+            Err(error) => {
+                return Ok(failed_outcome(
+                    source,
+                    RemoteRegistryReasonCode::FetchFailed,
+                    error.to_string(),
+                ));
+            }
+        };
+
+        let bytes = match response.bytes().await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Ok(failed_outcome(
+                    source,
+                    RemoteRegistryReasonCode::FetchFailed,
+                    error.to_string(),
+                ));
+            }
+        };
+
+        match normalize_remote_registry_index(&source, &bytes) {
+            Ok(index) => Ok(success_outcome(source, index)),
+            Err(error) => {
+                let reason = if error
+                    .to_string()
+                    .contains(RemoteRegistryReasonCode::IndexTooLarge.as_str())
+                {
+                    RemoteRegistryReasonCode::IndexTooLarge
+                } else {
+                    RemoteRegistryReasonCode::IndexInvalid
+                };
+                Ok(failed_outcome(source, reason, error.to_string()))
+            }
+        }
+    }
+}
+
 fn success_outcome(
     source: RemoteRegistrySourceConfig,
     index: NormalizedRemoteRegistryIndex,
