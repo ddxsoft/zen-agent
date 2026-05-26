@@ -62,7 +62,8 @@ use zen_agent_ports::{
     HookLifecycleObservationRequest, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
     HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
     SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
     SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
     TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
@@ -530,6 +531,30 @@ impl std::fmt::Debug for OptionalHookLifecycleObserver {
     }
 }
 
+#[derive(Clone, Default)]
+struct OptionalRemoteRegistryCatalog(Option<Arc<dyn RemoteRegistryCatalogPort>>);
+
+impl std::fmt::Debug for OptionalRemoteRegistryCatalog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalRemoteRegistryCatalog")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default)]
+struct OptionalRemoteRegistryEvidenceStore(Option<Arc<dyn RemoteRegistryEvidenceStorePort>>);
+
+impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalRemoteRegistryEvidenceStore")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -592,6 +617,8 @@ pub struct SessionRuntimeAppService<
     external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore,
     hook_registry: OptionalHookRegistry,
     hook_lifecycle_observer: OptionalHookLifecycleObserver,
+    remote_registry_catalog: OptionalRemoteRegistryCatalog,
+    remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -665,6 +692,8 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             external_source_trust_policy_store: OptionalExternalSourceTrustPolicyStore::default(),
             hook_registry: OptionalHookRegistry::default(),
             hook_lifecycle_observer: OptionalHookLifecycleObserver::default(),
+            remote_registry_catalog: OptionalRemoteRegistryCatalog::default(),
+            remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore::default(),
         }
     }
 
@@ -722,6 +751,22 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         self
     }
 
+    pub fn with_remote_registry_catalog(
+        mut self,
+        catalog: Arc<dyn RemoteRegistryCatalogPort>,
+    ) -> Self {
+        self.remote_registry_catalog = OptionalRemoteRegistryCatalog(Some(catalog));
+        self
+    }
+
+    pub fn with_remote_registry_evidence_store(
+        mut self,
+        store: Arc<dyn RemoteRegistryEvidenceStorePort>,
+    ) -> Self {
+        self.remote_registry_evidence_store = OptionalRemoteRegistryEvidenceStore(Some(store));
+        self
+    }
+
     pub(crate) fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
         self.skill_attachment_policy_source
             .disable_for_test(skill_name);
@@ -761,6 +806,16 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
     ) -> Option<&dyn ExecutableSourceLifecycleStorePort> {
         self.executable_source_lifecycle_store.0.as_deref()
+    }
+
+    pub(crate) fn remote_registry_catalog_ref(&self) -> Option<&dyn RemoteRegistryCatalogPort> {
+        self.remote_registry_catalog.0.as_deref()
+    }
+
+    pub(crate) fn remote_registry_evidence_store_ref(
+        &self,
+    ) -> Option<&dyn RemoteRegistryEvidenceStorePort> {
+        self.remote_registry_evidence_store.0.as_deref()
     }
 }
 

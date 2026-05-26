@@ -11,9 +11,10 @@ use zen_agent_ports::{
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExecutableSourceLifecycleQuery,
     ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort,
-    SkillCandidateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    ProfileFactStorePort, RemoteRegistryRefreshRequest, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolRegistryPort,
 };
 
 use crate::{
@@ -26,13 +27,13 @@ use crate::{
         },
         snapshot::{
             ExtensionsCatalogSnapshot, SkillPackageExplanationSnapshot,
-            SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
+            RemoteRegistryRefreshSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
             SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
         },
         workflow::{
-            build_skill_authoring_diagnostics_snapshot, build_skill_package_inspect_snapshot,
-            build_skill_package_readiness_snapshot, build_skill_package_state_snapshot,
-            build_skill_package_summary_snapshot,
+            build_remote_registry_refresh_snapshot, build_skill_authoring_diagnostics_snapshot,
+            build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
+            build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
             overlay_skill_package_state_on_executable_sources, runtime_state_from_snapshot,
             state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
@@ -163,6 +164,36 @@ where
 
     pub async fn list_extensions(&self) -> Result<ExtensionsCatalogSnapshot> {
         self.runtime.list_extensions().await
+    }
+
+    pub async fn refresh_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<RemoteRegistryRefreshSnapshot> {
+        let sources = self
+            .runtime
+            .extension_catalog_ref()
+            .list_remote_registry_sources()
+            .await?;
+        let source = sources
+            .into_iter()
+            .find(|source| source.registry_id == registry_id)
+            .ok_or_else(|| anyhow!("remote registry source not found"))?;
+        let catalog = self
+            .runtime
+            .remote_registry_catalog_ref()
+            .ok_or_else(|| anyhow!("remote registry catalog adapter not configured"))?;
+        let evidence_store = self
+            .runtime
+            .remote_registry_evidence_store_ref()
+            .ok_or_else(|| anyhow!("remote registry evidence store not configured"))?;
+        let outcome = catalog
+            .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
+            .await?;
+        let evidence = evidence_store
+            .record_remote_registry_refresh_evidence(outcome.evidence)
+            .await?;
+        Ok(build_remote_registry_refresh_snapshot(evidence))
     }
 
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {

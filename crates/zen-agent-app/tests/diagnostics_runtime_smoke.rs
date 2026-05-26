@@ -465,6 +465,39 @@ fn remote_registry_static_readiness_reports_trust_and_credential_posture() {
     assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
 }
 
+#[tokio::test]
+async fn remote_registry_refresh_records_evidence_without_import_or_visible_tools() -> Result<()> {
+    let db_url = temp_db_url("remote-registry-refresh");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+        &db_url,
+        registry_index.to_string_lossy().to_string(),
+    )
+    .await?;
+
+    let before = service.inspect_tool_diagnostics().await?;
+    let outcome = service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let after = service.inspect_tool_diagnostics().await?;
+
+    assert_eq!(outcome.registry_id, "registry.docs");
+    assert!(matches!(
+        outcome.reason_code.as_str(),
+        "remote_registry.refresh.succeeded"
+            | "remote_registry.fetch.failed"
+            | "remote_registry.fetch.timeout"
+    ));
+    assert_eq!(after.visible_tool_count, before.visible_tool_count);
+    assert!(!after
+        .tools
+        .iter()
+        .any(|tool| tool.name.contains("docs-search")));
+    assert!(!serde_json::to_string(&outcome)?.contains("sk-live-secret"));
+    Ok(())
+}
+
 #[test]
 fn mcp_static_readiness_blocks_trust_blocked_servers() {
     let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
@@ -4237,6 +4270,20 @@ fn temp_db_url(name: &str) -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "zen-agent-remote-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT"}]}"#,
+    )?;
+    Ok(index)
 }
 
 fn hook_definition_for_diagnostics(

@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableSourceSnapshot, SkillLinkedFileDescriptor, SkillLinkedFileKind,
-    SkillLinkedFileScanState, SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics,
-    SkillPackageDescriptor, SkillPackageFormat, SkillPackageReadinessReasonCode,
-    SkillPackageRuntimeState, SkillPackageScanVerdict, SkillPackageSourceKind,
-    SkillPackageStateRecord,
+    SkillLinkedFileScanState, RemoteRegistryRefreshEvidence,
+    SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics, SkillPackageDescriptor,
+    SkillPackageFormat, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
+    SkillPackageScanVerdict, SkillPackageSourceKind, SkillPackageStateRecord,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
         SkillAuthoringDiagnosticIssueSnapshot, SkillAuthoringDiagnosticsSnapshot,
         SkillPackageInspectSnapshot, SkillPackageLinkedFileSnapshot,
         SkillPackageReadinessPackageSnapshot, SkillPackageReadinessSnapshot,
-        SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+        SkillPackageStateSnapshot, SkillPackageSummarySnapshot, RemoteRegistryRefreshSnapshot,
     },
     session::workflow::skill_attachment::{
         evaluate_skill_package_attachment, SkillAttachmentDecision, SkillAttachmentPolicy,
@@ -28,6 +28,23 @@ pub(crate) struct SkillPackageEvidenceSnapshot {
     pub kind: Option<String>,
     pub reason_code: Option<String>,
     pub reason: Option<String>,
+}
+
+pub(crate) fn build_remote_registry_refresh_snapshot(
+    evidence: RemoteRegistryRefreshEvidence,
+) -> RemoteRegistryRefreshSnapshot {
+    RemoteRegistryRefreshSnapshot {
+        evidence_id: evidence.evidence_id,
+        registry_id: evidence.registry_id,
+        transport: evidence.transport.as_str().to_owned(),
+        reason_code: evidence.reason_code,
+        index_url_summary: evidence.index_url_summary,
+        entry_count: evidence.entry_count,
+        blocked_entry_count: evidence.blocked_entry_count,
+        degraded_entry_count: evidence.degraded_entry_count,
+        redaction_marker: evidence.redaction_marker,
+        refreshed_at: evidence.refreshed_at,
+    }
 }
 
 pub(crate) fn state_records_by_skill_name(

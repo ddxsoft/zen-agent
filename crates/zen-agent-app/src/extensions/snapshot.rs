@@ -32,6 +32,20 @@ pub struct ExtensionsCatalogSnapshot {
     pub skills: Vec<SkillSnapshot>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteRegistryRefreshSnapshot {
+    pub evidence_id: String,
+    pub registry_id: String,
+    pub transport: String,
+    pub reason_code: String,
+    pub index_url_summary: String,
+    pub entry_count: usize,
+    pub blocked_entry_count: usize,
+    pub degraded_entry_count: usize,
+    pub redaction_marker: String,
+    pub refreshed_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageStateSnapshot {
     pub skill_name: String,

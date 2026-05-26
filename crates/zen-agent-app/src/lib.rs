@@ -29,10 +29,11 @@ use zen_agent_adapters::{
     local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, normalize_mcp_catalog,
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
-    FakeMcpToolOutput, FilesystemSkillCatalog, LocalSkillExecutableToolExecutor, McpCatalogInput,
-    McpStdioClient, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
-    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    FakeMcpToolOutput, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    LocalSkillExecutableToolExecutor, McpCatalogInput, McpStdioClient,
+    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
+    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
+    StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -962,6 +963,48 @@ where
         PersonalBudgetLimit::session_tool_units(16),
     )
     .with_external_source_trust_policy_store(Arc::new(store.clone())))
+}
+
+pub async fn build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+    database_url: &str,
+    index_url: String,
+) -> anyhow::Result<SqliteSessionRuntimeAppService> {
+    let workspace_root = unique_temp_workspace_root("zen-agent-app-workspace");
+    std::fs::create_dir_all(&workspace_root)?;
+    let store = SqliteRuntimeStateStore::connect(database_url).await?;
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_7_m3_with_patch_and_readonly_git(),
+        NativeAndLegacyToolExecutor::for_p4_m3(),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel,
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_v0_7_2_m2_remote_registry_fixture(index_url)?,
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone()))
+    .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog::default()))
+    .with_remote_registry_evidence_store(Arc::new(store.clone())))
 }
 
 pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(
