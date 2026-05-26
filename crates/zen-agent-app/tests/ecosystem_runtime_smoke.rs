@@ -247,6 +247,34 @@ fn local_ecosystem_registry_source_can_reference_refresh_evidence_without_tools(
     );
 }
 
+#[tokio::test]
+async fn remote_registry_staged_proposal_not_child_tool() -> anyhow::Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let err = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id,
+            "child should not execute marketplace proposal".to_owned(),
+            vec!["remote.registry".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested marketplace child".to_owned(),
+        )
+        .await
+        .expect_err("remote registry staged proposal must not become executable child tool");
+
+    assert!(err
+        .to_string()
+        .contains("delegated task scope cannot widen"));
+    Ok(())
+}
+
 #[test]
 fn ecosystem_readiness_reports_side_effect_free_summary() {
     let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {

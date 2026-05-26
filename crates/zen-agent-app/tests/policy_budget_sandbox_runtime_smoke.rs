@@ -44,6 +44,34 @@ async fn native_tool_executes_after_policy_budget_and_sandbox_checks() -> Result
 }
 
 #[tokio::test]
+async fn delegated_child_budget_sandbox_approval_are_narrowed() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_session_tool_budget(3).await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id,
+            "bounded child".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested bounded child".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(plan.scope.budget_cap_units, 1);
+    assert_eq!(plan.scope.sandbox_capabilities, vec!["workspace_read"]);
+    assert_eq!(plan.scope.approval_posture, "parent_or_stricter");
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_fs_read_executes_without_approval_and_persists_file_content() -> Result<()> {
     let workspace = unique_workspace("runtime-fs-read")?;
     std::fs::write(workspace.join("note.txt"), "hello runtime")?;

@@ -61,6 +61,81 @@ pub(crate) fn require_distinct_parent_child(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct DelegatedTaskPlanInput {
+    pub goal: String,
+    pub requested_toolsets: Vec<String>,
+    pub requested_sandbox_capabilities: Vec<String>,
+    pub requested_budget_cap_units: u32,
+    pub requested_approval_posture: String,
+    pub operator_reason: String,
+}
+
+pub(crate) fn build_delegated_scope_from_parent(
+    parent: &TaskRecord,
+    input: DelegatedTaskPlanInput,
+    parent_allowed_toolsets: &[String],
+    parent_sandbox_capabilities: &[String],
+    parent_remaining_budget_units: u32,
+    parent_approval_posture: &str,
+) -> Result<DelegatedTaskScope> {
+    let requested_toolsets = normalize_set(input.requested_toolsets);
+    let parent_toolsets = normalize_set(parent_allowed_toolsets.to_vec());
+    let requested_sandbox = normalize_set(input.requested_sandbox_capabilities);
+    let parent_sandbox = normalize_set(parent_sandbox_capabilities.to_vec());
+
+    if requested_toolsets
+        .iter()
+        .any(|toolset| !parent_toolsets.contains(toolset))
+    {
+        return Err(anyhow::anyhow!(
+            "delegated task scope cannot widen parent toolsets"
+        ));
+    }
+    if requested_sandbox
+        .iter()
+        .any(|capability| !parent_sandbox.contains(capability))
+    {
+        return Err(anyhow::anyhow!(
+            "delegated task scope cannot widen parent sandbox"
+        ));
+    }
+    if input.requested_budget_cap_units == 0
+        || input.requested_budget_cap_units > parent_remaining_budget_units
+    {
+        return Err(anyhow::anyhow!(
+            "delegated task scope cannot widen parent budget"
+        ));
+    }
+    if !approval_posture_is_not_weaker(
+        parent_approval_posture,
+        &input.requested_approval_posture,
+    ) {
+        return Err(anyhow::anyhow!(
+            "delegated task scope cannot weaken parent approval"
+        ));
+    }
+
+    let scope = DelegatedTaskScope {
+        workspace_id: parent.workspace_id.clone(),
+        session_id: parent.session_id.clone(),
+        goal: input.goal,
+        input_summary: "service-owned bounded parent task projection".to_owned(),
+        allowed_toolsets: requested_toolsets,
+        denied_toolsets: Vec::new(),
+        allowed_tools: vec!["native.echo".to_owned()],
+        sandbox_capabilities: requested_sandbox,
+        budget_cap_units: input.requested_budget_cap_units,
+        approval_posture: input.requested_approval_posture,
+        skill_attachment_policy: "inherit_bounded".to_owned(),
+        memory_context_policy: "projected_only".to_owned(),
+        operator_reason: input.operator_reason,
+        redaction_marker: "names_only".to_owned(),
+    };
+    scope.validate()?;
+    Ok(scope)
+}
+
 pub(crate) fn build_static_task_graph_edge_for_test(
     edge_id: TaskGraphEdgeId,
     parent: &TaskRecord,
@@ -97,5 +172,25 @@ pub(crate) fn build_static_task_graph_edge_for_test(
             redaction_marker: "names_only".to_owned(),
         },
         created_at,
+    )
+}
+
+fn normalize_set(values: Vec<String>) -> Vec<String> {
+    let mut normalized = values
+        .into_iter()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    normalized.sort();
+    normalized.dedup();
+    normalized
+}
+
+fn approval_posture_is_not_weaker(parent: &str, child: &str) -> bool {
+    matches!(
+        (parent, child),
+        ("parent_or_stricter", "parent_or_stricter")
+            | ("ask_before_action", "ask_before_action")
+            | ("ask_before_action", "parent_or_stricter")
     )
 }

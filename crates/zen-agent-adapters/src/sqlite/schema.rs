@@ -204,6 +204,35 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS delegated_task_plans (
+            plan_id TEXT PRIMARY KEY NOT NULL,
+            parent_task_id TEXT NOT NULL,
+            scope_json TEXT NOT NULL,
+            propagation_policy TEXT NOT NULL,
+            state TEXT NOT NULL,
+            review_reason TEXT NOT NULL,
+            child_task_id TEXT,
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT,
+            FOREIGN KEY(parent_task_id) REFERENCES tasks(task_id),
+            FOREIGN KEY(child_task_id) REFERENCES tasks(task_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_delegated_task_plans_parent_created
+        ON delegated_task_plans(parent_task_id, created_at ASC, plan_id ASC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS experience_records (
             experience_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,

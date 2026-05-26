@@ -22,6 +22,7 @@ mod skill_candidate_store;
 mod skill_package_state_store;
 mod skill_registry_store;
 mod stewardship_store;
+mod task_delegation_plan_store;
 mod task_event_store;
 mod task_graph_store;
 mod task_store;

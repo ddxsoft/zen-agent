@@ -6,14 +6,14 @@ use tokio::time::{timeout, Duration};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, DelegatedTaskScope, SessionId,
-    SessionLifecycleState, SessionRecord, TaskEventId, TaskEventKind, TaskEventRecord,
-    TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy, TaskId, TaskLifecycleState,
-    TaskRecord, TaskRelationshipKind,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, DelegatedTaskPlanId,
+    DelegatedTaskPlanRecord, DelegatedTaskScope, SessionId, SessionLifecycleState, SessionRecord,
+    TaskEventId, TaskEventKind, TaskEventRecord, TaskGraphEdge, TaskGraphEdgeId,
+    TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, SessionStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort,
+    ApprovalRequestStorePort, SessionStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
+    TaskGraphStorePort, TaskStorePort,
 };
 
 #[tokio::test]
@@ -103,6 +103,37 @@ async fn sqlite_store_persists_task_graph_edges_across_reopen() -> Result<()> {
     );
     assert_eq!(children.len(), 1);
     assert_eq!(children[0].child_task_id, child.task_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_store_persists_delegated_task_plans_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("delegated-task-plan-runtime");
+
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    first.create_session(session.clone()).await?;
+    let parent = make_queued_task(session.session_id.clone());
+    first.create_task(parent.clone()).await?;
+
+    let mut plan = make_delegated_task_plan(parent.task_id.clone())?;
+    first.upsert_delegated_task_plan(plan.clone()).await?;
+    plan.reject("operator rejected scope", OffsetDateTime::UNIX_EPOCH)?;
+    first.upsert_delegated_task_plan(plan.clone()).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let fetched = reopened
+        .get_delegated_task_plan(&plan.plan_id)
+        .await?
+        .expect("plan should persist");
+    let listed = reopened
+        .list_delegated_task_plans_for_parent(&parent.task_id)
+        .await?;
+
+    assert_eq!(fetched.state.as_str(), "rejected");
+    assert_eq!(fetched.review_reason, "operator rejected scope");
+    assert_eq!(listed.len(), 1);
     Ok(())
 }
 
@@ -199,6 +230,16 @@ fn make_pending_approval_request(task_id: TaskId, session_id: SessionId) -> Appr
         updated_at: now,
         resolved_at: None,
     }
+}
+
+fn make_delegated_task_plan(parent_task_id: TaskId) -> Result<DelegatedTaskPlanRecord> {
+    DelegatedTaskPlanRecord::new_draft(
+        DelegatedTaskPlanId(Uuid::new_v4()),
+        parent_task_id,
+        make_task_graph_edge(TaskId(Uuid::new_v4()), TaskId(Uuid::new_v4()))?.scope,
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        OffsetDateTime::now_utc(),
+    )
 }
 
 fn make_task_graph_edge(parent_task_id: TaskId, child_task_id: TaskId) -> Result<TaskGraphEdge> {

@@ -92,3 +92,34 @@ fn autonomy_audit_event_requires_explicit_workspace_at_construction() {
     );
     assert!(invalid.validate().is_err());
 }
+
+#[test]
+fn delegation_scope_still_authorizes_but_does_not_create_graph() -> anyhow::Result<()> {
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let scope = DelegationScope::new(
+        DelegationScopeId(Uuid::from_u128(1)),
+        "default",
+        StewardshipGoalId(Uuid::from_u128(2)),
+        AutonomyLevel::AskBeforeAction,
+        vec![AutonomyActionKind::ToolExecution],
+        vec!["native.echo".to_owned()],
+        vec![],
+        now,
+        now + Duration::hours(1),
+        "operator granted bounded delegation",
+    );
+
+    assert!(scope.covers_action(
+        &AutonomyActionKind::ToolExecution,
+        None,
+        Some("native.echo"),
+        now + Duration::minutes(1),
+    ));
+    assert!(!scope.covers_action(
+        &AutonomyActionKind::ToolExecution,
+        None,
+        Some("native.shell.run"),
+        now + Duration::minutes(1),
+    ));
+    Ok(())
+}

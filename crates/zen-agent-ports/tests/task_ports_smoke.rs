@@ -3,11 +3,13 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    DelegatedTaskScope, SessionId, TaskEventId, TaskEventKind, TaskEventRecord, TaskGraphEdge,
-    TaskGraphEdgeId, TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord,
-    TaskRelationshipKind,
+    DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskScope, SessionId, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy,
+    TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
 };
-use zen_agent_ports::{TaskEventStorePort, TaskGraphStorePort, TaskStorePort};
+use zen_agent_ports::{
+    TaskDelegationPlanStorePort, TaskEventStorePort, TaskGraphStorePort, TaskStorePort,
+};
 
 struct NoopTaskStore;
 
@@ -108,6 +110,32 @@ impl TaskGraphStorePort for NoopTaskStore {
     }
 }
 
+#[async_trait]
+impl TaskDelegationPlanStorePort for NoopTaskStore {
+    async fn upsert_delegated_task_plan(
+        &self,
+        plan: DelegatedTaskPlanRecord,
+    ) -> Result<DelegatedTaskPlanRecord> {
+        Ok(plan)
+    }
+
+    async fn get_delegated_task_plan(
+        &self,
+        plan_id: &DelegatedTaskPlanId,
+    ) -> Result<Option<DelegatedTaskPlanRecord>> {
+        Ok(Some(make_delegated_task_plan(
+            TaskId(Uuid::from_u128(plan_id.0.as_u128() + 1)),
+        )?))
+    }
+
+    async fn list_delegated_task_plans_for_parent(
+        &self,
+        parent_task_id: &TaskId,
+    ) -> Result<Vec<DelegatedTaskPlanRecord>> {
+        Ok(vec![make_delegated_task_plan(parent_task_id.clone())?])
+    }
+}
+
 #[tokio::test]
 async fn task_ports_smoke() -> Result<()> {
     let store = NoopTaskStore;
@@ -152,6 +180,26 @@ async fn task_ports_smoke() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn task_ports_smoke_exposes_delegated_plan_store_contract() -> Result<()> {
+    let store = NoopTaskStore;
+    let parent_task_id = TaskId(Uuid::from_u128(1));
+    let plan = make_delegated_task_plan(parent_task_id.clone())?;
+
+    let stored = store.upsert_delegated_task_plan(plan.clone()).await?;
+    let fetched = store
+        .get_delegated_task_plan(&stored.plan_id)
+        .await?
+        .expect("plan should exist");
+    let listed = store
+        .list_delegated_task_plans_for_parent(&parent_task_id)
+        .await?;
+
+    assert_eq!(fetched.plan_id, stored.plan_id);
+    assert_eq!(listed[0].parent_task_id, parent_task_id);
+    Ok(())
+}
+
 fn make_task_record(task_id: TaskId) -> TaskRecord {
     TaskRecord {
         task_id,
@@ -162,6 +210,16 @@ fn make_task_record(task_id: TaskId) -> TaskRecord {
         created_at: OffsetDateTime::UNIX_EPOCH,
         updated_at: OffsetDateTime::UNIX_EPOCH,
     }
+}
+
+fn make_delegated_task_plan(parent_task_id: TaskId) -> Result<DelegatedTaskPlanRecord> {
+    DelegatedTaskPlanRecord::new_draft(
+        DelegatedTaskPlanId(Uuid::from_u128(20)),
+        parent_task_id,
+        make_task_graph_edge(TaskId(Uuid::from_u128(1)), TaskId(Uuid::from_u128(2)))?.scope,
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        OffsetDateTime::UNIX_EPOCH,
+    )
 }
 
 fn make_task_graph_edge(parent_task_id: TaskId, child_task_id: TaskId) -> Result<TaskGraphEdge> {

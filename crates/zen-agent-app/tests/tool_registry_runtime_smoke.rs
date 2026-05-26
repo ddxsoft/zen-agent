@@ -66,6 +66,36 @@ async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding()
     Ok(())
 }
 
+#[tokio::test]
+async fn delegated_child_visible_tools_are_parent_subset() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id,
+            "child uses echo only".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested echo child".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(plan.scope.allowed_tools, vec!["native.echo"]);
+    assert!(plan
+        .scope
+        .allowed_toolsets
+        .iter()
+        .all(|toolset| toolset == "core"));
+    Ok(())
+}
+
 fn temp_db_url(name: &str) -> String {
     let path = std::env::temp_dir().join(format!(
         "zen-agent-tool-registry-{name}-{}.sqlite3",

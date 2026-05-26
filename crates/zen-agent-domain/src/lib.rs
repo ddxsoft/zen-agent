@@ -176,8 +176,10 @@ pub use stewardship::{
     WatchTriggerState,
 };
 pub use task::{
-    DelegatedTaskScope, TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy,
-    TaskGraphReasonCode, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
+    DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,
+    DelegatedTaskPlanState, DelegatedTaskScope, TaskGraphEdge, TaskGraphEdgeId,
+    TaskGraphPropagationPolicy, TaskGraphReasonCode, TaskId, TaskLifecycleState, TaskRecord,
+    TaskRelationshipKind,
 };
 pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,

@@ -101,6 +101,50 @@ impl TaskGraphReasonCode {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DelegatedTaskPlanId(pub Uuid);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DelegatedTaskPlanState {
+    Drafted,
+    Approved,
+    Rejected,
+}
+
+impl DelegatedTaskPlanState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Drafted => "drafted",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "drafted" => Ok(Self::Drafted),
+            "approved" => Ok(Self::Approved),
+            "rejected" => Ok(Self::Rejected),
+            other => Err(anyhow::anyhow!("unknown delegated task plan state: {other}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DelegatedTaskPlanDecision {
+    Approve,
+    Reject,
+}
+
+impl DelegatedTaskPlanDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Reject => "reject",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DelegatedTaskScope {
     pub workspace_id: String,
@@ -144,6 +188,84 @@ impl DelegatedTaskScope {
         if self.redaction_marker.trim().is_empty() {
             return Err(anyhow::anyhow!("delegated task redaction_marker is required"));
         }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegatedTaskPlanRecord {
+    pub plan_id: DelegatedTaskPlanId,
+    pub parent_task_id: TaskId,
+    pub scope: DelegatedTaskScope,
+    pub propagation_policy: TaskGraphPropagationPolicy,
+    pub state: DelegatedTaskPlanState,
+    pub review_reason: String,
+    pub child_task_id: Option<TaskId>,
+    pub created_at: OffsetDateTime,
+    pub reviewed_at: Option<OffsetDateTime>,
+}
+
+impl DelegatedTaskPlanRecord {
+    pub fn new_draft(
+        plan_id: DelegatedTaskPlanId,
+        parent_task_id: TaskId,
+        scope: DelegatedTaskScope,
+        propagation_policy: TaskGraphPropagationPolicy,
+        created_at: OffsetDateTime,
+    ) -> anyhow::Result<Self> {
+        scope.validate()?;
+        Ok(Self {
+            plan_id,
+            parent_task_id,
+            scope,
+            propagation_policy,
+            state: DelegatedTaskPlanState::Drafted,
+            review_reason: String::new(),
+            child_task_id: None,
+            created_at,
+            reviewed_at: None,
+        })
+    }
+
+    pub fn approve(
+        &mut self,
+        child_task_id: TaskId,
+        review_reason: impl Into<String>,
+        reviewed_at: OffsetDateTime,
+    ) -> anyhow::Result<()> {
+        if self.state != DelegatedTaskPlanState::Drafted {
+            return Err(anyhow::anyhow!("delegated task plan is already reviewed"));
+        }
+        let reason = review_reason.into();
+        if reason.trim().is_empty() {
+            return Err(anyhow::anyhow!(
+                "delegated task plan review reason is required"
+            ));
+        }
+        self.state = DelegatedTaskPlanState::Approved;
+        self.review_reason = reason;
+        self.child_task_id = Some(child_task_id);
+        self.reviewed_at = Some(reviewed_at);
+        Ok(())
+    }
+
+    pub fn reject(
+        &mut self,
+        review_reason: impl Into<String>,
+        reviewed_at: OffsetDateTime,
+    ) -> anyhow::Result<()> {
+        if self.state != DelegatedTaskPlanState::Drafted {
+            return Err(anyhow::anyhow!("delegated task plan is already reviewed"));
+        }
+        let reason = review_reason.into();
+        if reason.trim().is_empty() {
+            return Err(anyhow::anyhow!(
+                "delegated task plan review reason is required"
+            ));
+        }
+        self.state = DelegatedTaskPlanState::Rejected;
+        self.review_reason = reason;
+        self.reviewed_at = Some(reviewed_at);
         Ok(())
     }
 }

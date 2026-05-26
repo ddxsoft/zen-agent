@@ -1,15 +1,19 @@
 use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{TaskGraphEdgeId, TaskId};
+use zen_agent_domain::{
+    DelegatedTaskPlanId, DelegatedTaskPlanRecord, TaskGraphEdge, TaskGraphEdgeId,
+    TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
+};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskGraphStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort,
+    TaskEventStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolRegistryPort,
 };
 
 use crate::{
@@ -18,11 +22,12 @@ use crate::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
         snapshot::{
             ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-            StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
-            TaskRuntimeSnapshot, ToolCallSnapshot,
+            DelegatedTaskPlanSnapshot, StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot,
+            TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
         },
         workflow::graph::{
-            build_static_task_graph_edge_for_test, build_static_task_graph_snapshot,
+            build_delegated_scope_from_parent, build_static_task_graph_edge_for_test,
+            build_static_task_graph_snapshot, DelegatedTaskPlanInput,
         },
     },
 };
@@ -235,7 +240,7 @@ impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
-    T: TaskStorePort + TaskGraphStorePort,
+    T: TaskStorePort + TaskGraphStorePort + TaskDelegationPlanStorePort,
     TE: TaskEventStorePort,
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
@@ -303,6 +308,120 @@ where
         )?;
         task_store.upsert_task_graph_edge(edge).await?;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_delegated_task_plan_for_test(
+        &self,
+        parent_task_id: String,
+        goal: String,
+        requested_toolsets: Vec<String>,
+        requested_sandbox_capabilities: Vec<String>,
+        requested_budget_cap_units: u32,
+        requested_approval_posture: String,
+        operator_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let parent = task_store
+            .get_task(&parent_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
+        let scope = build_delegated_scope_from_parent(
+            &parent,
+            DelegatedTaskPlanInput {
+                goal,
+                requested_toolsets,
+                requested_sandbox_capabilities,
+                requested_budget_cap_units,
+                requested_approval_posture,
+                operator_reason,
+            },
+            &["core".to_owned()],
+            &["workspace_read".to_owned()],
+            3,
+            "parent_or_stricter",
+        )?;
+        let plan = DelegatedTaskPlanRecord::new_draft(
+            DelegatedTaskPlanId(Uuid::new_v4()),
+            parent.task_id,
+            scope,
+            TaskGraphPropagationPolicy::NoAutoCancel,
+            OffsetDateTime::now_utc(),
+        )?;
+        let plan = task_store.upsert_delegated_task_plan(plan).await?;
+        Ok(delegated_plan_snapshot(&plan))
+    }
+
+    pub async fn reject_delegated_task_plan_for_test(
+        &self,
+        plan_id: String,
+        review_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let mut plan = task_store
+            .get_delegated_task_plan(&plan_id)
+            .await?
+            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
+        plan.reject(review_reason, OffsetDateTime::now_utc())?;
+        let plan = task_store.upsert_delegated_task_plan(plan).await?;
+        Ok(delegated_plan_snapshot(&plan))
+    }
+
+    pub async fn approve_delegated_task_plan_for_test(
+        &self,
+        plan_id: String,
+        review_reason: String,
+    ) -> Result<DelegatedTaskPlanSnapshot> {
+        let plan_id = DelegatedTaskPlanId(Uuid::parse_str(&plan_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let mut plan = task_store
+            .get_delegated_task_plan(&plan_id)
+            .await?
+            .ok_or_else(|| anyhow!("delegated task plan not found: {}", plan_id.0))?;
+        let parent = task_store
+            .get_task(&plan.parent_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("parent task not found: {}", plan.parent_task_id.0))?;
+        let now = OffsetDateTime::now_utc();
+        let child = task_store
+            .create_task(TaskRecord {
+                task_id: TaskId(Uuid::new_v4()),
+                session_id: plan.scope.session_id.clone(),
+                workspace_id: parent.workspace_id,
+                input_text: plan.scope.goal.clone(),
+                lifecycle_state: TaskLifecycleState::Queued,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        plan.approve(child.task_id.clone(), review_reason, now)?;
+        let plan = task_store.upsert_delegated_task_plan(plan).await?;
+        let edge = TaskGraphEdge::new(
+            TaskGraphEdgeId(Uuid::new_v4()),
+            plan.parent_task_id.clone(),
+            child.task_id,
+            TaskRelationshipKind::DelegatedSubtask,
+            plan.propagation_policy,
+            plan.scope.clone(),
+            now,
+        )?;
+        task_store.upsert_task_graph_edge(edge).await?;
+        Ok(delegated_plan_snapshot(&plan))
+    }
+}
+
+fn delegated_plan_snapshot(plan: &DelegatedTaskPlanRecord) -> DelegatedTaskPlanSnapshot {
+    DelegatedTaskPlanSnapshot {
+        plan_id: plan.plan_id.0.to_string(),
+        parent_task_id: plan.parent_task_id.0.to_string(),
+        state: plan.state.as_str().to_owned(),
+        scope: plan.scope.clone(),
+        propagation_policy: plan.propagation_policy.as_str().to_owned(),
+        review_reason: plan.review_reason.clone(),
+        child_task_id: plan.child_task_id.as_ref().map(|id| id.0.to_string()),
+        redaction_marker: plan.scope.redaction_marker.clone(),
     }
 }
 

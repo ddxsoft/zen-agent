@@ -142,6 +142,137 @@ async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Re
 }
 
 #[tokio::test]
+async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let err = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id,
+            "child goal".to_owned(),
+            vec!["core".to_owned(), "shell".to_owned()],
+            vec!["workspace_read".to_owned(), "shell_command".to_owned()],
+            999,
+            "weaker_than_parent".to_owned(),
+            "operator requested unsafe child".to_owned(),
+        )
+        .await
+        .expect_err("widened delegated scope must fail");
+
+    assert!(err
+        .to_string()
+        .contains("delegated task scope cannot widen"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id.clone(),
+            "child goal".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested child".to_owned(),
+        )
+        .await?;
+    let rejected = service
+        .task()
+        .reject_delegated_task_plan_for_test(plan.plan_id.clone(), "not needed".to_owned())
+        .await?;
+
+    let graph = service.task().inspect_static_task_graph(parent.task_id).await?;
+    assert_eq!(rejected.state, "rejected");
+    assert_eq!(rejected.child_task_id, None);
+    assert_eq!(graph.child_count, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id.clone(),
+            "child goal".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested child".to_owned(),
+        )
+        .await?;
+    let approved = service
+        .task()
+        .approve_delegated_task_plan_for_test(
+            plan.plan_id.clone(),
+            "approved bounded child".to_owned(),
+        )
+        .await?;
+
+    let child_task_id = approved.child_task_id.clone().expect("child task id");
+    let child = service
+        .task()
+        .get_task(child_task_id)
+        .await?
+        .expect("child task exists");
+    let graph = service.task().inspect_static_task_graph(parent.task_id).await?;
+
+    assert_eq!(approved.state, "approved");
+    assert_eq!(child.lifecycle_state, "QUEUED");
+    assert_eq!(graph.child_count, 1);
+    assert_eq!(graph.children[0].relationship_kind, "delegated_subtask");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delegated_plan_scope_uses_names_only_redaction_marker() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let parent = service
+        .submit_prompt(started.session_id, "parent task".to_owned())
+        .await?;
+
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id,
+            "child goal".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested redacted child".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(plan.redaction_marker, "names_only");
+    assert_eq!(plan.scope.redaction_marker, "names_only");
+    assert!(!format!("{plan:?}").contains("sk-"));
+    assert!(!format!("{plan:?}").to_ascii_lowercase().contains("bearer "));
+    Ok(())
+}
+
+#[tokio::test]
 async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

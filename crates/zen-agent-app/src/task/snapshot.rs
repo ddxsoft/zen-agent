@@ -1,6 +1,6 @@
 use crate::mcp::snapshot::McpRuntimeDiagnosticsSnapshot;
 use crate::{ChannelPromptEvidenceSnapshot, DraftFollowUpResumeSnapshot};
-use zen_agent_domain::ApprovalSafetyContext;
+use zen_agent_domain::{ApprovalSafetyContext, DelegatedTaskScope};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallSnapshot {
@@ -146,6 +146,18 @@ pub struct StaticTaskGraphSnapshot {
     pub graph_depth: u32,
     pub child_count: usize,
     pub children: Vec<StaticTaskGraphChildSnapshot>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelegatedTaskPlanSnapshot {
+    pub plan_id: String,
+    pub parent_task_id: String,
+    pub state: String,
+    pub scope: DelegatedTaskScope,
+    pub propagation_policy: String,
+    pub review_reason: String,
+    pub child_task_id: Option<String>,
     pub redaction_marker: String,
 }
 

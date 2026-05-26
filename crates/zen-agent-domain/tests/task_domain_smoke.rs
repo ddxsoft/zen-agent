@@ -165,3 +165,58 @@ fn task_graph_edge_rejects_invalid_static_scope() {
 
     assert!(err.to_string().contains("child task must differ from parent task"));
 }
+
+#[test]
+fn delegated_task_plan_vocabulary_and_review_state_are_stable() {
+    use zen_agent_domain::{DelegatedTaskPlanDecision, DelegatedTaskPlanState};
+
+    assert_eq!(DelegatedTaskPlanState::Drafted.as_str(), "drafted");
+    assert_eq!(DelegatedTaskPlanState::Approved.as_str(), "approved");
+    assert_eq!(DelegatedTaskPlanState::Rejected.as_str(), "rejected");
+    assert_eq!(
+        DelegatedTaskPlanState::parse("drafted").unwrap(),
+        DelegatedTaskPlanState::Drafted
+    );
+    assert!(DelegatedTaskPlanState::parse("auto_run").is_err());
+
+    assert_eq!(DelegatedTaskPlanDecision::Approve.as_str(), "approve");
+    assert_eq!(DelegatedTaskPlanDecision::Reject.as_str(), "reject");
+}
+
+#[test]
+fn delegated_task_plan_record_validates_required_review_fields() -> anyhow::Result<()> {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskPlanState,
+        DelegatedTaskScope, SessionId, TaskGraphPropagationPolicy, TaskId,
+    };
+
+    let plan = DelegatedTaskPlanRecord::new_draft(
+        DelegatedTaskPlanId(Uuid::from_u128(10)),
+        TaskId(Uuid::from_u128(1)),
+        DelegatedTaskScope {
+            workspace_id: "default".to_owned(),
+            session_id: SessionId(Uuid::from_u128(2)),
+            goal: "Analyze bounded evidence".to_owned(),
+            input_summary: "bounded input summary".to_owned(),
+            allowed_toolsets: vec!["core".to_owned()],
+            denied_toolsets: vec!["shell".to_owned()],
+            allowed_tools: vec!["native.echo".to_owned()],
+            sandbox_capabilities: vec!["workspace_read".to_owned()],
+            budget_cap_units: 2,
+            approval_posture: "parent_or_stricter".to_owned(),
+            skill_attachment_policy: "inherit_bounded".to_owned(),
+            memory_context_policy: "projected_only".to_owned(),
+            operator_reason: "operator requested child plan".to_owned(),
+            redaction_marker: "names_only".to_owned(),
+        },
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        OffsetDateTime::UNIX_EPOCH,
+    )?;
+
+    assert_eq!(plan.state, DelegatedTaskPlanState::Drafted);
+    assert_eq!(plan.parent_task_id.0, Uuid::from_u128(1));
+    assert_eq!(plan.review_reason, "");
+    Ok(())
+}
