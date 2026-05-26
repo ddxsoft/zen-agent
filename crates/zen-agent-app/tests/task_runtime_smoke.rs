@@ -86,6 +86,62 @@ async fn list_task_events_after_returns_incremental_task_deltas() -> Result<()> 
 }
 
 #[tokio::test]
+async fn task_graph_static_snapshot_treats_unlinked_task_as_root() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+    let submitted = service
+        .submit_prompt(started.session_id, "root graph task".to_owned())
+        .await?;
+
+    let graph = service
+        .task()
+        .inspect_static_task_graph(submitted.task_id.clone())
+        .await?;
+
+    assert_eq!(graph.root_task_id, submitted.task_id);
+    assert_eq!(graph.parent_task_id, None);
+    assert_eq!(graph.child_count, 0);
+    assert_eq!(graph.relationship_kind, "root");
+    assert_eq!(graph.graph_depth, 0);
+    assert_eq!(graph.redaction_marker, "names_only");
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let parent_session = service.start_session().await?;
+    let child_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(parent_session.session_id, "parent graph task".to_owned())
+        .await?;
+    let child = service
+        .submit_prompt(child_session.session_id, "child graph task".to_owned())
+        .await?;
+
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            child.task_id.clone(),
+            "operator test".to_owned(),
+        )
+        .await?;
+
+    let graph = service
+        .task()
+        .inspect_static_task_graph(parent.task_id.clone())
+        .await?;
+
+    assert_eq!(graph.root_task_id, parent.task_id);
+    assert_eq!(graph.child_count, 1);
+    assert_eq!(graph.children[0].task_id, child.task_id);
+    assert_eq!(graph.children[0].relationship_kind, "delegated_subtask");
+    assert_eq!(graph.children[0].propagation_policy, "no_auto_cancel");
+    Ok(())
+}
+
+#[tokio::test]
 async fn task_transitions_are_visible_on_session_runtime_event_cursor() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

@@ -1,13 +1,15 @@
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{TaskGraphEdgeId, TaskId};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
-    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -16,7 +18,11 @@ use crate::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
         snapshot::{
             ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-            TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+            StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
+            TaskRuntimeSnapshot, ToolCallSnapshot,
+        },
+        workflow::graph::{
+            build_static_task_graph_edge_for_test, build_static_task_graph_snapshot,
         },
     },
 };
@@ -221,6 +227,82 @@ where
         self.runtime
             .respond_approval_with_options(approval_request_id, decision, note, options)
             .await
+    }
+}
+
+impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort + TaskGraphStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    pub async fn inspect_static_task_graph(
+        &self,
+        task_id: String,
+    ) -> Result<StaticTaskGraphSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let inspected = task_store
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
+        let incoming_edge = task_store.get_task_graph_edge_by_child(&task_id).await?;
+        let child_edges = task_store.list_child_task_graph_edges(&task_id).await?;
+        let mut child_pairs = Vec::new();
+        for edge in child_edges {
+            if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
+                child_pairs.push((edge, child));
+            }
+        }
+        build_static_task_graph_snapshot(&inspected, incoming_edge.as_ref(), child_pairs)
+    }
+
+    pub async fn record_static_task_graph_edge_for_test(
+        &self,
+        parent_task_id: String,
+        child_task_id: String,
+        operator_reason: String,
+    ) -> Result<()> {
+        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
+        let child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let parent = task_store
+            .get_task(&parent_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
+        let child = task_store
+            .get_task(&child_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("child task not found: {}", child_task_id.0))?;
+        let edge = build_static_task_graph_edge_for_test(
+            TaskGraphEdgeId(Uuid::new_v4()),
+            &parent,
+            &child,
+            operator_reason,
+            OffsetDateTime::now_utc(),
+        )?;
+        task_store.upsert_task_graph_edge(edge).await?;
+        Ok(())
     }
 }
 

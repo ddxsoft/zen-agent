@@ -6,12 +6,14 @@ use tokio::time::{timeout, Duration};
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, SessionId,
-    SessionLifecycleState, SessionRecord, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord,
+    ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, DelegatedTaskScope, SessionId,
+    SessionLifecycleState, SessionRecord, TaskEventId, TaskEventKind, TaskEventRecord,
+    TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy, TaskId, TaskLifecycleState,
+    TaskRecord, TaskRelationshipKind,
 };
 use zen_agent_ports::{
-    ApprovalRequestStorePort, SessionStorePort, TaskEventStorePort, TaskStorePort,
+    ApprovalRequestStorePort, SessionStorePort, TaskEventStorePort, TaskGraphStorePort,
+    TaskStorePort,
 };
 
 #[tokio::test]
@@ -65,6 +67,42 @@ async fn sqlite_store_returns_latest_approval_for_task() -> Result<()> {
 
     assert_eq!(latest.task_id, task.task_id);
     assert_eq!(latest.approval_state, ApprovalRequestState::Pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_store_persists_task_graph_edges_across_reopen() -> Result<()> {
+    let db_url = temp_sqlite_database_url("task-graph-runtime");
+
+    let first = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    first.create_session(session.clone()).await?;
+    let parent = make_queued_task(session.session_id.clone());
+    let child = make_queued_task(session.session_id.clone());
+    first.create_task(parent.clone()).await?;
+    first.create_task(child.clone()).await?;
+    let edge = make_task_graph_edge(parent.task_id.clone(), child.task_id.clone())?;
+    first.upsert_task_graph_edge(edge.clone()).await?;
+    drop(first);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let loaded = reopened
+        .get_task_graph_edge_by_child(&child.task_id)
+        .await?
+        .expect("child edge should be persisted");
+    let children = reopened
+        .list_child_task_graph_edges(&parent.task_id)
+        .await?;
+
+    assert_eq!(loaded.edge_id, edge.edge_id);
+    assert_eq!(loaded.parent_task_id, parent.task_id);
+    assert_eq!(loaded.child_task_id, child.task_id);
+    assert_eq!(
+        loaded.relationship_kind,
+        TaskRelationshipKind::DelegatedSubtask
+    );
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].child_task_id, child.task_id);
     Ok(())
 }
 
@@ -161,4 +199,31 @@ fn make_pending_approval_request(task_id: TaskId, session_id: SessionId) -> Appr
         updated_at: now,
         resolved_at: None,
     }
+}
+
+fn make_task_graph_edge(parent_task_id: TaskId, child_task_id: TaskId) -> Result<TaskGraphEdge> {
+    TaskGraphEdge::new(
+        TaskGraphEdgeId(Uuid::new_v4()),
+        parent_task_id,
+        child_task_id,
+        TaskRelationshipKind::DelegatedSubtask,
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        DelegatedTaskScope {
+            workspace_id: "default".to_owned(),
+            session_id: SessionId(Uuid::from_u128(7)),
+            goal: "child goal".to_owned(),
+            input_summary: "summary".to_owned(),
+            allowed_toolsets: vec!["core".to_owned()],
+            denied_toolsets: vec!["shell".to_owned()],
+            allowed_tools: vec!["native.echo".to_owned()],
+            sandbox_capabilities: vec!["workspace_read".to_owned()],
+            budget_cap_units: 10,
+            approval_posture: "parent_or_stricter".to_owned(),
+            skill_attachment_policy: "inherit_bounded".to_owned(),
+            memory_context_policy: "projected_only".to_owned(),
+            operator_reason: "operator test".to_owned(),
+            redaction_marker: "names_only".to_owned(),
+        },
+        OffsetDateTime::now_utc(),
+    )
 }

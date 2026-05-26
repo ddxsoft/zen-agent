@@ -807,6 +807,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.tool_registry
     }
 
+    pub(crate) fn task_store_ref(&self) -> &T {
+        &self.task_store
+    }
+
     pub(crate) fn mcp_client_for_operator(&self) -> Option<Arc<dyn McpClientPort>> {
         self.mcp_client.0.clone()
     }

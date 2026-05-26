@@ -128,6 +128,28 @@ pub struct TaskRuntimeSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticTaskGraphChildSnapshot {
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub relationship_kind: String,
+    pub propagation_policy: String,
+    pub operator_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticTaskGraphSnapshot {
+    pub root_task_id: String,
+    pub inspected_task_id: String,
+    pub parent_task_id: Option<String>,
+    pub relationship_kind: String,
+    pub propagation_policy: Option<String>,
+    pub graph_depth: u32,
+    pub child_count: usize,
+    pub children: Vec<StaticTaskGraphChildSnapshot>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskEventDeltaSnapshot {
     pub sequence_no: i64,
     pub event_kind: String,

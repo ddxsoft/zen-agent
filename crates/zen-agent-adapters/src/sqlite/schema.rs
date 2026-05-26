@@ -167,6 +167,43 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS task_graph_edges (
+            edge_id TEXT PRIMARY KEY,
+            parent_task_id TEXT NOT NULL,
+            child_task_id TEXT NOT NULL UNIQUE,
+            relationship_kind TEXT NOT NULL,
+            propagation_policy TEXT NOT NULL,
+            scope_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(parent_task_id) REFERENCES tasks(task_id),
+            FOREIGN KEY(child_task_id) REFERENCES tasks(task_id),
+            CHECK(parent_task_id != child_task_id)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_task_graph_edges_parent_created
+        ON task_graph_edges(parent_task_id, created_at ASC, child_task_id ASC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_task_graph_edges_child
+        ON task_graph_edges(child_task_id);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS experience_records (
             experience_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
