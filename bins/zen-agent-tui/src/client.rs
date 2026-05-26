@@ -44,7 +44,8 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
     ListExternalSourceTrustPoliciesRequest, ListFollowUpsRequest, ListGoalMemoryLinksRequest,
     ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListProviderProfilesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
     ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
@@ -55,10 +56,12 @@ use zen_agent_proto::control::{
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
-    ProviderStatusSnapshot as ProtoProviderStatusSnapshot, RespondApprovalRequest,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
-    ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
+    RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
+    RespondApprovalRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
+    ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
+    RouteLearningIntentRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
@@ -80,6 +83,8 @@ pub struct ControlPlaneStatusSnapshot {
     pub session_store_ready: bool,
     pub supported_rpcs: Vec<String>,
     pub skill_packages: Vec<SkillPackageSummarySnapshot>,
+    pub remote_registries: Vec<RemoteRegistrySourceOperatorSnapshot>,
+    pub remote_staged_proposals: Vec<RemoteRegistryStagedProposalSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +109,29 @@ pub struct SkillPackageSummarySnapshot {
     pub authoring_issue_count: u32,
     pub authoring_error_count: u32,
     pub authoring_warning_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistrySourceOperatorSnapshot {
+    pub registry_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub latest_refresh_reason_code: Option<String>,
+    pub latest_refresh_entry_count: u64,
+    pub latest_refresh_blocked_entry_count: u64,
+    pub redaction_marker: String,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistryStagedProposalSnapshot {
+    pub proposal_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub target_kind: String,
+    pub state: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1229,6 +1257,22 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
             authoring_warning_count: package.authoring_warning_count,
         })
         .collect();
+    let remote_registries = extensions
+        .list_remote_registries(ListRemoteRegistriesRequest {})
+        .await?
+        .into_inner()
+        .registries
+        .into_iter()
+        .map(map_remote_registry_source_operator_snapshot)
+        .collect();
+    let remote_staged_proposals = extensions
+        .list_remote_registry_staged_proposals(ListRemoteRegistryStagedProposalsRequest {})
+        .await?
+        .into_inner()
+        .proposals
+        .into_iter()
+        .map(map_remote_registry_staged_proposal_snapshot)
+        .collect();
 
     Ok(ControlPlaneStatusSnapshot {
         service_name: health.service_name,
@@ -1239,6 +1283,8 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
         skill_packages,
+        remote_registries,
+        remote_staged_proposals,
     })
 }
 
@@ -2840,6 +2886,35 @@ fn map_tool_diagnostics_entry_snapshot(
         model_visible: tool.model_visible,
         visibility_reason_code: tool.visibility_reason_code,
         visibility_reason: tool.visibility_reason,
+    }
+}
+
+fn map_remote_registry_source_operator_snapshot(
+    snapshot: ProtoRemoteRegistrySourceOperatorSnapshot,
+) -> RemoteRegistrySourceOperatorSnapshot {
+    RemoteRegistrySourceOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        latest_refresh_reason_code: snapshot.latest_refresh_reason_code,
+        latest_refresh_entry_count: snapshot.latest_refresh_entry_count,
+        latest_refresh_blocked_entry_count: snapshot.latest_refresh_blocked_entry_count,
+        redaction_marker: snapshot.redaction_marker,
+        next_action: snapshot.next_action,
+    }
+}
+
+fn map_remote_registry_staged_proposal_snapshot(
+    snapshot: ProtoRemoteRegistryStagedProposalSnapshot,
+) -> RemoteRegistryStagedProposalSnapshot {
+    RemoteRegistryStagedProposalSnapshot {
+        proposal_id: snapshot.proposal_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        target_kind: snapshot.target_kind,
+        state: snapshot.state,
+        redaction_marker: snapshot.redaction_marker,
     }
 }
 

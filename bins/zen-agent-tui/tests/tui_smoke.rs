@@ -104,6 +104,8 @@ fn status_screen_renders_control_plane_snapshot() {
                 authoring_warning_count: 1,
             },
         ],
+        remote_registries: vec![],
+        remote_staged_proposals: vec![],
     };
 
     let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 140, 28);
@@ -144,6 +146,49 @@ fn status_screen_renders_control_plane_snapshot() {
     assert!(rendered.contains("setup_needed"));
     assert!(rendered.contains("missing_env"));
     assert!(rendered.contains("authoring=warnings(1)"));
+}
+
+#[test]
+fn tui_status_renders_remote_registry_review_summary() {
+    let snapshot = zen_agent_tui::client::ControlPlaneStatusSnapshot {
+        service_name: "zen-agent-service".to_owned(),
+        status: "SERVING".to_owned(),
+        crate_version: "0.1.0".to_owned(),
+        protocol_version: "zenagent.control.v1".to_owned(),
+        phase: "p5-m5".to_owned(),
+        session_store_ready: true,
+        supported_rpcs: vec!["ListRemoteRegistries".to_owned()],
+        skill_packages: vec![],
+        remote_registries: vec![
+            zen_agent_tui::client::RemoteRegistrySourceOperatorSnapshot {
+                registry_id: "registry.docs".to_owned(),
+                display_name: "Docs Registry".to_owned(),
+                enabled: true,
+                transport: "file".to_owned(),
+                latest_refresh_reason_code: Some("remote_registry.refresh.succeeded".to_owned()),
+                latest_refresh_entry_count: 1,
+                latest_refresh_blocked_entry_count: 0,
+                redaction_marker: "names_only".to_owned(),
+                next_action: Some("Review catalog entries.".to_owned()),
+            },
+        ],
+        remote_staged_proposals: vec![
+            zen_agent_tui::client::RemoteRegistryStagedProposalSnapshot {
+                proposal_id: "proposal.registry.docs.1".to_owned(),
+                registry_id: "registry.docs".to_owned(),
+                entry_id: "skill.docs-search".to_owned(),
+                target_kind: "skill_package.import_candidate".to_owned(),
+                state: "staged".to_owned(),
+                redaction_marker: "names_only".to_owned(),
+            },
+        ],
+    };
+
+    let rendered = zen_agent_tui::ui::render_status_to_string(&snapshot, 140, 30);
+    assert!(rendered.contains("registry.docs"));
+    assert!(rendered.contains("remote_registry.refresh.succeeded"));
+    assert!(rendered.contains("proposal.registry.docs.1"));
+    assert!(!rendered.contains("sk-live-secret"));
 }
 
 #[test]

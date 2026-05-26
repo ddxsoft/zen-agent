@@ -455,11 +455,13 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
         .collect::<Vec<_>>()
         .join("\n");
     let skill_package_lines = render_skill_package_lines(snapshot);
+    let registry_lines = render_remote_registry_lines(snapshot);
 
     let areas = Layout::vertical([
         Constraint::Length(4),
         Constraint::Length(3),
         Constraint::Length(7),
+        Constraint::Length(6),
         Constraint::Min(3),
     ])
     .split(frame.area());
@@ -492,6 +494,15 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
     );
 
     frame.render_widget(
+        Paragraph::new(registry_lines).block(
+            Block::default()
+                .title("Remote Registry")
+                .borders(Borders::ALL),
+        ),
+        areas[3],
+    );
+
+    frame.render_widget(
         Paragraph::new(format!(
             "session_store_ready: {}\nsupported_rpcs:\n{}",
             snapshot.session_store_ready, rpc_lines
@@ -501,7 +512,7 @@ pub fn draw_status_dashboard(frame: &mut Frame, snapshot: &ControlPlaneStatusSna
                 .title("Session Shell")
                 .borders(Borders::ALL),
         ),
-        areas[3],
+        areas[4],
     );
 }
 
@@ -544,6 +555,41 @@ fn render_skill_package_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn render_remote_registry_lines(snapshot: &ControlPlaneStatusSnapshot) -> String {
+    let mut lines = Vec::new();
+    if snapshot.remote_registries.is_empty() {
+        lines.push("no remote registries reported by service".to_owned());
+    } else {
+        lines.extend(snapshot.remote_registries.iter().map(|registry| {
+            format!(
+                "{} | enabled={} | transport={} | latest={} | entries={} | blocked={} | next={}",
+                registry.registry_id,
+                registry.enabled,
+                registry.transport,
+                registry
+                    .latest_refresh_reason_code
+                    .as_deref()
+                    .unwrap_or("none"),
+                registry.latest_refresh_entry_count,
+                registry.latest_refresh_blocked_entry_count,
+                registry.next_action.as_deref().unwrap_or("none")
+            )
+        }));
+    }
+    lines.extend(snapshot.remote_staged_proposals.iter().map(|proposal| {
+        format!(
+            "{} | registry={} | entry={} | target={} | state={} | redaction={}",
+            proposal.proposal_id,
+            proposal.registry_id,
+            proposal.entry_id,
+            proposal.target_kind,
+            proposal.state,
+            proposal.redaction_marker
+        )
+    }));
+    lines.join("\n")
 }
 
 pub fn render_status_to_terminal(snapshot: &ControlPlaneStatusSnapshot) -> Result<()> {
