@@ -3,8 +3,10 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
-    McpServerCheckEvidence, McpServerEnabledOverride, McpServerOperatorSnapshot,
+    ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
+    ExternalSourceTrustReadinessState, McpOperatorAction, McpOperatorReasonCode,
+    McpOperatorServerRuntimeState, McpServerCheckEvidence, McpServerEnabledOverride,
+    McpServerOperatorSnapshot, SourceTransport,
 };
 use zen_agent_ports::{McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest};
 
@@ -121,10 +123,11 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 .build_mcp_check_evidence(
                     config,
                     McpOperatorServerRuntimeState::Disabled,
-                    McpOperatorReasonCode::ConfigDisabled,
+                    McpOperatorReasonCode::ConfigDisabled.as_str().to_owned(),
                     "MCP server is disabled by configuration or operator override".to_owned(),
                     "skipped".to_owned(),
                     0,
+                    None,
                     0,
                     0,
                     0,
@@ -137,6 +140,30 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             return Ok(evidence);
         }
 
+        if is_remote_mcp_transport(&config.transport) {
+            if let Some(reason_code) = self.mcp_check_trust_block_reason(config).await? {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        reason_code,
+                        "MCP remote check is blocked by trust policy".to_owned(),
+                        "trust_blocked".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
         let mcp_client = self
             .mcp_client_for_operator()
             .ok_or_else(|| anyhow!("MCP client is not configured"))?;
@@ -146,7 +173,15 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 server_id: server_id.to_owned(),
             })
             .await;
-        let (runtime_state, reason_code, message, startup_result, tool_count, resource_count) =
+        let (
+            runtime_state,
+            reason_code,
+            message,
+            startup_result,
+            transport_error_category,
+            tool_count,
+            resource_count,
+        ) =
             match init_result {
                 Ok(status) => {
                     let tools = mcp_client
@@ -162,21 +197,23 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                     match (tools, resources) {
                         (Ok(tools), Ok(resources)) => (
                             McpOperatorServerRuntimeState::Ready,
-                            McpOperatorReasonCode::CheckSucceeded,
+                            McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
                             status.message,
                             "initialized".to_owned(),
+                            None,
                             tools.len() as u32,
                             resources.len() as u32,
                         ),
                         (tools, resources) => (
                             McpOperatorServerRuntimeState::Degraded,
-                            McpOperatorReasonCode::CheckFailed,
+                            McpOperatorReasonCode::CheckFailed.as_str().to_owned(),
                             format!(
                                 "MCP catalog check failed after initialize: tools={} resources={}",
                                 error_message(tools.err()),
                                 error_message(resources.err())
                             ),
                             "initialized_catalog_degraded".to_owned(),
+                            None,
                             0,
                             0,
                         ),
@@ -184,9 +221,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 }
                 Err(error) => (
                     McpOperatorServerRuntimeState::Degraded,
-                    McpOperatorReasonCode::CheckFailed,
+                    McpOperatorReasonCode::CheckFailed.as_str().to_owned(),
                     format!("MCP initialize failed: {error}"),
                     "failed".to_owned(),
+                    None,
                     0,
                     0,
                 ),
@@ -200,6 +238,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 message,
                 startup_result,
                 timeout_ms,
+                transport_error_category,
                 tool_count,
                 resource_count,
                 0,
@@ -222,6 +261,23 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     fn mcp_operator_store(&self) -> Result<&dyn zen_agent_ports::McpOperatorStorePort> {
         self.mcp_operator_store_ref()
             .ok_or_else(|| anyhow!("MCP operator store is not configured"))
+    }
+
+    async fn mcp_check_trust_block_reason(
+        &self,
+        config: &McpOperatorConfigInput,
+    ) -> Result<Option<String>> {
+        let Some(store) = self.external_source_trust_policy_store_ref() else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        let source_id = ExternalSourceId::new(format!("mcp.{}", config.server_id))?;
+        let Some(policy) = store
+            .get_trust_policy_for_source(ExternalSourceKind::Mcp, &source_id)
+            .await?
+        else {
+            return Ok(Some("mcp.trust.missing_policy".to_owned()));
+        };
+        Ok(remote_trust_block_reason(&policy, &config.transport))
     }
 
     async fn set_mcp_server_enabled_override(
@@ -309,10 +365,11 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
         config: &McpOperatorConfigInput,
         runtime_state: McpOperatorServerRuntimeState,
-        reason_code: McpOperatorReasonCode,
+        reason_code: impl Into<String>,
         message: String,
         startup_result: String,
         timeout_ms: u64,
+        transport_error_category: Option<String>,
         tool_count: u32,
         resource_count: u32,
         degraded_resource_count: u32,
@@ -324,7 +381,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             server_id: config.server_id.clone(),
             config_digest: digest_mcp_config(config),
             runtime_state: runtime_state.as_str().to_owned(),
-            reason_code: reason_code.as_str().to_owned(),
+            reason_code: reason_code.into(),
             message,
             credential_refs: config.env_keys.clone(),
             trust_state: config.trust_state.clone(),
@@ -336,10 +393,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             degraded_tool_count,
             transport: config.transport.clone(),
             endpoint_summary: None,
-            network_egress_posture: "not_required".to_owned(),
+            network_egress_posture: network_egress_posture(config, runtime_state),
             tls_policy: "not_applicable".to_owned(),
             response_byte_bound: 0,
-            transport_error_category: None,
+            transport_error_category,
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: now_rfc3339()?,
         })
@@ -406,6 +463,51 @@ fn digest_invalid_mcp_config(error: &McpOperatorConfigErrorInput) -> String {
         "message": error.message,
     });
     format_sha256(&value.to_string())
+}
+
+fn is_remote_mcp_transport(transport: &str) -> bool {
+    matches!(transport, "http" | "sse")
+}
+
+fn source_transport_for_mcp(transport: &str) -> Option<SourceTransport> {
+    match transport {
+        "stdio" => Some(SourceTransport::Stdio),
+        "http" => Some(SourceTransport::Http),
+        "sse" => Some(SourceTransport::Sse),
+        _ => None,
+    }
+}
+
+fn remote_trust_block_reason(
+    policy: &ExternalSourceTrustPolicy,
+    transport: &str,
+) -> Option<String> {
+    if policy.readiness_state != ExternalSourceTrustReadinessState::Trusted {
+        return Some("mcp.trust.missing_policy".to_owned());
+    }
+    let Some(requested_transport) = source_transport_for_mcp(transport) else {
+        return Some("mcp.trust.transport_denied".to_owned());
+    };
+    if !policy.allowed_transports.contains(&requested_transport) {
+        return Some("mcp.trust.transport_denied".to_owned());
+    }
+    if is_remote_mcp_transport(transport) && !policy.allow_network_egress {
+        return Some("mcp.trust.network_egress_denied".to_owned());
+    }
+    None
+}
+
+fn network_egress_posture(
+    config: &McpOperatorConfigInput,
+    runtime_state: McpOperatorServerRuntimeState,
+) -> String {
+    if !is_remote_mcp_transport(&config.transport) {
+        "not_required".to_owned()
+    } else if runtime_state == McpOperatorServerRuntimeState::Blocked {
+        "denied".to_owned()
+    } else {
+        "allowed".to_owned()
+    }
 }
 
 fn format_sha256(value: &str) -> String {

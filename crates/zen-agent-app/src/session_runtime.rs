@@ -728,6 +728,12 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.mcp_operator_config_catalog
     }
 
+    pub(crate) fn external_source_trust_policy_store_ref(
+        &self,
+    ) -> Option<&dyn ExternalSourceTrustPolicyStorePort> {
+        self.external_source_trust_policy_store.0.as_deref()
+    }
+
     pub(crate) fn executable_source_lifecycle_store_ref(
         &self,
     ) -> Option<&dyn ExecutableSourceLifecycleStorePort> {
