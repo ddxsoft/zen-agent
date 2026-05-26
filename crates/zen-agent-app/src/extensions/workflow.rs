@@ -1,20 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use zen_agent_domain::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
-    LocalExecutableSourceSnapshot, SkillLinkedFileDescriptor, SkillLinkedFileKind,
-    SkillLinkedFileScanState, RemoteRegistryRefreshEvidence,
-    SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics, SkillPackageDescriptor,
-    SkillPackageFormat, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
-    SkillPackageScanVerdict, SkillPackageSourceKind, SkillPackageStateRecord,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, InstallReviewDecision,
+    LocalExecutableSourceSnapshot, RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot,
+    RemoteRegistryInstallReviewRecord, RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
+    RemoteRegistryStagedInstallProposal, SkillAuthoringDiagnosticSeverity,
+    SkillAuthoringDiagnostics, SkillLinkedFileDescriptor, SkillLinkedFileKind,
+    SkillLinkedFileScanState, SkillPackageDescriptor, SkillPackageFormat,
+    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanVerdict,
+    SkillPackageSourceKind, SkillPackageStateRecord,
 };
 
 use crate::{
     extensions::snapshot::{
-        SkillAuthoringDiagnosticIssueSnapshot, SkillAuthoringDiagnosticsSnapshot,
-        SkillPackageInspectSnapshot, SkillPackageLinkedFileSnapshot,
-        SkillPackageReadinessPackageSnapshot, SkillPackageReadinessSnapshot,
-        SkillPackageStateSnapshot, SkillPackageSummarySnapshot, RemoteRegistryRefreshSnapshot,
+        RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+        RemoteRegistryRefreshSnapshot, RemoteRegistrySourceOperatorSnapshot,
+        RemoteRegistryStagedProposalSnapshot, SkillAuthoringDiagnosticIssueSnapshot,
+        SkillAuthoringDiagnosticsSnapshot, SkillPackageInspectSnapshot,
+        SkillPackageLinkedFileSnapshot, SkillPackageReadinessPackageSnapshot,
+        SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
     },
     session::workflow::skill_attachment::{
         evaluate_skill_package_attachment, SkillAttachmentDecision, SkillAttachmentPolicy,
@@ -44,6 +48,226 @@ pub(crate) fn build_remote_registry_refresh_snapshot(
         degraded_entry_count: evidence.degraded_entry_count,
         redaction_marker: evidence.redaction_marker,
         refreshed_at: evidence.refreshed_at,
+    }
+}
+
+pub(crate) fn build_remote_registry_source_operator_snapshot(
+    config: RemoteRegistrySourceConfig,
+    latest_refresh: Option<RemoteRegistryRefreshEvidence>,
+) -> RemoteRegistrySourceOperatorSnapshot {
+    RemoteRegistrySourceOperatorSnapshot {
+        registry_id: config.registry_id,
+        display_name: config.display_name,
+        enabled: config.enabled,
+        transport: config.transport.as_str().to_owned(),
+        index_url_summary: summarize_registry_index_url(&config.index_url),
+        trust_policy_ref: config.trust_policy_ref,
+        credential_ref: config.credential_ref,
+        latest_refresh_reason_code: latest_refresh
+            .as_ref()
+            .map(|evidence| evidence.reason_code.clone()),
+        latest_refresh_entry_count: latest_refresh
+            .as_ref()
+            .map(|evidence| evidence.entry_count)
+            .unwrap_or_default(),
+        latest_refresh_blocked_entry_count: latest_refresh
+            .as_ref()
+            .map(|evidence| evidence.blocked_entry_count)
+            .unwrap_or_default(),
+        redaction_marker: latest_refresh
+            .map(|evidence| evidence.redaction_marker)
+            .unwrap_or_else(|| "names_only".to_owned()),
+        next_action: Some(if config.enabled {
+            "Refresh and review catalog entries.".to_owned()
+        } else {
+            "Enable registry source before refresh.".to_owned()
+        }),
+    }
+}
+
+pub(crate) fn build_remote_catalog_entry_operator_snapshot(
+    registry_id: String,
+    entry: RemoteCatalogEntryManifestSnapshot,
+) -> RemoteCatalogEntryOperatorSnapshot {
+    RemoteCatalogEntryOperatorSnapshot {
+        registry_id,
+        entry_id: entry.entry_id,
+        kind: entry.kind.as_str().to_owned(),
+        state: entry.state.as_str().to_owned(),
+        name: entry.name,
+        summary: entry.summary,
+        publisher: entry.publisher,
+        version: entry.version,
+        digest_algorithm: entry.digest_algorithm,
+        digest: entry.digest,
+        license: entry.license,
+        capability_declarations: entry.capability_declarations,
+        required_credentials: entry.required_credentials,
+        required_transports: entry.required_transports,
+        declared_tools: entry.declared_tools,
+        declared_resources: entry.declared_resources,
+        sandbox_projection: entry
+            .declared_sandbox_profile
+            .unwrap_or_else(|| "review_required".to_owned()),
+        approval_projection: entry
+            .declared_approval_requirement
+            .unwrap_or_else(|| "operator_review".to_owned()),
+        budget_projection: entry
+            .declared_budget_hint
+            .unwrap_or_else(|| "not_reserved".to_owned()),
+        compatibility_warnings: compatibility_warnings(entry.compatibility),
+        reason_code: entry.reason_code,
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
+pub(crate) fn build_remote_registry_install_review_record(
+    entry: &RemoteCatalogEntryManifestSnapshot,
+    registry_id: &str,
+    now: &str,
+) -> RemoteRegistryInstallReviewRecord {
+    let (target_kind, target_summary, reason_code) = target_projection(entry.kind);
+    RemoteRegistryInstallReviewRecord {
+        review_id: format!(
+            "review.{}.{}.{}",
+            normalize_id_segment(registry_id),
+            normalize_id_segment(&entry.entry_id),
+            normalize_id_segment(now)
+        ),
+        registry_id: registry_id.to_owned(),
+        entry_id: entry.entry_id.clone(),
+        entry_kind: entry.kind.as_str().to_owned(),
+        entry_name: entry.name.clone(),
+        entry_version: entry.version.clone(),
+        entry_digest_algorithm: entry.digest_algorithm.clone(),
+        entry_digest: entry.digest.clone(),
+        decision: InstallReviewDecision::Pending,
+        target_kind,
+        target_summary,
+        reviewed_by: None,
+        review_note: None,
+        reason_code,
+        created_at: now.to_owned(),
+        decided_at: None,
+        expires_at: None,
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
+pub(crate) fn build_remote_registry_install_review_snapshot(
+    record: RemoteRegistryInstallReviewRecord,
+    entry: &RemoteCatalogEntryManifestSnapshot,
+) -> RemoteRegistryInstallReviewSnapshot {
+    RemoteRegistryInstallReviewSnapshot {
+        review_id: record.review_id,
+        registry_id: record.registry_id,
+        entry_id: record.entry_id,
+        entry_kind: record.entry_kind,
+        entry_name: record.entry_name,
+        entry_version: record.entry_version,
+        publisher: entry.publisher.clone(),
+        digest_algorithm: record.entry_digest_algorithm,
+        digest: record.entry_digest,
+        license: entry.license.clone(),
+        capability_declarations: entry.capability_declarations.clone(),
+        required_credentials: entry.required_credentials.clone(),
+        required_transports: entry.required_transports.clone(),
+        sandbox_projection: entry
+            .declared_sandbox_profile
+            .clone()
+            .unwrap_or_else(|| "review_required".to_owned()),
+        approval_projection: entry
+            .declared_approval_requirement
+            .clone()
+            .unwrap_or_else(|| "operator_review".to_owned()),
+        budget_projection: entry
+            .declared_budget_hint
+            .clone()
+            .unwrap_or_else(|| "not_reserved".to_owned()),
+        compatibility_warnings: compatibility_warnings(entry.compatibility.clone()),
+        stageable: record.target_kind != "plugin_executable.future_review",
+        target_kind: record.target_kind,
+        target_summary: record.target_summary,
+        decision: record.decision.as_str().to_owned(),
+        reason_code: record.reason_code,
+        reviewed_by: record.reviewed_by,
+        review_note: record.review_note,
+        created_at: record.created_at,
+        decided_at: record.decided_at,
+        redaction_marker: record.redaction_marker,
+    }
+}
+
+pub(crate) fn approve_review_record(
+    mut record: RemoteRegistryInstallReviewRecord,
+    reviewed_by: String,
+    note: String,
+    now: String,
+) -> RemoteRegistryInstallReviewRecord {
+    record.decision = InstallReviewDecision::ApprovedForStaging;
+    record.reviewed_by = Some(reviewed_by);
+    record.review_note = Some(note);
+    record.reason_code = "remote_registry.review.approved_for_staging".to_owned();
+    record.decided_at = Some(now);
+    record
+}
+
+pub(crate) fn reject_review_record(
+    mut record: RemoteRegistryInstallReviewRecord,
+    reviewed_by: String,
+    note: String,
+    now: String,
+) -> RemoteRegistryInstallReviewRecord {
+    record.decision = InstallReviewDecision::Rejected;
+    record.reviewed_by = Some(reviewed_by);
+    record.review_note = Some(note);
+    record.reason_code = "remote_registry.review.rejected".to_owned();
+    record.decided_at = Some(now);
+    record
+}
+
+pub(crate) fn build_remote_registry_staged_proposal(
+    record: &RemoteRegistryInstallReviewRecord,
+    now: String,
+) -> RemoteRegistryStagedInstallProposal {
+    RemoteRegistryStagedInstallProposal {
+        proposal_id: format!(
+            "proposal.{}.{}.{}",
+            normalize_id_segment(&record.registry_id),
+            normalize_id_segment(&record.entry_id),
+            normalize_id_segment(&now)
+        ),
+        review_id: record.review_id.clone(),
+        registry_id: record.registry_id.clone(),
+        entry_id: record.entry_id.clone(),
+        source_digest_algorithm: record.entry_digest_algorithm.clone(),
+        source_digest: record.entry_digest.clone(),
+        target_kind: record.target_kind.clone(),
+        target_summary: record.target_summary.clone(),
+        state: "staged".to_owned(),
+        next_action: "Inspect and consume through a future explicit local import workflow."
+            .to_owned(),
+        created_at: now,
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
+pub(crate) fn build_remote_registry_staged_proposal_snapshot(
+    proposal: RemoteRegistryStagedInstallProposal,
+) -> RemoteRegistryStagedProposalSnapshot {
+    RemoteRegistryStagedProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        review_id: proposal.review_id,
+        registry_id: proposal.registry_id,
+        entry_id: proposal.entry_id,
+        source_digest_algorithm: proposal.source_digest_algorithm,
+        source_digest: proposal.source_digest,
+        target_kind: proposal.target_kind,
+        target_summary: proposal.target_summary,
+        state: proposal.state,
+        next_action: proposal.next_action,
+        created_at: proposal.created_at,
+        redaction_marker: proposal.redaction_marker,
     }
 }
 
@@ -607,4 +831,75 @@ fn package_next_action(reason_code: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+fn target_projection(kind: RemoteCatalogEntryKind) -> (String, String, String) {
+    match kind {
+        RemoteCatalogEntryKind::SkillPackage => (
+            "skill_package.import_candidate".to_owned(),
+            "stage inactive skill package import candidate".to_owned(),
+            "remote_registry.review.pending".to_owned(),
+        ),
+        RemoteCatalogEntryKind::McpServer => (
+            "mcp_server.config_candidate".to_owned(),
+            "stage inactive MCP server config candidate".to_owned(),
+            "remote_registry.review.pending".to_owned(),
+        ),
+        RemoteCatalogEntryKind::DocumentationOnly => (
+            "documentation.reference".to_owned(),
+            "stage documentation metadata reference".to_owned(),
+            "remote_registry.review.pending".to_owned(),
+        ),
+        RemoteCatalogEntryKind::PluginExecutable => (
+            "plugin_executable.future_review".to_owned(),
+            "plugin executable staging is deferred for future review".to_owned(),
+            "remote_registry.plugin_executable.staging_deferred".to_owned(),
+        ),
+    }
+}
+
+fn compatibility_warnings(values: Vec<String>) -> Vec<String> {
+    values
+        .into_iter()
+        .filter(|value| {
+            !(value.starts_with("zen-agent>=")
+                || value.starts_with("zen-agent=")
+                || value.starts_with("zen-agent "))
+        })
+        .collect()
+}
+
+fn normalize_id_segment(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn summarize_registry_index_url(index_url: &str) -> String {
+    if let Some(rest) = index_url.strip_prefix("https://") {
+        return format!(
+            "https://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    if let Some(rest) = index_url.strip_prefix("http://") {
+        return format!(
+            "http://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    let without_query = index_url.split(['?', '#']).next().unwrap_or(index_url);
+    without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|label| !label.is_empty())
+        .unwrap_or("registry-index")
+        .to_owned()
 }

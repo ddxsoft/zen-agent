@@ -3,18 +3,19 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     ExecutableSourceLifecycleAction, ExecutableSourceLifecycleEvidence,
-    ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot,
-    SkillPackageRuntimeState, SkillPackageStateRecord, WorkspaceId,
+    ExecutableSourceLifecycleReasonCode, ExecutableSourceLifecycleSnapshot, InstallReviewDecision,
+    RemoteCatalogEntryManifestSnapshot, RemoteRegistryRefreshEvidence, SkillPackageRuntimeState,
+    SkillPackageStateRecord, WorkspaceId,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExecutableSourceLifecycleQuery,
     ExperienceRecordStorePort, ExtensionCatalogPort, GatewayBindingStorePort,
     LearningIntentStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, RemoteRegistryRefreshRequest, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolRegistryPort,
+    ProfileFactStorePort, RemoteRegistryRefreshRequest, RemoteRegistryStagedProposalQuery,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -26,16 +27,24 @@ use crate::{
             ExecutableSourceRollbackEvidenceRequest,
         },
         snapshot::{
-            ExtensionsCatalogSnapshot, SkillPackageExplanationSnapshot,
-            RemoteRegistryRefreshSnapshot, SkillPackageFileViewSnapshot, SkillPackageInspectSnapshot,
-            SkillPackageReadinessSnapshot, SkillPackageStateSnapshot, SkillPackageSummarySnapshot,
+            ExtensionsCatalogSnapshot, RemoteCatalogEntryOperatorSnapshot,
+            RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot,
+            RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+            SkillPackageExplanationSnapshot, SkillPackageFileViewSnapshot,
+            SkillPackageInspectSnapshot, SkillPackageReadinessSnapshot, SkillPackageStateSnapshot,
+            SkillPackageSummarySnapshot,
         },
         workflow::{
-            build_remote_registry_refresh_snapshot, build_skill_authoring_diagnostics_snapshot,
-            build_skill_package_inspect_snapshot, build_skill_package_readiness_snapshot,
-            build_skill_package_state_snapshot, build_skill_package_summary_snapshot,
-            overlay_skill_package_state_on_executable_sources, runtime_state_from_snapshot,
-            state_records_by_skill_name, SkillPackageEvidenceSnapshot,
+            approve_review_record, build_remote_catalog_entry_operator_snapshot,
+            build_remote_registry_install_review_record,
+            build_remote_registry_install_review_snapshot, build_remote_registry_refresh_snapshot,
+            build_remote_registry_source_operator_snapshot, build_remote_registry_staged_proposal,
+            build_remote_registry_staged_proposal_snapshot,
+            build_skill_authoring_diagnostics_snapshot, build_skill_package_inspect_snapshot,
+            build_skill_package_readiness_snapshot, build_skill_package_state_snapshot,
+            build_skill_package_summary_snapshot,
+            overlay_skill_package_state_on_executable_sources, reject_review_record,
+            runtime_state_from_snapshot, state_records_by_skill_name, SkillPackageEvidenceSnapshot,
         },
     },
     readiness::{
@@ -51,6 +60,7 @@ use crate::{
         SkillAttachmentDecision, SkillAttachmentPolicy,
     },
     session_runtime::SessionRuntimeAppService,
+    shared::time::format_rfc3339,
 };
 
 const MAX_SKILL_PACKAGE_VIEW_BYTES: u64 = 16_384;
@@ -194,6 +204,162 @@ where
             .record_remote_registry_refresh_evidence(outcome.evidence)
             .await?;
         Ok(build_remote_registry_refresh_snapshot(evidence))
+    }
+
+    pub async fn list_remote_registries(
+        &self,
+    ) -> Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+        let sources = self
+            .runtime
+            .extension_catalog_ref()
+            .list_remote_registry_sources()
+            .await?;
+        let evidence_store = self.runtime.remote_registry_evidence_store_ref();
+        let mut snapshots = Vec::with_capacity(sources.len());
+        for source in sources {
+            let latest = match evidence_store {
+                Some(store) => {
+                    store
+                        .latest_remote_registry_refresh_evidence(&source.registry_id)
+                        .await?
+                }
+                None => None,
+            };
+            snapshots.push(build_remote_registry_source_operator_snapshot(
+                source, latest,
+            ));
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn inspect_remote_registry(
+        &self,
+        registry_id: String,
+    ) -> Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+        Ok(self
+            .list_remote_registries()
+            .await?
+            .into_iter()
+            .find(|registry| registry.registry_id == registry_id))
+    }
+
+    pub async fn list_remote_catalog_entries(
+        &self,
+        registry_id: String,
+    ) -> Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+        let evidence = self.latest_remote_registry_evidence(&registry_id).await?;
+        Ok(evidence
+            .entries
+            .into_iter()
+            .map(|entry| build_remote_catalog_entry_operator_snapshot(registry_id.clone(), entry))
+            .collect())
+    }
+
+    pub async fn inspect_remote_catalog_entry(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+        Ok(self
+            .list_remote_catalog_entries(registry_id)
+            .await?
+            .into_iter()
+            .find(|entry| entry.entry_id == entry_id))
+    }
+
+    pub async fn open_remote_registry_install_review(
+        &self,
+        registry_id: String,
+        entry_id: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let evidence = self.latest_remote_registry_evidence(&registry_id).await?;
+        let entry = require_remote_catalog_entry(&evidence, &entry_id)?;
+        let now = now_rfc3339()?;
+        let review = build_remote_registry_install_review_record(entry, &registry_id, &now);
+        let review = self
+            .remote_registry_review_store()?
+            .record_remote_registry_install_review(review)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(review, entry))
+    }
+
+    pub async fn approve_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let store = self.remote_registry_review_store()?;
+        let review = store
+            .get_remote_registry_install_review(&review_id)
+            .await?
+            .ok_or_else(|| anyhow!("remote registry install review not found: {review_id}"))?;
+        if review.decision != InstallReviewDecision::Pending {
+            return Err(anyhow!("remote registry install review is not pending"));
+        }
+        if review.target_kind == "plugin_executable.future_review" {
+            return Err(anyhow!("remote plugin executable staging is deferred"));
+        }
+        let evidence = self
+            .latest_remote_registry_evidence(&review.registry_id)
+            .await?;
+        let entry = require_remote_catalog_entry(&evidence, &review.entry_id)?;
+        let now = now_rfc3339()?;
+        let approved = approve_review_record(review, reviewed_by, review_note, now.clone());
+        let approved = store
+            .record_remote_registry_install_review(approved)
+            .await?;
+        let proposal = build_remote_registry_staged_proposal(&approved, now);
+        store
+            .record_remote_registry_staged_proposal(proposal)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(
+            approved, entry,
+        ))
+    }
+
+    pub async fn reject_remote_registry_install_review(
+        &self,
+        review_id: String,
+        reviewed_by: String,
+        review_note: String,
+    ) -> Result<RemoteRegistryInstallReviewSnapshot> {
+        let store = self.remote_registry_review_store()?;
+        let review = store
+            .get_remote_registry_install_review(&review_id)
+            .await?
+            .ok_or_else(|| anyhow!("remote registry install review not found: {review_id}"))?;
+        if review.decision != InstallReviewDecision::Pending {
+            return Err(anyhow!("remote registry install review is not pending"));
+        }
+        let evidence = self
+            .latest_remote_registry_evidence(&review.registry_id)
+            .await?;
+        let entry = require_remote_catalog_entry(&evidence, &review.entry_id)?;
+        let rejected = reject_review_record(review, reviewed_by, review_note, now_rfc3339()?);
+        let rejected = store
+            .record_remote_registry_install_review(rejected)
+            .await?;
+        Ok(build_remote_registry_install_review_snapshot(
+            rejected, entry,
+        ))
+    }
+
+    pub async fn list_remote_registry_staged_proposals(
+        &self,
+    ) -> Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+        Ok(self
+            .remote_registry_review_store()?
+            .list_remote_registry_staged_proposals(RemoteRegistryStagedProposalQuery {
+                registry_id: None,
+                entry_id: None,
+                state: None,
+                limit: 500,
+            })
+            .await?
+            .into_iter()
+            .map(build_remote_registry_staged_proposal_snapshot)
+            .collect())
     }
 
     pub async fn list_skill_packages(&self) -> Result<Vec<SkillPackageSummarySnapshot>> {
@@ -678,6 +844,30 @@ where
             .executable_source_lifecycle_store_ref()
             .ok_or_else(|| anyhow!("executable source lifecycle store is not configured"))
     }
+
+    fn remote_registry_review_store(
+        &self,
+    ) -> Result<&dyn zen_agent_ports::RemoteRegistryReviewStorePort> {
+        self.runtime
+            .remote_registry_review_store_ref()
+            .ok_or_else(|| anyhow!("remote registry review store is not configured"))
+    }
+
+    async fn latest_remote_registry_evidence(
+        &self,
+        registry_id: &str,
+    ) -> Result<RemoteRegistryRefreshEvidence> {
+        self.runtime
+            .remote_registry_evidence_store_ref()
+            .ok_or_else(|| anyhow!("remote registry evidence store not configured"))?
+            .latest_remote_registry_refresh_evidence(registry_id)
+            .await?
+            .ok_or_else(|| {
+                anyhow!(
+                    "remote registry has no cached refresh evidence; run explicit refresh first"
+                )
+            })
+    }
 }
 
 fn operator_workspace_id() -> WorkspaceId {
@@ -696,6 +886,21 @@ fn authoring_diagnostics_by_skill_name(
             )
         })
         .collect()
+}
+
+fn require_remote_catalog_entry<'a>(
+    evidence: &'a RemoteRegistryRefreshEvidence,
+    entry_id: &str,
+) -> Result<&'a RemoteCatalogEntryManifestSnapshot> {
+    evidence
+        .entries
+        .iter()
+        .find(|entry| entry.entry_id == entry_id)
+        .ok_or_else(|| anyhow!("remote catalog entry not found: {entry_id}"))
+}
+
+fn now_rfc3339() -> Result<String> {
+    format_rfc3339(OffsetDateTime::now_utc())
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>

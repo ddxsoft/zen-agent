@@ -63,11 +63,12 @@ use zen_agent_ports::{
     HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -555,6 +556,18 @@ impl std::fmt::Debug for OptionalRemoteRegistryEvidenceStore {
     }
 }
 
+#[derive(Clone, Default)]
+struct OptionalRemoteRegistryReviewStore(Option<Arc<dyn RemoteRegistryReviewStorePort>>);
+
+impl std::fmt::Debug for OptionalRemoteRegistryReviewStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalRemoteRegistryReviewStore")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -619,6 +632,7 @@ pub struct SessionRuntimeAppService<
     hook_lifecycle_observer: OptionalHookLifecycleObserver,
     remote_registry_catalog: OptionalRemoteRegistryCatalog,
     remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
+    remote_registry_review_store: OptionalRemoteRegistryReviewStore,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -694,6 +708,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             hook_lifecycle_observer: OptionalHookLifecycleObserver::default(),
             remote_registry_catalog: OptionalRemoteRegistryCatalog::default(),
             remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore::default(),
+            remote_registry_review_store: OptionalRemoteRegistryReviewStore::default(),
         }
     }
 
@@ -767,6 +782,14 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         self
     }
 
+    pub fn with_remote_registry_review_store(
+        mut self,
+        store: Arc<dyn RemoteRegistryReviewStorePort>,
+    ) -> Self {
+        self.remote_registry_review_store = OptionalRemoteRegistryReviewStore(Some(store));
+        self
+    }
+
     pub(crate) fn disable_skill_package_for_test(&self, skill_name: impl Into<String>) {
         self.skill_attachment_policy_source
             .disable_for_test(skill_name);
@@ -816,6 +839,12 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self,
     ) -> Option<&dyn RemoteRegistryEvidenceStorePort> {
         self.remote_registry_evidence_store.0.as_deref()
+    }
+
+    pub(crate) fn remote_registry_review_store_ref(
+        &self,
+    ) -> Option<&dyn RemoteRegistryReviewStorePort> {
+        self.remote_registry_review_store.0.as_deref()
     }
 }
 
@@ -1501,7 +1530,9 @@ where
                 latest_refresh_reason_code: latest_refresh
                     .as_ref()
                     .map(|evidence| evidence.reason_code.clone()),
-                latest_refresh_entry_count: latest_refresh.as_ref().map(|evidence| evidence.entry_count),
+                latest_refresh_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.entry_count),
                 latest_refresh_blocked_entry_count: latest_refresh
                     .as_ref()
                     .map(|evidence| evidence.blocked_entry_count),

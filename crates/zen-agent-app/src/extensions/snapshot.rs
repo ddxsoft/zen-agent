@@ -46,6 +46,95 @@ pub struct RemoteRegistryRefreshSnapshot {
     pub refreshed_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteRegistrySourceOperatorSnapshot {
+    pub registry_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub index_url_summary: String,
+    pub trust_policy_ref: Option<String>,
+    pub credential_ref: Option<String>,
+    pub latest_refresh_reason_code: Option<String>,
+    pub latest_refresh_entry_count: usize,
+    pub latest_refresh_blocked_entry_count: usize,
+    pub redaction_marker: String,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteCatalogEntryOperatorSnapshot {
+    pub registry_id: String,
+    pub entry_id: String,
+    pub kind: String,
+    pub state: String,
+    pub name: String,
+    pub summary: String,
+    pub publisher: String,
+    pub version: String,
+    pub digest_algorithm: String,
+    pub digest: String,
+    pub license: String,
+    pub capability_declarations: Vec<String>,
+    pub required_credentials: Vec<String>,
+    pub required_transports: Vec<String>,
+    pub declared_tools: Vec<String>,
+    pub declared_resources: Vec<String>,
+    pub sandbox_projection: String,
+    pub approval_projection: String,
+    pub budget_projection: String,
+    pub compatibility_warnings: Vec<String>,
+    pub reason_code: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteRegistryInstallReviewSnapshot {
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub entry_kind: String,
+    pub entry_name: String,
+    pub entry_version: String,
+    pub publisher: String,
+    pub digest_algorithm: String,
+    pub digest: String,
+    pub license: String,
+    pub capability_declarations: Vec<String>,
+    pub required_credentials: Vec<String>,
+    pub required_transports: Vec<String>,
+    pub sandbox_projection: String,
+    pub approval_projection: String,
+    pub budget_projection: String,
+    pub compatibility_warnings: Vec<String>,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub stageable: bool,
+    pub decision: String,
+    pub reason_code: String,
+    pub reviewed_by: Option<String>,
+    pub review_note: Option<String>,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteRegistryStagedProposalSnapshot {
+    pub proposal_id: String,
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub source_digest_algorithm: String,
+    pub source_digest: String,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub state: String,
+    pub next_action: String,
+    pub created_at: String,
+    pub redaction_marker: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPackageStateSnapshot {
     pub skill_name: String,

@@ -30,10 +30,9 @@ use zen_agent_adapters::{
     local_skill_executable_registry_source_from_snapshot, normalize_mcp_catalog,
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
     FakeMcpToolOutput, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    LocalSkillExecutableToolExecutor, McpCatalogInput, McpStdioClient,
-    NativeAndLegacyToolExecutor, SqliteRuntimeStateStore, StaticCompatibilityCatalog,
-    StaticExtensionCatalog, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
-    StaticToolRegistry, StubChatModel,
+    LocalSkillExecutableToolExecutor, McpCatalogInput, McpStdioClient, NativeAndLegacyToolExecutor,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
+    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -1004,7 +1003,8 @@ pub async fn build_sqlite_backed_app_service_with_remote_registry_fixture_for_te
     )
     .with_external_source_trust_policy_store(Arc::new(store.clone()))
     .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog::default()))
-    .with_remote_registry_evidence_store(Arc::new(store.clone())))
+    .with_remote_registry_evidence_store(Arc::new(store.clone()))
+    .with_remote_registry_review_store(Arc::new(store.clone())))
 }
 
 pub async fn build_sqlite_backed_app_service_with_mcp_sources_for_test(

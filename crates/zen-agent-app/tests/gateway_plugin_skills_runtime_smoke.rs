@@ -12,6 +12,44 @@ use zen_agent_domain::{
 use zen_agent_ports::ChatModelPort;
 
 #[tokio::test]
+async fn remote_registry_review_snapshot_projects_governance_without_installing() -> Result<()> {
+    let db_url = temp_db_url("remote-registry-review");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
+
+    service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let before = service.list_visible_tools_for_model().await?.len();
+
+    let review = service
+        .extensions()
+        .open_remote_registry_install_review(
+            "registry.docs".to_owned(),
+            "skill.docs-search".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(review.registry_id, "registry.docs");
+    assert_eq!(review.entry_id, "skill.docs-search");
+    assert_eq!(review.decision, "pending");
+    assert_eq!(review.target_kind, "skill_package.import_candidate");
+    assert_eq!(review.sandbox_projection, "workspace_read");
+    assert_eq!(review.approval_projection, "operator_review");
+    assert_eq!(review.budget_projection, "low");
+    assert_eq!(review.redaction_marker, "names_only");
+    assert!(review.compatibility_warnings.is_empty());
+    assert_eq!(service.list_visible_tools_for_model().await?.len(), before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
 
@@ -36,6 +74,25 @@ async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<(
     assert!(!second.created_session);
     assert_eq!(first.session_id, second.session_id);
     Ok(())
+}
+
+fn temp_db_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "zen-agent-remote-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT","capability_declarations":["prompt_context"],"required_credentials":["credential.registry.docs"],"required_transports":["http"],"declared_sandbox_profile":"workspace_read","declared_approval_requirement":"operator_review","declared_budget_hint":"low"}]}"#,
+    )?;
+    Ok(index)
 }
 
 #[tokio::test]

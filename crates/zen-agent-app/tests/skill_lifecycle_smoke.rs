@@ -1,6 +1,100 @@
 use anyhow::Result;
 
 #[tokio::test]
+async fn approved_remote_registry_staged_proposal_review_creates_staged_proposal_only() -> Result<()>
+{
+    let db_url = temp_db_url("remote-registry-staged-proposal-approved");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
+    service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let before_tools = service.list_visible_tools_for_model().await?.len();
+
+    let review = service
+        .extensions()
+        .open_remote_registry_install_review(
+            "registry.docs".to_owned(),
+            "skill.docs-search".to_owned(),
+        )
+        .await?;
+    let approved = service
+        .extensions()
+        .approve_remote_registry_install_review(
+            review.review_id.clone(),
+            "operator:test".to_owned(),
+            "stage for later import".to_owned(),
+        )
+        .await?;
+    let proposals = service
+        .extensions()
+        .list_remote_registry_staged_proposals()
+        .await?;
+
+    assert_eq!(approved.decision, "approved_for_staging");
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].review_id, review.review_id);
+    assert_eq!(proposals[0].state, "staged");
+    assert_eq!(
+        service.list_visible_tools_for_model().await?.len(),
+        before_tools
+    );
+    assert!(service
+        .extensions()
+        .inspect_skill_package("skill.docs-search".to_owned())
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_remote_registry_staged_proposal_review_creates_no_staged_proposal() -> Result<()>
+{
+    let db_url = temp_db_url("remote-registry-staged-proposal-rejected");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
+    service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let review = service
+        .extensions()
+        .open_remote_registry_install_review(
+            "registry.docs".to_owned(),
+            "skill.docs-search".to_owned(),
+        )
+        .await?;
+
+    let rejected = service
+        .extensions()
+        .reject_remote_registry_install_review(
+            review.review_id,
+            "operator:test".to_owned(),
+            "not approved".to_owned(),
+        )
+        .await?;
+
+    assert_eq!(rejected.decision, "rejected");
+    assert!(service
+        .extensions()
+        .list_remote_registry_staged_proposals()
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn accepted_skill_candidate_imports_into_inactive_lifecycle_entry_and_can_activate(
 ) -> Result<()> {
     let app = zen_agent_app::build_sqlite_backed_app_service().await?;
@@ -333,4 +427,26 @@ async fn seed_and_activate_lifecycle_skill(
     .await?
     .expect("activated");
     Ok(imported)
+}
+
+fn temp_db_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-skill-lifecycle-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "zen-agent-remote-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT","capability_declarations":["prompt_context"],"required_credentials":["credential.registry.docs"],"required_transports":["http"],"declared_sandbox_profile":"workspace_read","declared_approval_requirement":"operator_review","declared_budget_hint":"low"}]}"#,
+    )?;
+    Ok(index)
 }
