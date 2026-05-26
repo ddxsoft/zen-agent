@@ -5,6 +5,7 @@ mod extensions;
 mod llm;
 mod mcp_catalog;
 mod mcp_config;
+mod mcp_protocol;
 mod mcp_stdio;
 mod policy;
 mod tools;
@@ -29,29 +30,37 @@ pub use mcp_catalog::{
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
 };
+pub use mcp_protocol::{
+    build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_json_rpc_frame,
+    encode_mcp_json_rpc_frame, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
+    map_mcp_resource_read_result as map_mcp_resource_read_result_for_test,
+    map_mcp_resources_list_result as map_mcp_resources_list_result_for_test,
+    map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,
+    map_mcp_tools_list_result as map_mcp_tools_list_result_for_test,
+};
 pub use mcp_stdio::{
-    decode_mcp_json_rpc_frame, encode_mcp_json_rpc_frame, FakeMcpResourceContent,
-    FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
+    FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
 };
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };
 pub use sqlite::SqliteRuntimeStateStore;
 pub use tools::{
-    apply_native_fs_edit, classify_glob_pattern as classify_glob_pattern_for_test,
-    classify_shell_command, classify_shell_command as classify_shell_command_for_test,
-    classify_workspace_path, classify_workspace_path as classify_workspace_path_for_test,
-    local_plugin_executable_registry_source_from_snapshot, apply_native_fs_patch,
+    apply_native_fs_edit, apply_native_fs_patch,
+    classify_glob_pattern as classify_glob_pattern_for_test, classify_shell_command,
+    classify_shell_command as classify_shell_command_for_test, classify_workspace_path,
+    classify_workspace_path as classify_workspace_path_for_test,
+    local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, parse_native_fs_patch,
-    preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff,
-    query_native_git_log, query_native_git_show, query_native_git_status,
-    BuiltinToolOutputCompactor, CompositeToolRegistry, LegacyCompatToolRegistry,
-    LegacyToolCompatibilityExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
-    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
-    NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
-    NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
-    PathSafetyClassification, ReadonlyGitQueryRecord, ShellCommandClassification,
-    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
+    preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff, query_native_git_log,
+    query_native_git_show, query_native_git_status, BuiltinToolOutputCompactor,
+    CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
+    LocalSkillExecutableToolExecutor, McpToolExecutor, NativeAndLegacyToolExecutor,
+    NativeFsEditApplyContext, NativeFsEditInput, NativeFsPatchApplyContext, NativeFsPatchInput,
+    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+    NativeToolExecutor, ParsedNativeFsPatch, PathSafetyClassification, ReadonlyGitQueryRecord,
+    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
+    ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {
