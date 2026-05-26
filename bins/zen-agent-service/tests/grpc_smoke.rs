@@ -223,6 +223,9 @@ async fn grpc_mcp_operator_lists_http_config_without_eager_connection() -> Resul
         .find(|server| server.server_id == "docs_http")
         .expect("docs_http listed");
     assert_eq!(docs.transport, "http");
+    assert_eq!(docs.endpoint_summary, "https://mcp.example.test");
+    assert_eq!(docs.network_egress_posture, "allowed");
+    assert_eq!(docs.tls_policy, "required");
     assert_eq!(docs.runtime_state, "enabled");
 
     let _ = shutdown_tx.send(());

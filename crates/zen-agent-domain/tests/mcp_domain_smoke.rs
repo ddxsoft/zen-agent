@@ -145,19 +145,10 @@ fn mcp_operator_reason_codes_are_stable() {
     assert_eq!(McpOperatorAction::Check.as_str(), "check");
 
     assert_eq!(McpOperatorServerRuntimeState::Enabled.as_str(), "enabled");
-    assert_eq!(
-        McpOperatorServerRuntimeState::Disabled.as_str(),
-        "disabled"
-    );
-    assert_eq!(
-        McpOperatorServerRuntimeState::Checking.as_str(),
-        "checking"
-    );
+    assert_eq!(McpOperatorServerRuntimeState::Disabled.as_str(), "disabled");
+    assert_eq!(McpOperatorServerRuntimeState::Checking.as_str(), "checking");
     assert_eq!(McpOperatorServerRuntimeState::Ready.as_str(), "ready");
-    assert_eq!(
-        McpOperatorServerRuntimeState::Degraded.as_str(),
-        "degraded"
-    );
+    assert_eq!(McpOperatorServerRuntimeState::Degraded.as_str(), "degraded");
     assert_eq!(McpOperatorServerRuntimeState::Blocked.as_str(), "blocked");
 
     assert_eq!(
@@ -310,6 +301,9 @@ fn mcp_operator_snapshot_includes_latest_check() {
         display_name: "Docs".to_owned(),
         enabled: true,
         transport: "stdio".to_owned(),
+        endpoint_summary: None,
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.config.ready".to_owned(),
         config_digest: "sha256:config".to_owned(),

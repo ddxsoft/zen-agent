@@ -24,7 +24,7 @@ use memory::workflow::retrieval::RecordingChatModel;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use zen_agent_adapters::{
     local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, normalize_mcp_catalog,
@@ -1128,10 +1128,11 @@ Use this fixture only for bounded local executable smoke tests.
             .list_skill_package_states(&build_bootstrap_workspace())
             .await?,
     );
-    let executable_sources = crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
-        extension_catalog.list_local_executable_sources().await?,
-        &states,
-    );
+    let executable_sources =
+        crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
+            extension_catalog.list_local_executable_sources().await?,
+            &states,
+        );
     let registry_sources = executable_sources
         .iter()
         .filter_map(local_plugin_executable_registry_source_from_snapshot)
@@ -1301,6 +1302,92 @@ pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(
         store.clone(),
         StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![catalog.source]),
         NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client(mcp_client.clone()),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        StaticExtensionCatalog::for_p5_m1(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        workspace_root,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_mcp_client(mcp_client))
+}
+
+pub async fn build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test(
+    workspace_root: PathBuf,
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-mcp-http-runtime-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let tool = zen_agent_ports::McpToolDescriptor {
+        name: "search_docs".to_owned(),
+        description: "Search docs".to_owned(),
+        input_schema_json: serde_json::json!({
+            "type": "object",
+            "required": ["query"],
+            "properties": { "query": { "type": "string" } }
+        })
+        .to_string(),
+        read_only: true,
+    };
+    let catalog = normalize_mcp_catalog(McpCatalogInput {
+        server_id: "docs_http".to_owned(),
+        display_name: "Docs HTTP".to_owned(),
+        transport: "http".to_owned(),
+        enabled: true,
+        connection_state: "ready".to_owned(),
+        trust_state: Some("trusted".to_owned()),
+        credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+        tools: vec![tool.clone()],
+        resources: Vec::new(),
+    })?;
+    let mcp_client: Arc<dyn McpClientPort> = Arc::new(McpStdioClient::fake_for_test_with_runtime(
+        "docs_http",
+        vec![tool],
+        Vec::new(),
+        Vec::new(),
+        vec![FakeMcpToolOutput {
+            raw_tool_name: "search_docs".to_owned(),
+            output_json: serde_json::json!({
+                "matches": [{ "title": "HTTP docs", "snippet": "hello from http docs" }]
+            })
+            .to_string(),
+        }],
+    ));
+    mcp_client
+        .initialize(zen_agent_ports::McpInitializeRequest {
+            server_id: "docs_http".to_owned(),
+        })
+        .await?;
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_2_m2_with_mcp_sources(vec![catalog.source]),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_mcp_client_and_transport_map(
+            mcp_client.clone(),
+            BTreeMap::from([("docs_http".to_owned(), "http".to_owned())]),
+        ),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),
         StubChatModel::default(),

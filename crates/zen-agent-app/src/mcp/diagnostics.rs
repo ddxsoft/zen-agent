@@ -14,6 +14,10 @@ use super::snapshot::{
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpCatalogDiagnosticsInput {
     pub server_id: String,
+    pub transport: Option<String>,
+    pub endpoint_summary: Option<String>,
+    pub network_egress_posture: Option<String>,
+    pub tls_policy: Option<String>,
     pub resource_count: u32,
     pub trust_state: Option<String>,
     pub read_only: bool,
@@ -68,6 +72,11 @@ pub fn build_mcp_tool_invoke_outcome_from_tool_output(
 
     Some(McpToolInvokeOutcomeSnapshot {
         server_id,
+        transport: value
+            .get("transport")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned),
         normalized_tool_name: tool_name.to_owned(),
         raw_tool_name: value
             .get("raw_tool_name")
@@ -206,6 +215,21 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
 
             McpServerDiagnosticsSnapshot {
                 server_id: server_id.clone(),
+                transport: latest_check
+                    .map(|check| check.transport.clone())
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| catalog.and_then(|catalog| catalog.transport.clone())),
+                endpoint_summary: latest_check
+                    .and_then(|check| check.endpoint_summary.clone())
+                    .or_else(|| catalog.and_then(|catalog| catalog.endpoint_summary.clone())),
+                network_egress_posture: latest_check
+                    .map(|check| check.network_egress_posture.clone())
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| catalog.and_then(|catalog| catalog.network_egress_posture.clone())),
+                tls_policy: latest_check
+                    .map(|check| check.tls_policy.clone())
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| catalog.and_then(|catalog| catalog.tls_policy.clone())),
                 connection_state,
                 catalog_state,
                 trust_state: catalog.and_then(|catalog| catalog.trust_state.clone()),
@@ -220,6 +244,15 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
                 latest_check_reason_code: latest_check.map(|check| check.reason_code.clone()),
                 latest_check_message: latest_check.map(|check| check.message.clone()),
                 latest_check_checked_at: latest_check.map(|check| check.checked_at.clone()),
+                latest_check_transport: latest_check
+                    .map(|check| check.transport.clone())
+                    .filter(|value| !value.is_empty()),
+                latest_check_network_egress_posture: latest_check
+                    .map(|check| check.network_egress_posture.clone())
+                    .filter(|value| !value.is_empty()),
+                latest_check_tls_policy: latest_check
+                    .map(|check| check.tls_policy.clone())
+                    .filter(|value| !value.is_empty()),
             }
         })
         .collect::<Vec<_>>();
@@ -268,16 +301,47 @@ fn parse_mcp_tool_name(tool_name: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use zen_agent_domain::{ToolBackend, ToolInputSchema, ToolPermissionLevel, ToolSpec};
+    use zen_agent_domain::{
+        McpServerCheckEvidence, ToolBackend, ToolInputSchema, ToolPermissionLevel, ToolSpec,
+    };
     use zen_agent_ports::ToolRegistryConflict;
 
     use super::{
         build_mcp_runtime_diagnostics_snapshot, build_mcp_runtime_diagnostics_snapshot_from_input,
-        McpCatalogDiagnosticsInput, McpRuntimeDiagnosticsInput,
+        build_mcp_tool_invoke_outcome_from_tool_output, McpCatalogDiagnosticsInput,
+        McpRuntimeDiagnosticsInput,
     };
 
     fn tool(name: &str) -> ToolSpec {
         ToolSpec::native(name, "Search docs", ToolInputSchema::object(vec![]))
+    }
+
+    fn http_check_evidence() -> McpServerCheckEvidence {
+        McpServerCheckEvidence {
+            evidence_id: "evidence-1".to_owned(),
+            workspace_id: "workspace".to_owned(),
+            server_id: "docs_http".to_owned(),
+            config_digest: "digest".to_owned(),
+            runtime_state: "ready".to_owned(),
+            reason_code: "mcp.operator.check.succeeded".to_owned(),
+            message: "HTTP MCP check succeeded".to_owned(),
+            credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+            trust_state: Some("trusted".to_owned()),
+            startup_result: "initialized".to_owned(),
+            timeout_ms: 5000,
+            tool_count: 1,
+            resource_count: 0,
+            degraded_resource_count: 0,
+            degraded_tool_count: 0,
+            transport: "http".to_owned(),
+            endpoint_summary: Some("https://mcp.example.test/rpc".to_owned()),
+            network_egress_posture: "policy_allowed".to_owned(),
+            tls_policy: "required".to_owned(),
+            response_byte_bound: 65536,
+            transport_error_category: None,
+            redaction_marker: "redacted".to_owned(),
+            checked_at: "2026-05-26T00:00:00Z".to_owned(),
+        }
     }
 
     #[test]
@@ -328,6 +392,10 @@ mod tests {
             conflicts: vec![],
             catalog_sources: vec![McpCatalogDiagnosticsInput {
                 server_id: "docs".to_owned(),
+                transport: None,
+                endpoint_summary: None,
+                network_egress_posture: None,
+                tls_policy: None,
                 resource_count: 2,
                 trust_state: Some("trusted".to_owned()),
                 read_only: true,
@@ -348,5 +416,79 @@ mod tests {
         assert_eq!(snapshot.servers[0].trust_state.as_deref(), Some("trusted"));
         assert!(snapshot.servers[0].read_only);
         assert_eq!(snapshot.servers[0].catalog_state, "catalog_visible");
+    }
+
+    #[test]
+    fn mcp_diagnostics_projects_transport_and_latest_check_network_evidence() {
+        let tool = tool("mcp.docs_http.search_docs")
+            .with_backend(ToolBackend::Mcp)
+            .with_permission_level(ToolPermissionLevel::Read);
+        let input = McpRuntimeDiagnosticsInput {
+            registered_tools: vec![tool],
+            conflicts: vec![],
+            catalog_sources: vec![McpCatalogDiagnosticsInput {
+                server_id: "docs_http".to_owned(),
+                transport: Some("http".to_owned()),
+                endpoint_summary: Some("https://mcp.example.test/rpc".to_owned()),
+                network_egress_posture: Some("policy_allowed".to_owned()),
+                tls_policy: Some("required".to_owned()),
+                resource_count: 0,
+                trust_state: Some("trusted".to_owned()),
+                read_only: true,
+                catalog_state: "catalog_visible".to_owned(),
+                connection_state: "ready".to_owned(),
+                degraded_reason: None,
+                degraded_reason_code: None,
+            }],
+            latest_server_checks: vec![http_check_evidence()],
+            latest_resource_read: None,
+            latest_tool_invoke: None,
+        };
+
+        let snapshot =
+            build_mcp_runtime_diagnostics_snapshot_from_input(input).expect("mcp diagnostics");
+        let server = &snapshot.servers[0];
+
+        assert_eq!(server.transport.as_deref(), Some("http"));
+        assert_eq!(
+            server.endpoint_summary.as_deref(),
+            Some("https://mcp.example.test/rpc")
+        );
+        assert_eq!(
+            server.network_egress_posture.as_deref(),
+            Some("policy_allowed")
+        );
+        assert_eq!(server.tls_policy.as_deref(), Some("required"));
+        assert_eq!(server.latest_check_transport.as_deref(), Some("http"));
+        assert_eq!(
+            server.latest_check_network_egress_posture.as_deref(),
+            Some("policy_allowed")
+        );
+        assert_eq!(server.latest_check_tls_policy.as_deref(), Some("required"));
+    }
+
+    #[test]
+    fn mcp_tool_invoke_outcome_extracts_transport_from_tool_output() {
+        let output_json = serde_json::json!({
+            "contract_kind": "mcp_tool_output",
+            "backend": "mcp",
+            "transport": "http",
+            "server_id": "docs_http",
+            "normalized_tool_name": "mcp.docs_http.search_docs",
+            "raw_tool_name": "search_docs",
+            "original_bytes": 42,
+            "returned_bytes": 42,
+            "truncated": false,
+            "output_json": { "matches": [] }
+        })
+        .to_string();
+
+        let invoke = build_mcp_tool_invoke_outcome_from_tool_output(
+            "mcp.docs_http.search_docs",
+            &output_json,
+        )
+        .expect("invoke outcome");
+
+        assert_eq!(invoke.transport.as_deref(), Some("http"));
     }
 }

@@ -735,6 +735,13 @@ message McpServerDiagnosticsSnapshot {
   string latest_check_reason_code = 11;
   string latest_check_message = 12;
   string latest_check_checked_at = 13;
+  string transport = 14;
+  string endpoint_summary = 15;
+  string network_egress_posture = 16;
+  string tls_policy = 17;
+  string latest_check_transport = 18;
+  string latest_check_network_egress_posture = 19;
+  string latest_check_tls_policy = 20;
 }
 
 message McpResourceReadOutcomeSnapshot {
@@ -746,6 +753,7 @@ message McpResourceReadOutcomeSnapshot {
   string reason_code = 6;
   uint32 original_bytes = 7;
   string truncation_reason_code = 8;
+  string transport = 9;
 }
 
 message McpToolInvokeOutcomeSnapshot {
@@ -758,6 +766,7 @@ message McpToolInvokeOutcomeSnapshot {
   string reason_code = 7;
   uint32 original_bytes = 8;
   string truncation_reason_code = 9;
+  string transport = 10;
 }
 
 message McpRuntimeDiagnosticsSnapshot {
@@ -788,6 +797,12 @@ message McpServerCheckEvidence {
   uint32 degraded_tool_count = 15;
   string redaction_marker = 16;
   string checked_at = 17;
+  string transport = 18;
+  string endpoint_summary = 19;
+  string network_egress_posture = 20;
+  string tls_policy = 21;
+  uint64 response_byte_bound = 22;
+  string transport_error_category = 23;
 }
 
 message McpServerOperatorSnapshot {
@@ -806,6 +821,9 @@ message McpServerOperatorSnapshot {
   repeated string allowed_resource_uri_prefixes = 13;
   optional McpServerCheckEvidence latest_check = 14;
   string next_action = 15;
+  string endpoint_summary = 16;
+  string network_egress_posture = 17;
+  string tls_policy = 18;
 }
 
 message ListMcpServersRequest {}

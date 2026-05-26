@@ -181,58 +181,57 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             transport_error_category,
             tool_count,
             resource_count,
-        ) =
-            match init_result {
-                Ok(status) => {
-                    let tools = mcp_client
-                        .list_tools(McpListToolsRequest {
-                            server_id: server_id.to_owned(),
-                        })
-                        .await;
-                    let resources = mcp_client
-                        .list_resources(McpListResourcesRequest {
-                            server_id: server_id.to_owned(),
-                        })
-                        .await;
-                    match (tools, resources) {
-                        (Ok(tools), Ok(resources)) => (
-                            McpOperatorServerRuntimeState::Ready,
-                            McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
-                            status.message,
-                            "initialized".to_owned(),
-                            None,
-                            tools.len() as u32,
-                            resources.len() as u32,
-                        ),
-                        (tools, resources) => (
-                            McpOperatorServerRuntimeState::Degraded,
-                            McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
-                            format!(
-                                "MCP catalog check failed after initialize: tools={} resources={}",
-                                error_message(tools.err()),
-                                error_message(resources.err())
-                            ),
-                            "initialized_catalog_degraded".to_owned(),
-                            None,
-                            0,
-                            0,
-                        ),
-                    }
-                }
-                Err(error) => {
-                    let (reason_code, transport_error_category) =
-                        classify_mcp_operator_transport_error(&error);
-                    (
+        ) = match init_result {
+            Ok(status) => {
+                let tools = mcp_client
+                    .list_tools(McpListToolsRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                let resources = mcp_client
+                    .list_resources(McpListResourcesRequest {
+                        server_id: server_id.to_owned(),
+                    })
+                    .await;
+                match (tools, resources) {
+                    (Ok(tools), Ok(resources)) => (
+                        McpOperatorServerRuntimeState::Ready,
+                        McpOperatorReasonCode::CheckSucceeded.as_str().to_owned(),
+                        status.message,
+                        "initialized".to_owned(),
+                        None,
+                        tools.len() as u32,
+                        resources.len() as u32,
+                    ),
+                    (tools, resources) => (
                         McpOperatorServerRuntimeState::Degraded,
-                        reason_code.as_str().to_owned(),
-                        format!("MCP initialize failed: {error}"),
-                        "failed".to_owned(),
-                        Some(transport_error_category),
+                        McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
+                        format!(
+                            "MCP catalog check failed after initialize: tools={} resources={}",
+                            error_message(tools.err()),
+                            error_message(resources.err())
+                        ),
+                        "initialized_catalog_degraded".to_owned(),
+                        None,
                         0,
                         0,
-                    )
+                    ),
                 }
-            };
+            }
+            Err(error) => {
+                let (reason_code, transport_error_category) =
+                    classify_mcp_operator_transport_error(&error);
+                (
+                    McpOperatorServerRuntimeState::Degraded,
+                    reason_code.as_str().to_owned(),
+                    format!("MCP initialize failed: {error}"),
+                    "failed".to_owned(),
+                    Some(transport_error_category),
+                    0,
+                    0,
+                )
+            }
+        };
 
         let evidence = self
             .build_mcp_check_evidence(
@@ -343,6 +342,12 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             display_name: config.display_name.clone(),
             enabled,
             transport: config.transport.clone(),
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
+            network_egress_posture: network_egress_posture(
+                config,
+                runtime_state_for_network(&runtime_state),
+            ),
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
             runtime_state,
             reason_code,
             config_digest: digest_mcp_config(config),
@@ -407,6 +412,14 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     }
 }
 
+fn runtime_state_for_network(runtime_state: &str) -> McpOperatorServerRuntimeState {
+    if runtime_state == McpOperatorServerRuntimeState::Blocked.as_str() {
+        McpOperatorServerRuntimeState::Blocked
+    } else {
+        McpOperatorServerRuntimeState::Enabled
+    }
+}
+
 fn snapshot_for_invalid_mcp_config(
     error: &McpOperatorConfigErrorInput,
 ) -> McpServerOperatorSnapshot {
@@ -415,6 +428,9 @@ fn snapshot_for_invalid_mcp_config(
         display_name: error.file_name.clone(),
         enabled: false,
         transport: "unknown".to_owned(),
+        endpoint_summary: None,
+        network_egress_posture: "not_applicable".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
         runtime_state: McpOperatorServerRuntimeState::Blocked.as_str().to_owned(),
         reason_code: if error.reason_code.is_empty() {
             McpOperatorReasonCode::ConfigInvalid.as_str().to_owned()
@@ -561,9 +577,7 @@ fn classify_mcp_operator_transport_error(error: &anyhow::Error) -> (McpOperatorR
             McpOperatorReasonCode::TransportTlsFailed,
             "tls_failed".to_owned(),
         )
-    } else if message.contains("json")
-        || message.contains("protocol")
-        || message.contains("result")
+    } else if message.contains("json") || message.contains("protocol") || message.contains("result")
     {
         (
             McpOperatorReasonCode::TransportProtocolInvalid,

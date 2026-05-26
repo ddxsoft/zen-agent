@@ -15,6 +15,10 @@ pub struct McpResourceReadSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerDiagnosticsSnapshot {
     pub server_id: String,
+    pub transport: Option<String>,
+    pub endpoint_summary: Option<String>,
+    pub network_egress_posture: Option<String>,
+    pub tls_policy: Option<String>,
     pub connection_state: String,
     pub catalog_state: String,
     pub trust_state: Option<String>,
@@ -27,11 +31,15 @@ pub struct McpServerDiagnosticsSnapshot {
     pub latest_check_reason_code: Option<String>,
     pub latest_check_message: Option<String>,
     pub latest_check_checked_at: Option<String>,
+    pub latest_check_transport: Option<String>,
+    pub latest_check_network_egress_posture: Option<String>,
+    pub latest_check_tls_policy: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpResourceReadOutcomeSnapshot {
     pub server_id: String,
+    pub transport: Option<String>,
     pub normalized_resource_uri: String,
     pub outcome: String,
     pub original_bytes: u32,
@@ -44,6 +52,7 @@ pub struct McpResourceReadOutcomeSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpToolInvokeOutcomeSnapshot {
     pub server_id: String,
+    pub transport: Option<String>,
     pub normalized_tool_name: String,
     pub raw_tool_name: String,
     pub outcome: String,

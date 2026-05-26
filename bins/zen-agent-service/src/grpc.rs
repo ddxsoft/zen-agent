@@ -350,10 +350,7 @@ impl ControlPlaneGrpc {
                 .filter(|mcp| mcp.transport == "http")
                 .map(|mcp| McpHttpServerConfig {
                     server_id: mcp.server_id.clone(),
-                    endpoint_url: mcp
-                        .endpoint_url
-                        .clone()
-                        .expect("validated http endpoint"),
+                    endpoint_url: mcp.endpoint_url.clone().expect("validated http endpoint"),
                     credential_ref: mcp.credential_ref.clone(),
                     header_ref_names: mcp.header_ref_names.clone(),
                     connect_timeout_secs: mcp.connect_timeout_secs,
@@ -391,11 +388,7 @@ impl ControlPlaneGrpc {
                     "http",
                     http_client.clone(),
                 )),
-                "sse" => routes.push(McpRoute::new(
-                    &config.server_id,
-                    "sse",
-                    sse_client.clone(),
-                )),
+                "sse" => routes.push(McpRoute::new(&config.server_id, "sse", sse_client.clone())),
                 _ => {}
             }
         }
@@ -4864,6 +4857,12 @@ fn map_mcp_server_check_evidence(
         degraded_tool_count: evidence.degraded_tool_count,
         redaction_marker: evidence.redaction_marker,
         checked_at: evidence.checked_at,
+        transport: evidence.transport,
+        endpoint_summary: evidence.endpoint_summary.unwrap_or_default(),
+        network_egress_posture: evidence.network_egress_posture,
+        tls_policy: evidence.tls_policy,
+        response_byte_bound: evidence.response_byte_bound,
+        transport_error_category: evidence.transport_error_category.unwrap_or_default(),
     }
 }
 
@@ -4875,6 +4874,9 @@ fn map_mcp_server_operator_snapshot(
         display_name: snapshot.display_name,
         enabled: snapshot.enabled,
         transport: snapshot.transport,
+        endpoint_summary: snapshot.endpoint_summary.unwrap_or_default(),
+        network_egress_posture: snapshot.network_egress_posture,
+        tls_policy: snapshot.tls_policy,
         runtime_state: snapshot.runtime_state,
         reason_code: snapshot.reason_code,
         config_digest: snapshot.config_digest,
@@ -5016,6 +5018,10 @@ fn map_mcp_runtime_diagnostics_snapshot(
             .into_iter()
             .map(|server| McpServerDiagnosticsSnapshot {
                 server_id: server.server_id,
+                transport: server.transport.unwrap_or_default(),
+                endpoint_summary: server.endpoint_summary.unwrap_or_default(),
+                network_egress_posture: server.network_egress_posture.unwrap_or_default(),
+                tls_policy: server.tls_policy.unwrap_or_default(),
                 connection_state: server.connection_state,
                 tool_count: server.tool_count,
                 resource_count: server.resource_count,
@@ -5028,11 +5034,17 @@ fn map_mcp_runtime_diagnostics_snapshot(
                 latest_check_reason_code: server.latest_check_reason_code.unwrap_or_default(),
                 latest_check_message: server.latest_check_message.unwrap_or_default(),
                 latest_check_checked_at: server.latest_check_checked_at.unwrap_or_default(),
+                latest_check_transport: server.latest_check_transport.unwrap_or_default(),
+                latest_check_network_egress_posture: server
+                    .latest_check_network_egress_posture
+                    .unwrap_or_default(),
+                latest_check_tls_policy: server.latest_check_tls_policy.unwrap_or_default(),
             })
             .collect(),
         latest_resource_read: snapshot.latest_resource_read.map(|read| {
             McpResourceReadOutcomeSnapshot {
                 server_id: read.server_id,
+                transport: read.transport.unwrap_or_default(),
                 normalized_resource_uri: read.normalized_resource_uri,
                 outcome: read.outcome,
                 returned_bytes: read.returned_bytes,
@@ -5045,6 +5057,7 @@ fn map_mcp_runtime_diagnostics_snapshot(
         latest_tool_invoke: snapshot.latest_tool_invoke.map(|invoke| {
             McpToolInvokeOutcomeSnapshot {
                 server_id: invoke.server_id,
+                transport: invoke.transport.unwrap_or_default(),
                 normalized_tool_name: invoke.normalized_tool_name,
                 raw_tool_name: invoke.raw_tool_name,
                 outcome: invoke.outcome,

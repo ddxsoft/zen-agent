@@ -158,12 +158,21 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         degraded_tool_count: 0,
         redaction_marker: "credential_refs_only".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        transport: "stdio".to_owned(),
+        endpoint_summary: String::new(),
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: String::new(),
     };
     let server = McpServerOperatorSnapshot {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
         enabled: true,
         transport: "stdio".to_owned(),
+        endpoint_summary: String::new(),
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.check.succeeded".to_owned(),
         config_digest: "sha256:docs".to_owned(),
@@ -1337,6 +1346,10 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
             conflict_count: 0,
             servers: vec![zen_agent_proto::control::McpServerDiagnosticsSnapshot {
                 server_id: "docs".to_owned(),
+                transport: "http".to_owned(),
+                endpoint_summary: "https://mcp.example.test/rpc".to_owned(),
+                network_egress_posture: "policy_allowed".to_owned(),
+                tls_policy: "required".to_owned(),
                 connection_state: "catalog_visible".to_owned(),
                 tool_count: 1,
                 resource_count: 0,
@@ -1349,10 +1362,14 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 latest_check_reason_code: String::new(),
                 latest_check_message: String::new(),
                 latest_check_checked_at: String::new(),
+                latest_check_transport: "http".to_owned(),
+                latest_check_network_egress_posture: "policy_allowed".to_owned(),
+                latest_check_tls_policy: "required".to_owned(),
             }],
             latest_resource_read: None,
             latest_tool_invoke: Some(zen_agent_proto::control::McpToolInvokeOutcomeSnapshot {
                 server_id: "docs".to_owned(),
+                transport: "http".to_owned(),
                 normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                 raw_tool_name: "search_docs".to_owned(),
                 outcome: "SUCCEEDED".to_owned(),
@@ -1386,15 +1403,53 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
     let mcp = tool_diagnostics.mcp_runtime.expect("mcp runtime");
     let server = &mcp.servers[0];
     assert_eq!(server.server_id, "docs");
+    assert_eq!(server.transport, "http");
+    assert_eq!(server.tls_policy, "required");
     assert_eq!(server.catalog_state, "catalog_visible");
     assert_eq!(server.trust_state, "trusted");
     assert!(server.read_only);
     assert_eq!(server.reason_code, "");
     let invoke = mcp.latest_tool_invoke.expect("mcp invoke");
+    assert_eq!(invoke.transport, "http");
     assert_eq!(invoke.original_bytes, 128);
     assert_eq!(invoke.reason_code, "mcp.tool.invoke_succeeded");
     assert_eq!(invoke.truncation_reason_code, "");
     assert_eq!(reply.latest_policy_tool_toolset, "filesystem");
+}
+
+#[test]
+fn proto_mcp_check_evidence_preserves_transport_fields() {
+    let evidence = zen_agent_proto::control::McpServerCheckEvidence {
+        evidence_id: "evidence-1".to_owned(),
+        workspace_id: "workspace".to_owned(),
+        server_id: "docs_http".to_owned(),
+        config_digest: "digest".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "HTTP MCP check succeeded".to_owned(),
+        credential_refs: vec!["env:DOCS_TOKEN".to_owned()],
+        trust_state: "trusted".to_owned(),
+        startup_result: "initialized".to_owned(),
+        timeout_ms: 5000,
+        tool_count: 1,
+        resource_count: 0,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        redaction_marker: "credential_refs_only".to_owned(),
+        checked_at: "2026-05-26T00:00:00Z".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_summary: "https://mcp.example.test/rpc".to_owned(),
+        network_egress_posture: "policy_allowed".to_owned(),
+        tls_policy: "required".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: String::new(),
+    };
+
+    assert_eq!(evidence.transport, "http");
+    assert_eq!(evidence.endpoint_summary, "https://mcp.example.test/rpc");
+    assert_eq!(evidence.network_egress_posture, "policy_allowed");
+    assert_eq!(evidence.tls_policy, "required");
+    assert_eq!(evidence.response_byte_bound, 65536);
 }
 
 #[test]

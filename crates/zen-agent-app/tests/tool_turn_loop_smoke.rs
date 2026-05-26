@@ -863,3 +863,45 @@ async fn mcp_tool_execution_uses_policy_sandbox_budget_and_executor() -> Result<
     assert!(kinds.contains(&"BudgetCharged"));
     Ok(())
 }
+
+#[tokio::test]
+async fn mcp_transport_tool_call_records_http_transport_evidence() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_fake_http_mcp_runtime_for_test(
+            unique_workspace("mcp-http-runtime")?,
+        )
+        .await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(
+            started.session_id.clone(),
+            "tool:mcp.docs_http.search_docs {\"query\":\"hello\"}".to_owned(),
+        )
+        .await?;
+    let tool_calls = service
+        .task()
+        .list_task_tool_calls(reply.task_id.clone())
+        .await?;
+    let output: serde_json::Value =
+        serde_json::from_str(tool_calls[0].output_json.as_deref().unwrap_or_default())?;
+
+    assert_eq!(reply.task_lifecycle_state, "COMPLETED");
+    assert_eq!(tool_calls[0].tool_name, "mcp.docs_http.search_docs");
+    assert_eq!(tool_calls[0].lifecycle_state, "SUCCEEDED");
+    assert_eq!(output["contract_kind"], "mcp_tool_output");
+    assert_eq!(output["backend"], "mcp");
+    assert_eq!(output["transport"], "http");
+
+    let session = service
+        .inspect_session(started.session_id.clone(), 0, 50)
+        .await?;
+    let invoke = session
+        .tool_diagnostics
+        .and_then(|diagnostics| diagnostics.mcp_runtime)
+        .and_then(|mcp| mcp.latest_tool_invoke)
+        .expect("latest mcp invoke");
+    assert_eq!(invoke.normalized_tool_name, "mcp.docs_http.search_docs");
+    assert_eq!(invoke.raw_tool_name, "search_docs");
+    Ok(())
+}
