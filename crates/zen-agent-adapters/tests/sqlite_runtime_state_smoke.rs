@@ -4,8 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState,
-    RemoteRegistryRefreshEvidence, RemoteRegistryTransport, RuntimeEventId, RuntimeEventKind,
+    InstallReviewDecision, RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot,
+    RemoteCatalogEntryState, RemoteRegistryInstallReviewRecord, RemoteRegistryRefreshEvidence,
+    RemoteRegistryStagedInstallProposal, RemoteRegistryTransport, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
@@ -80,6 +81,53 @@ async fn sqlite_stores_remote_registry_evidence_refresh() -> Result<()> {
     assert_eq!(latest.evidence_id, evidence.evidence_id);
     assert_eq!(listed.len(), 1);
     assert!(!serde_json::to_string(&latest)?.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_stores_remote_registry_reviews_and_staged_proposals() -> Result<()> {
+    use zen_agent_ports::{
+        RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
+    };
+
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("remote-registry-review"))
+            .await?;
+    let review = fake_remote_registry_install_review();
+    let proposal = fake_remote_registry_staged_proposal(&review);
+
+    store
+        .record_remote_registry_install_review(review.clone())
+        .await?;
+    store
+        .record_remote_registry_staged_proposal(proposal.clone())
+        .await?;
+
+    let loaded = store
+        .get_remote_registry_install_review(&review.review_id)
+        .await?
+        .expect("review");
+    let reviews = store
+        .list_remote_registry_install_reviews(RemoteRegistryReviewQuery {
+            registry_id: Some(review.registry_id.clone()),
+            entry_id: Some(review.entry_id.clone()),
+            decision: Some("pending".to_owned()),
+            limit: 10,
+        })
+        .await?;
+    let proposals = store
+        .list_remote_registry_staged_proposals(RemoteRegistryStagedProposalQuery {
+            registry_id: Some(proposal.registry_id.clone()),
+            entry_id: None,
+            state: Some("staged".to_owned()),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(loaded.review_id, review.review_id);
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(proposals.len(), 1);
+    assert!(!serde_json::to_string(&(loaded, proposals))?.contains("sk-live-secret"));
     Ok(())
 }
 
@@ -162,5 +210,48 @@ fn fake_remote_registry_refresh_evidence() -> RemoteRegistryRefreshEvidence {
             created_at: Some("2026-05-26T00:00:00Z".to_owned()),
             updated_at: Some("2026-05-26T00:00:00Z".to_owned()),
         }],
+    }
+}
+
+fn fake_remote_registry_install_review() -> RemoteRegistryInstallReviewRecord {
+    RemoteRegistryInstallReviewRecord {
+        review_id: "review.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        entry_id: "skill.docs-search".to_owned(),
+        entry_kind: "skill_package".to_owned(),
+        entry_name: "Docs Search".to_owned(),
+        entry_version: "1.0.0".to_owned(),
+        entry_digest_algorithm: "sha256".to_owned(),
+        entry_digest: "0123456789abcdef".repeat(4),
+        decision: InstallReviewDecision::Pending,
+        target_kind: "skill_package.import_candidate".to_owned(),
+        target_summary: "stage inactive skill package import candidate".to_owned(),
+        reviewed_by: None,
+        review_note: None,
+        reason_code: "remote_registry.review.pending".to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        decided_at: None,
+        expires_at: Some("2026-05-27T00:00:00Z".to_owned()),
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
+fn fake_remote_registry_staged_proposal(
+    review: &RemoteRegistryInstallReviewRecord,
+) -> RemoteRegistryStagedInstallProposal {
+    RemoteRegistryStagedInstallProposal {
+        proposal_id: "proposal.registry.docs.1".to_owned(),
+        review_id: review.review_id.clone(),
+        registry_id: review.registry_id.clone(),
+        entry_id: review.entry_id.clone(),
+        source_digest_algorithm: review.entry_digest_algorithm.clone(),
+        source_digest: review.entry_digest.clone(),
+        target_kind: review.target_kind.clone(),
+        target_summary: review.target_summary.clone(),
+        state: "staged".to_owned(),
+        next_action: "Inspect and consume through a future explicit local import workflow."
+            .to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        redaction_marker: "names_only".to_owned(),
     }
 }

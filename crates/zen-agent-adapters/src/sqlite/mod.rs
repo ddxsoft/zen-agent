@@ -14,6 +14,7 @@ mod memory_store;
 mod profile_store;
 mod provider_profile_store;
 mod remote_registry_evidence_store;
+mod remote_registry_review_store;
 mod runtime_event_store;
 mod schema;
 mod session_store;

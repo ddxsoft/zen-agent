@@ -83,6 +83,56 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS remote_registry_install_reviews (
+            review_id TEXT PRIMARY KEY,
+            registry_id TEXT NOT NULL,
+            entry_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            decided_at TEXT
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_remote_registry_install_reviews_registry_entry
+        ON remote_registry_install_reviews(registry_id, entry_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS remote_registry_staged_proposals (
+            proposal_id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL,
+            registry_id TEXT NOT NULL,
+            entry_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_remote_registry_staged_proposals_registry_entry
+        ON remote_registry_staged_proposals(registry_id, entry_id, created_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
