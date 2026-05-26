@@ -81,10 +81,16 @@ impl McpOperatorStorePort for SqliteRuntimeStateStore {
                 resource_count,
                 degraded_resource_count,
                 degraded_tool_count,
+                transport,
+                endpoint_summary,
+                network_egress_posture,
+                tls_policy,
+                response_byte_bound,
+                transport_error_category,
                 redaction_marker,
                 checked_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
             "#,
         )
         .bind(evidence.evidence_id)
@@ -102,6 +108,12 @@ impl McpOperatorStorePort for SqliteRuntimeStateStore {
         .bind(evidence.resource_count as i64)
         .bind(evidence.degraded_resource_count as i64)
         .bind(evidence.degraded_tool_count as i64)
+        .bind(evidence.transport)
+        .bind(evidence.endpoint_summary)
+        .bind(evidence.network_egress_posture)
+        .bind(evidence.tls_policy)
+        .bind(evidence.response_byte_bound as i64)
+        .bind(evidence.transport_error_category)
         .bind(evidence.redaction_marker)
         .bind(evidence.checked_at)
         .execute(&self.pool)
@@ -133,6 +145,12 @@ impl McpOperatorStorePort for SqliteRuntimeStateStore {
                 resource_count,
                 degraded_resource_count,
                 degraded_tool_count,
+                transport,
+                endpoint_summary,
+                network_egress_posture,
+                tls_policy,
+                response_byte_bound,
+                transport_error_category,
                 redaction_marker,
                 checked_at
             FROM mcp_server_check_evidence
@@ -177,6 +195,12 @@ fn map_check_evidence_row(row: sqlx::sqlite::SqliteRow) -> Result<McpServerCheck
         resource_count: row.get::<i64, _>("resource_count") as u32,
         degraded_resource_count: row.get::<i64, _>("degraded_resource_count") as u32,
         degraded_tool_count: row.get::<i64, _>("degraded_tool_count") as u32,
+        transport: row.get("transport"),
+        endpoint_summary: row.get("endpoint_summary"),
+        network_egress_posture: row.get("network_egress_posture"),
+        tls_policy: row.get("tls_policy"),
+        response_byte_bound: row.get::<i64, _>("response_byte_bound") as u64,
+        transport_error_category: row.get("transport_error_category"),
         redaction_marker: row.get("redaction_marker"),
         checked_at: row.get("checked_at"),
     })

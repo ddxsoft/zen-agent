@@ -419,12 +419,60 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             resource_count INTEGER NOT NULL,
             degraded_resource_count INTEGER NOT NULL,
             degraded_tool_count INTEGER NOT NULL,
+            transport TEXT NOT NULL DEFAULT 'stdio',
+            endpoint_summary TEXT,
+            network_egress_posture TEXT NOT NULL DEFAULT 'not_required',
+            tls_policy TEXT NOT NULL DEFAULT 'not_applicable',
+            response_byte_bound INTEGER NOT NULL DEFAULT 0,
+            transport_error_category TEXT,
             redaction_marker TEXT NOT NULL,
             checked_at TEXT NOT NULL
         );
         "#,
     )
     .execute(pool)
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "transport",
+        "TEXT NOT NULL DEFAULT 'stdio'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "endpoint_summary",
+        "TEXT",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "network_egress_posture",
+        "TEXT NOT NULL DEFAULT 'not_required'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "tls_policy",
+        "TEXT NOT NULL DEFAULT 'not_applicable'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "response_byte_bound",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "mcp_server_check_evidence",
+        "transport_error_category",
+        "TEXT",
+    )
     .await?;
 
     sqlx::query(

@@ -48,6 +48,15 @@ async fn sqlite_mcp_operator_store_round_trips_override_and_latest_check() -> Re
         .expect("latest check");
     assert_eq!(latest.evidence_id, "check-2");
     assert_eq!(latest.credential_refs, vec!["DOCS_TOKEN"]);
+    assert_eq!(latest.transport, "http");
+    assert_eq!(
+        latest.endpoint_summary.as_deref(),
+        Some("https://mcp.example.test")
+    );
+    assert_eq!(latest.network_egress_posture, "allowed");
+    assert_eq!(latest.tls_policy, "required");
+    assert_eq!(latest.response_byte_bound, 65536);
+    assert_eq!(latest.transport_error_category, None);
 
     let rendered = serde_json::to_string(&latest)?;
     assert!(rendered.contains("DOCS_TOKEN"));
@@ -72,6 +81,12 @@ fn check_evidence(evidence_id: &str, checked_at: &str) -> McpServerCheckEvidence
         resource_count: 2,
         degraded_resource_count: 0,
         degraded_tool_count: 0,
+        transport: "http".to_owned(),
+        endpoint_summary: Some("https://mcp.example.test".to_owned()),
+        network_egress_posture: "allowed".to_owned(),
+        tls_policy: "required".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         checked_at: checked_at.to_owned(),
     }

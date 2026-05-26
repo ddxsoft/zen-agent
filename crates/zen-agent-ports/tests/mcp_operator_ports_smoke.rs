@@ -136,6 +136,12 @@ fn evidence(id: &str) -> McpServerCheckEvidence {
         resource_count: 1,
         degraded_resource_count: 0,
         degraded_tool_count: 0,
+        transport: "http".to_owned(),
+        endpoint_summary: Some("https://mcp.example.test".to_owned()),
+        network_egress_posture: "allowed".to_owned(),
+        tls_policy: "required".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         checked_at: match id {
             "one" => "2026-05-25T00:00:01Z".to_owned(),
