@@ -33,13 +33,16 @@ use zen_agent_proto::control::{
     GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest, InspectSkillPackageRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
     ListMcpServersRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
-    ResetProfileFactsRequest, RespondApprovalRequest, ResumeSessionRequest,
-    ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
+    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeSessionRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
@@ -263,6 +266,109 @@ async fn grpc_mcp_operator_disable_enable_round_trips_state() -> Result<()> {
         .expect("server");
     assert!(!disabled.enabled);
     assert_eq!(disabled.runtime_state, "disabled");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_remote_registry_review_approves_staged_proposal_only() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_remote_registry_service().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let listed = client
+        .list_remote_registries(ListRemoteRegistriesRequest {})
+        .await?
+        .into_inner();
+    let registry = listed
+        .registries
+        .iter()
+        .find(|registry| registry.registry_id == "registry.docs")
+        .expect("registry.docs");
+    assert_eq!(registry.transport, "file");
+    assert_eq!(registry.redaction_marker, "names_only");
+
+    let inspected = client
+        .inspect_remote_registry(InspectRemoteRegistryRequest {
+            registry_id: "registry.docs".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .registry
+        .expect("registry");
+    assert_eq!(inspected.registry_id, "registry.docs");
+
+    let refresh = client
+        .refresh_remote_registry(RefreshRemoteRegistryRequest {
+            registry_id: "registry.docs".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .refresh
+        .expect("refresh");
+    assert_eq!(refresh.reason_code, "remote_registry.refresh.succeeded");
+    assert_eq!(refresh.entry_count, 1);
+
+    let catalog = client
+        .list_remote_catalog_entries(ListRemoteCatalogEntriesRequest {
+            registry_id: "registry.docs".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let entry = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.entry_id == "skill.docs-search")
+        .expect("catalog entry");
+    assert_eq!(entry.reason_code, "remote_registry.entry.review_required");
+    assert_eq!(entry.redaction_marker, "names_only");
+
+    let inspected_entry = client
+        .inspect_remote_catalog_entry(InspectRemoteCatalogEntryRequest {
+            registry_id: "registry.docs".to_owned(),
+            entry_id: "skill.docs-search".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("entry");
+    assert_eq!(inspected_entry.name, "Docs Search");
+
+    let review = client
+        .review_remote_catalog_entry(ReviewRemoteCatalogEntryRequest {
+            registry_id: "registry.docs".to_owned(),
+            entry_id: "skill.docs-search".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .review
+        .expect("review");
+    assert_eq!(review.decision, "pending");
+    assert_eq!(review.target_kind, "skill_package.import_candidate");
+    assert_eq!(review.redaction_marker, "names_only");
+
+    let approved = client
+        .approve_remote_registry_review(
+            zen_agent_proto::control::ApproveRemoteRegistryReviewRequest {
+                review_id: review.review_id,
+                reviewed_by: "operator:test".to_owned(),
+                review_note: "stage only".to_owned(),
+            },
+        )
+        .await?
+        .into_inner()
+        .review
+        .expect("approved review");
+    assert_eq!(approved.decision, "approved_for_staging");
+
+    let proposals = client
+        .list_remote_registry_staged_proposals(ListRemoteRegistryStagedProposalsRequest {})
+        .await?
+        .into_inner();
+    assert_eq!(proposals.proposals.len(), 1);
+    assert_eq!(proposals.proposals[0].entry_id, "skill.docs-search");
+    assert_eq!(proposals.proposals[0].state, "staged");
 
     let _ = shutdown_tx.send(());
     server_task.await??;
@@ -3942,6 +4048,52 @@ read_only = true
     spawn_service_with_resolved_config(config).await
 }
 
+async fn spawn_remote_registry_service() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-registry-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let index = write_remote_registry_fixture_index()?;
+    let registry_dir = layout.profile_dir.join("remote-registries");
+    std::fs::create_dir_all(&registry_dir)?;
+    std::fs::write(
+        registry_dir.join("docs.json"),
+        format!(
+            r#"{{
+  "registry_id":"registry.docs",
+  "display_name":"Docs Registry",
+  "enabled":true,
+  "transport":"file",
+  "index_url":"{}",
+  "trust_policy_ref":"trust.registry.docs",
+  "credential_ref":"credential.registry.docs",
+  "allowed_publishers":["docs-team"],
+  "allowed_entry_kinds":["skill_package"],
+  "allowed_licenses":["MIT"],
+  "required_digest_algorithm":"sha256",
+  "max_index_bytes":524288,
+  "max_entries":10,
+  "request_timeout_secs":10,
+  "require_https":true,
+  "review_required":true
+}}"#,
+            index.to_string_lossy().replace('\\', "\\\\")
+        ),
+    )?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    spawn_service_with_resolved_config(config).await
+}
+
 async fn spawn_mcp_operator_service_with_http_config() -> Result<(
     String,
     oneshot::Sender<()>,
@@ -3981,6 +4133,20 @@ read_only = true
 "#,
     )?;
     spawn_service_with_resolved_config(config).await
+}
+
+fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "zen-agent-grpc-remote-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT","capability_declarations":["prompt_context"],"required_credentials":["credential.registry.docs"],"required_transports":["http"],"declared_sandbox_profile":"workspace_read","declared_approval_requirement":"operator_review","declared_budget_hint":"low"}]}"#,
+    )?;
+    Ok(index)
 }
 
 async fn spawn_executable_lifecycle_service() -> Result<(

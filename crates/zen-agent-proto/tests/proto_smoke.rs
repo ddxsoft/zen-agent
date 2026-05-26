@@ -27,13 +27,19 @@ use zen_agent_proto::control::{
     ListLearningIntentsReply, ListLearningIntentsRequest, ListMcpServersReply,
     ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply,
     ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
-    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
-    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
-    ReadinessSummarySnapshot, RespondApprovalReply, ResumeSessionReply, ResumeSessionRequest,
-    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewSkillCandidateReply,
+    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
+    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeSessionReply,
+    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
+    ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply,
     ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
     ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
@@ -213,6 +219,124 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         checked.evidence.as_ref().expect("evidence").reason_code,
         "mcp.operator.check.succeeded"
     );
+}
+
+#[test]
+fn proto_exposes_remote_registry_review_contract() {
+    let _ = std::any::type_name::<ListRemoteRegistriesRequest>();
+    let _ = std::any::type_name::<ListRemoteCatalogEntriesRequest>();
+    let _ = std::any::type_name::<ReviewRemoteCatalogEntryRequest>();
+    let _ = std::any::type_name::<ListRemoteRegistryStagedProposalsRequest>();
+    let registry = RemoteRegistrySourceOperatorSnapshot {
+        registry_id: "registry.docs".to_owned(),
+        display_name: "Docs Registry".to_owned(),
+        enabled: true,
+        transport: "file".to_owned(),
+        index_url_summary: "file://registry-index.json".to_owned(),
+        trust_policy_ref: Some("trust.registry.docs".to_owned()),
+        credential_ref: Some("credential.registry.docs".to_owned()),
+        latest_refresh_reason_code: Some("remote_registry.refresh.succeeded".to_owned()),
+        latest_refresh_entry_count: 1,
+        latest_refresh_blocked_entry_count: 0,
+        redaction_marker: "names_only".to_owned(),
+        next_action: Some("Review catalog entries.".to_owned()),
+    };
+    let entry = RemoteCatalogEntryOperatorSnapshot {
+        registry_id: "registry.docs".to_owned(),
+        entry_id: "skill.docs-search".to_owned(),
+        kind: "skill_package".to_owned(),
+        state: "review_required".to_owned(),
+        name: "Docs Search".to_owned(),
+        summary: "Search docs.".to_owned(),
+        publisher: "docs-team".to_owned(),
+        version: "1.0.0".to_owned(),
+        digest_algorithm: "sha256".to_owned(),
+        digest: "0123456789abcdef".repeat(4),
+        license: "MIT".to_owned(),
+        capability_declarations: vec!["docs.search".to_owned()],
+        required_credentials: vec!["credential.registry.docs".to_owned()],
+        required_transports: vec!["file".to_owned()],
+        declared_tools: vec!["skill.docs-search".to_owned()],
+        declared_resources: vec![],
+        sandbox_projection: "workspace_read".to_owned(),
+        approval_projection: "operator_review".to_owned(),
+        budget_projection: "low".to_owned(),
+        compatibility_warnings: vec![],
+        reason_code: "remote_registry.entry.review_required".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+    let review = RemoteRegistryInstallReviewSnapshot {
+        review_id: "review.registry.docs.skill.docs-search".to_owned(),
+        registry_id: entry.registry_id.clone(),
+        entry_id: entry.entry_id.clone(),
+        entry_kind: entry.kind.clone(),
+        entry_name: entry.name.clone(),
+        entry_version: entry.version.clone(),
+        publisher: entry.publisher.clone(),
+        digest_algorithm: entry.digest_algorithm.clone(),
+        digest: entry.digest.clone(),
+        license: entry.license.clone(),
+        capability_declarations: entry.capability_declarations.clone(),
+        required_credentials: entry.required_credentials.clone(),
+        required_transports: entry.required_transports.clone(),
+        sandbox_projection: entry.sandbox_projection.clone(),
+        approval_projection: entry.approval_projection.clone(),
+        budget_projection: entry.budget_projection.clone(),
+        compatibility_warnings: entry.compatibility_warnings.clone(),
+        target_kind: "skill_package.import_candidate".to_owned(),
+        target_summary: "stage inactive skill package import candidate".to_owned(),
+        stageable: true,
+        decision: "pending".to_owned(),
+        reason_code: "remote_registry.review.pending".to_owned(),
+        reviewed_by: None,
+        review_note: None,
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        decided_at: None,
+        redaction_marker: "names_only".to_owned(),
+    };
+    let proposal = RemoteRegistryStagedProposalSnapshot {
+        proposal_id: "proposal.registry.docs.skill.docs-search".to_owned(),
+        review_id: review.review_id.clone(),
+        registry_id: review.registry_id.clone(),
+        entry_id: review.entry_id.clone(),
+        source_digest_algorithm: review.digest_algorithm.clone(),
+        source_digest: review.digest.clone(),
+        target_kind: review.target_kind.clone(),
+        target_summary: review.target_summary.clone(),
+        state: "staged".to_owned(),
+        next_action: "Inspect and consume through a future explicit local import workflow."
+            .to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    let registries = ListRemoteRegistriesReply {
+        registries: vec![registry],
+    };
+    let entries = ListRemoteCatalogEntriesReply {
+        entries: vec![entry],
+    };
+    let opened = ReviewRemoteCatalogEntryReply {
+        review: Some(review.clone()),
+    };
+    let approved = RemoteRegistryReviewReply {
+        review: Some(RemoteRegistryInstallReviewSnapshot {
+            decision: "approved_for_staging".to_owned(),
+            ..review
+        }),
+    };
+    let proposals = ListRemoteRegistryStagedProposalsReply {
+        proposals: vec![proposal],
+    };
+
+    assert_eq!(registries.registries[0].registry_id, "registry.docs");
+    assert_eq!(entries.entries[0].redaction_marker, "names_only");
+    assert_eq!(opened.review.as_ref().expect("review").decision, "pending");
+    assert_eq!(
+        approved.review.as_ref().expect("review").decision,
+        "approved_for_staging"
+    );
+    assert_eq!(proposals.proposals[0].state, "staged");
 }
 
 #[test]

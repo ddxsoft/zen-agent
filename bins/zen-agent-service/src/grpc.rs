@@ -15,10 +15,11 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    load_mcp_server_configs_from_dir, CredentialDefinition, FilesystemSkillCatalog,
-    LocalCredentialPool, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
-    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
-    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
+    load_mcp_server_configs_from_dir, CredentialDefinition, FileRemoteRegistryCatalog,
+    FilesystemSkillCatalog, LocalCredentialPool, McpClientRouter, McpHttpClient,
+    McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
+    McpStdioServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
@@ -59,7 +60,7 @@ use zen_agent_proto::control::{
     task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
-    ApproveChannelBindingReply, ApproveChannelBindingRequest,
+    ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
@@ -98,8 +99,10 @@ use zen_agent_proto::control::{
     GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
-    InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
-    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
+    InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply, InspectRemoteRegistryRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -117,31 +120,38 @@ use zen_agent_proto::control::{
     ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
     ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
     ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListScheduleIntentsReply, ListScheduleIntentsRequest, ListScheduledAutomationRunsReply,
-    ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListSkillPackagesReply, ListSkillPackagesRequest, ListSkillRegistryEntriesReply,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply, ListStewardshipGoalsRequest,
-    ListTasksReply, ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest,
-    LocalEcosystemSnapshot, ManualResumeFollowUpReply, ManualResumeFollowUpRequest,
-    McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot, McpServerCheckEvidence,
-    McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot,
-    MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot, ModelDescriptor,
-    PauseRecurringTriggerReply, PauseRecurringTriggerRequest, PollChannelTransportReply,
-    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListRemoteRegistryStagedProposalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
+    ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
+    ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
+    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot, ManualResumeFollowUpReply,
+    ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
+    McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
-    RebindChannelThreadRequest, RejectChannelBindingReply, RejectChannelBindingRequest,
-    RememberedApprovalDecisionSnapshot, ResetChannelBindingReply, ResetChannelBindingRequest,
-    ResetProfileFactsReply, ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
+    RebindChannelThreadRequest, RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest,
+    RejectChannelBindingReply, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
+    RememberedApprovalDecisionSnapshot, RemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot, RemoteRegistryRefreshSnapshot, RemoteRegistryReviewReply,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
+    ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
     ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest, ResumeSessionReply,
     ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
-    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RuntimeEventSnapshot,
-    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeDelegationScopeReply,
+    RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
     SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
@@ -408,7 +418,10 @@ impl ControlPlaneGrpc {
                 .with_mcp_client(mcp_client)
                 .with_mcp_operator_store(Arc::new(provider_profiles.clone()))
                 .with_mcp_operator_config_catalog(mcp_operator_config_catalog)
-                .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()));
+                .with_executable_source_lifecycle_store(Arc::new(provider_profiles.clone()))
+                .with_remote_registry_catalog(Arc::new(FileRemoteRegistryCatalog))
+                .with_remote_registry_evidence_store(Arc::new(provider_profiles.clone()))
+                .with_remote_registry_review_store(Arc::new(provider_profiles.clone()));
 
         Ok(Self {
             shell: ServiceShellAppService::for_phase4_ready(),
@@ -906,6 +919,167 @@ impl ExtensionControl for ControlPlaneGrpc {
             evidence: Some(map_executable_source_lifecycle_evidence(evidence)),
             source: Some(map_executable_source_lifecycle_snapshot(source)),
         }))
+    }
+
+    async fn list_remote_registries(
+        &self,
+        _request: tonic::Request<ListRemoteRegistriesRequest>,
+    ) -> Result<tonic::Response<ListRemoteRegistriesReply>, tonic::Status> {
+        let registries = self
+            .session_runtime
+            .extensions()
+            .list_remote_registries()
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(ListRemoteRegistriesReply {
+            registries: registries
+                .into_iter()
+                .map(map_remote_registry_source_operator_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn inspect_remote_registry(
+        &self,
+        request: tonic::Request<InspectRemoteRegistryRequest>,
+    ) -> Result<tonic::Response<InspectRemoteRegistryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let registry = self
+            .session_runtime
+            .extensions()
+            .inspect_remote_registry(request.registry_id)
+            .await
+            .map_err(map_remote_registry_error)?
+            .map(map_remote_registry_source_operator_snapshot);
+        Ok(tonic::Response::new(InspectRemoteRegistryReply {
+            registry,
+        }))
+    }
+
+    async fn refresh_remote_registry(
+        &self,
+        request: tonic::Request<RefreshRemoteRegistryRequest>,
+    ) -> Result<tonic::Response<RefreshRemoteRegistryReply>, tonic::Status> {
+        let refresh = self
+            .session_runtime
+            .extensions()
+            .refresh_remote_registry(request.into_inner().registry_id)
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(RefreshRemoteRegistryReply {
+            refresh: Some(map_remote_registry_refresh_snapshot(refresh)),
+        }))
+    }
+
+    async fn list_remote_catalog_entries(
+        &self,
+        request: tonic::Request<ListRemoteCatalogEntriesRequest>,
+    ) -> Result<tonic::Response<ListRemoteCatalogEntriesReply>, tonic::Status> {
+        let entries = self
+            .session_runtime
+            .extensions()
+            .list_remote_catalog_entries(request.into_inner().registry_id)
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(ListRemoteCatalogEntriesReply {
+            entries: entries
+                .into_iter()
+                .map(map_remote_catalog_entry_operator_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn inspect_remote_catalog_entry(
+        &self,
+        request: tonic::Request<InspectRemoteCatalogEntryRequest>,
+    ) -> Result<tonic::Response<InspectRemoteCatalogEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let entry = self
+            .session_runtime
+            .extensions()
+            .inspect_remote_catalog_entry(request.registry_id, request.entry_id)
+            .await
+            .map_err(map_remote_registry_error)?
+            .map(map_remote_catalog_entry_operator_snapshot);
+        Ok(tonic::Response::new(InspectRemoteCatalogEntryReply {
+            entry,
+        }))
+    }
+
+    async fn review_remote_catalog_entry(
+        &self,
+        request: tonic::Request<ReviewRemoteCatalogEntryRequest>,
+    ) -> Result<tonic::Response<ReviewRemoteCatalogEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let review = self
+            .session_runtime
+            .extensions()
+            .open_remote_registry_install_review(request.registry_id, request.entry_id)
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(ReviewRemoteCatalogEntryReply {
+            review: Some(map_remote_registry_install_review_snapshot(review)),
+        }))
+    }
+
+    async fn approve_remote_registry_review(
+        &self,
+        request: tonic::Request<ApproveRemoteRegistryReviewRequest>,
+    ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
+        let request = request.into_inner();
+        let review = self
+            .session_runtime
+            .extensions()
+            .approve_remote_registry_install_review(
+                request.review_id,
+                request.reviewed_by,
+                request.review_note,
+            )
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(RemoteRegistryReviewReply {
+            review: Some(map_remote_registry_install_review_snapshot(review)),
+        }))
+    }
+
+    async fn reject_remote_registry_review(
+        &self,
+        request: tonic::Request<RejectRemoteRegistryReviewRequest>,
+    ) -> Result<tonic::Response<RemoteRegistryReviewReply>, tonic::Status> {
+        let request = request.into_inner();
+        let review = self
+            .session_runtime
+            .extensions()
+            .reject_remote_registry_install_review(
+                request.review_id,
+                request.reviewed_by,
+                request.review_note,
+            )
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(RemoteRegistryReviewReply {
+            review: Some(map_remote_registry_install_review_snapshot(review)),
+        }))
+    }
+
+    async fn list_remote_registry_staged_proposals(
+        &self,
+        _request: tonic::Request<ListRemoteRegistryStagedProposalsRequest>,
+    ) -> Result<tonic::Response<ListRemoteRegistryStagedProposalsReply>, tonic::Status> {
+        let proposals = self
+            .session_runtime
+            .extensions()
+            .list_remote_registry_staged_proposals()
+            .await
+            .map_err(map_remote_registry_error)?;
+        Ok(tonic::Response::new(
+            ListRemoteRegistryStagedProposalsReply {
+                proposals: proposals
+                    .into_iter()
+                    .map(map_remote_registry_staged_proposal_snapshot)
+                    .collect(),
+            },
+        ))
     }
 }
 
@@ -3977,6 +4151,22 @@ fn map_skill_package_error(error: anyhow::Error) -> tonic::Status {
     internal_error(error)
 }
 
+fn map_remote_registry_error(error: anyhow::Error) -> tonic::Status {
+    let message = error.to_string();
+    if message.contains("not found") {
+        return tonic::Status::invalid_argument(message);
+    }
+    if message.contains("no cached remote registry refresh evidence")
+        || message.contains("adapter not configured")
+        || message.contains("store not configured")
+        || message.contains("not pending")
+        || message.contains("staging is deferred")
+    {
+        return tonic::Status::failed_precondition(message);
+    }
+    internal_error(error)
+}
+
 fn map_skill_lifecycle_error(error: anyhow::Error) -> tonic::Status {
     let message = error.to_string();
     if message.contains("not found") || message.contains("not viewable") {
@@ -4833,6 +5023,124 @@ fn map_tool_diagnostics_snapshot(
         mcp_runtime: snapshot
             .mcp_runtime
             .map(map_mcp_runtime_diagnostics_snapshot),
+    }
+}
+
+fn map_remote_registry_refresh_snapshot(
+    snapshot: zen_agent_app::RemoteRegistryRefreshSnapshot,
+) -> RemoteRegistryRefreshSnapshot {
+    RemoteRegistryRefreshSnapshot {
+        evidence_id: snapshot.evidence_id,
+        registry_id: snapshot.registry_id,
+        transport: snapshot.transport,
+        reason_code: snapshot.reason_code,
+        index_url_summary: snapshot.index_url_summary,
+        entry_count: snapshot.entry_count as u64,
+        blocked_entry_count: snapshot.blocked_entry_count as u64,
+        degraded_entry_count: snapshot.degraded_entry_count as u64,
+        redaction_marker: snapshot.redaction_marker,
+        refreshed_at: snapshot.refreshed_at,
+    }
+}
+
+fn map_remote_registry_source_operator_snapshot(
+    snapshot: zen_agent_app::RemoteRegistrySourceOperatorSnapshot,
+) -> RemoteRegistrySourceOperatorSnapshot {
+    RemoteRegistrySourceOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        index_url_summary: snapshot.index_url_summary,
+        trust_policy_ref: snapshot.trust_policy_ref,
+        credential_ref: snapshot.credential_ref,
+        latest_refresh_reason_code: snapshot.latest_refresh_reason_code,
+        latest_refresh_entry_count: snapshot.latest_refresh_entry_count as u64,
+        latest_refresh_blocked_entry_count: snapshot.latest_refresh_blocked_entry_count as u64,
+        redaction_marker: snapshot.redaction_marker,
+        next_action: snapshot.next_action,
+    }
+}
+
+fn map_remote_catalog_entry_operator_snapshot(
+    snapshot: zen_agent_app::RemoteCatalogEntryOperatorSnapshot,
+) -> RemoteCatalogEntryOperatorSnapshot {
+    RemoteCatalogEntryOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        kind: snapshot.kind,
+        state: snapshot.state,
+        name: snapshot.name,
+        summary: snapshot.summary,
+        publisher: snapshot.publisher,
+        version: snapshot.version,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        declared_tools: snapshot.declared_tools,
+        declared_resources: snapshot.declared_resources,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        reason_code: snapshot.reason_code,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+fn map_remote_registry_install_review_snapshot(
+    snapshot: zen_agent_app::RemoteRegistryInstallReviewSnapshot,
+) -> RemoteRegistryInstallReviewSnapshot {
+    RemoteRegistryInstallReviewSnapshot {
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        entry_kind: snapshot.entry_kind,
+        entry_name: snapshot.entry_name,
+        entry_version: snapshot.entry_version,
+        publisher: snapshot.publisher,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        stageable: snapshot.stageable,
+        decision: snapshot.decision,
+        reason_code: snapshot.reason_code,
+        reviewed_by: snapshot.reviewed_by,
+        review_note: snapshot.review_note,
+        created_at: snapshot.created_at,
+        decided_at: snapshot.decided_at,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+fn map_remote_registry_staged_proposal_snapshot(
+    snapshot: zen_agent_app::RemoteRegistryStagedProposalSnapshot,
+) -> RemoteRegistryStagedProposalSnapshot {
+    RemoteRegistryStagedProposalSnapshot {
+        proposal_id: snapshot.proposal_id,
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        source_digest_algorithm: snapshot.source_digest_algorithm,
+        source_digest: snapshot.source_digest,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        state: snapshot.state,
+        next_action: snapshot.next_action,
+        created_at: snapshot.created_at,
+        redaction_marker: snapshot.redaction_marker,
     }
 }
 

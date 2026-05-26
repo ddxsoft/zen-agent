@@ -7,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ExtensionAccessMode,
     GatewayDescriptor, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillAuthoringDiagnosticIssue,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
+    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillAuthoringDiagnosticIssue,
     SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity,
     SkillAuthoringDiagnostics, SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor,
     SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageConditionSummary,
@@ -90,8 +91,58 @@ struct SkillExecutableToolDeclaration {
     redaction_marker: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct RemoteRegistrySourceFile {
+    registry_id: String,
+    display_name: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    transport: String,
+    index_url: String,
+    trust_policy_ref: Option<String>,
+    credential_ref: Option<String>,
+    #[serde(default)]
+    allowed_publishers: Vec<String>,
+    #[serde(default)]
+    allowed_entry_kinds: Vec<String>,
+    #[serde(default)]
+    allowed_licenses: Vec<String>,
+    #[serde(default = "default_digest_algorithm")]
+    required_digest_algorithm: String,
+    #[serde(default = "default_max_index_bytes")]
+    max_index_bytes: u64,
+    #[serde(default = "default_max_entries")]
+    max_entries: u64,
+    #[serde(default = "default_request_timeout_secs")]
+    request_timeout_secs: u64,
+    #[serde(default = "default_true")]
+    require_https: bool,
+    #[serde(default = "default_true")]
+    review_required: bool,
+}
+
 fn default_concurrency_safe() -> bool {
     true
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_digest_algorithm() -> String {
+    "sha256".to_owned()
+}
+
+fn default_max_index_bytes() -> u64 {
+    512 * 1024
+}
+
+fn default_max_entries() -> u64 {
+    100
+}
+
+fn default_request_timeout_secs() -> u64 {
+    10
 }
 
 impl FilesystemSkillCatalog {
@@ -103,12 +154,66 @@ impl FilesystemSkillCatalog {
         }
     }
 
+    pub fn with_static_catalog(mut self, static_catalog: StaticExtensionCatalog) -> Self {
+        self.static_catalog = static_catalog;
+        self
+    }
+
     fn relative_package_path(root_label: &str, entry_name: &str) -> String {
         match root_label {
             "workspace" => format!("skills/{entry_name}"),
             "profile" => format!(".zen-agent/skills/{entry_name}"),
             _ => entry_name.to_owned(),
         }
+    }
+
+    fn remote_registry_sources_dir(&self) -> Option<PathBuf> {
+        self.profile_skills_dir
+            .parent()
+            .map(|profile_dir| profile_dir.join("remote-registries"))
+    }
+
+    fn filesystem_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
+        let Some(dir) = self.remote_registry_sources_dir() else {
+            return Ok(Vec::new());
+        };
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut sources = Vec::new();
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path)?;
+            let source: RemoteRegistrySourceFile = serde_json::from_str(&raw)?;
+            let allowed_entry_kinds = source
+                .allowed_entry_kinds
+                .iter()
+                .map(|kind| RemoteCatalogEntryKind::parse(kind))
+                .collect::<Result<Vec<_>>>()?;
+            sources.push(RemoteRegistrySourceConfig::new(
+                source.registry_id,
+                source.display_name,
+                source.enabled,
+                RemoteRegistryTransport::parse(&source.transport)?,
+                source.index_url,
+                source.trust_policy_ref,
+                source.credential_ref,
+                source.allowed_publishers,
+                allowed_entry_kinds,
+                source.allowed_licenses,
+                source.required_digest_algorithm,
+                source.max_index_bytes,
+                source.max_entries,
+                source.request_timeout_secs,
+                source.require_https,
+                source.review_required,
+            )?);
+        }
+        Ok(sources)
     }
 
     fn invalid_package(
@@ -297,7 +402,10 @@ impl FilesystemSkillCatalog {
             ));
         }
         for tool in &declaration.tools {
-            if let Some(command) = tool.command.as_deref().filter(|value| !value.trim().is_empty())
+            if let Some(command) = tool
+                .command
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
             {
                 if Self::validate_executable_command_path(package_dir, command).is_err() {
                     issues.push(Self::skill_authoring_issue(
@@ -1301,6 +1409,12 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
                 sources.push(source);
             }
         }
+        Ok(sources)
+    }
+
+    async fn list_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
+        let mut sources = self.static_catalog.list_remote_registry_sources().await?;
+        sources.extend(self.filesystem_remote_registry_sources()?);
         Ok(sources)
     }
 

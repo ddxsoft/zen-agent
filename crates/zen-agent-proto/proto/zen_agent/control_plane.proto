@@ -184,6 +184,174 @@ message ListExtensionsReply {
   repeated SkillDescriptor skills = 3;
 }
 
+message RemoteRegistryRefreshSnapshot {
+  string evidence_id = 1;
+  string registry_id = 2;
+  string transport = 3;
+  string reason_code = 4;
+  string index_url_summary = 5;
+  uint64 entry_count = 6;
+  uint64 blocked_entry_count = 7;
+  uint64 degraded_entry_count = 8;
+  string redaction_marker = 9;
+  string refreshed_at = 10;
+}
+
+message RemoteRegistrySourceOperatorSnapshot {
+  string registry_id = 1;
+  string display_name = 2;
+  bool enabled = 3;
+  string transport = 4;
+  string index_url_summary = 5;
+  optional string trust_policy_ref = 6;
+  optional string credential_ref = 7;
+  optional string latest_refresh_reason_code = 8;
+  uint64 latest_refresh_entry_count = 9;
+  uint64 latest_refresh_blocked_entry_count = 10;
+  string redaction_marker = 11;
+  optional string next_action = 12;
+}
+
+message RemoteCatalogEntryOperatorSnapshot {
+  string registry_id = 1;
+  string entry_id = 2;
+  string kind = 3;
+  string state = 4;
+  string name = 5;
+  string summary = 6;
+  string publisher = 7;
+  string version = 8;
+  string digest_algorithm = 9;
+  string digest = 10;
+  string license = 11;
+  repeated string capability_declarations = 12;
+  repeated string required_credentials = 13;
+  repeated string required_transports = 14;
+  repeated string declared_tools = 15;
+  repeated string declared_resources = 16;
+  string sandbox_projection = 17;
+  string approval_projection = 18;
+  string budget_projection = 19;
+  repeated string compatibility_warnings = 20;
+  string reason_code = 21;
+  string redaction_marker = 22;
+}
+
+message RemoteRegistryInstallReviewSnapshot {
+  string review_id = 1;
+  string registry_id = 2;
+  string entry_id = 3;
+  string entry_kind = 4;
+  string entry_name = 5;
+  string entry_version = 6;
+  string publisher = 7;
+  string digest_algorithm = 8;
+  string digest = 9;
+  string license = 10;
+  repeated string capability_declarations = 11;
+  repeated string required_credentials = 12;
+  repeated string required_transports = 13;
+  string sandbox_projection = 14;
+  string approval_projection = 15;
+  string budget_projection = 16;
+  repeated string compatibility_warnings = 17;
+  string target_kind = 18;
+  string target_summary = 19;
+  bool stageable = 20;
+  string decision = 21;
+  string reason_code = 22;
+  optional string reviewed_by = 23;
+  optional string review_note = 24;
+  string created_at = 25;
+  optional string decided_at = 26;
+  string redaction_marker = 27;
+}
+
+message RemoteRegistryStagedProposalSnapshot {
+  string proposal_id = 1;
+  string review_id = 2;
+  string registry_id = 3;
+  string entry_id = 4;
+  string source_digest_algorithm = 5;
+  string source_digest = 6;
+  string target_kind = 7;
+  string target_summary = 8;
+  string state = 9;
+  string next_action = 10;
+  string created_at = 11;
+  string redaction_marker = 12;
+}
+
+message ListRemoteRegistriesRequest {}
+
+message ListRemoteRegistriesReply {
+  repeated RemoteRegistrySourceOperatorSnapshot registries = 1;
+}
+
+message InspectRemoteRegistryRequest {
+  string registry_id = 1;
+}
+
+message InspectRemoteRegistryReply {
+  optional RemoteRegistrySourceOperatorSnapshot registry = 1;
+}
+
+message RefreshRemoteRegistryRequest {
+  string registry_id = 1;
+}
+
+message RefreshRemoteRegistryReply {
+  optional RemoteRegistryRefreshSnapshot refresh = 1;
+}
+
+message ListRemoteCatalogEntriesRequest {
+  string registry_id = 1;
+}
+
+message ListRemoteCatalogEntriesReply {
+  repeated RemoteCatalogEntryOperatorSnapshot entries = 1;
+}
+
+message InspectRemoteCatalogEntryRequest {
+  string registry_id = 1;
+  string entry_id = 2;
+}
+
+message InspectRemoteCatalogEntryReply {
+  optional RemoteCatalogEntryOperatorSnapshot entry = 1;
+}
+
+message ReviewRemoteCatalogEntryRequest {
+  string registry_id = 1;
+  string entry_id = 2;
+}
+
+message ReviewRemoteCatalogEntryReply {
+  optional RemoteRegistryInstallReviewSnapshot review = 1;
+}
+
+message ApproveRemoteRegistryReviewRequest {
+  string review_id = 1;
+  string reviewed_by = 2;
+  string review_note = 3;
+}
+
+message RejectRemoteRegistryReviewRequest {
+  string review_id = 1;
+  string reviewed_by = 2;
+  string review_note = 3;
+}
+
+message RemoteRegistryReviewReply {
+  optional RemoteRegistryInstallReviewSnapshot review = 1;
+}
+
+message ListRemoteRegistryStagedProposalsRequest {}
+
+message ListRemoteRegistryStagedProposalsReply {
+  repeated RemoteRegistryStagedProposalSnapshot proposals = 1;
+}
+
 message SkillPackageSummary {
   string name = 1;
   string description = 2;
@@ -2222,6 +2390,15 @@ service ExtensionControl {
   rpc CheckMcpServer(CheckMcpServerRequest) returns (CheckMcpServerReply);
   rpc InspectExecutableSourceLifecycle(InspectExecutableSourceLifecycleRequest) returns (InspectExecutableSourceLifecycleReply);
   rpc SetExecutableSourceLifecycle(SetExecutableSourceLifecycleRequest) returns (SetExecutableSourceLifecycleReply);
+  rpc ListRemoteRegistries(ListRemoteRegistriesRequest) returns (ListRemoteRegistriesReply);
+  rpc InspectRemoteRegistry(InspectRemoteRegistryRequest) returns (InspectRemoteRegistryReply);
+  rpc RefreshRemoteRegistry(RefreshRemoteRegistryRequest) returns (RefreshRemoteRegistryReply);
+  rpc ListRemoteCatalogEntries(ListRemoteCatalogEntriesRequest) returns (ListRemoteCatalogEntriesReply);
+  rpc InspectRemoteCatalogEntry(InspectRemoteCatalogEntryRequest) returns (InspectRemoteCatalogEntryReply);
+  rpc ReviewRemoteCatalogEntry(ReviewRemoteCatalogEntryRequest) returns (ReviewRemoteCatalogEntryReply);
+  rpc ApproveRemoteRegistryReview(ApproveRemoteRegistryReviewRequest) returns (RemoteRegistryReviewReply);
+  rpc RejectRemoteRegistryReview(RejectRemoteRegistryReviewRequest) returns (RemoteRegistryReviewReply);
+  rpc ListRemoteRegistryStagedProposals(ListRemoteRegistryStagedProposalsRequest) returns (ListRemoteRegistryStagedProposalsReply);
 }
 
 service ChannelControl {
