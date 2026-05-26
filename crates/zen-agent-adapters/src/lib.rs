@@ -7,6 +7,7 @@ mod mcp_catalog;
 mod mcp_config;
 mod mcp_http;
 mod mcp_protocol;
+mod mcp_sse;
 mod mcp_stdio;
 mod policy;
 mod tools;
@@ -43,6 +44,7 @@ pub use mcp_protocol::{
 pub use mcp_stdio::{
     FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
 };
+pub use mcp_sse::{McpSseClient, McpSseServerConfig};
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };
