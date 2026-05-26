@@ -788,6 +788,10 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 conflict_count: 0,
                 servers: vec![zen_agent_tui::client::McpServerDiagnosticsSnapshot {
                     server_id: "docs".to_owned(),
+                    transport: "http".to_owned(),
+                    endpoint_summary: "https://mcp.example.test".to_owned(),
+                    network_egress_posture: "allowed".to_owned(),
+                    tls_policy: "required".to_owned(),
                     connection_state: "catalog_visible".to_owned(),
                     catalog_state: "catalog_visible".to_owned(),
                     trust_state: "trusted".to_owned(),
@@ -800,10 +804,14 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                     latest_check_reason_code: String::new(),
                     latest_check_message: String::new(),
                     latest_check_checked_at: String::new(),
+                    latest_check_transport: "http".to_owned(),
+                    latest_check_network_egress_posture: "allowed".to_owned(),
+                    latest_check_tls_policy: "required".to_owned(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_tui::client::McpToolInvokeOutcomeSnapshot {
                     server_id: "docs".to_owned(),
+                    transport: "http".to_owned(),
                     normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                     raw_tool_name: "search_docs".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
@@ -825,12 +833,18 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     assert!(rendered.contains("native.fs.read"));
     assert!(rendered.contains("visibility=VISIBLE"));
     assert!(rendered.contains("mcp: servers=1 active=1 degraded=0 conflicts=0"));
-    assert!(rendered.contains("mcp.server docs state=catalog_visible"));
+    assert!(rendered.contains("mcp.server docs transport=http"));
+    assert!(rendered.contains("state=catalog_visible"));
+    assert!(rendered.contains("transport=http"));
+    assert!(rendered.contains("endpoint=https://mcp.example.test"));
+    assert!(rendered.contains("network=allowed"));
+    assert!(rendered.contains("tls=required"));
     assert!(rendered.contains("catalog=catalog_visible"));
     assert!(rendered.contains("trust=trusted"));
     assert!(rendered.contains("read_only=true"));
     assert!(rendered.contains("reason=mcp.catalog.conflict"));
     assert!(tool_rendered.contains("mcp.latest_tool_invoke mcp.docs.search_docs"));
+    assert!(tool_rendered.contains("transport=http"));
     assert!(tool_rendered.contains("raw=search_docs"));
     assert!(tool_rendered.contains("original=128"));
     assert!(tool_rendered.contains("truncation=mcp.output.truncated"));
@@ -862,6 +876,10 @@ fn tui_renders_mcp_operator_snapshot() {
                 conflict_count: 0,
                 servers: vec![zen_agent_tui::client::McpServerDiagnosticsSnapshot {
                     server_id: "docs".to_owned(),
+                    transport: "http".to_owned(),
+                    endpoint_summary: "https://mcp.example.test".to_owned(),
+                    network_egress_posture: "allowed".to_owned(),
+                    tls_policy: "required".to_owned(),
                     connection_state: "ready".to_owned(),
                     catalog_state: "catalog_visible".to_owned(),
                     trust_state: "trusted".to_owned(),
@@ -874,6 +892,9 @@ fn tui_renders_mcp_operator_snapshot() {
                     latest_check_reason_code: "mcp.operator.check.succeeded".to_owned(),
                     latest_check_message: "startup=started".to_owned(),
                     latest_check_checked_at: "2026-05-25T00:00:00Z".to_owned(),
+                    latest_check_transport: "http".to_owned(),
+                    latest_check_network_egress_posture: "allowed".to_owned(),
+                    latest_check_tls_policy: "required".to_owned(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: None,
@@ -885,7 +906,12 @@ fn tui_renders_mcp_operator_snapshot() {
     let rendered = zen_agent_tui::ui::render_tool_diagnostics_for_test(&snapshot);
 
     assert!(rendered.contains("mcp.operator: servers=1 latest_checks=1"));
-    assert!(rendered.contains("mcp.server docs state=ready"));
+    assert!(rendered.contains("mcp.server docs transport=http"));
+    assert!(rendered.contains("state=ready"));
+    assert!(rendered.contains("transport=http"));
+    assert!(rendered.contains("endpoint=https://mcp.example.test"));
+    assert!(rendered.contains("network=allowed"));
+    assert!(rendered.contains("tls=required"));
     assert!(rendered.contains("latest_check=mcp.operator.check.succeeded"));
     assert!(rendered.contains("check_message=startup=started"));
     assert!(!rendered.contains("DOCS_TOKEN_VALUE"));

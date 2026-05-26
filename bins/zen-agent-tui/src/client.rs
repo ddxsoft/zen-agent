@@ -599,6 +599,10 @@ pub struct ToolDiagnosticsSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerDiagnosticsSnapshot {
     pub server_id: String,
+    pub transport: String,
+    pub endpoint_summary: String,
+    pub network_egress_posture: String,
+    pub tls_policy: String,
     pub connection_state: String,
     pub catalog_state: String,
     pub trust_state: String,
@@ -611,6 +615,9 @@ pub struct McpServerDiagnosticsSnapshot {
     pub latest_check_reason_code: String,
     pub latest_check_message: String,
     pub latest_check_checked_at: String,
+    pub latest_check_transport: String,
+    pub latest_check_network_egress_posture: String,
+    pub latest_check_tls_policy: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -630,6 +637,12 @@ pub struct McpServerCheckEvidenceSnapshot {
     pub resource_count: u32,
     pub degraded_resource_count: u32,
     pub degraded_tool_count: u32,
+    pub transport: String,
+    pub endpoint_summary: String,
+    pub network_egress_posture: String,
+    pub tls_policy: String,
+    pub response_byte_bound: u64,
+    pub transport_error_category: String,
     pub redaction_marker: String,
     pub checked_at: String,
 }
@@ -640,6 +653,9 @@ pub struct McpServerOperatorSnapshot {
     pub display_name: String,
     pub enabled: bool,
     pub transport: String,
+    pub endpoint_summary: String,
+    pub network_egress_posture: String,
+    pub tls_policy: String,
     pub runtime_state: String,
     pub reason_code: String,
     pub config_digest: String,
@@ -689,6 +705,7 @@ pub struct ExecutableSourceLifecycleSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpResourceReadOutcomeSnapshot {
     pub server_id: String,
+    pub transport: String,
     pub normalized_resource_uri: String,
     pub outcome: String,
     pub original_bytes: u32,
@@ -701,6 +718,7 @@ pub struct McpResourceReadOutcomeSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpToolInvokeOutcomeSnapshot {
     pub server_id: String,
+    pub transport: String,
     pub normalized_tool_name: String,
     pub raw_tool_name: String,
     pub outcome: String,
@@ -2746,6 +2764,10 @@ fn map_mcp_server_diagnostics_snapshot(
 ) -> McpServerDiagnosticsSnapshot {
     McpServerDiagnosticsSnapshot {
         server_id: snapshot.server_id,
+        transport: snapshot.transport,
+        endpoint_summary: snapshot.endpoint_summary,
+        network_egress_posture: snapshot.network_egress_posture,
+        tls_policy: snapshot.tls_policy,
         connection_state: snapshot.connection_state,
         catalog_state: snapshot.catalog_state,
         trust_state: snapshot.trust_state,
@@ -2758,6 +2780,9 @@ fn map_mcp_server_diagnostics_snapshot(
         latest_check_reason_code: snapshot.latest_check_reason_code,
         latest_check_message: snapshot.latest_check_message,
         latest_check_checked_at: snapshot.latest_check_checked_at,
+        latest_check_transport: snapshot.latest_check_transport,
+        latest_check_network_egress_posture: snapshot.latest_check_network_egress_posture,
+        latest_check_tls_policy: snapshot.latest_check_tls_policy,
     }
 }
 
@@ -2766,6 +2791,7 @@ fn map_mcp_resource_read_outcome_snapshot(
 ) -> McpResourceReadOutcomeSnapshot {
     McpResourceReadOutcomeSnapshot {
         server_id: snapshot.server_id,
+        transport: snapshot.transport,
         normalized_resource_uri: snapshot.normalized_resource_uri,
         outcome: snapshot.outcome,
         original_bytes: snapshot.original_bytes,
@@ -2781,6 +2807,7 @@ fn map_mcp_tool_invoke_outcome_snapshot(
 ) -> McpToolInvokeOutcomeSnapshot {
     McpToolInvokeOutcomeSnapshot {
         server_id: snapshot.server_id,
+        transport: snapshot.transport,
         normalized_tool_name: snapshot.normalized_tool_name,
         raw_tool_name: snapshot.raw_tool_name,
         outcome: snapshot.outcome,

@@ -2576,8 +2576,12 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             }
             lines.extend(mcp.servers.iter().map(|server| {
                 format!(
-                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} latest_check={} check_message={} checked_at={}",
+                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} latest_check={} check_message={} checked_at={}",
                     server.server_id,
+                    non_empty_value(&server.transport, "unknown"),
+                    non_empty_value(&server.endpoint_summary, "none"),
+                    non_empty_value(&server.network_egress_posture, "unknown"),
+                    non_empty_value(&server.tls_policy, "unknown"),
                     server.connection_state,
                     server.catalog_state,
                     if server.trust_state.is_empty() {
@@ -2665,8 +2669,9 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         if let Some(mcp) = &tool_diagnostics.mcp_runtime {
             if let Some(read) = &mcp.latest_resource_read {
                 lines.push(format!(
-                    "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    "mcp.latest_resource_read {} transport={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                     read.server_id,
+                    non_empty_value(&read.transport, "unknown"),
                     read.outcome,
                     read.original_bytes,
                     read.returned_bytes,
@@ -2681,8 +2686,9 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             }
             if let Some(invoke) = &mcp.latest_tool_invoke {
                 lines.push(format!(
-                    "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    "mcp.latest_tool_invoke {} transport={} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                     invoke.normalized_tool_name,
+                    non_empty_value(&invoke.transport, "unknown"),
                     invoke.raw_tool_name,
                     invoke.outcome,
                     invoke.original_bytes,
@@ -2839,6 +2845,14 @@ fn non_empty_str(value: &str) -> Option<&str> {
         None
     } else {
         Some(value)
+    }
+}
+
+fn non_empty_value<'a>(value: &'a str, fallback: &'static str) -> &'a str {
+    if value.is_empty() {
+        fallback
+    } else {
+        value
     }
 }
 

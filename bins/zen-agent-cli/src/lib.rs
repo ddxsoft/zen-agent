@@ -251,8 +251,12 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             ));
             for server in &mcp.servers {
                 lines.push(format!(
-                    "mcp.server {} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
+                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
                     server.server_id,
+                    empty_or(&server.transport, "unknown"),
+                    empty_or(&server.endpoint_summary, "none"),
+                    empty_or(&server.network_egress_posture, "unknown"),
+                    empty_or(&server.tls_policy, "unknown"),
                     server.connection_state,
                     server.catalog_state,
                     if server.trust_state.is_empty() {
@@ -272,8 +276,9 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             }
             if let Some(read) = &mcp.latest_resource_read {
                 lines.push(format!(
-                    "mcp.latest_resource_read {} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    "mcp.latest_resource_read {} transport={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                     read.server_id,
+                    empty_or(&read.transport, "unknown"),
                     read.outcome,
                     read.original_bytes,
                     read.returned_bytes,
@@ -288,8 +293,9 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             }
             if let Some(invoke) = &mcp.latest_tool_invoke {
                 lines.push(format!(
-                    "mcp.latest_tool_invoke {} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
+                    "mcp.latest_tool_invoke {} transport={} raw={} outcome={} original={} returned={} truncated={} reason={} truncation={}",
                     invoke.normalized_tool_name,
+                    empty_or(&invoke.transport, "unknown"),
                     invoke.raw_tool_name,
                     invoke.outcome,
                     invoke.original_bytes,
@@ -1822,7 +1828,7 @@ pub async fn run_extensions_command(endpoint: String) -> Result<String> {
 }
 
 pub fn format_mcp_server_list(servers: &[client::McpServerOperatorSnapshot]) -> String {
-    let mut lines = vec!["server  enabled  state  reason  latest_check".to_owned()];
+    let mut lines = vec!["server  transport  enabled  state  reason  latest_check".to_owned()];
     for server in servers {
         let latest_check = server
             .latest_check
@@ -1831,8 +1837,9 @@ pub fn format_mcp_server_list(servers: &[client::McpServerOperatorSnapshot]) -> 
             .filter(|reason| !reason.is_empty())
             .unwrap_or("none");
         lines.push(format!(
-            "{}  {}  {}  {}  {}",
+            "{}  {}  {}  {}  {}  {}",
             server.server_id,
+            empty_as_none(&server.transport),
             server.enabled,
             server.runtime_state,
             empty_as_none(&server.reason_code),
@@ -1855,6 +1862,9 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             "  display_name: {display_name}\n",
             "  enabled: {enabled}\n",
             "  transport: {transport}\n",
+            "  endpoint: {endpoint}\n",
+            "  network: {network}\n",
+            "  tls: {tls}\n",
             "  state: {state}\n",
             "  reason: {reason}\n",
             "  trust: {trust}\n",
@@ -1866,6 +1876,9 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
         display_name = server.display_name,
         enabled = server.enabled,
         transport = server.transport,
+        endpoint = empty_as_none(&server.endpoint_summary),
+        network = empty_as_none(&server.network_egress_posture),
+        tls = empty_as_none(&server.tls_policy),
         state = server.runtime_state,
         reason = empty_as_none(&server.reason_code),
         trust = empty_as_none(&server.trust_state),
@@ -1883,6 +1896,12 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
             "  state: {state}\n",
             "  reason: {reason}\n",
             "  message: {message}\n",
+            "  transport: {transport}\n",
+            "  endpoint: {endpoint}\n",
+            "  network: {network}\n",
+            "  tls: {tls}\n",
+            "  response_bound: {response_bound}\n",
+            "  transport_error: {transport_error}\n",
             "  credential refs: {credential_refs}\n",
             "  startup: {startup}\n",
             "  tools: {tools}\n",
@@ -1895,6 +1914,12 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
         state = evidence.runtime_state,
         reason = empty_as_none(&evidence.reason_code),
         message = empty_as_none(&evidence.message),
+        transport = empty_as_none(&evidence.transport),
+        endpoint = empty_as_none(&evidence.endpoint_summary),
+        network = empty_as_none(&evidence.network_egress_posture),
+        tls = empty_as_none(&evidence.tls_policy),
+        response_bound = evidence.response_byte_bound,
+        transport_error = empty_as_none(&evidence.transport_error_category),
         credential_refs = join_or_none(&evidence.credential_refs),
         startup = empty_as_none(&evidence.startup_result),
         tools = evidence.tool_count,
@@ -1951,6 +1976,14 @@ fn format_mcp_check_compact(evidence: &client::McpServerCheckEvidenceSnapshot) -
 fn empty_as_none(value: &str) -> &str {
     if value.is_empty() {
         "none"
+    } else {
+        value
+    }
+}
+
+fn empty_or<'a>(value: &'a str, fallback: &'static str) -> &'a str {
+    if value.is_empty() {
+        fallback
     } else {
         value
     }

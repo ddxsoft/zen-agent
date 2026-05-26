@@ -101,7 +101,10 @@ fn cli_formats_mcp_operator_list_and_inspect() {
         server_id: "docs".to_owned(),
         display_name: "Docs".to_owned(),
         enabled: true,
-        transport: "stdio".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_summary: "https://mcp.example.test".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        tls_policy: "required".to_owned(),
         runtime_state: "ready".to_owned(),
         reason_code: "mcp.operator.check.succeeded".to_owned(),
         config_digest: "sha256:docs".to_owned(),
@@ -127,6 +130,12 @@ fn cli_formats_mcp_operator_list_and_inspect() {
             resource_count: 2,
             degraded_resource_count: 0,
             degraded_tool_count: 0,
+            transport: "http".to_owned(),
+            endpoint_summary: "https://mcp.example.test".to_owned(),
+            network_egress_posture: "allowed".to_owned(),
+            tls_policy: "required".to_owned(),
+            response_byte_bound: 65536,
+            transport_error_category: String::new(),
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: "2026-05-25T00:00:00Z".to_owned(),
         }),
@@ -136,12 +145,15 @@ fn cli_formats_mcp_operator_list_and_inspect() {
     let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));
     let inspected = zen_agent_cli::format_mcp_server_inspect(&server);
 
-    assert!(listed.contains("server  enabled  state  reason  latest_check"));
-    assert!(listed.contains("docs  true  ready"));
+    assert!(listed.contains("server  transport  enabled  state  reason  latest_check"));
+    assert!(listed.contains("docs  http  true  ready"));
     assert!(listed.contains("mcp.operator.check.succeeded"));
     assert!(inspected.contains("MCP Server:"));
     assert!(inspected.contains("id: docs"));
-    assert!(inspected.contains("transport: stdio"));
+    assert!(inspected.contains("transport: http"));
+    assert!(inspected.contains("endpoint: https://mcp.example.test"));
+    assert!(inspected.contains("network: allowed"));
+    assert!(inspected.contains("tls: required"));
     assert!(inspected.contains("credential refs: DOCS_TOKEN"));
     assert!(inspected.contains("latest check: tools=1 resources=2 startup=started"));
     assert!(!inspected.contains("sk-live-secret"));
@@ -165,6 +177,12 @@ fn cli_formats_mcp_check_evidence() {
         resource_count: 0,
         degraded_resource_count: 0,
         degraded_tool_count: 0,
+        transport: "stdio".to_owned(),
+        endpoint_summary: String::new(),
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: String::new(),
         redaction_marker: "credential_refs_only".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
     };
@@ -174,6 +192,10 @@ fn cli_formats_mcp_check_evidence() {
     assert!(rendered.contains("MCP Check:"));
     assert!(rendered.contains("server: docs"));
     assert!(rendered.contains("reason: mcp.operator.check.skipped_disabled"));
+    assert!(rendered.contains("transport: stdio"));
+    assert!(rendered.contains("network: not_required"));
+    assert!(rendered.contains("tls: not_applicable"));
+    assert!(rendered.contains("response_bound: 65536"));
     assert!(rendered.contains("credential refs: DOCS_TOKEN"));
     assert!(rendered.contains("startup: skipped"));
     assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
@@ -241,6 +263,12 @@ fn cli_m3_outputs_do_not_print_secret_values() {
         resource_count: 1,
         degraded_resource_count: 0,
         degraded_tool_count: 0,
+        transport: "http".to_owned(),
+        endpoint_summary: "https://mcp.example.test".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        tls_policy: "required".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: String::new(),
         redaction_marker: "credential_refs_only".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
     };
@@ -1228,6 +1256,10 @@ fn cli_status_formats_m4_tool_diagnostics() {
                 conflict_count: 0,
                 servers: vec![zen_agent_cli::client::McpServerDiagnosticsSnapshot {
                     server_id: "docs".to_owned(),
+                    transport: "http".to_owned(),
+                    endpoint_summary: "https://mcp.example.test".to_owned(),
+                    network_egress_posture: "allowed".to_owned(),
+                    tls_policy: "required".to_owned(),
                     connection_state: "catalog_visible".to_owned(),
                     catalog_state: "catalog_visible".to_owned(),
                     trust_state: "trusted".to_owned(),
@@ -1240,10 +1272,14 @@ fn cli_status_formats_m4_tool_diagnostics() {
                     latest_check_reason_code: String::new(),
                     latest_check_message: String::new(),
                     latest_check_checked_at: String::new(),
+                    latest_check_transport: "http".to_owned(),
+                    latest_check_network_egress_posture: "allowed".to_owned(),
+                    latest_check_tls_policy: "required".to_owned(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_cli::client::McpToolInvokeOutcomeSnapshot {
                     server_id: "docs".to_owned(),
+                    transport: "http".to_owned(),
                     normalized_tool_name: "mcp.docs.search_docs".to_owned(),
                     raw_tool_name: "search_docs".to_owned(),
                     outcome: "SUCCEEDED".to_owned(),
@@ -1266,12 +1302,18 @@ fn cli_status_formats_m4_tool_diagnostics() {
     assert!(rendered.contains("permission=read"));
     assert!(rendered.contains("visibility=VISIBLE"));
     assert!(rendered.contains("mcp: servers=1 active=1 degraded=0 conflicts=0"));
-    assert!(rendered.contains("mcp.server docs state=catalog_visible"));
+    assert!(rendered.contains("mcp.server docs transport=http"));
+    assert!(rendered.contains("state=catalog_visible"));
+    assert!(rendered.contains("transport=http"));
+    assert!(rendered.contains("endpoint=https://mcp.example.test"));
+    assert!(rendered.contains("network=allowed"));
+    assert!(rendered.contains("tls=required"));
     assert!(rendered.contains("catalog=catalog_visible"));
     assert!(rendered.contains("trust=trusted"));
     assert!(rendered.contains("read_only=true"));
     assert!(rendered.contains("reason=mcp.catalog.conflict"));
     assert!(rendered.contains("mcp.latest_tool_invoke mcp.docs.search_docs"));
+    assert!(rendered.contains("transport=http"));
     assert!(rendered.contains("raw=search_docs"));
     assert!(rendered.contains("outcome=SUCCEEDED"));
     assert!(rendered.contains("original=128"));
