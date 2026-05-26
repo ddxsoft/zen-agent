@@ -121,6 +121,12 @@ pub enum RemoteRegistryReasonCode {
     EntryDigestInvalid,
     EntryReviewRequired,
     RefreshSucceeded,
+    ReviewPending,
+    ReviewApprovedForStaging,
+    ReviewRejected,
+    ReviewExpired,
+    ProposalStaged,
+    PluginExecutableStagingDeferred,
 }
 
 impl RemoteRegistryReasonCode {
@@ -141,6 +147,14 @@ impl RemoteRegistryReasonCode {
             Self::EntryDigestInvalid => "remote_registry.entry.digest.invalid",
             Self::EntryReviewRequired => "remote_registry.entry.review_required",
             Self::RefreshSucceeded => "remote_registry.refresh.succeeded",
+            Self::ReviewPending => "remote_registry.review.pending",
+            Self::ReviewApprovedForStaging => "remote_registry.review.approved_for_staging",
+            Self::ReviewRejected => "remote_registry.review.rejected",
+            Self::ReviewExpired => "remote_registry.review.expired",
+            Self::ProposalStaged => "remote_registry.proposal.staged",
+            Self::PluginExecutableStagingDeferred => {
+                "remote_registry.plugin_executable.staging_deferred"
+            }
         }
     }
 }
@@ -194,6 +208,44 @@ pub struct RemoteRegistryRefreshEvidence {
     pub redaction_marker: String,
     pub refreshed_at: String,
     pub entries: Vec<RemoteCatalogEntryManifestSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRegistryInstallReviewRecord {
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub entry_kind: String,
+    pub entry_name: String,
+    pub entry_version: String,
+    pub entry_digest_algorithm: String,
+    pub entry_digest: String,
+    pub decision: InstallReviewDecision,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub reviewed_by: Option<String>,
+    pub review_note: Option<String>,
+    pub reason_code: String,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRegistryStagedInstallProposal {
+    pub proposal_id: String,
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub source_digest_algorithm: String,
+    pub source_digest: String,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub state: String,
+    pub next_action: String,
+    pub created_at: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

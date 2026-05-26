@@ -622,3 +622,83 @@ fn remote_registry_m2_reason_codes_are_stable() {
         "remote_registry.refresh.succeeded"
     );
 }
+
+#[test]
+fn remote_registry_install_review_and_staged_proposal_are_redaction_safe() {
+    use zen_agent_domain::{
+        InstallReviewDecision, RemoteRegistryInstallReviewRecord,
+        RemoteRegistryStagedInstallProposal,
+    };
+
+    let review = RemoteRegistryInstallReviewRecord {
+        review_id: "review.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        entry_id: "skill.docs-search".to_owned(),
+        entry_kind: "skill_package".to_owned(),
+        entry_name: "Docs Search".to_owned(),
+        entry_version: "1.0.0".to_owned(),
+        entry_digest_algorithm: "sha256".to_owned(),
+        entry_digest: "0123456789abcdef".repeat(4),
+        decision: InstallReviewDecision::Pending,
+        target_kind: "skill_package.import_candidate".to_owned(),
+        target_summary: "stage inactive skill package import candidate".to_owned(),
+        reviewed_by: None,
+        review_note: None,
+        reason_code: "remote_registry.review.pending".to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        decided_at: None,
+        expires_at: Some("2026-05-27T00:00:00Z".to_owned()),
+        redaction_marker: "names_only".to_owned(),
+    };
+    let proposal = RemoteRegistryStagedInstallProposal {
+        proposal_id: "proposal.registry.docs.1".to_owned(),
+        review_id: review.review_id.clone(),
+        registry_id: review.registry_id.clone(),
+        entry_id: review.entry_id.clone(),
+        source_digest_algorithm: review.entry_digest_algorithm.clone(),
+        source_digest: review.entry_digest.clone(),
+        target_kind: review.target_kind.clone(),
+        target_summary: review.target_summary.clone(),
+        state: "staged".to_owned(),
+        next_action: "Inspect and consume through a future explicit local import workflow."
+            .to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    assert_eq!(review.decision.as_str(), "pending");
+    assert_eq!(proposal.state, "staged");
+    let json = serde_json::to_string(&(review, proposal)).expect("serialize");
+    assert!(!json.contains("sk-live-secret"));
+    assert!(!json.contains("password="));
+}
+
+#[test]
+fn remote_registry_m3_reason_codes_are_stable() {
+    use zen_agent_domain::RemoteRegistryReasonCode;
+
+    assert_eq!(
+        RemoteRegistryReasonCode::ReviewPending.as_str(),
+        "remote_registry.review.pending"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::ReviewApprovedForStaging.as_str(),
+        "remote_registry.review.approved_for_staging"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::ReviewRejected.as_str(),
+        "remote_registry.review.rejected"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::ReviewExpired.as_str(),
+        "remote_registry.review.expired"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::ProposalStaged.as_str(),
+        "remote_registry.proposal.staged"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::PluginExecutableStagingDeferred.as_str(),
+        "remote_registry.plugin_executable.staging_deferred"
+    );
+}
