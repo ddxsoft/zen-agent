@@ -1473,9 +1473,16 @@ where
             .extension_catalog
             .list_remote_registry_sources()
             .await?;
-        let sources = configs
-            .iter()
-            .map(|config| RegistryStaticReadinessSourceInput {
+        let mut sources = Vec::with_capacity(configs.len());
+        for config in &configs {
+            let latest_refresh = if let Some(store) = self.remote_registry_evidence_store_ref() {
+                store
+                    .latest_remote_registry_refresh_evidence(&config.registry_id)
+                    .await?
+            } else {
+                None
+            };
+            sources.push(RegistryStaticReadinessSourceInput {
                 registry_id: config.registry_id.clone(),
                 display_name: config.display_name.clone(),
                 transport: config.transport.as_str().to_owned(),
@@ -1491,11 +1498,21 @@ where
                 credential_refs: config.credential_ref.clone().into_iter().collect(),
                 index_url_summary: summarize_registry_index_url(&config.index_url),
                 network_egress_allowed: config.network_egress_allowed,
+                latest_refresh_reason_code: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.reason_code.clone()),
+                latest_refresh_entry_count: latest_refresh.as_ref().map(|evidence| evidence.entry_count),
+                latest_refresh_blocked_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.blocked_entry_count),
+                latest_refresh_degraded_entry_count: latest_refresh
+                    .as_ref()
+                    .map(|evidence| evidence.degraded_entry_count),
                 next_action: config
                     .enabled
                     .then(|| "Review registry policy before refresh.".to_owned()),
-            })
-            .collect::<Vec<_>>();
+            });
+        }
 
         Ok(RegistryStaticReadinessInput {
             source_count: configs.len(),

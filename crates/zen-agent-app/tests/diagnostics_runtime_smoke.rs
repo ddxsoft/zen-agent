@@ -455,6 +455,10 @@ fn remote_registry_static_readiness_reports_trust_and_credential_posture() {
             credential_refs: vec!["credential.registry.docs".to_owned()],
             index_url_summary: "https://registry.example.test".to_owned(),
             network_egress_allowed: true,
+            latest_refresh_reason_code: None,
+            latest_refresh_entry_count: None,
+            latest_refresh_blocked_entry_count: None,
+            latest_refresh_degraded_entry_count: None,
             next_action: Some("Review registry policy before refresh.".to_owned()),
         }],
     });
@@ -495,6 +499,36 @@ async fn remote_registry_refresh_records_evidence_without_import_or_visible_tool
         .iter()
         .any(|tool| tool.name.contains("docs-search")));
     assert!(!serde_json::to_string(&outcome)?.contains("sk-live-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_registry_readiness_projects_cached_refresh_evidence_without_fetching() -> Result<()>
+{
+    let db_url = temp_db_url("remote-registry-readiness-cache");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+        &db_url,
+        registry_index.to_string_lossy().to_string(),
+    )
+    .await?;
+
+    service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    let registry = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "registry.static_config")
+        .expect("registry readiness");
+    assert!(registry.evidence_json.contains("latest_refresh"));
+    assert!(registry.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(!registry.evidence_json.contains("catalog_entries"));
     Ok(())
 }
 

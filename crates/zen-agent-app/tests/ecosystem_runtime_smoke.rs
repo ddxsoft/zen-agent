@@ -221,6 +221,33 @@ fn local_ecosystem_counts_remote_registry_sources_without_visible_tools() {
 }
 
 #[test]
+fn local_ecosystem_registry_source_can_reference_refresh_evidence_without_tools() {
+    let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
+        sources: vec![EcosystemSourceProjectionInput {
+            source_id: "registry.docs".to_owned(),
+            display_name: "Docs Registry".to_owned(),
+            source_kind: "remote_registry.http".to_owned(),
+            state: "catalog_hidden".to_owned(),
+            reason_code: "remote_registry.entry.review_required".to_owned(),
+            trust_state: Some("needs_review".to_owned()),
+            credential_refs: vec!["credential.registry.docs".to_owned()],
+            lifecycle_state: Some("refreshed".to_owned()),
+            recoverable: false,
+            rollback_posture: Some("evidence_only".to_owned()),
+            latest_evidence: Some("remote_registry.refresh.succeeded".to_owned()),
+            next_action: Some("Review refreshed catalog entries.".to_owned()),
+        }],
+        tools: vec![],
+    });
+
+    assert_eq!(snapshot.visible_tool_count, 0);
+    assert_eq!(
+        snapshot.sources[0].latest_evidence.as_deref(),
+        Some("remote_registry.refresh.succeeded")
+    );
+}
+
+#[test]
 fn ecosystem_readiness_reports_side_effect_free_summary() {
     let snapshot = build_local_ecosystem_snapshot(LocalEcosystemBuildInput {
         sources: vec![],

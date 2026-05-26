@@ -443,6 +443,10 @@ pub struct RegistryStaticReadinessSourceInput {
     pub credential_refs: Vec<String>,
     pub index_url_summary: String,
     pub network_egress_allowed: bool,
+    pub latest_refresh_reason_code: Option<String>,
+    pub latest_refresh_entry_count: Option<usize>,
+    pub latest_refresh_blocked_entry_count: Option<usize>,
+    pub latest_refresh_degraded_entry_count: Option<usize>,
     pub next_action: Option<String>,
 }
 
@@ -541,6 +545,21 @@ pub fn build_registry_static_readiness_check(
         .sources
         .iter()
         .find_map(|source| source.next_action.clone());
+    let latest_refresh = input
+        .sources
+        .iter()
+        .filter_map(|source| {
+            source.latest_refresh_reason_code.as_ref().map(|reason_code| {
+                serde_json::json!({
+                    "registry_id": source.registry_id,
+                    "reason_code": reason_code,
+                    "entry_count": source.latest_refresh_entry_count,
+                    "blocked_entry_count": source.latest_refresh_blocked_entry_count,
+                    "degraded_entry_count": source.latest_refresh_degraded_entry_count,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
 
     readiness_check(
         "registry.static_config",
@@ -555,6 +574,7 @@ pub fn build_registry_static_readiness_check(
             "credential_missing_count": input.credential_missing_count,
             "side_effects": ReadinessSideEffectMode::None.as_str(),
             "sources": input.sources,
+            "latest_refresh": latest_refresh,
         }),
         next_action,
     )
