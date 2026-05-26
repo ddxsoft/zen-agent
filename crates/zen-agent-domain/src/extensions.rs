@@ -6,6 +6,121 @@ use crate::{
     ToolSource, WorkspaceId,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteRegistryTransport {
+    Http,
+    File,
+}
+
+impl RemoteRegistryTransport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::File => "file",
+        }
+    }
+
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "http" => Ok(Self::Http),
+            "file" => Ok(Self::File),
+            _ => Err(anyhow::anyhow!(
+                "unsupported remote registry transport: {value}"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteCatalogEntryKind {
+    SkillPackage,
+    McpServer,
+    PluginExecutable,
+    DocumentationOnly,
+}
+
+impl RemoteCatalogEntryKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SkillPackage => "skill_package",
+            Self::McpServer => "mcp_server",
+            Self::PluginExecutable => "plugin_executable",
+            Self::DocumentationOnly => "documentation_only",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteCatalogEntryState {
+    Listed,
+    Blocked,
+    ReviewRequired,
+    ProposalStaged,
+    ImportedLocally,
+    Superseded,
+    Degraded,
+}
+
+impl RemoteCatalogEntryState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Listed => "listed",
+            Self::Blocked => "blocked",
+            Self::ReviewRequired => "review_required",
+            Self::ProposalStaged => "proposal_staged",
+            Self::ImportedLocally => "imported_locally",
+            Self::Superseded => "superseded",
+            Self::Degraded => "degraded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InstallReviewDecision {
+    Pending,
+    ApprovedForStaging,
+    Rejected,
+    Expired,
+}
+
+impl InstallReviewDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::ApprovedForStaging => "approved_for_staging",
+            Self::Rejected => "rejected",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteRegistryReasonCode {
+    ConfigInvalid,
+    TrustBlocked,
+    CredentialMissing,
+    NetworkEgressDenied,
+    TlsRequired,
+    EntryKindUnsupported,
+    EntryLicenseBlocked,
+    EntryPublisherBlocked,
+}
+
+impl RemoteRegistryReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigInvalid => "remote_registry.config.invalid",
+            Self::TrustBlocked => "remote_registry.trust.blocked",
+            Self::CredentialMissing => "remote_registry.credential.missing",
+            Self::NetworkEgressDenied => "remote_registry.network_egress.denied",
+            Self::TlsRequired => "remote_registry.tls.required",
+            Self::EntryKindUnsupported => "remote_registry.entry.kind.unsupported",
+            Self::EntryLicenseBlocked => "remote_registry.entry.license.blocked",
+            Self::EntryPublisherBlocked => "remote_registry.entry.publisher.blocked",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionAccessMode {
     GatewayIngress,

@@ -322,3 +322,92 @@ fn local_executable_tool_manifest_snapshot_is_redaction_safe() {
     );
     assert!(!format!("{manifest:?}").contains("SECRET_VALUE"));
 }
+
+#[test]
+fn remote_registry_vocabulary_string_values_are_stable() {
+    use zen_agent_domain::{
+        InstallReviewDecision, RemoteCatalogEntryKind, RemoteCatalogEntryState,
+        RemoteRegistryReasonCode, RemoteRegistryTransport,
+    };
+
+    assert_eq!(RemoteRegistryTransport::Http.as_str(), "http");
+    assert_eq!(RemoteRegistryTransport::File.as_str(), "file");
+    assert_eq!(
+        RemoteRegistryTransport::parse("http").unwrap(),
+        RemoteRegistryTransport::Http
+    );
+    assert_eq!(
+        RemoteRegistryTransport::parse("file").unwrap(),
+        RemoteRegistryTransport::File
+    );
+    assert!(RemoteRegistryTransport::parse("git").is_err());
+
+    assert_eq!(RemoteCatalogEntryKind::SkillPackage.as_str(), "skill_package");
+    assert_eq!(RemoteCatalogEntryKind::McpServer.as_str(), "mcp_server");
+    assert_eq!(
+        RemoteCatalogEntryKind::PluginExecutable.as_str(),
+        "plugin_executable"
+    );
+    assert_eq!(
+        RemoteCatalogEntryKind::DocumentationOnly.as_str(),
+        "documentation_only"
+    );
+
+    assert_eq!(RemoteCatalogEntryState::Listed.as_str(), "listed");
+    assert_eq!(RemoteCatalogEntryState::Blocked.as_str(), "blocked");
+    assert_eq!(
+        RemoteCatalogEntryState::ReviewRequired.as_str(),
+        "review_required"
+    );
+    assert_eq!(
+        RemoteCatalogEntryState::ProposalStaged.as_str(),
+        "proposal_staged"
+    );
+    assert_eq!(
+        RemoteCatalogEntryState::ImportedLocally.as_str(),
+        "imported_locally"
+    );
+    assert_eq!(RemoteCatalogEntryState::Superseded.as_str(), "superseded");
+    assert_eq!(RemoteCatalogEntryState::Degraded.as_str(), "degraded");
+
+    assert_eq!(InstallReviewDecision::Pending.as_str(), "pending");
+    assert_eq!(
+        InstallReviewDecision::ApprovedForStaging.as_str(),
+        "approved_for_staging"
+    );
+    assert_eq!(InstallReviewDecision::Rejected.as_str(), "rejected");
+    assert_eq!(InstallReviewDecision::Expired.as_str(), "expired");
+
+    assert_eq!(
+        RemoteRegistryReasonCode::ConfigInvalid.as_str(),
+        "remote_registry.config.invalid"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::TrustBlocked.as_str(),
+        "remote_registry.trust.blocked"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::CredentialMissing.as_str(),
+        "remote_registry.credential.missing"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::NetworkEgressDenied.as_str(),
+        "remote_registry.network_egress.denied"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::TlsRequired.as_str(),
+        "remote_registry.tls.required"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::EntryKindUnsupported.as_str(),
+        "remote_registry.entry.kind.unsupported"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::EntryLicenseBlocked.as_str(),
+        "remote_registry.entry.license.blocked"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::EntryPublisherBlocked.as_str(),
+        "remote_registry.entry.publisher.blocked"
+    );
+}
