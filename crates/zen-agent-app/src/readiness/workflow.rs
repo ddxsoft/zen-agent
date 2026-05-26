@@ -430,6 +430,31 @@ pub struct McpStaticReadinessInput {
     pub conflict_owners: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RegistryStaticReadinessSourceInput {
+    pub registry_id: String,
+    pub display_name: String,
+    pub transport: String,
+    pub enabled: bool,
+    pub state: String,
+    pub reason_code: String,
+    pub trust_policy_ref: Option<String>,
+    pub trust_state: String,
+    pub credential_refs: Vec<String>,
+    pub index_url_summary: String,
+    pub network_egress_allowed: bool,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RegistryStaticReadinessInput {
+    pub source_count: usize,
+    pub invalid_count: usize,
+    pub trust_blocked_count: usize,
+    pub credential_missing_count: usize,
+    pub sources: Vec<RegistryStaticReadinessSourceInput>,
+}
+
 pub fn build_mcp_server_static_readiness_input(
     config: McpServerStaticReadinessConfigInput,
     trust: &ExternalSourceTrustReadinessSourceInput,
@@ -484,6 +509,55 @@ pub fn build_mcp_server_static_readiness_input(
             .as_ref()
             .map(|_| format!("Review MCP trust policy for {}.", config.server_id)),
     }
+}
+
+pub fn build_registry_static_readiness_check(
+    input: RegistryStaticReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let state = if input.invalid_count > 0
+        || input.trust_blocked_count > 0
+        || input.credential_missing_count > 0
+    {
+        ReadinessState::Blocked
+    } else if input.source_count == 0 {
+        ReadinessState::Ready
+    } else {
+        ReadinessState::Warning
+    };
+
+    let reason_code = if input.source_count == 0 {
+        "readiness.registry.none_configured"
+    } else if input.invalid_count > 0 {
+        "readiness.registry.invalid_config"
+    } else if input.trust_blocked_count > 0 {
+        "readiness.registry.trust_blocked"
+    } else if input.credential_missing_count > 0 {
+        "readiness.registry.credential_missing"
+    } else {
+        "readiness.registry.review_needed"
+    };
+
+    let next_action = input
+        .sources
+        .iter()
+        .find_map(|source| source.next_action.clone());
+
+    readiness_check(
+        "registry.static_config",
+        ReadinessCheckCategory::Diagnostics,
+        state,
+        reason_code,
+        "remote registry static readiness is side-effect-free",
+        serde_json::json!({
+            "source_count": input.source_count,
+            "invalid_count": input.invalid_count,
+            "trust_blocked_count": input.trust_blocked_count,
+            "credential_missing_count": input.credential_missing_count,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+            "sources": input.sources,
+        }),
+        next_action,
+    )
 }
 
 pub fn build_invalid_mcp_server_static_readiness_input(

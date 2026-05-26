@@ -432,6 +432,40 @@ fn mcp_static_readiness_includes_per_server_state_and_trust_evidence() -> anyhow
 }
 
 #[test]
+fn remote_registry_static_readiness_reports_trust_and_credential_posture() {
+    use zen_agent_app::{
+        build_registry_static_readiness_check, RegistryStaticReadinessInput,
+        RegistryStaticReadinessSourceInput,
+    };
+
+    let check = build_registry_static_readiness_check(RegistryStaticReadinessInput {
+        source_count: 1,
+        invalid_count: 0,
+        trust_blocked_count: 0,
+        credential_missing_count: 0,
+        sources: vec![RegistryStaticReadinessSourceInput {
+            registry_id: "registry.docs".to_owned(),
+            display_name: "Docs Registry".to_owned(),
+            transport: "http".to_owned(),
+            enabled: true,
+            state: "configured".to_owned(),
+            reason_code: "remote_registry.entry.review_required".to_owned(),
+            trust_policy_ref: Some("trust.registry.docs".to_owned()),
+            trust_state: "needs_review".to_owned(),
+            credential_refs: vec!["credential.registry.docs".to_owned()],
+            index_url_summary: "https://registry.example.test".to_owned(),
+            network_egress_allowed: true,
+            next_action: Some("Review registry policy before refresh.".to_owned()),
+        }],
+    });
+
+    assert_eq!(check.check_id, "registry.static_config");
+    assert_eq!(check.reason_code, "readiness.registry.review_needed");
+    assert!(check.evidence_json.contains("registry.docs"));
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+}
+
+#[test]
 fn mcp_static_readiness_blocks_trust_blocked_servers() {
     let check = zen_agent_app::build_mcp_static_readiness_check_for_test(
         zen_agent_app::McpStaticReadinessInput {
@@ -2212,6 +2246,38 @@ async fn aggregated_diagnostics_reports_paused_scheduler_gate_degraded_section()
     assert!(diagnostics
         .degraded_sections
         .contains(&"recurring_triggers".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn readiness_projects_remote_registry_source_without_fetching_catalog() -> anyhow::Result<()>
+{
+    let workspace = unique_workspace("remote-registry-static-readiness")?;
+    let database_url = temp_db_url("remote-registry-static-readiness");
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace,
+            StubChatModel,
+        )
+        .await?;
+
+    let readiness = service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    assert_eq!(readiness.side_effects, "none");
+    let registry = readiness
+        .checks
+        .iter()
+        .find(|check| check.check_id == "registry.static_config")
+        .expect("registry readiness");
+
+    assert_eq!(registry.category, "diagnostics");
+    assert_eq!(registry.reason_code, "readiness.registry.none_configured");
+    assert!(registry.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(!registry.evidence_json.contains("catalog_entries"));
+    assert!(!registry.evidence_json.contains("sk-live-secret"));
     Ok(())
 }
 

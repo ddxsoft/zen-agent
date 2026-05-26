@@ -128,6 +128,7 @@ pub use readiness::workflow::{
     build_prompt_context_readiness_check as build_prompt_context_readiness_check_for_test,
     build_provider_profile_readiness_check as build_provider_profile_readiness_check_for_test,
     build_readiness_snapshot as build_readiness_snapshot_for_test,
+    build_registry_static_readiness_check,
     build_shell_readiness_check as build_shell_readiness_check_for_test,
     build_skill_executable_readiness_check as build_skill_executable_readiness_check_for_test,
     build_skill_lifecycle_readiness_check as build_skill_lifecycle_readiness_check_for_test,
@@ -142,8 +143,9 @@ pub use readiness::workflow::{
     McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
     McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
     PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
-    ReadinessBuildInput, ShellReadinessInput, SkillLifecycleReadinessCheckInput,
-    SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
+    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,

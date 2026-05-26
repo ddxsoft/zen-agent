@@ -146,17 +146,18 @@ use crate::{
             build_mcp_server_static_readiness_input, build_mcp_static_readiness_check,
             build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
             build_prompt_context_readiness_check, build_provider_readiness_check,
-            build_readiness_snapshot, build_shell_readiness_check,
-            build_skill_lifecycle_readiness_check, build_skill_package_catalog_readiness_check,
-            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
-            CredentialReadinessInput, CredentialReadinessReferenceInput, EcosystemReadinessInput,
+            build_readiness_snapshot, build_registry_static_readiness_check,
+            build_shell_readiness_check, build_skill_lifecycle_readiness_check,
+            build_skill_package_catalog_readiness_check, build_skill_readiness_check,
+            build_tool_readiness_check, BasicReadinessInput, CredentialReadinessInput,
+            CredentialReadinessReferenceInput, EcosystemReadinessInput,
             ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
             McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
             McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
             PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
-            ShellReadinessInput, SkillLifecycleReadinessCheckInput,
-            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
-            ToolReadinessInput,
+            RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput, ShellReadinessInput,
+            SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
+            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
         },
     },
     session::diagnostics::{
@@ -231,6 +232,28 @@ fn extract_readiness_requested_tool_name(prompt_text: &str) -> Option<String> {
     let trimmed = prompt_text.trim_start();
     let rest = trimmed.strip_prefix("tool:")?;
     rest.split_whitespace().next().map(str::to_owned)
+}
+
+fn summarize_registry_index_url(index_url: &str) -> String {
+    if let Some(rest) = index_url.strip_prefix("https://") {
+        return format!(
+            "https://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    if let Some(rest) = index_url.strip_prefix("http://") {
+        return format!(
+            "http://{}",
+            rest.split(['/', '?', '#']).next().unwrap_or_default()
+        );
+    }
+    let without_query = index_url.split(['?', '#']).next().unwrap_or(index_url);
+    without_query
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|label| !label.is_empty())
+        .unwrap_or("registry-index")
+        .to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1091,6 +1114,9 @@ where
         let mcp_static_input = self.load_mcp_static_readiness_input().await?;
         trust_sources.extend(mcp_static_input.trust_sources.clone());
         checks.push(build_mcp_static_readiness_check(mcp_static_input));
+        checks.push(build_registry_static_readiness_check(
+            self.load_registry_static_readiness_input().await?,
+        ));
         checks.push(build_external_source_trust_readiness_check(
             build_external_source_trust_readiness_input(trust_sources),
         ));
@@ -1385,6 +1411,47 @@ where
                 conflict_owners: Vec::new(),
             }),
         }
+    }
+
+    async fn load_registry_static_readiness_input(&self) -> Result<RegistryStaticReadinessInput> {
+        let configs = self
+            .extension_catalog
+            .list_remote_registry_sources()
+            .await?;
+        let sources = configs
+            .iter()
+            .map(|config| RegistryStaticReadinessSourceInput {
+                registry_id: config.registry_id.clone(),
+                display_name: config.display_name.clone(),
+                transport: config.transport.as_str().to_owned(),
+                enabled: config.enabled,
+                state: if config.enabled {
+                    "configured".to_owned()
+                } else {
+                    "disabled".to_owned()
+                },
+                reason_code: "remote_registry.entry.review_required".to_owned(),
+                trust_policy_ref: config.trust_policy_ref.clone(),
+                trust_state: "needs_review".to_owned(),
+                credential_refs: config.credential_ref.clone().into_iter().collect(),
+                index_url_summary: summarize_registry_index_url(&config.index_url),
+                network_egress_allowed: config.network_egress_allowed,
+                next_action: config
+                    .enabled
+                    .then(|| "Review registry policy before refresh.".to_owned()),
+            })
+            .collect::<Vec<_>>();
+
+        Ok(RegistryStaticReadinessInput {
+            source_count: configs.len(),
+            invalid_count: 0,
+            trust_blocked_count: 0,
+            credential_missing_count: configs
+                .iter()
+                .filter(|config| config.credential_ref.is_none())
+                .count(),
+            sources,
+        })
     }
 
     async fn provider_trust_readiness_source(
