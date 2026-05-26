@@ -1664,6 +1664,67 @@ fn v0_7_0_release_closure_links_ecosystem_operator_limits_and_rollback() {
     assert!(design.contains("Skills + MCP"));
 }
 
+#[test]
+fn v0_7_1_release_closure_links_transport_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.1/2026-05-25-zen-agent-v0.7.1-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.1/2026-05-25-zen-agent-v0.7.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.1/2026-05-25-zen-agent-v0.7.1-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.1-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.1-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.1-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-25-zen-agent-v0.7.1-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-25-zen-agent-v0.7.1-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("MCP HTTP/SSE Transport Expansion"));
+    assert!(closure.contains("transport-aware config"));
+    assert!(closure.contains("HTTP/SSE MCP client adapters"));
+    assert!(closure.contains("explicit check evidence"));
+    assert!(closure.contains("catalog normalization"));
+    assert!(closure.contains("visible tool filtering"));
+    assert!(closure.contains("service-owned snapshots"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(operator.contains("Configure HTTP/SSE MCP Server"));
+    assert!(operator.contains("Inspect Transport-Aware MCP Source"));
+    assert!(operator.contains("Check HTTP/SSE MCP Server"));
+    assert!(operator.contains("Interpret Transport Failures"));
+    assert!(operator.contains("Disable Unsafe Endpoint"));
+    assert!(operator.contains("Rollback Evidence"));
+    assert!(limitations.contains("no MCP OAuth"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no remote registry"));
+    assert!(limitations.contains("no remote install"));
+    assert!(limitations.contains("no automatic endpoint discovery"));
+    assert!(limitations.contains("no subagent"));
+    assert!(limitations.contains("no scheduler"));
+    assert!(limitations.contains("no browser"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("transport-aware config digest"));
+    assert!(rollback.contains("transport evidence"));
+    assert!(rollback.contains("trust policy rows"));
+    assert!(rollback.contains("credential refs"));
+    assert!(rollback.contains("latest check evidence"));
+    assert!(rollback.contains("tool outcome evidence"));
+    assert!(validation.contains("Serialized Workspace Validation"));
+    assert!(design.contains("MCP HTTP/SSE Transport Expansion"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
