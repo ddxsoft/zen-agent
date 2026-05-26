@@ -1,6 +1,9 @@
 use anyhow::Result;
 use zen_agent_adapters::StaticExtensionCatalog;
-use zen_agent_domain::{SkillPackageFormat, SkillPackageScanVerdict, SkillPackageSourceKind};
+use zen_agent_domain::{
+    RemoteCatalogEntryKind, RemoteCatalogEntryState, RemoteRegistrySourceConfig,
+    RemoteRegistryTransport, SkillPackageFormat, SkillPackageScanVerdict, SkillPackageSourceKind,
+};
 use zen_agent_ports::ExtensionCatalogPort;
 
 #[tokio::test]
@@ -104,4 +107,102 @@ async fn local_plugin_manifest_projects_to_redaction_safe_tool_spec() -> Result<
     assert_eq!(tool.availability.as_str(), "available");
     assert!(!format!("{tool:?}").contains("SECRET_VALUE"));
     Ok(())
+}
+
+#[test]
+fn remote_registry_manifest_normalization_accepts_valid_entry() -> Result<()> {
+    use zen_agent_adapters::normalize_remote_registry_index;
+
+    let source = remote_registry_source_config()?;
+    let normalized = normalize_remote_registry_index(
+        &source,
+        br#"{
+          "entries": [{
+            "entry_id": "skill.docs-search",
+            "kind": "skill_package",
+            "name": "Docs Search",
+            "summary": "Search documentation.",
+            "publisher": "docs-team",
+            "version": "1.0.0",
+            "digest_algorithm": "sha256",
+            "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "license": "MIT",
+            "capability_declarations": ["prompt_context"],
+            "required_credentials": ["credential.registry.docs"],
+            "required_transports": ["http"]
+          }]
+        }"#,
+    )?;
+
+    assert_eq!(normalized.entries.len(), 1);
+    assert_eq!(normalized.entries[0].entry_id, "skill.docs-search");
+    assert_eq!(normalized.entries[0].state, RemoteCatalogEntryState::ReviewRequired);
+    assert_eq!(
+        normalized.entries[0].reason_code,
+        "remote_registry.entry.review_required"
+    );
+    Ok(())
+}
+
+#[test]
+fn remote_registry_manifest_normalization_blocks_policy_violations() -> Result<()> {
+    use zen_agent_adapters::normalize_remote_registry_index;
+
+    let source = remote_registry_source_config()?;
+    let normalized = normalize_remote_registry_index(
+        &source,
+        br#"{
+          "entries": [{
+            "entry_id": "plugin.unsafe",
+            "kind": "plugin_executable",
+            "name": "Unsafe Plugin",
+            "summary": "Should stay blocked.",
+            "publisher": "unknown-team",
+            "version": "1.0.0",
+            "digest_algorithm": "sha512",
+            "digest": "bad",
+            "license": "Proprietary",
+            "capability_declarations": ["local_process"],
+            "required_credentials": ["sk-live-secret"],
+            "required_transports": ["http"]
+          }]
+        }"#,
+    )?;
+
+    assert_eq!(normalized.blocked_entry_count, 1);
+    assert_eq!(normalized.entries[0].state.as_str(), "blocked");
+    assert!(
+        matches!(
+            normalized.entries[0].reason_code.as_str(),
+            "remote_registry.entry.kind.unsupported"
+                | "remote_registry.entry.publisher.blocked"
+                | "remote_registry.entry.license.blocked"
+                | "remote_registry.entry.digest.invalid"
+        ),
+        "unexpected reason: {}",
+        normalized.entries[0].reason_code
+    );
+    assert!(!serde_json::to_string(&normalized)?.contains("sk-live-secret"));
+    Ok(())
+}
+
+fn remote_registry_source_config() -> Result<RemoteRegistrySourceConfig> {
+    RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "https://registry.example.test/index.json",
+        Some("trust.registry.docs".to_owned()),
+        Some("credential.registry.docs".to_owned()),
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    )
 }

@@ -48,6 +48,16 @@ impl RemoteCatalogEntryKind {
             Self::DocumentationOnly => "documentation_only",
         }
     }
+
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "skill_package" => Ok(Self::SkillPackage),
+            "mcp_server" => Ok(Self::McpServer),
+            "plugin_executable" => Ok(Self::PluginExecutable),
+            "documentation_only" => Ok(Self::DocumentationOnly),
+            _ => Err(anyhow::anyhow!("unsupported remote catalog entry kind: {value}")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
