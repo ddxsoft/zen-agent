@@ -411,3 +411,117 @@ fn remote_registry_vocabulary_string_values_are_stable() {
         "remote_registry.entry.publisher.blocked"
     );
 }
+
+#[test]
+fn remote_registry_source_config_accepts_governed_https_registry() -> anyhow::Result<()> {
+    use zen_agent_domain::{
+        RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
+    };
+
+    let config = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "https://registry.example.test/index.json",
+        Some("trust.registry.docs".to_owned()),
+        Some("credential.registry.docs".to_owned()),
+        vec!["docs-team".to_owned()],
+        vec![
+            RemoteCatalogEntryKind::SkillPackage,
+            RemoteCatalogEntryKind::McpServer,
+        ],
+        vec!["MIT".to_owned(), "Apache-2.0".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    )?;
+
+    assert_eq!(config.registry_id, "registry.docs");
+    assert_eq!(config.transport, RemoteRegistryTransport::Http);
+    assert_eq!(
+        config.credential_ref.as_deref(),
+        Some("credential.registry.docs")
+    );
+    assert!(!format!("{config:?}").contains("sk-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn remote_registry_source_config_rejects_unsafe_or_unbounded_values() {
+    use zen_agent_domain::{
+        RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
+    };
+
+    let missing_trust = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "https://registry.example.test/index.json",
+        None,
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    );
+    assert!(missing_trust
+        .unwrap_err()
+        .to_string()
+        .contains("trust_policy_ref"));
+
+    let insecure_public_http = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "http://registry.example.test/index.json",
+        Some("trust.registry.docs".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    );
+    assert!(insecure_public_http
+        .unwrap_err()
+        .to_string()
+        .contains("TLS"));
+
+    let secret_credential = RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "https://registry.example.test/index.json",
+        Some("trust.registry.docs".to_owned()),
+        Some("sk-live-secret".to_owned()),
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    );
+    assert!(secret_credential
+        .unwrap_err()
+        .to_string()
+        .contains("credential refs must be names only"));
+}

@@ -122,6 +122,182 @@ impl RemoteRegistryReasonCode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRegistrySourceConfig {
+    pub registry_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: RemoteRegistryTransport,
+    pub index_url: String,
+    pub trust_policy_ref: Option<String>,
+    pub credential_ref: Option<String>,
+    pub allowed_publishers: Vec<String>,
+    pub allowed_entry_kinds: Vec<RemoteCatalogEntryKind>,
+    pub allowed_license_ids: Vec<String>,
+    pub required_digest_algorithm: String,
+    pub max_index_bytes: u64,
+    pub request_timeout_secs: u64,
+    pub cache_ttl_secs: u64,
+    pub network_egress_allowed: bool,
+    pub allow_localhost: bool,
+}
+
+impl RemoteRegistrySourceConfig {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        registry_id: impl Into<String>,
+        display_name: impl Into<String>,
+        enabled: bool,
+        transport: RemoteRegistryTransport,
+        index_url: impl Into<String>,
+        trust_policy_ref: Option<String>,
+        credential_ref: Option<String>,
+        allowed_publishers: Vec<String>,
+        allowed_entry_kinds: Vec<RemoteCatalogEntryKind>,
+        allowed_license_ids: Vec<String>,
+        required_digest_algorithm: impl Into<String>,
+        max_index_bytes: u64,
+        request_timeout_secs: u64,
+        cache_ttl_secs: u64,
+        network_egress_allowed: bool,
+        allow_localhost: bool,
+    ) -> anyhow::Result<Self> {
+        let config = Self {
+            registry_id: registry_id.into(),
+            display_name: display_name.into(),
+            enabled,
+            transport,
+            index_url: index_url.into(),
+            trust_policy_ref,
+            credential_ref,
+            allowed_publishers,
+            allowed_entry_kinds,
+            allowed_license_ids,
+            required_digest_algorithm: required_digest_algorithm.into(),
+            max_index_bytes,
+            request_timeout_secs,
+            cache_ttl_secs,
+            network_egress_allowed,
+            allow_localhost,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if self.registry_id.is_empty()
+            || self.registry_id.len() > 128
+            || !self
+                .registry_id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+        {
+            return Err(anyhow::anyhow!(
+                "registry_id must be 1-128 ASCII alnum, dash, underscore, or dot characters"
+            ));
+        }
+        if self
+            .trust_policy_ref
+            .as_deref()
+            .map(str::is_empty)
+            .unwrap_or(true)
+        {
+            return Err(anyhow::anyhow!(
+                "remote registry trust_policy_ref is required"
+            ));
+        }
+        if self.allowed_publishers.is_empty() {
+            return Err(anyhow::anyhow!(
+                "remote registry must include at least one allowed publisher"
+            ));
+        }
+        if self.allowed_entry_kinds.is_empty() {
+            return Err(anyhow::anyhow!(
+                "remote registry must include at least one allowed entry kind"
+            ));
+        }
+        if self.allowed_license_ids.is_empty() {
+            return Err(anyhow::anyhow!(
+                "remote registry must include at least one allowed license"
+            ));
+        }
+        if self.required_digest_algorithm != "sha256" {
+            return Err(anyhow::anyhow!(
+                "remote registry required_digest_algorithm must be sha256"
+            ));
+        }
+        if self.max_index_bytes == 0 || self.max_index_bytes > 2 * 1024 * 1024 {
+            return Err(anyhow::anyhow!(
+                "remote registry max_index_bytes out of bounds"
+            ));
+        }
+        if self.request_timeout_secs == 0 || self.request_timeout_secs > 30 {
+            return Err(anyhow::anyhow!(
+                "remote registry request_timeout_secs out of bounds"
+            ));
+        }
+        if self.cache_ttl_secs == 0 || self.cache_ttl_secs > 86_400 {
+            return Err(anyhow::anyhow!(
+                "remote registry cache_ttl_secs out of bounds"
+            ));
+        }
+        if self
+            .credential_ref
+            .as_deref()
+            .is_some_and(looks_like_secret_value)
+        {
+            return Err(anyhow::anyhow!(
+                "remote registry credential refs must be names only"
+            ));
+        }
+        match self.transport {
+            RemoteRegistryTransport::Http => {
+                validate_registry_http_url(&self.index_url, self.allow_localhost)?;
+                if !self.network_egress_allowed {
+                    return Err(anyhow::anyhow!(
+                        "remote registry HTTP source requires network egress"
+                    ));
+                }
+            }
+            RemoteRegistryTransport::File => {
+                if !(self.index_url.starts_with("file://") || self.index_url.ends_with(".json")) {
+                    return Err(anyhow::anyhow!(
+                        "remote registry file source requires file URL or JSON path"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_registry_http_url(index_url: &str, allow_localhost: bool) -> anyhow::Result<()> {
+    if index_url.starts_with("https://") {
+        return Ok(());
+    }
+    if allow_localhost
+        && (index_url.starts_with("http://localhost")
+            || index_url.starts_with("http://127.0.0.1"))
+    {
+        return Ok(());
+    }
+    if index_url.starts_with("http://") {
+        return Err(anyhow::anyhow!("remote registry public HTTP requires TLS"));
+    }
+    Err(anyhow::anyhow!("remote registry index_url is invalid"))
+}
+
+fn looks_like_secret_value(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("sk-")
+        || lower.contains("bearer ")
+        || lower.contains("api_key=")
+        || lower.contains("apikey=")
+        || lower.contains("password=")
+        || lower.contains("secret=")
+        || lower.contains("token=")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExtensionAccessMode {
     GatewayIngress,
     ControlPlaneGrpc,
