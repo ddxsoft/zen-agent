@@ -42,6 +42,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: McpCommand,
     },
+    Registry {
+        #[command(subcommand)]
+        command: RegistryCommand,
+    },
     ExecutableSource {
         #[command(subcommand)]
         command: ExecutableSourceCommand,
@@ -194,6 +198,43 @@ pub(crate) enum McpCommand {
     Check {
         server_id: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RegistryCommand {
+    List,
+    Inspect {
+        registry_id: String,
+    },
+    Refresh {
+        registry_id: String,
+    },
+    Catalog {
+        registry_id: String,
+    },
+    Entry {
+        registry_id: String,
+        entry_id: String,
+    },
+    Review {
+        registry_id: String,
+        entry_id: String,
+    },
+    ApproveReview {
+        review_id: String,
+        #[arg(long, default_value = "operator:cli")]
+        reviewed_by: String,
+        #[arg(long, default_value = "approved from cli")]
+        note: String,
+    },
+    RejectReview {
+        review_id: String,
+        #[arg(long, default_value = "operator:cli")]
+        reviewed_by: String,
+        #[arg(long, default_value = "rejected from cli")]
+        note: String,
+    },
+    Proposals,
 }
 
 #[derive(Debug, Subcommand)]
@@ -712,8 +753,8 @@ mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
         DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
-        ProfileCommand, ScheduledAutomationCommand, SkillCandidateCommand, SkillLifecycleCommand,
-        SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand,
+        ProfileCommand, RegistryCommand, ScheduledAutomationCommand, SkillCandidateCommand,
+        SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand,
     };
     use clap::Parser;
 
@@ -1231,6 +1272,46 @@ mod tests {
     }
 
     #[test]
+    fn cli_parses_remote_registry_commands() {
+        let cli = Cli::parse_from(["zen-agent-cli", "registry", "list"]);
+        assert!(matches!(
+            cli.command,
+            Command::Registry {
+                command: RegistryCommand::List
+            }
+        ));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "registry", "catalog", "registry.docs"]);
+        assert!(matches!(cli.command, Command::Registry { .. }));
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "registry",
+            "approve-review",
+            "review.registry.docs.1",
+            "--reviewed-by",
+            "operator:test",
+            "--note",
+            "stage only",
+        ]);
+        match cli.command {
+            Command::Registry {
+                command:
+                    RegistryCommand::ApproveReview {
+                        review_id,
+                        reviewed_by,
+                        note,
+                    },
+            } => {
+                assert_eq!(review_id, "review.registry.docs.1");
+                assert_eq!(reviewed_by, "operator:test");
+                assert_eq!(note, "stage only");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
     fn cli_parser_accepts_scheduled_automation_commands() {
         let cli = Cli::parse_from([
             "zen-agent-cli",
@@ -1471,6 +1552,90 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 print!(
                     "{}",
                     zen_agent_cli::run_mcp_check_command(endpoint, server_id).await?
+                );
+            }
+        },
+        Command::Registry { command } => match command {
+            RegistryCommand::List => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_list_command(endpoint).await?
+                );
+            }
+            RegistryCommand::Inspect { registry_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_inspect_command(endpoint, registry_id).await?
+                );
+            }
+            RegistryCommand::Refresh { registry_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_refresh_command(endpoint, registry_id).await?
+                );
+            }
+            RegistryCommand::Catalog { registry_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_catalog_command(endpoint, registry_id).await?
+                );
+            }
+            RegistryCommand::Entry {
+                registry_id,
+                entry_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_entry_command(endpoint, registry_id, entry_id)
+                        .await?
+                );
+            }
+            RegistryCommand::Review {
+                registry_id,
+                entry_id,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_review_command(endpoint, registry_id, entry_id)
+                        .await?
+                );
+            }
+            RegistryCommand::ApproveReview {
+                review_id,
+                reviewed_by,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_approve_review_command(
+                        endpoint,
+                        review_id,
+                        reviewed_by,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            RegistryCommand::RejectReview {
+                review_id,
+                reviewed_by,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_reject_review_command(
+                        endpoint,
+                        review_id,
+                        reviewed_by,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            RegistryCommand::Proposals => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_registry_proposals_command(endpoint).await?
                 );
             }
         },

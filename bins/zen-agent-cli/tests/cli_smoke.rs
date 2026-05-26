@@ -202,6 +202,33 @@ fn cli_formats_mcp_check_evidence() {
 }
 
 #[test]
+fn cli_remote_registry_review_renders_governance_without_secret_values() {
+    let output = zen_agent_cli::format_remote_registry_install_review(
+        &zen_agent_cli::client::RemoteRegistryInstallReviewSnapshot {
+            review_id: "review.registry.docs.1".to_owned(),
+            registry_id: "registry.docs".to_owned(),
+            entry_id: "skill.docs-search".to_owned(),
+            entry_kind: "skill_package".to_owned(),
+            entry_name: "Docs Search".to_owned(),
+            decision: "pending".to_owned(),
+            target_kind: "skill_package.import_candidate".to_owned(),
+            required_credentials: vec!["credential.registry.docs".to_owned()],
+            sandbox_projection: "workspace_read".to_owned(),
+            approval_projection: "operator_review".to_owned(),
+            budget_projection: "low".to_owned(),
+            redaction_marker: "names_only".to_owned(),
+            ..Default::default()
+        },
+    );
+
+    assert!(output.contains("review.registry.docs.1"));
+    assert!(output.contains("decision: pending"));
+    assert!(output.contains("target: skill_package.import_candidate"));
+    assert!(output.contains("credential.registry.docs"));
+    assert!(!output.contains("sk-live-secret"));
+}
+
+#[test]
 fn cli_formats_executable_lifecycle_snapshot() {
     let snapshot = zen_agent_cli::client::ExecutableSourceLifecycleSnapshot {
         source_kind: "skill_package.local".to_owned(),

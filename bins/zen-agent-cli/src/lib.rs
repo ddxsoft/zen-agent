@@ -1930,6 +1930,196 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
     )
 }
 
+pub fn format_remote_registry_list(
+    registries: &[client::RemoteRegistrySourceOperatorSnapshot],
+) -> String {
+    let mut lines =
+        vec!["registry  enabled  transport  latest  entries  blocked  redaction".to_owned()];
+    for registry in registries {
+        lines.push(format!(
+            "{}  {}  {}  {}  {}  {}  {}",
+            registry.registry_id,
+            registry.enabled,
+            empty_as_none(&registry.transport),
+            registry
+                .latest_refresh_reason_code
+                .as_deref()
+                .unwrap_or("none"),
+            registry.latest_refresh_entry_count,
+            registry.latest_refresh_blocked_entry_count,
+            empty_as_none(&registry.redaction_marker)
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn format_remote_registry_inspect(
+    registry: &client::RemoteRegistrySourceOperatorSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "Remote Registry:\n",
+            "  id: {id}\n",
+            "  display_name: {display_name}\n",
+            "  enabled: {enabled}\n",
+            "  transport: {transport}\n",
+            "  index: {index}\n",
+            "  trust: {trust}\n",
+            "  credential: {credential}\n",
+            "  latest: {latest}\n",
+            "  entries: {entries}\n",
+            "  blocked: {blocked}\n",
+            "  redaction: {redaction}\n",
+            "  next action: {next_action}\n"
+        ),
+        id = registry.registry_id,
+        display_name = registry.display_name,
+        enabled = registry.enabled,
+        transport = registry.transport,
+        index = registry.index_url_summary,
+        trust = registry.trust_policy_ref.as_deref().unwrap_or("none"),
+        credential = registry.credential_ref.as_deref().unwrap_or("none"),
+        latest = registry
+            .latest_refresh_reason_code
+            .as_deref()
+            .unwrap_or("none"),
+        entries = registry.latest_refresh_entry_count,
+        blocked = registry.latest_refresh_blocked_entry_count,
+        redaction = empty_as_none(&registry.redaction_marker),
+        next_action = registry.next_action.as_deref().unwrap_or("none"),
+    )
+}
+
+pub fn format_remote_registry_refresh(refresh: &client::RemoteRegistryRefreshSnapshot) -> String {
+    format!(
+        "registry: {}\nreason: {}\nentries: {}\nblocked: {}\ndegraded: {}\nredaction: {}\n",
+        refresh.registry_id,
+        refresh.reason_code,
+        refresh.entry_count,
+        refresh.blocked_entry_count,
+        refresh.degraded_entry_count,
+        empty_as_none(&refresh.redaction_marker)
+    )
+}
+
+pub fn format_remote_catalog_entries(
+    entries: &[client::RemoteCatalogEntryOperatorSnapshot],
+) -> String {
+    let mut lines = vec!["entry  kind  state  publisher  version  reason  redaction".to_owned()];
+    for entry in entries {
+        lines.push(format!(
+            "{}  {}  {}  {}  {}  {}  {}",
+            entry.entry_id,
+            entry.kind,
+            entry.state,
+            entry.publisher,
+            entry.version,
+            entry.reason_code,
+            entry.redaction_marker
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn format_remote_catalog_entry_inspect(
+    entry: &client::RemoteCatalogEntryOperatorSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "Remote Catalog Entry:\n",
+            "  registry: {registry}\n",
+            "  entry: {entry}\n",
+            "  kind: {kind}\n",
+            "  state: {state}\n",
+            "  name: {name}\n",
+            "  publisher: {publisher}\n",
+            "  version: {version}\n",
+            "  digest: {digest_algorithm}:{digest}\n",
+            "  license: {license}\n",
+            "  credentials: {credentials}\n",
+            "  transports: {transports}\n",
+            "  sandbox: {sandbox}\n",
+            "  approval: {approval}\n",
+            "  budget: {budget}\n",
+            "  warnings: {warnings}\n",
+            "  redaction: {redaction}\n"
+        ),
+        registry = entry.registry_id,
+        entry = entry.entry_id,
+        kind = entry.kind,
+        state = entry.state,
+        name = entry.name,
+        publisher = entry.publisher,
+        version = entry.version,
+        digest_algorithm = entry.digest_algorithm,
+        digest = entry.digest,
+        license = entry.license,
+        credentials = join_or_none(&entry.required_credentials),
+        transports = join_or_none(&entry.required_transports),
+        sandbox = empty_as_none(&entry.sandbox_projection),
+        approval = empty_as_none(&entry.approval_projection),
+        budget = empty_as_none(&entry.budget_projection),
+        warnings = join_or_none(&entry.compatibility_warnings),
+        redaction = empty_as_none(&entry.redaction_marker),
+    )
+}
+
+pub fn format_remote_registry_install_review(
+    review: &client::RemoteRegistryInstallReviewSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "Remote Registry Review:\n",
+            "  review: {review}\n",
+            "  registry: {registry}\n",
+            "  entry: {entry}\n",
+            "  name: {name}\n",
+            "  decision: {decision}\n",
+            "  target: {target}\n",
+            "  target_summary: {target_summary}\n",
+            "  stageable: {stageable}\n",
+            "  credentials: {credentials}\n",
+            "  transports: {transports}\n",
+            "  sandbox: {sandbox}\n",
+            "  approval: {approval}\n",
+            "  budget: {budget}\n",
+            "  redaction: {redaction}\n"
+        ),
+        review = review.review_id,
+        registry = review.registry_id,
+        entry = review.entry_id,
+        name = review.entry_name,
+        decision = review.decision,
+        target = review.target_kind,
+        target_summary = review.target_summary,
+        stageable = review.stageable,
+        credentials = join_or_none(&review.required_credentials),
+        transports = join_or_none(&review.required_transports),
+        sandbox = empty_as_none(&review.sandbox_projection),
+        approval = empty_as_none(&review.approval_projection),
+        budget = empty_as_none(&review.budget_projection),
+        redaction = empty_as_none(&review.redaction_marker),
+    )
+}
+
+pub fn format_remote_registry_staged_proposals(
+    proposals: &[client::RemoteRegistryStagedProposalSnapshot],
+) -> String {
+    let mut lines = vec!["proposal  registry  entry  target  state  redaction".to_owned()];
+    for proposal in proposals {
+        lines.push(format!(
+            "{}  {}  {}  {}  {}  {}",
+            proposal.proposal_id,
+            proposal.registry_id,
+            proposal.entry_id,
+            proposal.target_kind,
+            proposal.state,
+            proposal.redaction_marker
+        ));
+    }
+    lines.join("\n") + "\n"
+}
+
 pub fn format_executable_source_lifecycle(
     source: &client::ExecutableSourceLifecycleSnapshot,
 ) -> String {
@@ -2026,6 +2216,81 @@ pub async fn run_mcp_check_command(endpoint: String, server_id: String) -> Resul
         .await?
         .ok_or_else(|| anyhow::anyhow!("mcp check evidence not recorded"))?;
     Ok(format_mcp_check_evidence(&evidence))
+}
+
+pub async fn run_registry_list_command(endpoint: String) -> Result<String> {
+    let registries = client::list_remote_registries(endpoint).await?;
+    Ok(format_remote_registry_list(&registries))
+}
+
+pub async fn run_registry_inspect_command(endpoint: String, registry_id: String) -> Result<String> {
+    let registry = client::inspect_remote_registry(endpoint, registry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote registry not found"))?;
+    Ok(format_remote_registry_inspect(&registry))
+}
+
+pub async fn run_registry_refresh_command(endpoint: String, registry_id: String) -> Result<String> {
+    let refresh = client::refresh_remote_registry(endpoint, registry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote registry refresh not recorded"))?;
+    Ok(format_remote_registry_refresh(&refresh))
+}
+
+pub async fn run_registry_catalog_command(endpoint: String, registry_id: String) -> Result<String> {
+    let entries = client::list_remote_catalog_entries(endpoint, registry_id).await?;
+    Ok(format_remote_catalog_entries(&entries))
+}
+
+pub async fn run_registry_entry_command(
+    endpoint: String,
+    registry_id: String,
+    entry_id: String,
+) -> Result<String> {
+    let entry = client::inspect_remote_catalog_entry(endpoint, registry_id, entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote catalog entry not found"))?;
+    Ok(format_remote_catalog_entry_inspect(&entry))
+}
+
+pub async fn run_registry_review_command(
+    endpoint: String,
+    registry_id: String,
+    entry_id: String,
+) -> Result<String> {
+    let review = client::review_remote_catalog_entry(endpoint, registry_id, entry_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote registry review not opened"))?;
+    Ok(format_remote_registry_install_review(&review))
+}
+
+pub async fn run_registry_approve_review_command(
+    endpoint: String,
+    review_id: String,
+    reviewed_by: String,
+    note: String,
+) -> Result<String> {
+    let review = client::approve_remote_registry_review(endpoint, review_id, reviewed_by, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote registry review not found"))?;
+    Ok(format_remote_registry_install_review(&review))
+}
+
+pub async fn run_registry_reject_review_command(
+    endpoint: String,
+    review_id: String,
+    reviewed_by: String,
+    note: String,
+) -> Result<String> {
+    let review = client::reject_remote_registry_review(endpoint, review_id, reviewed_by, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("remote registry review not found"))?;
+    Ok(format_remote_registry_install_review(&review))
+}
+
+pub async fn run_registry_proposals_command(endpoint: String) -> Result<String> {
+    let proposals = client::list_remote_registry_staged_proposals(endpoint).await?;
+    Ok(format_remote_registry_staged_proposals(&proposals))
 }
 
 pub async fn run_executable_source_inspect_command(

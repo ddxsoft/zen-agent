@@ -16,6 +16,7 @@ use zen_agent_proto::control::{
     ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
+    ApproveRemoteRegistryReviewRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
@@ -47,7 +48,8 @@ use zen_agent_proto::control::{
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
     HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest, InspectSkillPackageRequest,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
@@ -58,11 +60,12 @@ use zen_agent_proto::control::{
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
     ListMcpServersRequest, ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListScheduleIntentsRequest,
-    ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
-    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
-    ManualResumeFollowUpRequest,
+    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
+    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
+    ListTasksRequest, ListWatchTriggersRequest,
+    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot, ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
@@ -78,12 +81,17 @@ use zen_agent_proto::control::{
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
-    RejectChannelBindingRequest,
+    RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
+    RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryRefreshSnapshot as ProtoRemoteRegistryRefreshSnapshot,
+    RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
     ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest,
-    ReviewSkillCandidateRequest, RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
@@ -937,6 +945,109 @@ pub struct SkillPackageExplanationSnapshot {
     pub reason: String,
     pub scan_verdict: String,
     pub disabled_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistryRefreshSnapshot {
+    pub evidence_id: String,
+    pub registry_id: String,
+    pub transport: String,
+    pub reason_code: String,
+    pub index_url_summary: String,
+    pub entry_count: u64,
+    pub blocked_entry_count: u64,
+    pub degraded_entry_count: u64,
+    pub redaction_marker: String,
+    pub refreshed_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistrySourceOperatorSnapshot {
+    pub registry_id: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub transport: String,
+    pub index_url_summary: String,
+    pub trust_policy_ref: Option<String>,
+    pub credential_ref: Option<String>,
+    pub latest_refresh_reason_code: Option<String>,
+    pub latest_refresh_entry_count: u64,
+    pub latest_refresh_blocked_entry_count: u64,
+    pub redaction_marker: String,
+    pub next_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteCatalogEntryOperatorSnapshot {
+    pub registry_id: String,
+    pub entry_id: String,
+    pub kind: String,
+    pub state: String,
+    pub name: String,
+    pub summary: String,
+    pub publisher: String,
+    pub version: String,
+    pub digest_algorithm: String,
+    pub digest: String,
+    pub license: String,
+    pub capability_declarations: Vec<String>,
+    pub required_credentials: Vec<String>,
+    pub required_transports: Vec<String>,
+    pub declared_tools: Vec<String>,
+    pub declared_resources: Vec<String>,
+    pub sandbox_projection: String,
+    pub approval_projection: String,
+    pub budget_projection: String,
+    pub compatibility_warnings: Vec<String>,
+    pub reason_code: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistryInstallReviewSnapshot {
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub entry_kind: String,
+    pub entry_name: String,
+    pub entry_version: String,
+    pub publisher: String,
+    pub digest_algorithm: String,
+    pub digest: String,
+    pub license: String,
+    pub capability_declarations: Vec<String>,
+    pub required_credentials: Vec<String>,
+    pub required_transports: Vec<String>,
+    pub sandbox_projection: String,
+    pub approval_projection: String,
+    pub budget_projection: String,
+    pub compatibility_warnings: Vec<String>,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub stageable: bool,
+    pub decision: String,
+    pub reason_code: String,
+    pub reviewed_by: Option<String>,
+    pub review_note: Option<String>,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteRegistryStagedProposalSnapshot {
+    pub proposal_id: String,
+    pub review_id: String,
+    pub registry_id: String,
+    pub entry_id: String,
+    pub source_digest_algorithm: String,
+    pub source_digest: String,
+    pub target_kind: String,
+    pub target_summary: String,
+    pub state: String,
+    pub next_action: String,
+    pub created_at: String,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1801,6 +1912,152 @@ pub async fn check_mcp_server(
         .into_inner();
 
     Ok(reply.evidence.map(map_mcp_server_check_evidence))
+}
+
+pub async fn list_remote_registries(
+    endpoint: String,
+) -> Result<Vec<RemoteRegistrySourceOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_remote_registries(ListRemoteRegistriesRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .registries
+        .into_iter()
+        .map(map_remote_registry_source_operator_snapshot)
+        .collect())
+}
+
+pub async fn inspect_remote_registry(
+    endpoint: String,
+    registry_id: String,
+) -> Result<Option<RemoteRegistrySourceOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .inspect_remote_registry(InspectRemoteRegistryRequest { registry_id })
+        .await?
+        .into_inner();
+    Ok(reply
+        .registry
+        .map(map_remote_registry_source_operator_snapshot))
+}
+
+pub async fn refresh_remote_registry(
+    endpoint: String,
+    registry_id: String,
+) -> Result<Option<RemoteRegistryRefreshSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .refresh_remote_registry(RefreshRemoteRegistryRequest { registry_id })
+        .await?
+        .into_inner();
+    Ok(reply.refresh.map(map_remote_registry_refresh_snapshot))
+}
+
+pub async fn list_remote_catalog_entries(
+    endpoint: String,
+    registry_id: String,
+) -> Result<Vec<RemoteCatalogEntryOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_remote_catalog_entries(ListRemoteCatalogEntriesRequest { registry_id })
+        .await?
+        .into_inner();
+    Ok(reply
+        .entries
+        .into_iter()
+        .map(map_remote_catalog_entry_operator_snapshot)
+        .collect())
+}
+
+pub async fn inspect_remote_catalog_entry(
+    endpoint: String,
+    registry_id: String,
+    entry_id: String,
+) -> Result<Option<RemoteCatalogEntryOperatorSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .inspect_remote_catalog_entry(InspectRemoteCatalogEntryRequest {
+            registry_id,
+            entry_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.entry.map(map_remote_catalog_entry_operator_snapshot))
+}
+
+pub async fn review_remote_catalog_entry(
+    endpoint: String,
+    registry_id: String,
+    entry_id: String,
+) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .review_remote_catalog_entry(ReviewRemoteCatalogEntryRequest {
+            registry_id,
+            entry_id,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .review
+        .map(map_remote_registry_install_review_snapshot))
+}
+
+pub async fn approve_remote_registry_review(
+    endpoint: String,
+    review_id: String,
+    reviewed_by: String,
+    review_note: String,
+) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .approve_remote_registry_review(ApproveRemoteRegistryReviewRequest {
+            review_id,
+            reviewed_by,
+            review_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .review
+        .map(map_remote_registry_install_review_snapshot))
+}
+
+pub async fn reject_remote_registry_review(
+    endpoint: String,
+    review_id: String,
+    reviewed_by: String,
+    review_note: String,
+) -> Result<Option<RemoteRegistryInstallReviewSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .reject_remote_registry_review(RejectRemoteRegistryReviewRequest {
+            review_id,
+            reviewed_by,
+            review_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .review
+        .map(map_remote_registry_install_review_snapshot))
+}
+
+pub async fn list_remote_registry_staged_proposals(
+    endpoint: String,
+) -> Result<Vec<RemoteRegistryStagedProposalSnapshot>> {
+    let mut extensions = ExtensionControlClient::connect(endpoint).await?;
+    let reply = extensions
+        .list_remote_registry_staged_proposals(ListRemoteRegistryStagedProposalsRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .proposals
+        .into_iter()
+        .map(map_remote_registry_staged_proposal_snapshot)
+        .collect())
 }
 
 pub async fn inspect_executable_source_lifecycle(
@@ -4419,6 +4676,124 @@ fn map_mcp_server_operator_snapshot(
         allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
         latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
         next_action: snapshot.next_action,
+    }
+}
+
+fn map_remote_registry_refresh_snapshot(
+    snapshot: ProtoRemoteRegistryRefreshSnapshot,
+) -> RemoteRegistryRefreshSnapshot {
+    RemoteRegistryRefreshSnapshot {
+        evidence_id: snapshot.evidence_id,
+        registry_id: snapshot.registry_id,
+        transport: snapshot.transport,
+        reason_code: snapshot.reason_code,
+        index_url_summary: snapshot.index_url_summary,
+        entry_count: snapshot.entry_count,
+        blocked_entry_count: snapshot.blocked_entry_count,
+        degraded_entry_count: snapshot.degraded_entry_count,
+        redaction_marker: snapshot.redaction_marker,
+        refreshed_at: snapshot.refreshed_at,
+    }
+}
+
+fn map_remote_registry_source_operator_snapshot(
+    snapshot: ProtoRemoteRegistrySourceOperatorSnapshot,
+) -> RemoteRegistrySourceOperatorSnapshot {
+    RemoteRegistrySourceOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        display_name: snapshot.display_name,
+        enabled: snapshot.enabled,
+        transport: snapshot.transport,
+        index_url_summary: snapshot.index_url_summary,
+        trust_policy_ref: snapshot.trust_policy_ref,
+        credential_ref: snapshot.credential_ref,
+        latest_refresh_reason_code: snapshot.latest_refresh_reason_code,
+        latest_refresh_entry_count: snapshot.latest_refresh_entry_count,
+        latest_refresh_blocked_entry_count: snapshot.latest_refresh_blocked_entry_count,
+        redaction_marker: snapshot.redaction_marker,
+        next_action: snapshot.next_action,
+    }
+}
+
+fn map_remote_catalog_entry_operator_snapshot(
+    snapshot: ProtoRemoteCatalogEntryOperatorSnapshot,
+) -> RemoteCatalogEntryOperatorSnapshot {
+    RemoteCatalogEntryOperatorSnapshot {
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        kind: snapshot.kind,
+        state: snapshot.state,
+        name: snapshot.name,
+        summary: snapshot.summary,
+        publisher: snapshot.publisher,
+        version: snapshot.version,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        declared_tools: snapshot.declared_tools,
+        declared_resources: snapshot.declared_resources,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        reason_code: snapshot.reason_code,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+fn map_remote_registry_install_review_snapshot(
+    snapshot: ProtoRemoteRegistryInstallReviewSnapshot,
+) -> RemoteRegistryInstallReviewSnapshot {
+    RemoteRegistryInstallReviewSnapshot {
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        entry_kind: snapshot.entry_kind,
+        entry_name: snapshot.entry_name,
+        entry_version: snapshot.entry_version,
+        publisher: snapshot.publisher,
+        digest_algorithm: snapshot.digest_algorithm,
+        digest: snapshot.digest,
+        license: snapshot.license,
+        capability_declarations: snapshot.capability_declarations,
+        required_credentials: snapshot.required_credentials,
+        required_transports: snapshot.required_transports,
+        sandbox_projection: snapshot.sandbox_projection,
+        approval_projection: snapshot.approval_projection,
+        budget_projection: snapshot.budget_projection,
+        compatibility_warnings: snapshot.compatibility_warnings,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        stageable: snapshot.stageable,
+        decision: snapshot.decision,
+        reason_code: snapshot.reason_code,
+        reviewed_by: snapshot.reviewed_by,
+        review_note: snapshot.review_note,
+        created_at: snapshot.created_at,
+        decided_at: snapshot.decided_at,
+        redaction_marker: snapshot.redaction_marker,
+    }
+}
+
+fn map_remote_registry_staged_proposal_snapshot(
+    snapshot: ProtoRemoteRegistryStagedProposalSnapshot,
+) -> RemoteRegistryStagedProposalSnapshot {
+    RemoteRegistryStagedProposalSnapshot {
+        proposal_id: snapshot.proposal_id,
+        review_id: snapshot.review_id,
+        registry_id: snapshot.registry_id,
+        entry_id: snapshot.entry_id,
+        source_digest_algorithm: snapshot.source_digest_algorithm,
+        source_digest: snapshot.source_digest,
+        target_kind: snapshot.target_kind,
+        target_summary: snapshot.target_summary,
+        state: snapshot.state,
+        next_action: snapshot.next_action,
+        created_at: snapshot.created_at,
+        redaction_marker: snapshot.redaction_marker,
     }
 }
 
