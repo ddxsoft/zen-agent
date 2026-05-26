@@ -6,6 +6,7 @@ use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
+    RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState, RemoteRegistryRefreshEvidence,
     RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
     SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
@@ -129,11 +130,198 @@ async fn extension_catalog_lists_remote_registry_sources_without_fetching_catalo
     Ok(())
 }
 
+#[tokio::test]
+async fn remote_registry_catalog_port_refreshes_read_only_evidence() -> Result<()> {
+    use zen_agent_ports::{
+        RemoteRegistryCatalogPort, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
+    };
+
+    let catalog = FakeRemoteRegistryCatalog;
+    let source = fake_remote_registry_config()?;
+
+    let outcome = catalog
+        .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
+        .await?;
+
+    assert_eq!(outcome.status, RemoteRegistryRefreshStatus::Succeeded);
+    assert_eq!(outcome.evidence.registry_id, "registry.docs");
+    assert_eq!(outcome.evidence.entry_count, 1);
+    assert_eq!(outcome.evidence.entries[0].entry_id, "skill.docs-search");
+    assert!(!format!("{outcome:?}").contains("sk-live-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_registry_evidence_store_lists_latest_evidence() -> Result<()> {
+    use zen_agent_ports::{RemoteRegistryEvidenceQuery, RemoteRegistryEvidenceStorePort};
+
+    let store = FakeRemoteRegistryEvidenceStore::default();
+    let evidence = fake_remote_registry_refresh_evidence();
+
+    store
+        .record_remote_registry_refresh_evidence(evidence.clone())
+        .await?;
+    let latest = store
+        .latest_remote_registry_refresh_evidence("registry.docs")
+        .await?
+        .expect("latest evidence");
+    let listed = store
+        .list_remote_registry_refresh_evidence(RemoteRegistryEvidenceQuery {
+            registry_id: Some("registry.docs".to_owned()),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(latest.evidence_id, evidence.evidence_id);
+    assert_eq!(listed.len(), 1);
+    Ok(())
+}
+
 struct FakeExtensionCatalog;
+
+#[derive(Debug)]
+struct FakeRemoteRegistryCatalog;
+
+#[derive(Debug, Default)]
+struct FakeRemoteRegistryEvidenceStore {
+    records: Mutex<Vec<RemoteRegistryRefreshEvidence>>,
+}
+
+fn fake_remote_registry_config() -> Result<RemoteRegistrySourceConfig> {
+    RemoteRegistrySourceConfig::new(
+        "registry.docs",
+        "Docs Registry",
+        true,
+        RemoteRegistryTransport::Http,
+        "https://registry.example.test/index.json",
+        Some("trust.registry.docs".to_owned()),
+        Some("credential.registry.docs".to_owned()),
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        true,
+        false,
+    )
+}
+
+fn fake_remote_registry_refresh_evidence() -> RemoteRegistryRefreshEvidence {
+    RemoteRegistryRefreshEvidence {
+        evidence_id: "evidence.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        transport: RemoteRegistryTransport::Http,
+        index_url_summary: "https://registry.example.test".to_owned(),
+        trust_policy_ref: Some("trust.registry.docs".to_owned()),
+        credential_refs: vec!["credential.registry.docs".to_owned()],
+        network_egress_allowed: true,
+        request_timeout_secs: 10,
+        max_index_bytes: 512 * 1024,
+        index_digest_algorithm: "sha256".to_owned(),
+        index_digest: "abcdef".repeat(10),
+        entry_count: 1,
+        blocked_entry_count: 0,
+        degraded_entry_count: 0,
+        reason_code: "remote_registry.refresh.succeeded".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+        refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
+        entries: vec![RemoteCatalogEntryManifestSnapshot {
+            entry_id: "skill.docs-search".to_owned(),
+            kind: RemoteCatalogEntryKind::SkillPackage,
+            state: RemoteCatalogEntryState::ReviewRequired,
+            name: "Docs Search".to_owned(),
+            summary: "Search documentation.".to_owned(),
+            publisher: "docs-team".to_owned(),
+            publisher_url: None,
+            provenance_url: None,
+            source_url: None,
+            version: "1.0.0".to_owned(),
+            digest_algorithm: "sha256".to_owned(),
+            digest: "0123456789abcdef".repeat(4),
+            license: "MIT".to_owned(),
+            capability_declarations: vec!["prompt_context".to_owned()],
+            required_credentials: vec!["credential.registry.docs".to_owned()],
+            required_transports: vec!["http".to_owned()],
+            declared_tools: vec![],
+            declared_resources: vec![],
+            declared_sandbox_profile: Some("workspace_read".to_owned()),
+            declared_approval_requirement: Some("operator_review".to_owned()),
+            declared_budget_hint: Some("low".to_owned()),
+            compatibility: vec!["zen-agent>=0.7.2".to_owned()],
+            reason_code: "remote_registry.entry.review_required".to_owned(),
+            created_at: Some("2026-05-26T00:00:00Z".to_owned()),
+            updated_at: Some("2026-05-26T00:00:00Z".to_owned()),
+        }],
+    }
+}
 
 #[derive(Debug, Default)]
 struct FakeSkillPackageStateStore {
     records: Mutex<Vec<SkillPackageStateRecord>>,
+}
+
+#[async_trait]
+impl zen_agent_ports::RemoteRegistryCatalogPort for FakeRemoteRegistryCatalog {
+    async fn refresh_registry_catalog(
+        &self,
+        request: zen_agent_ports::RemoteRegistryRefreshRequest,
+    ) -> Result<zen_agent_ports::RemoteRegistryRefreshOutcome> {
+        let mut evidence = fake_remote_registry_refresh_evidence();
+        evidence.registry_id = request.source.registry_id;
+        Ok(zen_agent_ports::RemoteRegistryRefreshOutcome {
+            status: zen_agent_ports::RemoteRegistryRefreshStatus::Succeeded,
+            evidence,
+        })
+    }
+}
+
+#[async_trait]
+impl zen_agent_ports::RemoteRegistryEvidenceStorePort for FakeRemoteRegistryEvidenceStore {
+    async fn record_remote_registry_refresh_evidence(
+        &self,
+        evidence: RemoteRegistryRefreshEvidence,
+    ) -> Result<RemoteRegistryRefreshEvidence> {
+        self.records.lock().expect("records").push(evidence.clone());
+        Ok(evidence)
+    }
+
+    async fn latest_remote_registry_refresh_evidence(
+        &self,
+        registry_id: &str,
+    ) -> Result<Option<RemoteRegistryRefreshEvidence>> {
+        Ok(self
+            .records
+            .lock()
+            .expect("records")
+            .iter()
+            .rev()
+            .find(|record| record.registry_id == registry_id)
+            .cloned())
+    }
+
+    async fn list_remote_registry_refresh_evidence(
+        &self,
+        query: zen_agent_ports::RemoteRegistryEvidenceQuery,
+    ) -> Result<Vec<RemoteRegistryRefreshEvidence>> {
+        let limit = query.limit.min(100);
+        Ok(self
+            .records
+            .lock()
+            .expect("records")
+            .iter()
+            .filter(|record| {
+                query
+                    .registry_id
+                    .as_ref()
+                    .map(|registry_id| record.registry_id == *registry_id)
+                    .unwrap_or(true)
+            })
+            .take(limit)
+            .cloned()
+            .collect())
+    }
 }
 
 #[async_trait]

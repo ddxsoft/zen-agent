@@ -22,6 +22,7 @@ mod memory_store;
 mod policy;
 mod profile_store;
 mod provider_profile_store;
+mod remote_registry;
 mod runtime_event_store;
 mod sandbox_profile;
 mod session_store;
@@ -87,6 +88,10 @@ pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
 pub use provider_profile_store::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
+};
+pub use remote_registry::{
+    RemoteRegistryCatalogPort, RemoteRegistryEvidenceQuery, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryRefreshOutcome, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
 };
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use sandbox_profile::SandboxProfileCatalogPort;
