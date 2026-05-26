@@ -180,3 +180,50 @@ fn mcp_http_or_sse_trust_policy_requires_network_egress() -> Result<()> {
         .contains("network egress"));
     Ok(())
 }
+
+#[test]
+fn registry_trust_policy_requires_explicit_transport_and_governed_diagnostics() -> Result<()> {
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000721")?,
+        ExternalSourceKind::Registry,
+        ExternalSourceId::new("registry.docs")?,
+        vec![CredentialScope::Registry],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::NeverAutoApprove),
+        Some("registry-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    )?;
+
+    assert_eq!(policy.source_kind.as_str(), "registry");
+    assert!(policy.allowed_transports.contains(&SourceTransport::Http));
+    assert!(policy.allow_network_egress);
+    assert!(!policy.allow_local_process);
+    Ok(())
+}
+
+#[test]
+fn registry_http_trust_policy_requires_network_egress() -> Result<()> {
+    let invalid = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000722")?,
+        ExternalSourceKind::Registry,
+        ExternalSourceId::new("registry.docs")?,
+        vec![CredentialScope::Registry],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::NeverAutoApprove),
+        Some("registry-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    );
+
+    assert!(invalid.unwrap_err().to_string().contains("network egress"));
+    Ok(())
+}

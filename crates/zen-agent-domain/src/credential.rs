@@ -66,6 +66,7 @@ pub enum CredentialScope {
     Plugin,
     Channel,
     Workspace,
+    Registry,
 }
 
 impl CredentialScope {
@@ -76,6 +77,7 @@ impl CredentialScope {
             Self::Plugin => "plugin",
             Self::Channel => "channel",
             Self::Workspace => "workspace",
+            Self::Registry => "registry",
         }
     }
 }

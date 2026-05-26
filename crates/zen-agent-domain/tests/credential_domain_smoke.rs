@@ -16,6 +16,7 @@ fn credential_vocabulary_string_values_are_stable() {
     assert_eq!(CredentialScope::Plugin.as_str(), "plugin");
     assert_eq!(CredentialScope::Channel.as_str(), "channel");
     assert_eq!(CredentialScope::Workspace.as_str(), "workspace");
+    assert_eq!(CredentialScope::Registry.as_str(), "registry");
 
     assert_eq!(CredentialState::Configured.as_str(), "configured");
     assert_eq!(CredentialState::Missing.as_str(), "missing");
@@ -31,6 +32,11 @@ fn credential_vocabulary_string_values_are_stable() {
         "local_encrypted_store"
     );
     assert_eq!(CredentialSource::TestStub.as_str(), "test_stub");
+}
+
+#[test]
+fn registry_credential_scope_string_is_stable() {
+    assert_eq!(CredentialScope::Registry.as_str(), "registry");
 }
 
 #[test]

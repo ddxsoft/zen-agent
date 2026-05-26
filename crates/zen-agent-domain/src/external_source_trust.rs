@@ -45,6 +45,7 @@ pub enum ExternalSourceKind {
     Plugin,
     Channel,
     Hook,
+    Registry,
 }
 
 impl ExternalSourceKind {
@@ -55,6 +56,7 @@ impl ExternalSourceKind {
             Self::Plugin => "plugin",
             Self::Channel => "channel",
             Self::Hook => "hook",
+            Self::Registry => "registry",
         }
     }
 }
@@ -65,6 +67,7 @@ pub enum SourceTransport {
     Http,
     Sse,
     Local,
+    File,
 }
 
 impl SourceTransport {
@@ -74,6 +77,7 @@ impl SourceTransport {
             Self::Http => "http",
             Self::Sse => "sse",
             Self::Local => "local",
+            Self::File => "file",
         }
     }
 }
@@ -233,6 +237,43 @@ impl ExternalSourceTrustPolicy {
         {
             return Err(anyhow!(
                 "MCP HTTP/SSE trust policy must use env reference or no secret injection"
+            ));
+        }
+        let registry_source = self.source_kind == ExternalSourceKind::Registry;
+        if registry_source
+            && !self
+                .allowed_credential_scopes
+                .iter()
+                .any(|scope| *scope == CredentialScope::Registry)
+        {
+            return Err(anyhow!(
+                "registry trust policy requires registry credential scope"
+            ));
+        }
+        if registry_source
+            && self.allowed_transports.contains(&SourceTransport::Http)
+            && !self.allow_network_egress
+        {
+            return Err(anyhow!(
+                "registry HTTP trust policy requires explicit network egress"
+            ));
+        }
+        if registry_source && self.allow_local_process {
+            return Err(anyhow!(
+                "registry trust policy must not allow local process execution"
+            ));
+        }
+        if registry_source && self.diagnostics_visibility == SourceDiagnosticsVisibility::FullMetadata
+        {
+            return Err(anyhow!(
+                "registry trust policy must use hidden or redacted diagnostics"
+            ));
+        }
+        if registry_source
+            && self.approval_requirement_override == Some(TrustApprovalRequirement::Default)
+        {
+            return Err(anyhow!(
+                "registry trust policy must use explicit approval posture"
             ));
         }
         Ok(())
