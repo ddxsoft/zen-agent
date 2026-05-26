@@ -3,9 +3,11 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    SessionId, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    DelegatedTaskScope, SessionId, TaskEventId, TaskEventKind, TaskEventRecord, TaskGraphEdge,
+    TaskGraphEdgeId, TaskGraphPropagationPolicy, TaskId, TaskLifecycleState, TaskRecord,
+    TaskRelationshipKind,
 };
-use zen_agent_ports::{TaskEventStorePort, TaskStorePort};
+use zen_agent_ports::{TaskEventStorePort, TaskGraphStorePort, TaskStorePort};
 
 struct NoopTaskStore;
 
@@ -79,6 +81,33 @@ impl TaskEventStorePort for NoopTaskStore {
     }
 }
 
+#[async_trait]
+impl TaskGraphStorePort for NoopTaskStore {
+    async fn upsert_task_graph_edge(&self, edge: TaskGraphEdge) -> Result<TaskGraphEdge> {
+        Ok(edge)
+    }
+
+    async fn get_task_graph_edge_by_child(
+        &self,
+        child_task_id: &TaskId,
+    ) -> Result<Option<TaskGraphEdge>> {
+        Ok(Some(make_task_graph_edge(
+            TaskId(Uuid::from_u128(1)),
+            child_task_id.clone(),
+        )?))
+    }
+
+    async fn list_child_task_graph_edges(
+        &self,
+        parent_task_id: &TaskId,
+    ) -> Result<Vec<TaskGraphEdge>> {
+        Ok(vec![make_task_graph_edge(
+            parent_task_id.clone(),
+            TaskId(Uuid::from_u128(2)),
+        )?])
+    }
+}
+
 #[tokio::test]
 async fn task_ports_smoke() -> Result<()> {
     let store = NoopTaskStore;
@@ -96,6 +125,19 @@ async fn task_ports_smoke() -> Result<()> {
         .expect("latest session task should exist");
     let events = store.list_task_events(&task_id).await?;
     let delta_events = store.list_task_events_after(&task_id, 0).await?;
+    let graph_edge = store
+        .upsert_task_graph_edge(make_task_graph_edge(
+            TaskId(Uuid::from_u128(1)),
+            TaskId(Uuid::from_u128(2)),
+        )?)
+        .await?;
+    let incoming_edge = store
+        .get_task_graph_edge_by_child(&graph_edge.child_task_id)
+        .await?
+        .expect("incoming task graph edge should exist");
+    let child_edges = store
+        .list_child_task_graph_edges(&graph_edge.parent_task_id)
+        .await?;
 
     assert_eq!(task.task_id, task_id);
     assert_eq!(listed.len(), 2);
@@ -104,6 +146,9 @@ async fn task_ports_smoke() -> Result<()> {
     assert_eq!(events.len(), 1);
     assert_eq!(delta_events.len(), 1);
     assert_eq!(events[0].event_kind, TaskEventKind::TaskCreated);
+    assert_eq!(graph_edge.relationship_kind, TaskRelationshipKind::DelegatedSubtask);
+    assert_eq!(incoming_edge.child_task_id, graph_edge.child_task_id);
+    assert_eq!(child_edges.len(), 1);
     Ok(())
 }
 
@@ -117,4 +162,31 @@ fn make_task_record(task_id: TaskId) -> TaskRecord {
         created_at: OffsetDateTime::UNIX_EPOCH,
         updated_at: OffsetDateTime::UNIX_EPOCH,
     }
+}
+
+fn make_task_graph_edge(parent_task_id: TaskId, child_task_id: TaskId) -> Result<TaskGraphEdge> {
+    TaskGraphEdge::new(
+        TaskGraphEdgeId(Uuid::from_u128(4)),
+        parent_task_id,
+        child_task_id,
+        TaskRelationshipKind::DelegatedSubtask,
+        TaskGraphPropagationPolicy::NoAutoCancel,
+        DelegatedTaskScope {
+            workspace_id: "default".to_owned(),
+            session_id: SessionId(Uuid::from_u128(7)),
+            goal: "Summarize focused task output".to_owned(),
+            input_summary: "bounded input summary".to_owned(),
+            allowed_toolsets: vec!["core".to_owned()],
+            denied_toolsets: vec!["shell".to_owned()],
+            allowed_tools: vec!["native.echo".to_owned()],
+            sandbox_capabilities: vec!["workspace_read".to_owned()],
+            budget_cap_units: 10,
+            approval_posture: "parent_or_stricter".to_owned(),
+            skill_attachment_policy: "inherit_bounded".to_owned(),
+            memory_context_policy: "projected_only".to_owned(),
+            operator_reason: "operator requested bounded subtask".to_owned(),
+            redaction_marker: "names_only".to_owned(),
+        },
+        OffsetDateTime::UNIX_EPOCH,
+    )
 }

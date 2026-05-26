@@ -31,6 +31,7 @@ mod skill_package_state_store;
 mod skill_registry_store;
 mod stewardship_store;
 mod task_event_store;
+mod task_graph_store;
 mod task_store;
 mod tool_call_store;
 mod tool_executor;
@@ -102,6 +103,7 @@ pub use skill_package_state_store::SkillPackageStateStorePort;
 pub use skill_registry_store::SkillRegistryStorePort;
 pub use stewardship_store::StewardshipStorePort;
 pub use task_event_store::TaskEventStorePort;
+pub use task_graph_store::TaskGraphStorePort;
 pub use task_store::TaskStorePort;
 pub use tool_call_store::ToolCallStorePort;
 pub use tool_executor::{

@@ -175,7 +175,10 @@ pub use stewardship::{
     StewardshipGoalId, StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind,
     WatchTriggerState,
 };
-pub use task::{TaskId, TaskLifecycleState, TaskRecord};
+pub use task::{
+    DelegatedTaskScope, TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy,
+    TaskGraphReasonCode, TaskId, TaskLifecycleState, TaskRecord, TaskRelationshipKind,
+};
 pub use task_event::{
     TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskTransitionedPayload,
 };
