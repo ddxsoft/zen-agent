@@ -84,6 +84,20 @@ async fn static_catalog_exposes_v066_m2_local_plugin_executable_source() -> Resu
 }
 
 #[tokio::test]
+async fn static_catalog_lists_remote_registry_fixture_sources() -> Result<()> {
+    let catalog = StaticExtensionCatalog::for_v0_7_2_m2_remote_registry_fixture(
+        "file://tmp/registry-index.json",
+    )?;
+    let sources = catalog.list_remote_registry_sources().await?;
+
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].registry_id, "registry.docs");
+    assert_eq!(sources[0].transport.as_str(), "file");
+    assert_eq!(sources[0].allowed_publishers, vec!["docs-team"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn local_plugin_manifest_projects_to_redaction_safe_tool_spec() -> Result<()> {
     let catalog = StaticExtensionCatalog::for_v0_6_6_m2_local_plugin_executable();
     let source = catalog.list_local_executable_sources().await?.remove(0);

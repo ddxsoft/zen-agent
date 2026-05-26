@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
+    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
     SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
@@ -19,6 +20,7 @@ pub struct StaticExtensionCatalog {
     plugins: Vec<PluginDescriptor>,
     skills: Vec<SkillDescriptor>,
     local_executable_sources: Vec<LocalExecutableSourceSnapshot>,
+    remote_registry_sources: Vec<RemoteRegistrySourceConfig>,
 }
 
 impl StaticExtensionCatalog {
@@ -57,7 +59,34 @@ impl StaticExtensionCatalog {
                 ),
             ],
             local_executable_sources: Vec::new(),
+            remote_registry_sources: Vec::new(),
         }
+    }
+
+    pub fn for_v0_7_2_m2_remote_registry_fixture(
+        index_url: impl Into<String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            remote_registry_sources: vec![RemoteRegistrySourceConfig::new(
+                "registry.docs",
+                "Docs Registry",
+                true,
+                RemoteRegistryTransport::File,
+                index_url,
+                Some("trust.registry.docs".to_owned()),
+                Some("credential.registry.docs".to_owned()),
+                vec!["docs-team".to_owned()],
+                vec![RemoteCatalogEntryKind::SkillPackage],
+                vec!["MIT".to_owned()],
+                "sha256",
+                512 * 1024,
+                10,
+                3600,
+                true,
+                true,
+            )?],
+            ..Self::for_p5_m1()
+        })
     }
 
     pub fn for_v0_6_6_m2_local_plugin_executable() -> Self {
@@ -187,6 +216,10 @@ impl ExtensionCatalogPort for StaticExtensionCatalog {
 
     async fn list_local_executable_sources(&self) -> Result<Vec<LocalExecutableSourceSnapshot>> {
         Ok(self.local_executable_sources.clone())
+    }
+
+    async fn list_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
+        Ok(self.remote_registry_sources.clone())
     }
 
     async fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
