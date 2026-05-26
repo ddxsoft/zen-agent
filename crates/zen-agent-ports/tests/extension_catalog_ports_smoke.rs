@@ -5,7 +5,8 @@ use time::OffsetDateTime;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, SkillContextBlock, SkillDescriptor,
+    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
+    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillContextBlock, SkillDescriptor,
     SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
     SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
@@ -105,6 +106,26 @@ async fn extension_catalog_lists_local_executable_source_snapshots() -> Result<(
     assert_eq!(sources[0].tools[0].normalized_tool_name, "plugin_echo_run");
     assert_eq!(sources[1].source_kind.as_str(), "skill_package.local");
     assert_eq!(sources[1].source_id, "skill.safe-execution");
+    Ok(())
+}
+
+#[tokio::test]
+async fn extension_catalog_lists_remote_registry_sources_without_fetching_catalog() -> Result<()> {
+    let catalog = FakeExtensionCatalog;
+
+    let registries = catalog.list_remote_registry_sources().await?;
+
+    assert_eq!(registries.len(), 1);
+    assert_eq!(registries[0].registry_id, "registry.docs");
+    assert_eq!(registries[0].transport, RemoteRegistryTransport::Http);
+    assert_eq!(
+        registries[0].trust_policy_ref.as_deref(),
+        Some("trust.registry.docs")
+    );
+    assert_eq!(
+        registries[0].credential_ref.as_deref(),
+        Some("credential.registry.docs")
+    );
     Ok(())
 }
 
@@ -371,5 +392,29 @@ impl ExtensionCatalogPort for FakeExtensionCatalog {
                 ),
             },
         ])
+    }
+
+    async fn list_remote_registry_sources(&self) -> Result<Vec<RemoteRegistrySourceConfig>> {
+        Ok(vec![RemoteRegistrySourceConfig::new(
+            "registry.docs",
+            "Docs Registry",
+            true,
+            RemoteRegistryTransport::Http,
+            "https://registry.example.test/index.json",
+            Some("trust.registry.docs".to_owned()),
+            Some("credential.registry.docs".to_owned()),
+            vec!["docs-team".to_owned()],
+            vec![
+                RemoteCatalogEntryKind::SkillPackage,
+                RemoteCatalogEntryKind::McpServer,
+            ],
+            vec!["MIT".to_owned(), "Apache-2.0".to_owned()],
+            "sha256",
+            512 * 1024,
+            10,
+            3600,
+            true,
+            false,
+        )?])
     }
 }
