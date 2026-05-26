@@ -1917,7 +1917,7 @@ fn tui_renders_provider_status_with_normalized_capability_metadata() {
 async fn tui_dashboard_reports_runtime_snapshot() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
 
-    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 220, 40).await?;
+    let rendered = zen_agent_tui::run_dashboard_once_for_test(endpoint.clone(), 220, 80).await?;
 
     assert!(rendered.contains("zen-agent-service"));
     assert!(rendered.contains("SERVING"));

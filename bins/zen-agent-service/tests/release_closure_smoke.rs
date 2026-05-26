@@ -1725,6 +1725,73 @@ fn v0_7_1_release_closure_links_transport_operator_limits_and_rollback() {
     assert!(design.contains("MCP HTTP/SSE Transport Expansion"));
 }
 
+#[test]
+fn v0_7_2_release_closure_links_remote_registry_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.2/2026-05-26-zen-agent-v0.7.2-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.2/2026-05-26-zen-agent-v0.7.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.2/2026-05-26-zen-agent-v0.7.2-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.2-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-26-zen-agent-v0.7.2-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("Remote Registry / Marketplace Governance"));
+    assert!(closure.contains("remote registry refresh"));
+    assert!(closure.contains("install review"));
+    assert!(closure.contains("staged proposal"));
+    assert!(closure.contains("service-owned snapshots"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(closure.contains(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-m1-registry-vocabulary-and-trust-foundation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-m2-read-only-catalog-refresh-and-evidence-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-26-zen-agent-v0.7.2-m3-install-review-and-staged-proposal-surfaces-notes.md"
+    ));
+    assert!(operator.contains("Configure Remote Registry Source"));
+    assert!(operator.contains("Inspect Remote Registry Readiness"));
+    assert!(operator.contains("Refresh Remote Registry Catalog"));
+    assert!(operator.contains("Inspect Remote Registry Entry"));
+    assert!(operator.contains("Review Remote Registry Install"));
+    assert!(operator.contains("Inspect Staged Proposal"));
+    assert!(limitations.contains("no remote install"));
+    assert!(limitations.contains("no remote execution"));
+    assert!(limitations.contains("no marketplace search/ranking/recommendation"));
+    assert!(limitations.contains("no MCP OAuth"));
+    assert!(limitations.contains("no endpoint autodiscovery"));
+    assert!(limitations.contains("no subagent"));
+    assert!(limitations.contains("no scheduler"));
+    assert!(limitations.contains("no browser/computer"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("source config digest"));
+    assert!(rollback.contains("refresh evidence"));
+    assert!(rollback.contains("catalog snapshots"));
+    assert!(rollback.contains("review decisions"));
+    assert!(rollback.contains("staged proposals"));
+    assert!(validation.contains("Serialized Workspace Validation"));
+    assert!(design.contains("Remote Registry / Marketplace Governance"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
