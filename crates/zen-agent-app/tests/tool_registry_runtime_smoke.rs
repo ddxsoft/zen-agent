@@ -4,6 +4,45 @@ use zen_agent_ports::McpToolDescriptor;
 use zen_agent_ports::ToolSpecQuery;
 
 #[tokio::test]
+async fn remote_catalog_entries_and_staged_proposals_are_not_model_visible_tools() -> Result<()> {
+    let db_url = temp_db_url("remote-catalog-non-visible");
+    let registry_index = write_remote_registry_fixture_index()?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
+    service
+        .extensions()
+        .refresh_remote_registry("registry.docs".to_owned())
+        .await?;
+    let review = service
+        .extensions()
+        .open_remote_registry_install_review(
+            "registry.docs".to_owned(),
+            "skill.docs-search".to_owned(),
+        )
+        .await?;
+    service
+        .extensions()
+        .approve_remote_registry_install_review(
+            review.review_id,
+            "operator:test".to_owned(),
+            "stage only".to_owned(),
+        )
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name.contains("docs-search") || tool.name.contains("registry.docs")));
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    assert!(!format!("{diagnostics:?}").contains("skill.docs-search"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -25,6 +64,28 @@ async fn submit_prompt_executes_registered_native_tool_without_echo_hardcoding()
         .unwrap()
         .contains("\"tool_mode\":\"native\""));
     Ok(())
+}
+
+fn temp_db_url(name: &str) -> String {
+    let path = std::env::temp_dir().join(format!(
+        "zen-agent-tool-registry-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "zen-agent-remote-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT","capability_declarations":["prompt_context"],"required_credentials":["credential.registry.docs"],"required_transports":["http"],"declared_sandbox_profile":"workspace_read","declared_approval_requirement":"operator_review","declared_budget_hint":"low"}]}"#,
+    )?;
+    Ok(index)
 }
 
 #[tokio::test]
@@ -552,8 +613,8 @@ async fn runtime_registry_hides_conflicted_plugin_executable_tool() -> Result<()
 }
 
 #[tokio::test]
-async fn runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action() -> Result<()>
-{
+async fn runtime_plugin_diagnostics_explain_source_manifest_visibility_and_next_action(
+) -> Result<()> {
     let service =
         zen_agent_app::build_sqlite_backed_app_service_with_local_plugin_executable_catalog_for_test(
         )
@@ -618,8 +679,9 @@ async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
 
 #[tokio::test]
 async fn runtime_registry_hides_skill_executable_tool_until_explicit_enable() -> Result<()> {
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
-        .await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()
+            .await?;
 
     let tools = service.list_registered_tools(ToolSpecQuery::all()).await?;
 
