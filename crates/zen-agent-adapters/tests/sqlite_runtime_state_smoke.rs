@@ -4,8 +4,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionLifecycleState,
-    SessionRecord,
+    RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState,
+    RemoteRegistryRefreshEvidence, RemoteRegistryTransport, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SessionId, SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{RuntimeEventStorePort, SessionStorePort};
 
@@ -53,6 +54,35 @@ async fn sqlite_store_updates_persisted_session_lifecycle_across_reopen() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_stores_remote_registry_evidence_refresh() -> Result<()> {
+    use zen_agent_ports::{RemoteRegistryEvidenceQuery, RemoteRegistryEvidenceStorePort};
+
+    let store =
+        SqliteRuntimeStateStore::connect(&temp_sqlite_database_url("remote-registry-evidence"))
+            .await?;
+    let evidence = fake_remote_registry_refresh_evidence();
+
+    store
+        .record_remote_registry_refresh_evidence(evidence.clone())
+        .await?;
+    let latest = store
+        .latest_remote_registry_refresh_evidence("registry.docs")
+        .await?
+        .expect("latest evidence");
+    let listed = store
+        .list_remote_registry_refresh_evidence(RemoteRegistryEvidenceQuery {
+            registry_id: Some("registry.docs".to_owned()),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(latest.evidence_id, evidence.evidence_id);
+    assert_eq!(listed.len(), 1);
+    assert!(!serde_json::to_string(&latest)?.contains("sk-live-secret"));
+    Ok(())
+}
+
 fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", Uuid::new_v4()));
@@ -83,5 +113,54 @@ fn make_session_started_event(session: &SessionRecord, sequence_no: i64) -> Runt
         event_kind: RuntimeEventKind::SessionStarted,
         payload_json: "{}".to_owned(),
         recorded_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn fake_remote_registry_refresh_evidence() -> RemoteRegistryRefreshEvidence {
+    RemoteRegistryRefreshEvidence {
+        evidence_id: "evidence.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        transport: RemoteRegistryTransport::Http,
+        index_url_summary: "https://registry.example.test".to_owned(),
+        trust_policy_ref: Some("trust.registry.docs".to_owned()),
+        credential_refs: vec!["credential.registry.docs".to_owned()],
+        network_egress_allowed: true,
+        request_timeout_secs: 10,
+        max_index_bytes: 512 * 1024,
+        index_digest_algorithm: "sha256".to_owned(),
+        index_digest: "abcdef".repeat(10),
+        entry_count: 1,
+        blocked_entry_count: 0,
+        degraded_entry_count: 0,
+        reason_code: "remote_registry.refresh.succeeded".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+        refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
+        entries: vec![RemoteCatalogEntryManifestSnapshot {
+            entry_id: "skill.docs-search".to_owned(),
+            kind: RemoteCatalogEntryKind::SkillPackage,
+            state: RemoteCatalogEntryState::ReviewRequired,
+            name: "Docs Search".to_owned(),
+            summary: "Search documentation.".to_owned(),
+            publisher: "docs-team".to_owned(),
+            publisher_url: None,
+            provenance_url: None,
+            source_url: None,
+            version: "1.0.0".to_owned(),
+            digest_algorithm: "sha256".to_owned(),
+            digest: "0123456789abcdef".repeat(4),
+            license: "MIT".to_owned(),
+            capability_declarations: vec!["prompt_context".to_owned()],
+            required_credentials: vec!["credential.registry.docs".to_owned()],
+            required_transports: vec!["http".to_owned()],
+            declared_tools: vec![],
+            declared_resources: vec![],
+            declared_sandbox_profile: Some("workspace_read".to_owned()),
+            declared_approval_requirement: Some("operator_review".to_owned()),
+            declared_budget_hint: Some("low".to_owned()),
+            compatibility: vec!["zen-agent>=0.7.2".to_owned()],
+            reason_code: "remote_registry.entry.review_required".to_owned(),
+            created_at: Some("2026-05-26T00:00:00Z".to_owned()),
+            updated_at: Some("2026-05-26T00:00:00Z".to_owned()),
+        }],
     }
 }

@@ -60,6 +60,29 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS remote_registry_refresh_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            registry_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            refreshed_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_remote_registry_refresh_evidence_registry_time
+        ON remote_registry_refresh_evidence(registry_id, refreshed_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
