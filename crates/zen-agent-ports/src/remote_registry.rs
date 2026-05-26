@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
-use zen_agent_domain::{RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig};
+use zen_agent_domain::{
+    RemoteRegistryInstallReviewRecord, RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
+    RemoteRegistryStagedInstallProposal,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRegistryRefreshRequest {
@@ -22,6 +25,22 @@ pub struct RemoteRegistryRefreshOutcome {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteRegistryEvidenceQuery {
     pub registry_id: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteRegistryReviewQuery {
+    pub registry_id: Option<String>,
+    pub entry_id: Option<String>,
+    pub decision: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoteRegistryStagedProposalQuery {
+    pub registry_id: Option<String>,
+    pub entry_id: Option<String>,
+    pub state: Option<String>,
     pub limit: usize,
 }
 
@@ -49,4 +68,32 @@ pub trait RemoteRegistryEvidenceStorePort: Send + Sync {
         &self,
         query: RemoteRegistryEvidenceQuery,
     ) -> Result<Vec<RemoteRegistryRefreshEvidence>>;
+}
+
+#[async_trait]
+pub trait RemoteRegistryReviewStorePort: Send + Sync {
+    async fn record_remote_registry_install_review(
+        &self,
+        review: RemoteRegistryInstallReviewRecord,
+    ) -> Result<RemoteRegistryInstallReviewRecord>;
+
+    async fn get_remote_registry_install_review(
+        &self,
+        review_id: &str,
+    ) -> Result<Option<RemoteRegistryInstallReviewRecord>>;
+
+    async fn list_remote_registry_install_reviews(
+        &self,
+        query: RemoteRegistryReviewQuery,
+    ) -> Result<Vec<RemoteRegistryInstallReviewRecord>>;
+
+    async fn record_remote_registry_staged_proposal(
+        &self,
+        proposal: RemoteRegistryStagedInstallProposal,
+    ) -> Result<RemoteRegistryStagedInstallProposal>;
+
+    async fn list_remote_registry_staged_proposals(
+        &self,
+        query: RemoteRegistryStagedProposalQuery,
+    ) -> Result<Vec<RemoteRegistryStagedInstallProposal>>;
 }

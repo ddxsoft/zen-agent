@@ -4,12 +4,13 @@ use std::sync::Mutex;
 use time::OffsetDateTime;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
-    LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
+    InstallReviewDecision, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
-    RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState, RemoteRegistryRefreshEvidence,
-    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillContextBlock, SkillDescriptor,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata,
-    SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
+    RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState, RemoteRegistryInstallReviewRecord,
+    RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
+    RemoteRegistryStagedInstallProposal, RemoteRegistryTransport, SkillContextBlock,
+    SkillDescriptor, SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat,
+    SkillPackageMetadata, SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
     SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
     ToolPermissionLevel, ToolSource, WorkspaceId,
 };
@@ -177,6 +178,51 @@ async fn remote_registry_evidence_store_lists_latest_evidence() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn remote_registry_review_store_tracks_decisions_and_staged_proposals() -> Result<()> {
+    use zen_agent_ports::{
+        RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort,
+        RemoteRegistryStagedProposalQuery,
+    };
+
+    let store = FakeRemoteRegistryReviewStore::default();
+    let review = fake_remote_registry_install_review();
+    let proposal = fake_remote_registry_staged_proposal(&review);
+
+    store
+        .record_remote_registry_install_review(review.clone())
+        .await?;
+    store
+        .record_remote_registry_staged_proposal(proposal.clone())
+        .await?;
+
+    let loaded = store
+        .get_remote_registry_install_review(&review.review_id)
+        .await?
+        .expect("review");
+    let reviews = store
+        .list_remote_registry_install_reviews(RemoteRegistryReviewQuery {
+            registry_id: Some("registry.docs".to_owned()),
+            entry_id: Some("skill.docs-search".to_owned()),
+            decision: None,
+            limit: 10,
+        })
+        .await?;
+    let proposals = store
+        .list_remote_registry_staged_proposals(RemoteRegistryStagedProposalQuery {
+            registry_id: Some("registry.docs".to_owned()),
+            entry_id: None,
+            state: Some("staged".to_owned()),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(loaded.review_id, review.review_id);
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(proposals[0].review_id, review.review_id);
+    Ok(())
+}
+
 struct FakeExtensionCatalog;
 
 #[derive(Debug)]
@@ -185,6 +231,12 @@ struct FakeRemoteRegistryCatalog;
 #[derive(Debug, Default)]
 struct FakeRemoteRegistryEvidenceStore {
     records: Mutex<Vec<RemoteRegistryRefreshEvidence>>,
+}
+
+#[derive(Debug, Default)]
+struct FakeRemoteRegistryReviewStore {
+    reviews: Mutex<Vec<RemoteRegistryInstallReviewRecord>>,
+    proposals: Mutex<Vec<RemoteRegistryStagedInstallProposal>>,
 }
 
 fn fake_remote_registry_config() -> Result<RemoteRegistrySourceConfig> {
@@ -257,6 +309,49 @@ fn fake_remote_registry_refresh_evidence() -> RemoteRegistryRefreshEvidence {
     }
 }
 
+fn fake_remote_registry_install_review() -> RemoteRegistryInstallReviewRecord {
+    RemoteRegistryInstallReviewRecord {
+        review_id: "review.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        entry_id: "skill.docs-search".to_owned(),
+        entry_kind: "skill_package".to_owned(),
+        entry_name: "Docs Search".to_owned(),
+        entry_version: "1.0.0".to_owned(),
+        entry_digest_algorithm: "sha256".to_owned(),
+        entry_digest: "0123456789abcdef".repeat(4),
+        decision: InstallReviewDecision::Pending,
+        target_kind: "skill_package.import_candidate".to_owned(),
+        target_summary: "stage inactive skill package import candidate".to_owned(),
+        reviewed_by: None,
+        review_note: None,
+        reason_code: "remote_registry.review.pending".to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        decided_at: None,
+        expires_at: Some("2026-05-27T00:00:00Z".to_owned()),
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
+fn fake_remote_registry_staged_proposal(
+    review: &RemoteRegistryInstallReviewRecord,
+) -> RemoteRegistryStagedInstallProposal {
+    RemoteRegistryStagedInstallProposal {
+        proposal_id: "proposal.registry.docs.1".to_owned(),
+        review_id: review.review_id.clone(),
+        registry_id: review.registry_id.clone(),
+        entry_id: review.entry_id.clone(),
+        source_digest_algorithm: review.entry_digest_algorithm.clone(),
+        source_digest: review.entry_digest.clone(),
+        target_kind: review.target_kind.clone(),
+        target_summary: review.target_summary.clone(),
+        state: "staged".to_owned(),
+        next_action: "Inspect and consume through a future explicit local import workflow."
+            .to_owned(),
+        created_at: "2026-05-26T00:00:00Z".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
 #[derive(Debug, Default)]
 struct FakeSkillPackageStateStore {
     records: Mutex<Vec<SkillPackageStateRecord>>,
@@ -319,6 +414,103 @@ impl zen_agent_ports::RemoteRegistryEvidenceStorePort for FakeRemoteRegistryEvid
                     .unwrap_or(true)
             })
             .take(limit)
+            .cloned()
+            .collect())
+    }
+}
+
+#[async_trait]
+impl zen_agent_ports::RemoteRegistryReviewStorePort for FakeRemoteRegistryReviewStore {
+    async fn record_remote_registry_install_review(
+        &self,
+        review: RemoteRegistryInstallReviewRecord,
+    ) -> Result<RemoteRegistryInstallReviewRecord> {
+        self.reviews.lock().expect("reviews").push(review.clone());
+        Ok(review)
+    }
+
+    async fn get_remote_registry_install_review(
+        &self,
+        review_id: &str,
+    ) -> Result<Option<RemoteRegistryInstallReviewRecord>> {
+        Ok(self
+            .reviews
+            .lock()
+            .expect("reviews")
+            .iter()
+            .find(|review| review.review_id == review_id)
+            .cloned())
+    }
+
+    async fn list_remote_registry_install_reviews(
+        &self,
+        query: zen_agent_ports::RemoteRegistryReviewQuery,
+    ) -> Result<Vec<RemoteRegistryInstallReviewRecord>> {
+        Ok(self
+            .reviews
+            .lock()
+            .expect("reviews")
+            .iter()
+            .filter(|review| {
+                query
+                    .registry_id
+                    .as_ref()
+                    .map(|registry_id| review.registry_id == *registry_id)
+                    .unwrap_or(true)
+                    && query
+                        .entry_id
+                        .as_ref()
+                        .map(|entry_id| review.entry_id == *entry_id)
+                        .unwrap_or(true)
+                    && query
+                        .decision
+                        .as_ref()
+                        .map(|decision| review.decision.as_str() == decision)
+                        .unwrap_or(true)
+            })
+            .take(query.limit)
+            .cloned()
+            .collect())
+    }
+
+    async fn record_remote_registry_staged_proposal(
+        &self,
+        proposal: RemoteRegistryStagedInstallProposal,
+    ) -> Result<RemoteRegistryStagedInstallProposal> {
+        self.proposals
+            .lock()
+            .expect("proposals")
+            .push(proposal.clone());
+        Ok(proposal)
+    }
+
+    async fn list_remote_registry_staged_proposals(
+        &self,
+        query: zen_agent_ports::RemoteRegistryStagedProposalQuery,
+    ) -> Result<Vec<RemoteRegistryStagedInstallProposal>> {
+        Ok(self
+            .proposals
+            .lock()
+            .expect("proposals")
+            .iter()
+            .filter(|proposal| {
+                query
+                    .registry_id
+                    .as_ref()
+                    .map(|registry_id| proposal.registry_id == *registry_id)
+                    .unwrap_or(true)
+                    && query
+                        .entry_id
+                        .as_ref()
+                        .map(|entry_id| proposal.entry_id == *entry_id)
+                        .unwrap_or(true)
+                    && query
+                        .state
+                        .as_ref()
+                        .map(|state| proposal.state == *state)
+                        .unwrap_or(true)
+            })
+            .take(query.limit)
             .cloned()
             .collect())
     }

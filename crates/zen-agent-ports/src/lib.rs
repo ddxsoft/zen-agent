@@ -92,6 +92,7 @@ pub use provider_profile_store::{
 pub use remote_registry::{
     RemoteRegistryCatalogPort, RemoteRegistryEvidenceQuery, RemoteRegistryEvidenceStorePort,
     RemoteRegistryRefreshOutcome, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
+    RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
 };
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use sandbox_profile::SandboxProfileCatalogPort;
