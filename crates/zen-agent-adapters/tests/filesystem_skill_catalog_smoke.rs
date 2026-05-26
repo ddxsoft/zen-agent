@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use zen_agent_domain::{
+    RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
     SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageScanVerdict,
 };
@@ -43,6 +44,49 @@ async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Resul
 
     assert_eq!(skill.description, "workspace override");
     assert_eq!(skill.context_blocks[0].content, "workspace");
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_fixture_file_refresh_records_catalog_evidence() -> Result<()> {
+    use zen_agent_adapters::FileRemoteRegistryCatalog;
+    use zen_agent_ports::{RemoteRegistryCatalogPort, RemoteRegistryRefreshRequest};
+
+    let dir = tempfile::tempdir()?;
+    let index = dir.path().join("registry-index.json");
+    std::fs::write(
+        &index,
+        r#"{"entries":[{"entry_id":"skill.docs-search","kind":"skill_package","name":"Docs Search","summary":"Search docs.","publisher":"docs-team","version":"1.0.0","digest_algorithm":"sha256","digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","license":"MIT"}]}"#,
+    )?;
+    let source = remote_registry_file_source(index.to_string_lossy().to_string())?;
+
+    let outcome = FileRemoteRegistryCatalog::default()
+        .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
+        .await?;
+
+    assert_eq!(outcome.evidence.registry_id, "registry.fixture");
+    assert_eq!(outcome.evidence.entry_count, 1);
+    assert_eq!(outcome.evidence.blocked_entry_count, 0);
+    assert_eq!(outcome.evidence.redaction_marker, "names_only");
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_fixture_file_refresh_rejects_malformed_index() -> Result<()> {
+    use zen_agent_adapters::FileRemoteRegistryCatalog;
+    use zen_agent_ports::{RemoteRegistryCatalogPort, RemoteRegistryRefreshRequest};
+
+    let dir = tempfile::tempdir()?;
+    let index = dir.path().join("broken.json");
+    std::fs::write(&index, "{not-json")?;
+    let source = remote_registry_file_source(index.to_string_lossy().to_string())?;
+
+    let outcome = FileRemoteRegistryCatalog::default()
+        .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
+        .await?;
+
+    assert_eq!(outcome.evidence.reason_code, "remote_registry.index.invalid");
+    assert_eq!(outcome.evidence.entry_count, 0);
     Ok(())
 }
 
@@ -1433,6 +1477,27 @@ fn examples_skills_dir() -> PathBuf {
         .expect("workspace root")
         .join("examples")
         .join("skills")
+}
+
+fn remote_registry_file_source(index_url: String) -> Result<RemoteRegistrySourceConfig> {
+    RemoteRegistrySourceConfig::new(
+        "registry.fixture",
+        "Fixture Registry",
+        true,
+        RemoteRegistryTransport::File,
+        index_url,
+        Some("trust.registry.fixture".to_owned()),
+        None,
+        vec!["docs-team".to_owned()],
+        vec![RemoteCatalogEntryKind::SkillPackage],
+        vec!["MIT".to_owned()],
+        "sha256",
+        512 * 1024,
+        10,
+        3600,
+        false,
+        true,
+    )
 }
 
 #[cfg(unix)]

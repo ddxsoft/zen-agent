@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zen_agent_domain::{
     RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState,
-    RemoteRegistryReasonCode, RemoteRegistrySourceConfig,
+    RemoteRegistryReasonCode, RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
 };
+use zen_agent_ports::{RemoteRegistryRefreshOutcome, RemoteRegistryRefreshStatus};
 
 #[derive(Debug, Deserialize)]
 struct RawIndex {
@@ -95,6 +96,119 @@ pub fn normalize_remote_registry_index(
         degraded_entry_count,
         entries,
     })
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FileRemoteRegistryCatalog;
+
+#[async_trait::async_trait]
+impl zen_agent_ports::RemoteRegistryCatalogPort for FileRemoteRegistryCatalog {
+    async fn refresh_registry_catalog(
+        &self,
+        request: zen_agent_ports::RemoteRegistryRefreshRequest,
+    ) -> Result<RemoteRegistryRefreshOutcome> {
+        let source = request.source;
+        let bytes = match tokio::fs::read(file_path_from_index_url(&source.index_url)).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Ok(failed_outcome(
+                    source,
+                    RemoteRegistryReasonCode::FetchFailed,
+                    error.to_string(),
+                ));
+            }
+        };
+
+        match normalize_remote_registry_index(&source, &bytes) {
+            Ok(index) => Ok(success_outcome(source, index)),
+            Err(error) => {
+                let reason = if error
+                    .to_string()
+                    .contains(RemoteRegistryReasonCode::IndexTooLarge.as_str())
+                {
+                    RemoteRegistryReasonCode::IndexTooLarge
+                } else {
+                    RemoteRegistryReasonCode::IndexInvalid
+                };
+                Ok(failed_outcome(source, reason, error.to_string()))
+            }
+        }
+    }
+}
+
+fn success_outcome(
+    source: RemoteRegistrySourceConfig,
+    index: NormalizedRemoteRegistryIndex,
+) -> RemoteRegistryRefreshOutcome {
+    RemoteRegistryRefreshOutcome {
+        status: RemoteRegistryRefreshStatus::Succeeded,
+        evidence: RemoteRegistryRefreshEvidence {
+            evidence_id: format!("evidence.{}.{}", source.registry_id, index.index_digest),
+            registry_id: source.registry_id,
+            transport: source.transport,
+            index_url_summary: source.index_url,
+            trust_policy_ref: source.trust_policy_ref,
+            credential_refs: source.credential_ref.into_iter().collect(),
+            network_egress_allowed: source.network_egress_allowed,
+            request_timeout_secs: source.request_timeout_secs,
+            max_index_bytes: source.max_index_bytes,
+            index_digest_algorithm: index.index_digest_algorithm,
+            index_digest: index.index_digest,
+            entry_count: index.entry_count,
+            blocked_entry_count: index.blocked_entry_count,
+            degraded_entry_count: index.degraded_entry_count,
+            reason_code: RemoteRegistryReasonCode::RefreshSucceeded.as_str().to_owned(),
+            redaction_marker: "names_only".to_owned(),
+            refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
+            entries: index.entries,
+        },
+    }
+}
+
+fn failed_outcome(
+    source: RemoteRegistrySourceConfig,
+    reason: RemoteRegistryReasonCode,
+    error_summary: String,
+) -> RemoteRegistryRefreshOutcome {
+    let safe_summary = sanitize_error_summary(error_summary);
+    RemoteRegistryRefreshOutcome {
+        status: RemoteRegistryRefreshStatus::Failed,
+        evidence: RemoteRegistryRefreshEvidence {
+            evidence_id: format!("evidence.{}.failed.{}", source.registry_id, reason.as_str()),
+            registry_id: source.registry_id,
+            transport: source.transport,
+            index_url_summary: source.index_url,
+            trust_policy_ref: source.trust_policy_ref,
+            credential_refs: source.credential_ref.into_iter().collect(),
+            network_egress_allowed: source.network_egress_allowed,
+            request_timeout_secs: source.request_timeout_secs,
+            max_index_bytes: source.max_index_bytes,
+            index_digest_algorithm: "sha256".to_owned(),
+            index_digest: safe_summary,
+            entry_count: 0,
+            blocked_entry_count: 0,
+            degraded_entry_count: 0,
+            reason_code: reason.as_str().to_owned(),
+            redaction_marker: "names_only".to_owned(),
+            refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
+            entries: vec![],
+        },
+    }
+}
+
+fn file_path_from_index_url(index_url: &str) -> String {
+    index_url
+        .strip_prefix("file://")
+        .unwrap_or(index_url)
+        .to_owned()
+}
+
+fn sanitize_error_summary(value: String) -> String {
+    if looks_secret_like(&value) {
+        "[redacted]".to_owned()
+    } else {
+        bounded(value)
+    }
 }
 
 fn normalize_entry(

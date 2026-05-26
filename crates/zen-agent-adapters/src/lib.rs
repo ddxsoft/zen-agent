@@ -25,7 +25,8 @@ pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,
-    FilesystemSkillCatalog, NormalizedRemoteRegistryIndex, StaticExtensionCatalog,
+    FileRemoteRegistryCatalog, FilesystemSkillCatalog, NormalizedRemoteRegistryIndex,
+    StaticExtensionCatalog,
 };
 pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_catalog::{
