@@ -66,14 +66,18 @@ use zen_agent_proto::control::{
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
     BudgetUsageSnapshot, CancelFollowUpReply, CancelFollowUpRequest, CancelRecurringTriggerReply,
     CancelRecurringTriggerRequest, CancelScheduleIntentReply, CancelScheduleIntentRequest,
+    CancelChildTaskReply, CancelChildTaskRequest, CancelTaskGraphReply, CancelTaskGraphRequest,
     CancelTaskReply, CancelTaskRequest, ChannelBindingDecisionSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateFollowUpReply,
-    CreateFollowUpRequest, CreateProviderProfileReply, CreateProviderProfileRequest,
-    CreateScheduleIntentReply, CreateScheduleIntentRequest, CreateStewardshipGoalReply,
-    CreateStewardshipGoalRequest, CreateWatchTriggerReply, CreateWatchTriggerRequest,
+    CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest, CreateFollowUpRequest,
+    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
+    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
+    CreateWatchTriggerReply, CreateWatchTriggerRequest,
     DecideAutonomyReply, DecideAutonomyRequest,
+    DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
+    DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
     DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
@@ -95,8 +99,9 @@ use zen_agent_proto::control::{
     GetSkillCandidateReply, GetSkillCandidateRequest, GetStewardshipGoalReply,
     GetStewardshipGoalRequest, GetTaskDiagnosticsReply, GetTaskDiagnosticsRequest, GetTaskReply,
     GetTaskRequest, GetVersionReply, GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeReply,
-    GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest, ImportSkillCandidateReply,
+    GetTaskGraphReply, GetTaskGraphRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
+    ImportSkillCandidateReply,
     ImportSkillCandidateRequest, ImportSkillPackageReply, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
     InspectMcpServerReply, InspectMcpServerRequest, InspectRemoteCatalogEntryReply,
@@ -126,8 +131,9 @@ use zen_agent_proto::control::{
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
-    ListStewardshipGoalsRequest, ListTasksReply, ListTasksRequest, ListWatchTriggersReply,
-    ListWatchTriggersRequest, LocalEcosystemSnapshot, ManualResumeFollowUpReply,
+    ListStewardshipGoalsRequest, ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply,
+    ListTasksRequest, ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
+    ManualResumeFollowUpReply,
     ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
@@ -145,11 +151,13 @@ use zen_agent_proto::control::{
     RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
     ResetChannelBindingReply, ResetChannelBindingRequest, ResetProfileFactsReply,
     ResetProfileFactsRequest, RespondApprovalReply, RespondApprovalRequest,
-    ResumeRecurringTriggerReply, ResumeRecurringTriggerRequest, ResumeSessionReply,
-    ResumeSessionRequest, RetireSkillRegistryEntryRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RevokeDelegationScopeReply,
-    RevokeDelegationScopeRequest, RevokeRememberedApprovalReply, RevokeRememberedApprovalRequest,
+    ResumeParentFromTaskGraphReply, ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerReply,
+    ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanReply, ReviewDelegatedTaskPlanRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
+    RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
     RuntimeEventSnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
@@ -166,9 +174,11 @@ use zen_agent_proto::control::{
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitChannelIngressReply,
     SubmitChannelIngressRequest, SubmitGatewayPromptReply, SubmitGatewayPromptRequest,
     SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    SwitchProviderProfileReply, SwitchProviderProfileRequest, TaskEventSnapshot, TaskSnapshot,
-    TestChannelReply, TestChannelRequest, TestChannelTransportReply, TestChannelTransportRequest,
-    TickChannelDeliveryReply, TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
+    SwitchProviderProfileReply, SwitchProviderProfileRequest, TaskEventSnapshot,
+    TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskSnapshot, TestChannelReply, TestChannelRequest,
+    TestChannelTransportReply, TestChannelTransportRequest, TickChannelDeliveryReply,
+    TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
     ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
@@ -3207,6 +3217,143 @@ impl TaskControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn list_task_graphs(
+        &self,
+        request: tonic::Request<ListTaskGraphsRequest>,
+    ) -> Result<tonic::Response<ListTaskGraphsReply>, tonic::Status> {
+        let limit = request.into_inner().limit as usize;
+        let graphs = self
+            .session_runtime
+            .task()
+            .list_task_graph_diagnostics(limit)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(ListTaskGraphsReply {
+            graphs: graphs.into_iter().map(map_task_graph_diagnostics_snapshot).collect(),
+        }))
+    }
+
+    async fn get_task_graph(
+        &self,
+        request: tonic::Request<GetTaskGraphRequest>,
+    ) -> Result<tonic::Response<GetTaskGraphReply>, tonic::Status> {
+        let graph = self
+            .session_runtime
+            .task()
+            .inspect_task_graph_diagnostics(request.into_inner().task_id)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(GetTaskGraphReply {
+            graph: Some(map_task_graph_diagnostics_snapshot(graph)),
+        }))
+    }
+
+    async fn create_delegated_task_plan(
+        &self,
+        request: tonic::Request<CreateDelegatedTaskPlanRequest>,
+    ) -> Result<tonic::Response<CreateDelegatedTaskPlanReply>, tonic::Status> {
+        let request = request.into_inner();
+        let plan = self
+            .session_runtime
+            .task()
+            .create_delegated_task_plan_for_test(
+                request.parent_task_id,
+                request.goal,
+                request.requested_toolsets,
+                request.requested_sandbox_capabilities,
+                request.requested_budget_cap_units,
+                request.requested_approval_posture,
+                request.operator_reason,
+            )
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(CreateDelegatedTaskPlanReply {
+            plan: Some(map_delegated_task_plan_snapshot(plan)),
+        }))
+    }
+
+    async fn review_delegated_task_plan(
+        &self,
+        request: tonic::Request<ReviewDelegatedTaskPlanRequest>,
+    ) -> Result<tonic::Response<ReviewDelegatedTaskPlanReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decision = request.decision.to_ascii_uppercase();
+        let plan = match decision.as_str() {
+            "APPROVED" | "APPROVE" => {
+                self.session_runtime
+                    .task()
+                    .approve_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
+                    .await
+            }
+            "REJECTED" | "REJECT" => {
+                self.session_runtime
+                    .task()
+                    .reject_delegated_task_plan_for_test(request.plan_id, request.operator_reason)
+                    .await
+            }
+            _ => return Err(tonic::Status::invalid_argument("unsupported plan review decision")),
+        }
+        .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(ReviewDelegatedTaskPlanReply {
+            plan: Some(map_delegated_task_plan_snapshot(plan)),
+        }))
+    }
+
+    async fn cancel_child_task(
+        &self,
+        request: tonic::Request<CancelChildTaskRequest>,
+    ) -> Result<tonic::Response<CancelChildTaskReply>, tonic::Status> {
+        let request = request.into_inner();
+        let graph = self
+            .session_runtime
+            .task()
+            .cancel_child_task_for_test(request.child_task_id, request.note)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(CancelChildTaskReply {
+            graph: Some(map_task_graph_diagnostics_snapshot(graph)),
+        }))
+    }
+
+    async fn cancel_task_graph(
+        &self,
+        request: tonic::Request<CancelTaskGraphRequest>,
+    ) -> Result<tonic::Response<CancelTaskGraphReply>, tonic::Status> {
+        let request = request.into_inner();
+        let graph = self
+            .session_runtime
+            .task()
+            .cancel_task_graph_for_test(request.root_task_id, request.note)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(CancelTaskGraphReply {
+            graph: Some(map_task_graph_diagnostics_snapshot(graph)),
+        }))
+    }
+
+    async fn resume_parent_from_task_graph(
+        &self,
+        request: tonic::Request<ResumeParentFromTaskGraphRequest>,
+    ) -> Result<tonic::Response<ResumeParentFromTaskGraphReply>, tonic::Status> {
+        let request = request.into_inner();
+        let projection = self
+            .session_runtime
+            .task()
+            .resume_parent_from_task_graph_for_test(request.parent_task_id, request.operator_reason)
+            .await
+            .map_err(map_task_control_error)?;
+
+        Ok(tonic::Response::new(ResumeParentFromTaskGraphReply {
+            projection: Some(map_task_graph_resume_projection_snapshot(projection)),
+        }))
+    }
+
     async fn watch_task_events(
         &self,
         request: tonic::Request<WatchTaskEventsRequest>,
@@ -4251,6 +4398,99 @@ fn map_task_snapshot(task: zen_agent_app::TaskRuntimeSnapshot) -> TaskSnapshot {
         latest_approval_request_state: task.latest_approval_request_state.unwrap_or_default(),
         latest_background_job_id: task.latest_background_job_id.unwrap_or_default(),
         latest_background_job_state: task.latest_background_job_state.unwrap_or_default(),
+    }
+}
+
+fn map_task_graph_child_diagnostics_snapshot(
+    child: zen_agent_app::TaskGraphChildDiagnosticsSnapshot,
+) -> TaskGraphChildDiagnosticsSnapshot {
+    TaskGraphChildDiagnosticsSnapshot {
+        task_id: child.task_id,
+        lifecycle_state: child.lifecycle_state,
+        relationship_kind: child.relationship_kind,
+        propagation_policy: child.propagation_policy,
+        operator_reason: child.operator_reason,
+        progress_state: child.progress_state,
+    }
+}
+
+fn map_task_graph_diagnostics_snapshot(
+    graph: zen_agent_app::TaskGraphDiagnosticsSnapshot,
+) -> TaskGraphDiagnosticsSnapshot {
+    TaskGraphDiagnosticsSnapshot {
+        root_task_id: graph.root_task_id,
+        inspected_task_id: graph.inspected_task_id,
+        parent_task_id: graph.parent_task_id.unwrap_or_default(),
+        graph_depth: graph.graph_depth,
+        child_count: graph.child_count as u64,
+        running_child_count: graph.running_child_count as u64,
+        completed_child_count: graph.completed_child_count as u64,
+        failed_child_count: graph.failed_child_count as u64,
+        canceled_child_count: graph.canceled_child_count as u64,
+        waiting_approval_child_count: graph.waiting_approval_child_count as u64,
+        progress_state: graph.progress_state,
+        parent_propagation_state: graph.parent_propagation_state,
+        resume_readiness: graph.resume_readiness,
+        latest_child_failure: graph.latest_child_failure.unwrap_or_default(),
+        latest_child_approval: graph.latest_child_approval.unwrap_or_default(),
+        children: graph
+            .children
+            .into_iter()
+            .map(map_task_graph_child_diagnostics_snapshot)
+            .collect(),
+        redaction_marker: graph.redaction_marker,
+    }
+}
+
+fn map_task_graph_resume_projection_snapshot(
+    projection: zen_agent_app::TaskGraphResumeProjectionSnapshot,
+) -> TaskGraphResumeProjectionSnapshot {
+    TaskGraphResumeProjectionSnapshot {
+        parent_task_id: projection.parent_task_id,
+        progress_state: projection.progress_state,
+        completed_child_count: projection.completed_child_count as u64,
+        failed_child_count: projection.failed_child_count as u64,
+        canceled_child_count: projection.canceled_child_count as u64,
+        child_completion_summary: projection.child_completion_summary,
+        child_failure_summary: projection.child_failure_summary,
+        bounded_output_summary: projection.bounded_output_summary,
+        redaction_marker: projection.redaction_marker,
+    }
+}
+
+fn map_delegated_task_scope_snapshot(
+    scope: zen_agent_domain::DelegatedTaskScope,
+) -> ProtoDelegatedTaskScopeSnapshot {
+    ProtoDelegatedTaskScopeSnapshot {
+        workspace_id: scope.workspace_id,
+        session_id: scope.session_id.0.to_string(),
+        goal: scope.goal,
+        input_summary: scope.input_summary,
+        allowed_toolsets: scope.allowed_toolsets,
+        denied_toolsets: scope.denied_toolsets,
+        allowed_tools: scope.allowed_tools,
+        sandbox_capabilities: scope.sandbox_capabilities,
+        budget_cap_units: scope.budget_cap_units,
+        approval_posture: scope.approval_posture,
+        skill_attachment_policy: scope.skill_attachment_policy,
+        memory_context_policy: scope.memory_context_policy,
+        operator_reason: scope.operator_reason,
+        redaction_marker: scope.redaction_marker,
+    }
+}
+
+fn map_delegated_task_plan_snapshot(
+    plan: zen_agent_app::DelegatedTaskPlanSnapshot,
+) -> ProtoDelegatedTaskPlanSnapshot {
+    ProtoDelegatedTaskPlanSnapshot {
+        plan_id: plan.plan_id,
+        parent_task_id: plan.parent_task_id,
+        state: plan.state,
+        scope: Some(map_delegated_task_scope_snapshot(plan.scope)),
+        propagation_policy: plan.propagation_policy,
+        review_reason: plan.review_reason,
+        child_task_id: plan.child_task_id.unwrap_or_default(),
+        redaction_marker: plan.redaction_marker,
     }
 }
 
@@ -5400,12 +5640,25 @@ fn map_task_event_snapshot(event: zen_agent_app::TaskEventDeltaSnapshot) -> Task
 }
 
 fn map_task_control_error(error: anyhow::Error) -> tonic::Status {
-    match error.to_string().as_str() {
+    let message = error.to_string();
+    match message.as_str() {
         "task not found" => tonic::Status::not_found("task not found"),
         "task already terminal" => tonic::Status::failed_precondition("task already terminal"),
         "task cannot be canceled while executing" => {
             tonic::Status::failed_precondition("task cannot be canceled while executing")
         }
-        _ => internal_error(error),
+        _ if message.contains("task not found")
+            || message.contains("task graph edge not found")
+            || message.contains("delegated task plan not found") =>
+        {
+            tonic::Status::not_found(message)
+        }
+        _ if message.contains("cannot widen")
+            || message.contains("already reviewed")
+            || message.contains("operator reason is required") =>
+        {
+            tonic::Status::failed_precondition(message)
+        }
+        _ => internal_error(anyhow::anyhow!(message)),
     }
 }

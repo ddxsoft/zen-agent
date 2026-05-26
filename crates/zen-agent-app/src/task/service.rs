@@ -11,9 +11,8 @@ use zen_agent_ports::{
     ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort,
-    TaskEventStorePort, TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolRegistryPort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskDelegationPlanStorePort, TaskEventStorePort,
+    TaskGraphStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
 use crate::{
@@ -21,13 +20,16 @@ use crate::{
     task::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
         snapshot::{
-            ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-            DelegatedTaskPlanSnapshot, StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot,
-            TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+            ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
+            RememberedApprovalDecisionSnapshot, StaticTaskGraphSnapshot, TaskDiagnosticsSnapshot,
+            TaskEventDeltaSnapshot, TaskGraphDiagnosticsSnapshot,
+            TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
         },
         workflow::graph::{
-            build_delegated_scope_from_parent, build_static_task_graph_edge_for_test,
-            build_static_task_graph_snapshot, DelegatedTaskPlanInput,
+            build_delegated_scope_from_parent,
+            build_parent_resume_projection_from_graph_diagnostics,
+            build_static_task_graph_edge_for_test, build_static_task_graph_snapshot,
+            build_task_graph_diagnostics_snapshot, DelegatedTaskPlanInput,
         },
     },
 };
@@ -282,6 +284,83 @@ where
         build_static_task_graph_snapshot(&inspected, incoming_edge.as_ref(), child_pairs)
     }
 
+    pub async fn inspect_task_graph_diagnostics(
+        &self,
+        task_id: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let inspected = task_store
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
+        let incoming_edge = task_store.get_task_graph_edge_by_child(&task_id).await?;
+        let child_edges = task_store.list_child_task_graph_edges(&task_id).await?;
+        let mut child_pairs = Vec::new();
+        for edge in child_edges {
+            if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
+                child_pairs.push((edge, child));
+            }
+        }
+        build_task_graph_diagnostics_snapshot(&inspected, incoming_edge.as_ref(), child_pairs)
+    }
+
+    pub async fn list_task_graph_diagnostics(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<TaskGraphDiagnosticsSnapshot>> {
+        let task_store = self.runtime.task_store_ref();
+        let mut snapshots = Vec::new();
+        for task in task_store.list_tasks().await? {
+            if limit > 0 && snapshots.len() >= limit {
+                break;
+            }
+            let incoming_edge = task_store
+                .get_task_graph_edge_by_child(&task.task_id)
+                .await?;
+            let child_edges = task_store
+                .list_child_task_graph_edges(&task.task_id)
+                .await?;
+            if incoming_edge.is_none() && child_edges.is_empty() {
+                continue;
+            }
+            let mut child_pairs = Vec::new();
+            for edge in child_edges {
+                if let Some(child) = task_store.get_task(&edge.child_task_id).await? {
+                    child_pairs.push((edge, child));
+                }
+            }
+            snapshots.push(build_task_graph_diagnostics_snapshot(
+                &task,
+                incoming_edge.as_ref(),
+                child_pairs,
+            )?);
+        }
+        Ok(snapshots)
+    }
+
+    pub async fn build_parent_resume_projection_from_graph(
+        &self,
+        parent_task_id: String,
+    ) -> Result<TaskGraphResumeProjectionSnapshot> {
+        let diagnostics = self.inspect_task_graph_diagnostics(parent_task_id).await?;
+        Ok(build_parent_resume_projection_from_graph_diagnostics(
+            &diagnostics,
+        ))
+    }
+
+    pub async fn resume_parent_from_task_graph_for_test(
+        &self,
+        parent_task_id: String,
+        operator_reason: String,
+    ) -> Result<TaskGraphResumeProjectionSnapshot> {
+        if operator_reason.trim().is_empty() {
+            return Err(anyhow!("operator reason is required"));
+        }
+        self.build_parent_resume_projection_from_graph(parent_task_id)
+            .await
+    }
+
     pub async fn record_static_task_graph_edge_for_test(
         &self,
         parent_task_id: String,
@@ -308,6 +387,114 @@ where
         )?;
         task_store.upsert_task_graph_edge(edge).await?;
         Ok(())
+    }
+
+    pub async fn record_task_graph_edge_with_policy_for_test(
+        &self,
+        parent_task_id: String,
+        child_task_id: String,
+        operator_reason: String,
+        propagation_policy: TaskGraphPropagationPolicy,
+    ) -> Result<()> {
+        let parent_task_id = TaskId(Uuid::parse_str(&parent_task_id)?);
+        let child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let parent = task_store
+            .get_task(&parent_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("parent task not found: {}", parent_task_id.0))?;
+        let child = task_store
+            .get_task(&child_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("child task not found: {}", child_task_id.0))?;
+        let mut edge = build_static_task_graph_edge_for_test(
+            TaskGraphEdgeId(Uuid::new_v4()),
+            &parent,
+            &child,
+            operator_reason,
+            OffsetDateTime::now_utc(),
+        )?;
+        edge.propagation_policy = propagation_policy;
+        task_store.upsert_task_graph_edge(edge).await?;
+        Ok(())
+    }
+
+    pub async fn cancel_child_task_for_test(
+        &self,
+        child_task_id: String,
+        note: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        let parsed_child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let incoming_edge = task_store
+            .get_task_graph_edge_by_child(&parsed_child_task_id)
+            .await?
+            .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
+        self.runtime.cancel_task(child_task_id, note).await?;
+        self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
+            .await
+    }
+
+    pub async fn cancel_task_graph_for_test(
+        &self,
+        root_task_id: String,
+        note: String,
+    ) -> Result<TaskGraphDiagnosticsSnapshot> {
+        let root_task_id = TaskId(Uuid::parse_str(&root_task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let child_edges = task_store
+            .list_child_task_graph_edges(&root_task_id)
+            .await?;
+        for edge in child_edges {
+            if edge.propagation_policy != TaskGraphPropagationPolicy::CancelChildrenOnParentCancel {
+                continue;
+            }
+            let Some(child) = task_store.get_task(&edge.child_task_id).await? else {
+                continue;
+            };
+            if matches!(
+                child.lifecycle_state,
+                TaskLifecycleState::Completed
+                    | TaskLifecycleState::Failed
+                    | TaskLifecycleState::Canceled
+            ) {
+                continue;
+            }
+            self.runtime
+                .cancel_task(child.task_id.0.to_string(), format!("graph cancel: {note}"))
+                .await?;
+        }
+        self.inspect_task_graph_diagnostics(root_task_id.0.to_string())
+            .await
+    }
+
+    pub async fn set_task_lifecycle_for_test(
+        &self,
+        task_id: String,
+        lifecycle_state: TaskLifecycleState,
+    ) -> Result<TaskRuntimeSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let task_store = self.runtime.task_store_ref();
+        let mut task = task_store
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found: {}", task_id.0))?;
+        task.lifecycle_state = lifecycle_state;
+        task.updated_at = OffsetDateTime::now_utc();
+        let task = task_store.update_task(task).await?;
+        Ok(TaskRuntimeSnapshot {
+            task_id: task.task_id.0.to_string(),
+            session_id: task.session_id.0.to_string(),
+            lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+            workspace_id: task.workspace_id,
+            input_text: task.input_text,
+            task_event_count: 0,
+            last_event_type: None,
+            latest_approval_request_id: None,
+            latest_approval_request_state: None,
+            latest_background_job_id: None,
+            latest_background_job_state: None,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -1,4 +1,42 @@
 use anyhow::Result;
+
+#[test]
+fn task_graph_cli_formatter_renders_service_snapshot_counts() {
+    let graph = zen_agent_cli::client::TaskGraphDiagnosticsSnapshot {
+        root_task_id: "parent-1".to_owned(),
+        inspected_task_id: "parent-1".to_owned(),
+        parent_task_id: None,
+        graph_depth: 0,
+        child_count: 2,
+        running_child_count: 1,
+        completed_child_count: 0,
+        failed_child_count: 1,
+        canceled_child_count: 0,
+        waiting_approval_child_count: 0,
+        progress_state: "child_failed".to_owned(),
+        parent_propagation_state: "parent_resumable".to_owned(),
+        resume_readiness: "ready".to_owned(),
+        latest_child_failure: Some("child-2".to_owned()),
+        latest_child_approval: None,
+        redaction_marker: "names_only".to_owned(),
+        children: vec![zen_agent_cli::client::TaskGraphChildDiagnosticsSnapshot {
+            task_id: "child-2".to_owned(),
+            lifecycle_state: "FAILED".to_owned(),
+            relationship_kind: "delegated_subtask".to_owned(),
+            propagation_policy: "continue_parent_with_child_failure_evidence".to_owned(),
+            operator_reason: "operator".to_owned(),
+            progress_state: "child_failed".to_owned(),
+        }],
+    };
+    let rendered = zen_agent_cli::format_task_graph(&graph);
+
+    assert!(rendered.contains("child_count: 2"));
+    assert!(rendered.contains("running_child_count: 1"));
+    assert!(rendered.contains("failed_child_count: 1"));
+    assert!(rendered.contains("parent_propagation_state: parent_resumable"));
+    assert!(rendered.contains("redaction_marker: names_only"));
+    assert!(rendered.contains("policy=continue_parent_with_child_failure_evidence"));
+}
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};

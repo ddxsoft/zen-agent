@@ -9,8 +9,10 @@ use zen_agent_proto::control::{
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
-    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelTaskReply,
-    CheckMcpServerReply, CheckMcpServerRequest, ExecutableSourceLifecycleEvidence,
+    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+    CancelChildTaskRequest, CancelTaskGraphRequest, CancelTaskReply, CheckMcpServerReply,
+    CheckMcpServerRequest, CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot,
+    DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
     ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
     ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetProfileFactReply,
@@ -18,7 +20,8 @@ use zen_agent_proto::control::{
     GetSessionDiagnosticsReply, GetSessionDiagnosticsRequest, GetSessionReply, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
     GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
-    GetTaskDiagnosticsRequest, GetTaskReply, GetVersionRequest, HealthCheckRequest,
+    GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskReply, GetVersionRequest,
+    HealthCheckRequest,
     InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
     InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
     InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
@@ -31,25 +34,28 @@ use zen_agent_proto::control::{
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
     ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
-    ListSkillPackagesReply, ListSkillPackagesRequest, ListTasksReply, McpServerCheckEvidence,
-    McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
+    ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot, ProviderProfileSnapshot,
+    ProviderStatusSnapshot,
     ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
     RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
     RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeSessionReply,
-    ResumeSessionRequest, ReviewLearningIntentReply, ReviewLearningIntentRequest,
-    ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply,
-    ReviewSkillCandidateRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
+    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeParentFromTaskGraphRequest,
+    ResumeSessionReply, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RouteLearningIntentReply, RouteLearningIntentRequest, ScheduledAutomationRunSnapshot,
+    SetExecutableSourceLifecycleReply,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
     SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
     SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
     SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
     SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, SwitchProviderProfileRequest, TaskSnapshot, ViewSkillPackageFileReply,
-    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply,
+    SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -99,6 +105,90 @@ fn proto_exposes_phase3_tool_activity_and_approval_contract() {
         zen_agent_proto::PROTO_BOUNDARY_PHASE,
         "p5-m1-extension-ingress"
     );
+}
+
+#[test]
+fn task_graph() {
+    let _client = std::any::type_name::<TaskControlClient<tonic::transport::Channel>>();
+    let _ = std::any::type_name::<ListTaskGraphsRequest>();
+    let _ = std::any::type_name::<GetTaskGraphRequest>();
+    let _ = std::any::type_name::<CreateDelegatedTaskPlanRequest>();
+    let _ = std::any::type_name::<ReviewDelegatedTaskPlanRequest>();
+    let _ = std::any::type_name::<CancelChildTaskRequest>();
+    let _ = std::any::type_name::<CancelTaskGraphRequest>();
+    let _ = std::any::type_name::<ResumeParentFromTaskGraphRequest>();
+
+    let child = TaskGraphChildDiagnosticsSnapshot {
+        task_id: "child-1".to_owned(),
+        lifecycle_state: "FAILED".to_owned(),
+        relationship_kind: "delegated_subtask".to_owned(),
+        propagation_policy: "block_parent_on_required_child_failure".to_owned(),
+        operator_reason: "required child".to_owned(),
+        progress_state: "child_failed".to_owned(),
+    };
+    let graph = TaskGraphDiagnosticsSnapshot {
+        root_task_id: "parent-1".to_owned(),
+        inspected_task_id: "parent-1".to_owned(),
+        parent_task_id: String::new(),
+        graph_depth: 0,
+        child_count: 1,
+        running_child_count: 0,
+        completed_child_count: 0,
+        failed_child_count: 1,
+        canceled_child_count: 0,
+        waiting_approval_child_count: 0,
+        progress_state: "parent_blocked_by_child".to_owned(),
+        parent_propagation_state: "parent_blocked_by_child".to_owned(),
+        resume_readiness: "blocked".to_owned(),
+        latest_child_failure: "child-1".to_owned(),
+        latest_child_approval: String::new(),
+        children: vec![child],
+        redaction_marker: "names_only".to_owned(),
+    };
+    let scope = DelegatedTaskScopeSnapshot {
+        workspace_id: "default".to_owned(),
+        session_id: "session-1".to_owned(),
+        goal: "bounded child".to_owned(),
+        input_summary: "service-owned bounded parent task projection".to_owned(),
+        allowed_toolsets: vec!["core".to_owned()],
+        denied_toolsets: vec![],
+        allowed_tools: vec!["native.echo".to_owned()],
+        sandbox_capabilities: vec!["workspace_read".to_owned()],
+        budget_cap_units: 1,
+        approval_posture: "parent_or_stricter".to_owned(),
+        skill_attachment_policy: "inherit_bounded".to_owned(),
+        memory_context_policy: "projected_only".to_owned(),
+        operator_reason: "operator".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+    let plan = DelegatedTaskPlanSnapshot {
+        plan_id: "plan-1".to_owned(),
+        parent_task_id: "parent-1".to_owned(),
+        state: "drafted".to_owned(),
+        scope: Some(scope),
+        propagation_policy: "no_auto_cancel".to_owned(),
+        review_reason: String::new(),
+        child_task_id: String::new(),
+        redaction_marker: "names_only".to_owned(),
+    };
+    let projection = TaskGraphResumeProjectionSnapshot {
+        parent_task_id: "parent-1".to_owned(),
+        progress_state: "child_failed".to_owned(),
+        completed_child_count: 0,
+        failed_child_count: 1,
+        canceled_child_count: 0,
+        child_completion_summary: vec![],
+        child_failure_summary: vec!["child=child-1 state=FAILED".to_owned()],
+        bounded_output_summary: vec!["child=child-1 progress=child_failed".to_owned()],
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    assert_eq!(graph.children[0].progress_state, "child_failed");
+    assert_eq!(
+        plan.scope.as_ref().expect("scope").sandbox_capabilities,
+        vec!["workspace_read"]
+    );
+    assert_eq!(projection.redaction_marker, "names_only");
 }
 
 #[test]

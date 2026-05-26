@@ -150,6 +150,50 @@ pub struct StaticTaskGraphSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphChildDiagnosticsSnapshot {
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub relationship_kind: String,
+    pub propagation_policy: String,
+    pub operator_reason: String,
+    pub progress_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphDiagnosticsSnapshot {
+    pub root_task_id: String,
+    pub inspected_task_id: String,
+    pub parent_task_id: Option<String>,
+    pub graph_depth: u32,
+    pub child_count: usize,
+    pub running_child_count: usize,
+    pub completed_child_count: usize,
+    pub failed_child_count: usize,
+    pub canceled_child_count: usize,
+    pub waiting_approval_child_count: usize,
+    pub progress_state: String,
+    pub parent_propagation_state: String,
+    pub resume_readiness: String,
+    pub latest_child_failure: Option<String>,
+    pub latest_child_approval: Option<String>,
+    pub children: Vec<TaskGraphChildDiagnosticsSnapshot>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphResumeProjectionSnapshot {
+    pub parent_task_id: String,
+    pub progress_state: String,
+    pub completed_child_count: usize,
+    pub failed_child_count: usize,
+    pub canceled_child_count: usize,
+    pub child_completion_summary: Vec<String>,
+    pub child_failure_summary: Vec<String>,
+    pub bounded_output_summary: Vec<String>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DelegatedTaskPlanSnapshot {
     pub plan_id: String,
     pub parent_task_id: String,

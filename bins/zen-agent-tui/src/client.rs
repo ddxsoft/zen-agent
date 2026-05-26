@@ -18,7 +18,8 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelTaskRequest,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest, CancelTaskGraphRequest,
+    CancelTaskRequest,
     ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
@@ -33,7 +34,7 @@ use zen_agent_proto::control::{
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
-    GetSkillCandidateRequest, GetTaskDiagnosticsRequest, GetVersionRequest,
+    GetSkillCandidateRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetVersionRequest,
     GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, HealthCheckRequest,
     ImportSkillCandidateRequest, InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -46,7 +47,8 @@ use zen_agent_proto::control::{
     ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
     ListProviderProfilesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTasksRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTaskGraphsRequest,
+    ListTasksRequest,
     ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
@@ -59,14 +61,19 @@ use zen_agent_proto::control::{
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
-    RespondApprovalRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
+    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest,
     ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
     RouteLearningIntentRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
     StewardshipGoalSnapshot as ProtoStewardshipGoalSnapshot, SubmitPromptRequest,
-    TaskEventSnapshot as ProtoTaskEventSnapshot, ToolCallSnapshot as ProtoToolCallSnapshot,
+    TaskEventSnapshot as ProtoTaskEventSnapshot,
+    TaskGraphChildDiagnosticsSnapshot as ProtoTaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot as ProtoTaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot as ProtoTaskGraphResumeProjectionSnapshot,
+    ToolCallSnapshot as ProtoToolCallSnapshot,
     ToolDiagnosticsEntrySnapshot as ProtoToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot as ProtoToolDiagnosticsSnapshot,
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot, WatchSessionEventsRequest,
@@ -169,6 +176,50 @@ pub struct TaskSnapshot {
     pub last_event_type: String,
     pub latest_approval_request_state: String,
     pub latest_background_job_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphChildDiagnosticsSnapshot {
+    pub task_id: String,
+    pub lifecycle_state: String,
+    pub relationship_kind: String,
+    pub propagation_policy: String,
+    pub operator_reason: String,
+    pub progress_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphDiagnosticsSnapshot {
+    pub root_task_id: String,
+    pub inspected_task_id: String,
+    pub parent_task_id: Option<String>,
+    pub graph_depth: u32,
+    pub child_count: u64,
+    pub running_child_count: u64,
+    pub completed_child_count: u64,
+    pub failed_child_count: u64,
+    pub canceled_child_count: u64,
+    pub waiting_approval_child_count: u64,
+    pub progress_state: String,
+    pub parent_propagation_state: String,
+    pub resume_readiness: String,
+    pub latest_child_failure: Option<String>,
+    pub latest_child_approval: Option<String>,
+    pub children: Vec<TaskGraphChildDiagnosticsSnapshot>,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskGraphResumeProjectionSnapshot {
+    pub parent_task_id: String,
+    pub progress_state: String,
+    pub completed_child_count: u64,
+    pub failed_child_count: u64,
+    pub canceled_child_count: u64,
+    pub child_completion_summary: Vec<String>,
+    pub child_failure_summary: Vec<String>,
+    pub bounded_output_summary: Vec<String>,
+    pub redaction_marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1353,6 +1404,36 @@ pub async fn fetch_tasks_snapshot(endpoint: String) -> Result<Vec<TaskSnapshot>>
         .collect())
 }
 
+pub async fn fetch_task_graphs_snapshot(
+    endpoint: String,
+    limit: usize,
+) -> Result<Vec<TaskGraphDiagnosticsSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .list_task_graphs(ListTaskGraphsRequest {
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .graphs
+        .into_iter()
+        .map(map_task_graph_diagnostics_snapshot)
+        .collect())
+}
+
+pub async fn fetch_task_graph_snapshot(
+    endpoint: String,
+    task_id: String,
+) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .get_task_graph(GetTaskGraphRequest { task_id })
+        .await?
+        .into_inner();
+    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
+}
+
 pub async fn submit_prompt(
     endpoint: String,
     session_id: String,
@@ -2296,6 +2377,51 @@ pub async fn cancel_task(endpoint: String, task_id: String, note: String) -> Res
     Ok(map_task_snapshot(reply.task.expect("task should exist")))
 }
 
+pub async fn cancel_child_task_graph(
+    endpoint: String,
+    child_task_id: String,
+    note: String,
+) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .cancel_child_task(CancelChildTaskRequest {
+            child_task_id,
+            note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
+}
+
+pub async fn cancel_task_graph(
+    endpoint: String,
+    root_task_id: String,
+    note: String,
+) -> Result<Option<TaskGraphDiagnosticsSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .cancel_task_graph(CancelTaskGraphRequest { root_task_id, note })
+        .await?
+        .into_inner();
+    Ok(reply.graph.map(map_task_graph_diagnostics_snapshot))
+}
+
+pub async fn resume_parent_from_task_graph(
+    endpoint: String,
+    parent_task_id: String,
+    operator_reason: String,
+) -> Result<Option<TaskGraphResumeProjectionSnapshot>> {
+    let mut tasks = TaskControlClient::connect(endpoint).await?;
+    let reply = tasks
+        .resume_parent_from_task_graph(ResumeParentFromTaskGraphRequest {
+            parent_task_id,
+            operator_reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.projection.map(map_task_graph_resume_projection_snapshot))
+}
+
 fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
     SessionSnapshot {
         session_id: session.session_id,
@@ -2315,6 +2441,63 @@ fn map_task_snapshot(task: zen_agent_proto::control::TaskSnapshot) -> TaskSnapsh
         last_event_type: task.last_event_type,
         latest_approval_request_state: task.latest_approval_request_state,
         latest_background_job_state: task.latest_background_job_state,
+    }
+}
+
+fn map_task_graph_child_diagnostics_snapshot(
+    child: ProtoTaskGraphChildDiagnosticsSnapshot,
+) -> TaskGraphChildDiagnosticsSnapshot {
+    TaskGraphChildDiagnosticsSnapshot {
+        task_id: child.task_id,
+        lifecycle_state: child.lifecycle_state,
+        relationship_kind: child.relationship_kind,
+        propagation_policy: child.propagation_policy,
+        operator_reason: child.operator_reason,
+        progress_state: child.progress_state,
+    }
+}
+
+fn map_task_graph_diagnostics_snapshot(
+    graph: ProtoTaskGraphDiagnosticsSnapshot,
+) -> TaskGraphDiagnosticsSnapshot {
+    TaskGraphDiagnosticsSnapshot {
+        root_task_id: graph.root_task_id,
+        inspected_task_id: graph.inspected_task_id,
+        parent_task_id: non_empty(graph.parent_task_id),
+        graph_depth: graph.graph_depth,
+        child_count: graph.child_count,
+        running_child_count: graph.running_child_count,
+        completed_child_count: graph.completed_child_count,
+        failed_child_count: graph.failed_child_count,
+        canceled_child_count: graph.canceled_child_count,
+        waiting_approval_child_count: graph.waiting_approval_child_count,
+        progress_state: graph.progress_state,
+        parent_propagation_state: graph.parent_propagation_state,
+        resume_readiness: graph.resume_readiness,
+        latest_child_failure: non_empty(graph.latest_child_failure),
+        latest_child_approval: non_empty(graph.latest_child_approval),
+        children: graph
+            .children
+            .into_iter()
+            .map(map_task_graph_child_diagnostics_snapshot)
+            .collect(),
+        redaction_marker: graph.redaction_marker,
+    }
+}
+
+fn map_task_graph_resume_projection_snapshot(
+    projection: ProtoTaskGraphResumeProjectionSnapshot,
+) -> TaskGraphResumeProjectionSnapshot {
+    TaskGraphResumeProjectionSnapshot {
+        parent_task_id: projection.parent_task_id,
+        progress_state: projection.progress_state,
+        completed_child_count: projection.completed_child_count,
+        failed_child_count: projection.failed_child_count,
+        canceled_child_count: projection.canceled_child_count,
+        child_completion_summary: projection.child_completion_summary,
+        child_failure_summary: projection.child_failure_summary,
+        bounded_output_summary: projection.bounded_output_summary,
+        redaction_marker: projection.redaction_marker,
     }
 }
 

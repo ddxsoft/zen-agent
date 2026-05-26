@@ -27,21 +27,23 @@ use zen_agent_proto::control::{
     session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
-    task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelTaskRequest,
-    DisableProfileFactRequest, ExplainProfileFactRequest, ExplainSkillPackageRequest,
-    ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest, GetProfileFactRequest,
-    GetReadinessRequest, GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskRequest, GetVersionRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
+    task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelChildTaskRequest,
+    CancelTaskRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
+    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
+    GetAggregatedDiagnosticsRequest, GetProfileFactRequest, GetReadinessRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
+    GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
     ListMcpServersRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, ListTasksRequest, PollChannelTransportRequest,
-    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeSessionRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
+    ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
+    PollChannelTransportRequest, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
+    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
+    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
     ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
     RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
@@ -2501,6 +2503,112 @@ async fn grpc_cancel_pending_approval_while_interrupted_converges_after_resume()
     assert_eq!(resumed.lifecycle_state, "IDLE");
     assert_eq!(fetched.latest_task_lifecycle_state, "CANCELED");
     assert_eq!(fetched.latest_approval_request_state, "DENIED");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_graph_grpc_create_review_inspect_cancel_and_resume_projection() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let mut tasks = TaskControlClient::connect(endpoint.clone()).await?;
+
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let parent = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id,
+            prompt_text: "parent graph task".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    let plan = tasks
+        .create_delegated_task_plan(CreateDelegatedTaskPlanRequest {
+            parent_task_id: parent.task_id.clone(),
+            goal: "child graph goal".to_owned(),
+            requested_toolsets: vec!["core".to_owned()],
+            requested_sandbox_capabilities: vec!["workspace_read".to_owned()],
+            requested_budget_cap_units: 1,
+            requested_approval_posture: "parent_or_stricter".to_owned(),
+            operator_reason: "grpc delegated child".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .plan
+        .expect("delegated plan");
+    assert_eq!(plan.state, "drafted");
+    assert_eq!(
+        plan.scope.as_ref().expect("scope").redaction_marker,
+        "names_only"
+    );
+
+    let approved = tasks
+        .review_delegated_task_plan(ReviewDelegatedTaskPlanRequest {
+            plan_id: plan.plan_id,
+            decision: "APPROVED".to_owned(),
+            operator_reason: "grpc approved child".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .plan
+        .expect("approved plan");
+    let child_task_id = approved.child_task_id.clone();
+    assert_eq!(approved.state, "approved");
+    assert!(!child_task_id.is_empty());
+
+    let graph = tasks
+        .get_task_graph(GetTaskGraphRequest {
+            task_id: parent.task_id.clone(),
+        })
+        .await?
+        .into_inner()
+        .graph
+        .expect("graph");
+    assert_eq!(graph.root_task_id, parent.task_id);
+    assert_eq!(graph.child_count, 1);
+    assert_eq!(graph.running_child_count, 1);
+    assert_eq!(graph.progress_state, "children_running");
+    assert_eq!(graph.redaction_marker, "names_only");
+
+    let listed = tasks
+        .list_task_graphs(ListTaskGraphsRequest { limit: 10 })
+        .await?
+        .into_inner();
+    assert!(listed
+        .graphs
+        .iter()
+        .any(|graph| graph.inspected_task_id == parent.task_id));
+
+    let canceled = tasks
+        .cancel_child_task(CancelChildTaskRequest {
+            child_task_id: child_task_id.clone(),
+            note: "grpc cancel child".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .graph
+        .expect("canceled graph");
+    assert_eq!(canceled.canceled_child_count, 1);
+    assert_eq!(canceled.children[0].task_id, child_task_id);
+
+    let projection = tasks
+        .resume_parent_from_task_graph(ResumeParentFromTaskGraphRequest {
+            parent_task_id: parent.task_id,
+            operator_reason: "grpc resume projection".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .projection
+        .expect("projection");
+    assert_eq!(projection.canceled_child_count, 1);
+    assert_eq!(projection.redaction_marker, "names_only");
+    assert!(projection.bounded_output_summary[0].contains("child="));
 
     let _ = shutdown_tx.send(());
     server_task.await??;

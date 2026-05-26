@@ -194,10 +194,11 @@ pub use stewardship::workflow::schedules::{
 };
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
-    ApprovalRequestSnapshot, BackgroundJobSnapshot, ExecutableSourceDiagnosticsSnapshot,
-    RememberedApprovalDecisionSnapshot, TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot,
-    TaskRuntimeSnapshot, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
-    ToolRegistryConflictSnapshot,
+    ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
+    ExecutableSourceDiagnosticsSnapshot, RememberedApprovalDecisionSnapshot, TaskDiagnosticsSnapshot,
+    TaskEventDeltaSnapshot, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+    ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
 };
 
 #[derive(Debug, Clone)]

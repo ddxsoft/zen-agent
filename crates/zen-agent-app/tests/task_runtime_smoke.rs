@@ -3,6 +3,7 @@ use zen_agent_app::{
     CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
     RespondApprovalOptions,
 };
+use zen_agent_domain::{TaskGraphPropagationPolicy, TaskLifecycleState};
 
 #[tokio::test]
 async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Result<()> {
@@ -142,6 +143,127 @@ async fn task_graph_static_snapshot_lists_child_edges_from_service_store() -> Re
 }
 
 #[tokio::test]
+async fn task_graph_progress_aggregates_child_states() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let parent_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(parent_session.session_id, "parent graph task".to_owned())
+        .await?;
+
+    let queued_plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id.clone(),
+            "queued child goal".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator queued child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .approve_delegated_task_plan_for_test(
+            queued_plan.plan_id,
+            "approved queued child".to_owned(),
+        )
+        .await?;
+
+    let completed_session = service.start_session().await?;
+    let completed_child = service
+        .submit_prompt(completed_session.session_id, "completed child".to_owned())
+        .await?;
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            completed_child.task_id.clone(),
+            "operator completed child".to_owned(),
+        )
+        .await?;
+
+    let waiting_session = service.start_session().await?;
+    let waiting_child = service
+        .submit_prompt(
+            waiting_session.session_id,
+            "approval:deploy child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            waiting_child.task_id.clone(),
+            "operator waiting child".to_owned(),
+        )
+        .await?;
+
+    let failed_session = service.start_session().await?;
+    let failed_child = service
+        .submit_prompt(failed_session.session_id, "failed child".to_owned())
+        .await?;
+    service
+        .task()
+        .set_task_lifecycle_for_test(failed_child.task_id.clone(), TaskLifecycleState::Failed)
+        .await?;
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            failed_child.task_id.clone(),
+            "operator failed child".to_owned(),
+        )
+        .await?;
+
+    let graph = service
+        .task()
+        .inspect_task_graph_diagnostics(parent.task_id.clone())
+        .await?;
+    let listed = service.task().list_task_graph_diagnostics(10).await?;
+
+    assert_eq!(graph.root_task_id, parent.task_id);
+    assert_eq!(graph.child_count, 4);
+    assert_eq!(graph.running_child_count, 1);
+    assert_eq!(graph.completed_child_count, 1);
+    assert_eq!(graph.failed_child_count, 1);
+    assert_eq!(graph.canceled_child_count, 0);
+    assert_eq!(graph.waiting_approval_child_count, 1);
+    assert_eq!(graph.progress_state, "child_failed");
+    assert_eq!(graph.parent_propagation_state, "parent_resumable");
+    assert_eq!(graph.resume_readiness, "ready");
+    assert_eq!(
+        graph.latest_child_failure.as_deref(),
+        Some(failed_child.task_id.as_str())
+    );
+    assert_eq!(
+        graph.latest_child_approval.as_deref(),
+        Some(waiting_child.task_id.as_str())
+    );
+    assert_eq!(graph.redaction_marker, "names_only");
+    assert!(graph
+        .children
+        .iter()
+        .any(|child| child.progress_state == "children_running"));
+    assert!(graph
+        .children
+        .iter()
+        .any(|child| child.progress_state == "all_children_completed"));
+    assert!(graph
+        .children
+        .iter()
+        .any(|child| child.progress_state == "children_waiting_approval"));
+    assert!(graph
+        .children
+        .iter()
+        .any(|child| child.progress_state == "child_failed"));
+    assert!(listed
+        .iter()
+        .any(|snapshot| snapshot.inspected_task_id == parent.task_id));
+    Ok(())
+}
+
+#[tokio::test]
 async fn delegated_task_plan_rejects_cross_workspace_or_widened_scope() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
@@ -194,7 +316,10 @@ async fn delegated_task_plan_rejection_does_not_create_child_edge() -> Result<()
         .reject_delegated_task_plan_for_test(plan.plan_id.clone(), "not needed".to_owned())
         .await?;
 
-    let graph = service.task().inspect_static_task_graph(parent.task_id).await?;
+    let graph = service
+        .task()
+        .inspect_static_task_graph(parent.task_id)
+        .await?;
     assert_eq!(rejected.state, "rejected");
     assert_eq!(rejected.child_task_id, None);
     assert_eq!(graph.child_count, 0);
@@ -235,12 +360,116 @@ async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Res
         .get_task(child_task_id)
         .await?
         .expect("child task exists");
-    let graph = service.task().inspect_static_task_graph(parent.task_id).await?;
+    let graph = service
+        .task()
+        .inspect_static_task_graph(parent.task_id)
+        .await?;
 
     assert_eq!(approved.state, "approved");
     assert_eq!(child.lifecycle_state, "QUEUED");
     assert_eq!(graph.child_count, 1);
     assert_eq!(graph.children[0].relationship_kind, "delegated_subtask");
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let parent_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(parent_session.session_id, "cancel graph parent".to_owned())
+        .await?;
+    let child_session = service.start_session().await?;
+    let child = service
+        .submit_prompt(
+            child_session.session_id,
+            "approval:cancelable child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .record_task_graph_edge_with_policy_for_test(
+            parent.task_id.clone(),
+            child.task_id.clone(),
+            "operator cancel policy child".to_owned(),
+            TaskGraphPropagationPolicy::CancelChildrenOnParentCancel,
+        )
+        .await?;
+
+    let canceled_graph = service
+        .task()
+        .cancel_task_graph_for_test(parent.task_id.clone(), "operator canceled graph".to_owned())
+        .await?;
+    let child_after_cancel = service
+        .get_task(child.task_id.clone())
+        .await?
+        .expect("child task remains");
+    let inspected_again = service
+        .task()
+        .inspect_task_graph_diagnostics(parent.task_id)
+        .await?;
+
+    assert_eq!(child_after_cancel.lifecycle_state, "CANCELED");
+    assert_eq!(canceled_graph.child_count, 1);
+    assert_eq!(canceled_graph.canceled_child_count, 1);
+    assert_eq!(canceled_graph.progress_state, "child_canceled");
+    assert_eq!(canceled_graph.children[0].task_id, child.task_id);
+    assert_eq!(inspected_again.child_count, 1);
+    assert_eq!(inspected_again.children[0].progress_state, "child_canceled");
+    assert_eq!(inspected_again.redaction_marker, "names_only");
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_graph_parent_cancel_respects_no_auto_cancel_policy() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let parent_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(
+            parent_session.session_id,
+            "approval:cancel parent only".to_owned(),
+        )
+        .await?;
+    let child_session = service.start_session().await?;
+    let child = service
+        .submit_prompt(
+            child_session.session_id,
+            "approval:no auto cancel child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .record_task_graph_edge_with_policy_for_test(
+            parent.task_id.clone(),
+            child.task_id.clone(),
+            "operator no auto cancel child".to_owned(),
+            TaskGraphPropagationPolicy::NoAutoCancel,
+        )
+        .await?;
+
+    service
+        .cancel_task(
+            parent.task_id.clone(),
+            "operator canceled parent".to_owned(),
+        )
+        .await?;
+
+    let child_after_parent_cancel = service
+        .get_task(child.task_id.clone())
+        .await?
+        .expect("child task remains");
+    let graph = service
+        .task()
+        .inspect_task_graph_diagnostics(parent.task_id)
+        .await?;
+
+    assert_eq!(
+        child_after_parent_cancel.lifecycle_state,
+        "WAITING_APPROVAL"
+    );
+    assert_eq!(graph.child_count, 1);
+    assert_eq!(graph.waiting_approval_child_count, 1);
+    assert_eq!(graph.children[0].task_id, child.task_id);
     Ok(())
 }
 

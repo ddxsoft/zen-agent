@@ -22,8 +22,8 @@ use crate::client::{
     FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
     ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskSnapshot,
-    WatchTriggerSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -671,6 +671,81 @@ pub fn render_task_board_to_string(tasks: &[TaskSnapshot], width: u16, height: u
     terminal
         .draw(|frame| draw_task_board(frame, tasks))
         .expect("draw task board");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn format_task_graph_summary_lines(snapshot: &TaskGraphDiagnosticsSnapshot) -> String {
+    let children = snapshot
+        .children
+        .iter()
+        .map(|child| {
+            format!(
+                "{} | {} | {} | {} | {} | {}",
+                child.task_id,
+                child.lifecycle_state,
+                child.progress_state,
+                child.relationship_kind,
+                child.propagation_policy,
+                child.operator_reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        concat!(
+            "root={} inspected={} parent={}\n",
+            "depth={} children={} running={} completed={} failed={} canceled={} waiting_approval={}\n",
+            "progress={} propagation={} resume={} latest_failure={} latest_approval={}\n",
+            "redaction={}\n",
+            "{}"
+        ),
+        snapshot.root_task_id,
+        snapshot.inspected_task_id,
+        snapshot.parent_task_id.as_deref().unwrap_or(""),
+        snapshot.graph_depth,
+        snapshot.child_count,
+        snapshot.running_child_count,
+        snapshot.completed_child_count,
+        snapshot.failed_child_count,
+        snapshot.canceled_child_count,
+        snapshot.waiting_approval_child_count,
+        snapshot.progress_state,
+        snapshot.parent_propagation_state,
+        snapshot.resume_readiness,
+        snapshot.latest_child_failure.as_deref().unwrap_or(""),
+        snapshot.latest_child_approval.as_deref().unwrap_or(""),
+        snapshot.redaction_marker,
+        children
+    )
+}
+
+pub fn draw_task_graph_diagnostics(frame: &mut Frame, snapshot: &TaskGraphDiagnosticsSnapshot) {
+    frame.render_widget(
+        Paragraph::new(format_task_graph_summary_lines(snapshot))
+            .block(Block::default().title("Task Graph").borders(Borders::ALL))
+            .wrap(Wrap { trim: false }),
+        frame.area(),
+    );
+}
+
+pub fn render_task_graph_diagnostics_for_test(
+    snapshot: &TaskGraphDiagnosticsSnapshot,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+
+    terminal
+        .draw(|frame| draw_task_graph_diagnostics(frame, snapshot))
+        .expect("draw task graph diagnostics");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

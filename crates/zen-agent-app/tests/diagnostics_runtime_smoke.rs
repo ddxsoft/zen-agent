@@ -17,7 +17,8 @@ use zen_agent_domain::{
     ExternalSourceTrustReadinessState, HookActionKind, HookDefinition, HookDryRunMode, HookId,
     HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ModelMessage,
     SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
-    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel, TrustApprovalRequirement,
+    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
+    ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
@@ -57,6 +58,93 @@ fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<(
     assert_eq!(first_check.category, "diagnostics");
     assert_eq!(first_check.state, "ready");
     assert_eq!(first_check.reason_code, "readiness.foundation.ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_graph_diagnostics_explain_failure_propagation() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let required_parent_session = service.start_session().await?;
+    let required_parent = service
+        .submit_prompt(
+            required_parent_session.session_id,
+            "required parent".to_owned(),
+        )
+        .await?;
+    let required_child_session = service.start_session().await?;
+    let required_child = service
+        .submit_prompt(
+            required_child_session.session_id,
+            "required failed child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .set_task_lifecycle_for_test(required_child.task_id.clone(), TaskLifecycleState::Failed)
+        .await?;
+    service
+        .task()
+        .record_task_graph_edge_with_policy_for_test(
+            required_parent.task_id.clone(),
+            required_child.task_id.clone(),
+            "required child failure must block parent".to_owned(),
+            TaskGraphPropagationPolicy::BlockParentOnRequiredChildFailure,
+        )
+        .await?;
+
+    let required_graph = service
+        .task()
+        .inspect_task_graph_diagnostics(required_parent.task_id)
+        .await?;
+
+    assert_eq!(required_graph.progress_state, "parent_blocked_by_child");
+    assert_eq!(
+        required_graph.parent_propagation_state,
+        "parent_blocked_by_child"
+    );
+    assert_eq!(required_graph.resume_readiness, "blocked");
+    assert_eq!(
+        required_graph.latest_child_failure.as_deref(),
+        Some(required_child.task_id.as_str())
+    );
+
+    let optional_parent_session = service.start_session().await?;
+    let optional_parent = service
+        .submit_prompt(
+            optional_parent_session.session_id,
+            "optional parent".to_owned(),
+        )
+        .await?;
+    let optional_child_session = service.start_session().await?;
+    let optional_child = service
+        .submit_prompt(
+            optional_child_session.session_id,
+            "optional failed child".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .set_task_lifecycle_for_test(optional_child.task_id.clone(), TaskLifecycleState::Failed)
+        .await?;
+    service
+        .task()
+        .record_task_graph_edge_with_policy_for_test(
+            optional_parent.task_id.clone(),
+            optional_child.task_id.clone(),
+            "optional child failure is evidence".to_owned(),
+            TaskGraphPropagationPolicy::ContinueParentWithChildFailureEvidence,
+        )
+        .await?;
+
+    let optional_graph = service
+        .task()
+        .inspect_task_graph_diagnostics(optional_parent.task_id)
+        .await?;
+
+    assert_eq!(optional_graph.progress_state, "child_failed");
+    assert_eq!(optional_graph.parent_propagation_state, "parent_resumable");
+    assert_eq!(optional_graph.resume_readiness, "ready");
+    assert_eq!(optional_graph.redaction_marker, "names_only");
     Ok(())
 }
 
@@ -473,11 +561,12 @@ fn remote_registry_static_readiness_reports_trust_and_credential_posture() {
 async fn remote_registry_refresh_records_evidence_without_import_or_visible_tools() -> Result<()> {
     let db_url = temp_db_url("remote-registry-refresh");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-        &db_url,
-        registry_index.to_string_lossy().to_string(),
-    )
-    .await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
 
     let before = service.inspect_tool_diagnostics().await?;
     let outcome = service
@@ -507,11 +596,12 @@ async fn remote_registry_readiness_projects_cached_refresh_evidence_without_fetc
 {
     let db_url = temp_db_url("remote-registry-readiness-cache");
     let registry_index = write_remote_registry_fixture_index()?;
-    let service = zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
-        &db_url,
-        registry_index.to_string_lossy().to_string(),
-    )
-    .await?;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_remote_registry_fixture_for_test(
+            &db_url,
+            registry_index.to_string_lossy().to_string(),
+        )
+        .await?;
 
     service
         .extensions()
@@ -1512,7 +1602,9 @@ read_only = true
         )
         .await?;
 
-    let before_events = service.list_runtime_events_after("missing".to_owned(), 0).await;
+    let before_events = service
+        .list_runtime_events_after("missing".to_owned(), 0)
+        .await;
     let readiness = service
         .get_readiness(zen_agent_app::ReadinessRequest::default())
         .await?;

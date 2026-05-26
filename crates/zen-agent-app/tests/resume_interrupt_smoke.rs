@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use uuid::Uuid;
+use zen_agent_domain::TaskLifecycleState;
 
 #[tokio::test]
 async fn interrupt_session_persists_interrupted_state_and_emits_runtime_event() -> Result<()> {
@@ -332,6 +333,76 @@ async fn resume_after_terminal_tool_failure_preserves_failed_task_and_diagnostic
         .unwrap_or_default()
         .contains("latest tool"));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn parent_resume_consumes_bounded_child_summary() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let parent_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(parent_session.session_id, "parent resume task".to_owned())
+        .await?;
+
+    let completed_session = service.start_session().await?;
+    let completed_child = service
+        .submit_prompt(completed_session.session_id, "completed child".to_owned())
+        .await?;
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            completed_child.task_id.clone(),
+            "completed child evidence".to_owned(),
+        )
+        .await?;
+
+    let failed_session = service.start_session().await?;
+    let failed_child = service
+        .submit_prompt(
+            failed_session.session_id,
+            "RAW CHILD TRANSCRIPT SECRET".to_owned(),
+        )
+        .await?;
+    service
+        .task()
+        .set_task_lifecycle_for_test(failed_child.task_id.clone(), TaskLifecycleState::Failed)
+        .await?;
+    service
+        .task()
+        .record_static_task_graph_edge_for_test(
+            parent.task_id.clone(),
+            failed_child.task_id.clone(),
+            "failed child evidence".to_owned(),
+        )
+        .await?;
+
+    let projection = service
+        .task()
+        .resume_parent_from_task_graph_for_test(
+            parent.task_id.clone(),
+            "resume from graph evidence".to_owned(),
+        )
+        .await?;
+    let rendered_projection = format!("{projection:?}");
+
+    assert_eq!(projection.parent_task_id, parent.task_id);
+    assert_eq!(projection.completed_child_count, 1);
+    assert_eq!(projection.failed_child_count, 1);
+    assert_eq!(projection.canceled_child_count, 0);
+    assert_eq!(projection.redaction_marker, "names_only");
+    assert_eq!(projection.child_completion_summary.len(), 1);
+    assert_eq!(projection.child_failure_summary.len(), 1);
+    assert_eq!(projection.bounded_output_summary.len(), 2);
+    assert!(projection
+        .child_completion_summary
+        .iter()
+        .any(|summary| summary.contains(&completed_child.task_id)));
+    assert!(projection
+        .child_failure_summary
+        .iter()
+        .any(|summary| summary.contains(&failed_child.task_id)));
+    assert!(!rendered_projection.contains("RAW CHILD TRANSCRIPT SECRET"));
     Ok(())
 }
 

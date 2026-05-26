@@ -836,6 +836,142 @@ message CancelTaskReply {
   optional TaskSnapshot task = 1;
 }
 
+message TaskGraphChildDiagnosticsSnapshot {
+  string task_id = 1;
+  string lifecycle_state = 2;
+  string relationship_kind = 3;
+  string propagation_policy = 4;
+  string operator_reason = 5;
+  string progress_state = 6;
+}
+
+message TaskGraphDiagnosticsSnapshot {
+  string root_task_id = 1;
+  string inspected_task_id = 2;
+  string parent_task_id = 3;
+  uint32 graph_depth = 4;
+  uint64 child_count = 5;
+  uint64 running_child_count = 6;
+  uint64 completed_child_count = 7;
+  uint64 failed_child_count = 8;
+  uint64 canceled_child_count = 9;
+  uint64 waiting_approval_child_count = 10;
+  string progress_state = 11;
+  string parent_propagation_state = 12;
+  string resume_readiness = 13;
+  string latest_child_failure = 14;
+  string latest_child_approval = 15;
+  repeated TaskGraphChildDiagnosticsSnapshot children = 16;
+  string redaction_marker = 17;
+}
+
+message TaskGraphResumeProjectionSnapshot {
+  string parent_task_id = 1;
+  string progress_state = 2;
+  uint64 completed_child_count = 3;
+  uint64 failed_child_count = 4;
+  uint64 canceled_child_count = 5;
+  repeated string child_completion_summary = 6;
+  repeated string child_failure_summary = 7;
+  repeated string bounded_output_summary = 8;
+  string redaction_marker = 9;
+}
+
+message DelegatedTaskScopeSnapshot {
+  string workspace_id = 1;
+  string session_id = 2;
+  string goal = 3;
+  string input_summary = 4;
+  repeated string allowed_toolsets = 5;
+  repeated string denied_toolsets = 6;
+  repeated string allowed_tools = 7;
+  repeated string sandbox_capabilities = 8;
+  uint32 budget_cap_units = 9;
+  string approval_posture = 10;
+  string skill_attachment_policy = 11;
+  string memory_context_policy = 12;
+  string operator_reason = 13;
+  string redaction_marker = 14;
+}
+
+message DelegatedTaskPlanSnapshot {
+  string plan_id = 1;
+  string parent_task_id = 2;
+  string state = 3;
+  optional DelegatedTaskScopeSnapshot scope = 4;
+  string propagation_policy = 5;
+  string review_reason = 6;
+  string child_task_id = 7;
+  string redaction_marker = 8;
+}
+
+message ListTaskGraphsRequest {
+  uint32 limit = 1;
+}
+
+message ListTaskGraphsReply {
+  repeated TaskGraphDiagnosticsSnapshot graphs = 1;
+}
+
+message GetTaskGraphRequest {
+  string task_id = 1;
+}
+
+message GetTaskGraphReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message CreateDelegatedTaskPlanRequest {
+  string parent_task_id = 1;
+  string goal = 2;
+  repeated string requested_toolsets = 3;
+  repeated string requested_sandbox_capabilities = 4;
+  uint32 requested_budget_cap_units = 5;
+  string requested_approval_posture = 6;
+  string operator_reason = 7;
+}
+
+message CreateDelegatedTaskPlanReply {
+  optional DelegatedTaskPlanSnapshot plan = 1;
+}
+
+message ReviewDelegatedTaskPlanRequest {
+  string plan_id = 1;
+  string decision = 2;
+  string operator_reason = 3;
+}
+
+message ReviewDelegatedTaskPlanReply {
+  optional DelegatedTaskPlanSnapshot plan = 1;
+}
+
+message CancelChildTaskRequest {
+  string child_task_id = 1;
+  string note = 2;
+}
+
+message CancelChildTaskReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message CancelTaskGraphRequest {
+  string root_task_id = 1;
+  string note = 2;
+}
+
+message CancelTaskGraphReply {
+  optional TaskGraphDiagnosticsSnapshot graph = 1;
+}
+
+message ResumeParentFromTaskGraphRequest {
+  string parent_task_id = 1;
+  string operator_reason = 2;
+}
+
+message ResumeParentFromTaskGraphReply {
+  optional TaskGraphResumeProjectionSnapshot projection = 1;
+}
+
 message WatchTaskEventsRequest {
   string task_id = 1;
   uint64 after_sequence_no = 2;
@@ -2528,6 +2664,13 @@ service TaskControl {
   rpc ListTasks(ListTasksRequest) returns (ListTasksReply);
   rpc GetTask(GetTaskRequest) returns (GetTaskReply);
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskReply);
+  rpc ListTaskGraphs(ListTaskGraphsRequest) returns (ListTaskGraphsReply);
+  rpc GetTaskGraph(GetTaskGraphRequest) returns (GetTaskGraphReply);
+  rpc CreateDelegatedTaskPlan(CreateDelegatedTaskPlanRequest) returns (CreateDelegatedTaskPlanReply);
+  rpc ReviewDelegatedTaskPlan(ReviewDelegatedTaskPlanRequest) returns (ReviewDelegatedTaskPlanReply);
+  rpc CancelChildTask(CancelChildTaskRequest) returns (CancelChildTaskReply);
+  rpc CancelTaskGraph(CancelTaskGraphRequest) returns (CancelTaskGraphReply);
+  rpc ResumeParentFromTaskGraph(ResumeParentFromTaskGraphRequest) returns (ResumeParentFromTaskGraphReply);
   rpc WatchTaskEvents(WatchTaskEventsRequest) returns (stream WatchTaskEventsReply);
 }
 

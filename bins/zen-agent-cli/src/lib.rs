@@ -3880,6 +3880,199 @@ pub async fn run_tasks_command(endpoint: String) -> Result<String> {
         .join("\n\n"))
 }
 
+pub fn format_task_graph(graph: &client::TaskGraphDiagnosticsSnapshot) -> String {
+    let children = graph
+        .children
+        .iter()
+        .map(|child| {
+            format!(
+                "- {} state={} progress={} relationship={} policy={} reason={}",
+                child.task_id,
+                child.lifecycle_state,
+                child.progress_state,
+                child.relationship_kind,
+                child.propagation_policy,
+                child.operator_reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        concat!(
+            "root_task_id: {root_task_id}\n",
+            "inspected_task_id: {inspected_task_id}\n",
+            "parent_task_id: {parent_task_id}\n",
+            "graph_depth: {graph_depth}\n",
+            "child_count: {child_count}\n",
+            "running_child_count: {running_child_count}\n",
+            "completed_child_count: {completed_child_count}\n",
+            "failed_child_count: {failed_child_count}\n",
+            "canceled_child_count: {canceled_child_count}\n",
+            "waiting_approval_child_count: {waiting_approval_child_count}\n",
+            "progress_state: {progress_state}\n",
+            "parent_propagation_state: {parent_propagation_state}\n",
+            "resume_readiness: {resume_readiness}\n",
+            "latest_child_failure: {latest_child_failure}\n",
+            "latest_child_approval: {latest_child_approval}\n",
+            "redaction_marker: {redaction_marker}\n",
+            "children:\n{children}"
+        ),
+        root_task_id = graph.root_task_id,
+        inspected_task_id = graph.inspected_task_id,
+        parent_task_id = graph.parent_task_id.as_deref().unwrap_or(""),
+        graph_depth = graph.graph_depth,
+        child_count = graph.child_count,
+        running_child_count = graph.running_child_count,
+        completed_child_count = graph.completed_child_count,
+        failed_child_count = graph.failed_child_count,
+        canceled_child_count = graph.canceled_child_count,
+        waiting_approval_child_count = graph.waiting_approval_child_count,
+        progress_state = graph.progress_state,
+        parent_propagation_state = graph.parent_propagation_state,
+        resume_readiness = graph.resume_readiness,
+        latest_child_failure = graph.latest_child_failure.as_deref().unwrap_or(""),
+        latest_child_approval = graph.latest_child_approval.as_deref().unwrap_or(""),
+        redaction_marker = graph.redaction_marker,
+        children = children,
+    )
+}
+
+pub fn format_delegated_task_plan(plan: &client::DelegatedTaskPlanSnapshot) -> String {
+    let scope = plan.scope.as_ref();
+    format!(
+        concat!(
+            "plan_id: {plan_id}\n",
+            "parent_task_id: {parent_task_id}\n",
+            "state: {state}\n",
+            "child_task_id: {child_task_id}\n",
+            "propagation_policy: {propagation_policy}\n",
+            "review_reason: {review_reason}\n",
+            "scope_goal: {scope_goal}\n",
+            "scope_toolsets: {scope_toolsets}\n",
+            "scope_sandbox: {scope_sandbox}\n",
+            "scope_budget_cap_units: {scope_budget_cap_units}\n",
+            "scope_approval_posture: {scope_approval_posture}\n",
+            "redaction_marker: {redaction_marker}\n"
+        ),
+        plan_id = plan.plan_id,
+        parent_task_id = plan.parent_task_id,
+        state = plan.state,
+        child_task_id = plan.child_task_id.as_deref().unwrap_or(""),
+        propagation_policy = plan.propagation_policy,
+        review_reason = plan.review_reason,
+        scope_goal = scope.map(|scope| scope.goal.as_str()).unwrap_or(""),
+        scope_toolsets = scope
+            .map(|scope| scope.allowed_toolsets.join(","))
+            .unwrap_or_default(),
+        scope_sandbox = scope
+            .map(|scope| scope.sandbox_capabilities.join(","))
+            .unwrap_or_default(),
+        scope_budget_cap_units = scope.map(|scope| scope.budget_cap_units).unwrap_or_default(),
+        scope_approval_posture = scope
+            .map(|scope| scope.approval_posture.as_str())
+            .unwrap_or(""),
+        redaction_marker = plan.redaction_marker,
+    )
+}
+
+pub fn format_task_graph_resume_projection(
+    projection: &client::TaskGraphResumeProjectionSnapshot,
+) -> String {
+    format!(
+        concat!(
+            "parent_task_id: {parent_task_id}\n",
+            "progress_state: {progress_state}\n",
+            "completed_child_count: {completed_child_count}\n",
+            "failed_child_count: {failed_child_count}\n",
+            "canceled_child_count: {canceled_child_count}\n",
+            "child_completion_summary:\n{child_completion_summary}\n",
+            "child_failure_summary:\n{child_failure_summary}\n",
+            "bounded_output_summary:\n{bounded_output_summary}\n",
+            "redaction_marker: {redaction_marker}\n"
+        ),
+        parent_task_id = projection.parent_task_id,
+        progress_state = projection.progress_state,
+        completed_child_count = projection.completed_child_count,
+        failed_child_count = projection.failed_child_count,
+        canceled_child_count = projection.canceled_child_count,
+        child_completion_summary = projection.child_completion_summary.join("\n"),
+        child_failure_summary = projection.child_failure_summary.join("\n"),
+        bounded_output_summary = projection.bounded_output_summary.join("\n"),
+        redaction_marker = projection.redaction_marker,
+    )
+}
+
+pub async fn run_task_graph_list_command(endpoint: String, limit: usize) -> Result<String> {
+    let graphs = client::list_task_graphs(endpoint, limit).await?;
+    Ok(graphs
+        .iter()
+        .map(format_task_graph)
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+}
+
+pub async fn run_task_graph_inspect_command(endpoint: String, task_id: String) -> Result<String> {
+    let graph = client::get_task_graph(endpoint, task_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("task graph not found"))?;
+    Ok(format_task_graph(&graph))
+}
+
+pub async fn run_task_graph_plan_create_command(
+    endpoint: String,
+    command: client::CreateDelegatedTaskPlanCommand,
+) -> Result<String> {
+    let plan = client::create_delegated_task_plan(endpoint, command)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("delegated task plan not created"))?;
+    Ok(format_delegated_task_plan(&plan))
+}
+
+pub async fn run_task_graph_plan_review_command(
+    endpoint: String,
+    plan_id: String,
+    decision: String,
+    reason: String,
+) -> Result<String> {
+    let plan = client::review_delegated_task_plan(endpoint, plan_id, decision, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("delegated task plan not reviewed"))?;
+    Ok(format_delegated_task_plan(&plan))
+}
+
+pub async fn run_task_graph_cancel_child_command(
+    endpoint: String,
+    child_task_id: String,
+    note: String,
+) -> Result<String> {
+    let graph = client::cancel_child_task_graph(endpoint, child_task_id, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("task graph not found"))?;
+    Ok(format_task_graph(&graph))
+}
+
+pub async fn run_task_graph_cancel_command(
+    endpoint: String,
+    root_task_id: String,
+    note: String,
+) -> Result<String> {
+    let graph = client::cancel_task_graph(endpoint, root_task_id, note)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("task graph not found"))?;
+    Ok(format_task_graph(&graph))
+}
+
+pub async fn run_task_graph_resume_parent_command(
+    endpoint: String,
+    parent_task_id: String,
+    reason: String,
+) -> Result<String> {
+    let projection = client::resume_parent_from_task_graph(endpoint, parent_task_id, reason)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("task graph resume projection not found"))?;
+    Ok(format_task_graph_resume_projection(&projection))
+}
+
 pub async fn run_task_command(endpoint: String, task_id: String) -> Result<String> {
     let task = client::get_task(endpoint, task_id)
         .await?

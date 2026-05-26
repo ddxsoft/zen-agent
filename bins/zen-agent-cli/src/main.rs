@@ -114,6 +114,10 @@ pub(crate) enum Command {
         command: DiagnosticsCommand,
     },
     Tasks,
+    TaskGraph {
+        #[command(subcommand)]
+        command: TaskGraphCommand,
+    },
     InspectSession {
         session_id: String,
         #[arg(long, default_value_t = 0)]
@@ -603,6 +607,65 @@ pub(crate) enum DiagnosticsCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum TaskGraphCommand {
+    List {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Inspect {
+        task_id: String,
+    },
+    Plan {
+        #[command(subcommand)]
+        command: TaskGraphPlanCommand,
+    },
+    CancelChild {
+        child_task_id: String,
+        #[arg(long, default_value = "operator canceled child")]
+        note: String,
+    },
+    Cancel {
+        root_task_id: String,
+        #[arg(long, default_value = "operator canceled graph")]
+        note: String,
+    },
+    ResumeParent {
+        parent_task_id: String,
+        #[arg(long, default_value = "operator resumed parent from graph")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum TaskGraphPlanCommand {
+    Create {
+        parent_task_id: String,
+        #[arg(long)]
+        goal: String,
+        #[arg(long = "toolset")]
+        toolsets: Vec<String>,
+        #[arg(long = "sandbox")]
+        sandbox_capabilities: Vec<String>,
+        #[arg(long = "budget", default_value_t = 1)]
+        budget_cap_units: u32,
+        #[arg(long = "approval-posture", default_value = "parent_or_stricter")]
+        approval_posture: String,
+        #[arg(long)]
+        reason: String,
+    },
+    Approve {
+        plan_id: String,
+        #[arg(long, default_value = "approved from cli")]
+        reason: String,
+    },
+    Reject {
+        plan_id: String,
+        #[arg(long, default_value = "rejected from cli")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum AutonomyLevelCommand {
     Set { workspace_id: String, level: String },
     Get { workspace_id: String },
@@ -755,6 +818,7 @@ mod tests {
         DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
         ProfileCommand, RegistryCommand, ScheduledAutomationCommand, SkillCandidateCommand,
         SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand,
+        TaskGraphCommand, TaskGraphPlanCommand,
     };
     use clap::Parser;
 
@@ -768,6 +832,79 @@ mod tests {
 
         let cli = Cli::parse_from(["zen-agent-cli", "provider-profiles"]);
         assert!(matches!(cli.command, Command::ProviderProfiles));
+
+        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "list", "--limit", "5"]);
+        match cli.command {
+            Command::TaskGraph {
+                command: TaskGraphCommand::List { limit },
+            } => assert_eq!(limit, 5),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "inspect", "task-1"]);
+        match cli.command {
+            Command::TaskGraph {
+                command: TaskGraphCommand::Inspect { task_id },
+            } => assert_eq!(task_id, "task-1"),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "task-graph",
+            "plan",
+            "create",
+            "parent-1",
+            "--goal",
+            "child",
+            "--toolset",
+            "core",
+            "--sandbox",
+            "workspace_read",
+            "--budget",
+            "1",
+            "--reason",
+            "operator",
+        ]);
+        match cli.command {
+            Command::TaskGraph {
+                command:
+                    TaskGraphCommand::Plan {
+                        command:
+                            TaskGraphPlanCommand::Create {
+                                parent_task_id,
+                                goal,
+                                toolsets,
+                                sandbox_capabilities,
+                                budget_cap_units,
+                                ..
+                            },
+                    },
+            } => {
+                assert_eq!(parent_task_id, "parent-1");
+                assert_eq!(goal, "child");
+                assert_eq!(toolsets, vec!["core"]);
+                assert_eq!(sandbox_capabilities, vec!["workspace_read"]);
+                assert_eq!(budget_cap_units, 1);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "task-graph",
+            "plan",
+            "approve",
+            "plan-1",
+        ]);
+        assert!(matches!(
+            cli.command,
+            Command::TaskGraph {
+                command: TaskGraphCommand::Plan {
+                    command: TaskGraphPlanCommand::Approve { .. }
+                }
+            }
+        ));
 
         let cli = Cli::parse_from([
             "zen-agent-cli",
@@ -2443,6 +2580,107 @@ async fn run_cli(cli: Cli) -> Result<()> {
         Command::Tasks => {
             print!("{}", zen_agent_cli::run_tasks_command(endpoint).await?);
         }
+        Command::TaskGraph { command } => match command {
+            TaskGraphCommand::List { limit } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_task_graph_list_command(endpoint, limit).await?
+                );
+            }
+            TaskGraphCommand::Inspect { task_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_task_graph_inspect_command(endpoint, task_id).await?
+                );
+            }
+            TaskGraphCommand::Plan { command } => match command {
+                TaskGraphPlanCommand::Create {
+                    parent_task_id,
+                    goal,
+                    toolsets,
+                    sandbox_capabilities,
+                    budget_cap_units,
+                    approval_posture,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_task_graph_plan_create_command(
+                            endpoint,
+                            zen_agent_cli::client::CreateDelegatedTaskPlanCommand {
+                                parent_task_id,
+                                goal,
+                                requested_toolsets: toolsets,
+                                requested_sandbox_capabilities: sandbox_capabilities,
+                                requested_budget_cap_units: budget_cap_units,
+                                requested_approval_posture: approval_posture,
+                                operator_reason: reason,
+                            },
+                        )
+                        .await?
+                    );
+                }
+                TaskGraphPlanCommand::Approve { plan_id, reason } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_task_graph_plan_review_command(
+                            endpoint,
+                            plan_id,
+                            "APPROVED".to_owned(),
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                TaskGraphPlanCommand::Reject { plan_id, reason } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_task_graph_plan_review_command(
+                            endpoint,
+                            plan_id,
+                            "REJECTED".to_owned(),
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+            },
+            TaskGraphCommand::CancelChild {
+                child_task_id,
+                note,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_task_graph_cancel_child_command(
+                        endpoint,
+                        child_task_id,
+                        note,
+                    )
+                    .await?
+                );
+            }
+            TaskGraphCommand::Cancel { root_task_id, note } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_task_graph_cancel_command(endpoint, root_task_id, note)
+                        .await?
+                );
+            }
+            TaskGraphCommand::ResumeParent {
+                parent_task_id,
+                reason,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_task_graph_resume_parent_command(
+                        endpoint,
+                        parent_task_id,
+                        reason,
+                    )
+                    .await?
+                );
+            }
+        },
         Command::InspectSession {
             session_id,
             after_sequence_no,
