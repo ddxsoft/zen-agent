@@ -4,6 +4,7 @@ mod credential_pool;
 mod extensions;
 mod llm;
 mod mcp_catalog;
+mod mcp_client_router;
 mod mcp_config;
 mod mcp_http;
 mod mcp_protocol;
@@ -29,6 +30,7 @@ pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };
+pub use mcp_client_router::{McpClientRouter, McpRoute};
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
 };
