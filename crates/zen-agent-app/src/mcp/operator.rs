@@ -206,7 +206,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                         ),
                         (tools, resources) => (
                             McpOperatorServerRuntimeState::Degraded,
-                            McpOperatorReasonCode::CheckFailed.as_str().to_owned(),
+                            McpOperatorReasonCode::CatalogDegraded.as_str().to_owned(),
                             format!(
                                 "MCP catalog check failed after initialize: tools={} resources={}",
                                 error_message(tools.err()),
@@ -219,15 +219,19 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                         ),
                     }
                 }
-                Err(error) => (
-                    McpOperatorServerRuntimeState::Degraded,
-                    McpOperatorReasonCode::CheckFailed.as_str().to_owned(),
-                    format!("MCP initialize failed: {error}"),
-                    "failed".to_owned(),
-                    None,
-                    0,
-                    0,
-                ),
+                Err(error) => {
+                    let (reason_code, transport_error_category) =
+                        classify_mcp_operator_transport_error(&error);
+                    (
+                        McpOperatorServerRuntimeState::Degraded,
+                        reason_code.as_str().to_owned(),
+                        format!("MCP initialize failed: {error}"),
+                        "failed".to_owned(),
+                        Some(transport_error_category),
+                        0,
+                        0,
+                    )
+                }
             };
 
         let evidence = self
@@ -383,7 +387,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             runtime_state: runtime_state.as_str().to_owned(),
             reason_code: reason_code.into(),
             message,
-            credential_refs: config.env_keys.clone(),
+            credential_refs: mcp_credential_refs(config),
             trust_state: config.trust_state.clone(),
             startup_result,
             timeout_ms,
@@ -392,10 +396,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             degraded_resource_count,
             degraded_tool_count,
             transport: config.transport.clone(),
-            endpoint_summary: None,
+            endpoint_summary: endpoint_summary(config.endpoint_url.as_deref()),
             network_egress_posture: network_egress_posture(config, runtime_state),
-            tls_policy: "not_applicable".to_owned(),
-            response_byte_bound: 0,
+            tls_policy: tls_policy(config.endpoint_url.as_deref()),
+            response_byte_bound: config.max_response_bytes,
             transport_error_category,
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: now_rfc3339()?,
@@ -507,6 +511,69 @@ fn network_egress_posture(
         "denied".to_owned()
     } else {
         "allowed".to_owned()
+    }
+}
+
+fn endpoint_summary(endpoint_url: Option<&str>) -> Option<String> {
+    let endpoint_url = endpoint_url?;
+    let (scheme, rest) = endpoint_url.split_once("://")?;
+    let host = rest.split('/').next().unwrap_or_default();
+    Some(format!("{scheme}://{host}"))
+}
+
+fn tls_policy(endpoint_url: Option<&str>) -> String {
+    match endpoint_url {
+        Some(value) if value.starts_with("https://") => "required".to_owned(),
+        Some(value) if value.starts_with("http://") => "allowed_local_only".to_owned(),
+        _ => "not_applicable".to_owned(),
+    }
+}
+
+fn mcp_credential_refs(config: &McpOperatorConfigInput) -> Vec<String> {
+    config
+        .env_keys
+        .iter()
+        .map(|key| format!("env:{key}"))
+        .chain(config.credential_ref.iter().cloned())
+        .chain(
+            config
+                .header_ref_names
+                .iter()
+                .map(|name| format!("header:{name}")),
+        )
+        .collect()
+}
+
+fn classify_mcp_operator_transport_error(error: &anyhow::Error) -> (McpOperatorReasonCode, String) {
+    let message = error.to_string().to_ascii_lowercase();
+    if message.contains("unauthorized") || message.contains("401") {
+        (
+            McpOperatorReasonCode::TransportUnauthorized,
+            "unauthorized".to_owned(),
+        )
+    } else if message.contains("timeout") {
+        (
+            McpOperatorReasonCode::TransportTimeout,
+            "timeout".to_owned(),
+        )
+    } else if message.contains("tls") || message.contains("certificate") {
+        (
+            McpOperatorReasonCode::TransportTlsFailed,
+            "tls_failed".to_owned(),
+        )
+    } else if message.contains("json")
+        || message.contains("protocol")
+        || message.contains("result")
+    {
+        (
+            McpOperatorReasonCode::TransportProtocolInvalid,
+            "protocol_invalid".to_owned(),
+        )
+    } else {
+        (
+            McpOperatorReasonCode::TransportConnectFailed,
+            "connect_failed".to_owned(),
+        )
     }
 }
 

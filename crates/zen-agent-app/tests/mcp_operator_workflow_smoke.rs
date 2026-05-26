@@ -120,17 +120,112 @@ async fn mcp_operator_http_check_runs_when_trust_allows_transport_and_network() 
     Ok(())
 }
 
+#[tokio::test]
+async fn mcp_operator_http_check_records_transport_evidence_without_secret_values() -> Result<()> {
+    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
+        unique_workspace("mcp-http-check-evidence")?,
+        CountingMcpClient::ready_with_catalog("docs_http", 2, 1),
+        Some(http_mcp_trust_policy(
+            "00000000-0000-0000-0000-000000000722",
+            "mcp.docs_http",
+        )?),
+    )
+    .await?;
+
+    let evidence = service.check_mcp_server_for_operator("docs_http").await?;
+
+    assert_eq!(evidence.runtime_state, "ready");
+    assert_eq!(evidence.transport, "http");
+    assert_eq!(
+        evidence.endpoint_summary.as_deref(),
+        Some("https://mcp.example.test")
+    );
+    assert_eq!(evidence.network_egress_posture, "allowed");
+    assert_eq!(evidence.tls_policy, "required");
+    assert_eq!(evidence.response_byte_bound, 65536);
+    assert_eq!(
+        evidence.credential_refs,
+        vec![
+            "credential.mcp.docs".to_owned(),
+            "header:Authorization".to_owned()
+        ]
+    );
+    let serialized = serde_json::to_string(&evidence)?;
+    assert!(!serialized.contains("sk-live-secret"));
+    assert!(!serialized.contains("Bearer"));
+
+    let inspected = service.inspect_mcp_server_for_operator("docs_http").await?;
+    assert_eq!(
+        inspected
+            .latest_check
+            .as_ref()
+            .map(|check| check.transport.as_str()),
+        Some("http")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_operator_http_check_records_transport_error_category() -> Result<()> {
+    let service = build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
+        unique_workspace("mcp-http-check-unauthorized")?,
+        CountingMcpClient::initialize_error("docs_http", "MCP HTTP unauthorized"),
+        Some(http_mcp_trust_policy(
+            "00000000-0000-0000-0000-000000000723",
+            "mcp.docs_http",
+        )?),
+    )
+    .await?;
+
+    let evidence = service.check_mcp_server_for_operator("docs_http").await?;
+
+    assert_eq!(evidence.runtime_state, "degraded");
+    assert_eq!(
+        evidence.reason_code,
+        "mcp.operator.transport.unauthorized"
+    );
+    assert_eq!(
+        evidence.transport_error_category.as_deref(),
+        Some("unauthorized")
+    );
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 struct CountingMcpClient {
     server_id: String,
     initialize_count: Arc<AtomicUsize>,
+    tool_count: usize,
+    resource_count: usize,
+    initialize_error: Option<String>,
 }
 
 impl CountingMcpClient {
     fn ready(server_id: impl Into<String>) -> Arc<Self> {
+        Self::ready_with_catalog(server_id, 1, 1)
+    }
+
+    fn ready_with_catalog(
+        server_id: impl Into<String>,
+        tool_count: usize,
+        resource_count: usize,
+    ) -> Arc<Self> {
         Arc::new(Self {
             server_id: server_id.into(),
             initialize_count: Arc::new(AtomicUsize::new(0)),
+            tool_count,
+            resource_count,
+            initialize_error: None,
+        })
+    }
+
+    fn initialize_error(server_id: impl Into<String>, message: impl Into<String>) -> Arc<Self> {
+        Arc::new(Self {
+            server_id: server_id.into(),
+            initialize_count: Arc::new(AtomicUsize::new(0)),
+            tool_count: 0,
+            resource_count: 0,
+            initialize_error: Some(message.into()),
         })
     }
 
@@ -146,6 +241,9 @@ impl McpClientPort for CountingMcpClient {
             return Err(anyhow!("unknown MCP server: {}", request.server_id));
         }
         self.initialize_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = &self.initialize_error {
+            return Err(anyhow!(error.clone()));
+        }
         Ok(McpConnectionStatus {
             server_id: request.server_id,
             state: "ready".to_owned(),
@@ -157,12 +255,14 @@ impl McpClientPort for CountingMcpClient {
         if request.server_id != self.server_id {
             return Err(anyhow!("unknown MCP server: {}", request.server_id));
         }
-        Ok(vec![McpToolDescriptor {
-            name: "search_docs".to_owned(),
-            description: "Search docs".to_owned(),
-            input_schema_json: "{}".to_owned(),
-            read_only: true,
-        }])
+        Ok((0..self.tool_count)
+            .map(|index| McpToolDescriptor {
+                name: format!("search_docs_{index}"),
+                description: "Search docs".to_owned(),
+                input_schema_json: "{}".to_owned(),
+                read_only: true,
+            })
+            .collect())
     }
 
     async fn list_resources(
@@ -172,11 +272,13 @@ impl McpClientPort for CountingMcpClient {
         if request.server_id != self.server_id {
             return Err(anyhow!("unknown MCP server: {}", request.server_id));
         }
-        Ok(vec![McpResourceDescriptor {
-            uri: "https://mcp.example.test/resources/readme".to_owned(),
-            name: "Readme".to_owned(),
-            content_type: Some("text/markdown".to_owned()),
-        }])
+        Ok((0..self.resource_count)
+            .map(|index| McpResourceDescriptor {
+                uri: format!("https://mcp.example.test/resources/readme-{index}"),
+                name: "Readme".to_owned(),
+                content_type: Some("text/markdown".to_owned()),
+            })
+            .collect())
     }
 
     async fn read_resource(
