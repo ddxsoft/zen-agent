@@ -5,6 +5,7 @@ mod extensions;
 mod llm;
 mod mcp_catalog;
 mod mcp_config;
+mod mcp_http;
 mod mcp_protocol;
 mod mcp_stdio;
 mod policy;
@@ -30,6 +31,7 @@ pub use mcp_catalog::{
 pub use mcp_config::{
     load_mcp_server_configs_from_dir, McpConfigError, McpConfigLoadReport, McpServerConfig,
 };
+pub use mcp_http::{McpHttpClient, McpHttpServerConfig};
 pub use mcp_protocol::{
     build_mcp_json_rpc_request as build_mcp_json_rpc_request_for_test, decode_mcp_json_rpc_frame,
     encode_mcp_json_rpc_frame, extract_mcp_json_rpc_result as extract_mcp_json_rpc_result_for_test,
