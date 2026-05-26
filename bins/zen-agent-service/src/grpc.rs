@@ -16,8 +16,9 @@ use tokio_stream::{
 use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, CredentialDefinition, FilesystemSkillCatalog,
-    LocalCredentialPool, McpStdioClient, McpStdioServerConfig, OpenAiCompatibleChatModel,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
+    LocalCredentialPool, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
+    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    OpenAiCompatibleChatModel, SqliteRuntimeStateStore, StaticCompatibilityCatalog, StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
@@ -298,10 +299,17 @@ impl ControlPlaneGrpc {
                     enabled: mcp.enabled,
                     transport: mcp.transport.clone(),
                     command: mcp.command.clone(),
+                    endpoint_url: mcp.endpoint_url.clone(),
                     args: mcp.args.clone(),
                     working_dir: mcp.working_dir.clone(),
                     env_keys: mcp.env_keys.clone(),
+                    credential_ref: mcp.credential_ref.clone(),
+                    header_ref_names: mcp.header_ref_names.clone(),
                     timeout_secs: mcp.timeout_secs,
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                    allow_localhost: mcp.allow_localhost,
                     startup_policy: mcp.startup_policy.clone(),
                     allowed_tool_name_prefixes: mcp.allowed_tool_name_prefixes.clone(),
                     allowed_resource_uri_prefixes: mcp.allowed_resource_uri_prefixes.clone(),
@@ -319,7 +327,7 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
         };
-        let mcp_client = Arc::new(McpStdioClient::new(
+        let stdio_client = Arc::new(McpStdioClient::new(
             mcp_report
                 .configs
                 .iter()
@@ -335,6 +343,63 @@ impl ControlPlaneGrpc {
                 })
                 .collect(),
         ));
+        let http_client = Arc::new(McpHttpClient::new(
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "http")
+                .map(|mcp| McpHttpServerConfig {
+                    server_id: mcp.server_id.clone(),
+                    endpoint_url: mcp
+                        .endpoint_url
+                        .clone()
+                        .expect("validated http endpoint"),
+                    credential_ref: mcp.credential_ref.clone(),
+                    header_ref_names: mcp.header_ref_names.clone(),
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                })
+                .collect(),
+        )?);
+        let sse_client = Arc::new(McpSseClient::new(
+            mcp_report
+                .configs
+                .iter()
+                .filter(|mcp| mcp.transport == "sse")
+                .map(|mcp| McpSseServerConfig {
+                    server_id: mcp.server_id.clone(),
+                    endpoint_url: mcp.endpoint_url.clone().expect("validated sse endpoint"),
+                    credential_ref: mcp.credential_ref.clone(),
+                    header_ref_names: mcp.header_ref_names.clone(),
+                    connect_timeout_secs: mcp.connect_timeout_secs,
+                    request_timeout_secs: mcp.request_timeout_secs,
+                    max_response_bytes: mcp.max_response_bytes,
+                })
+                .collect(),
+        )?);
+        let mut routes = Vec::new();
+        for config in &mcp_report.configs {
+            match config.transport.as_str() {
+                "stdio" => routes.push(McpRoute::new(
+                    &config.server_id,
+                    "stdio",
+                    stdio_client.clone(),
+                )),
+                "http" => routes.push(McpRoute::new(
+                    &config.server_id,
+                    "http",
+                    http_client.clone(),
+                )),
+                "sse" => routes.push(McpRoute::new(
+                    &config.server_id,
+                    "sse",
+                    sse_client.clone(),
+                )),
+                _ => {}
+            }
+        }
+        let mcp_client = Arc::new(McpClientRouter::new(routes)?);
         let session_runtime =
             build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
                     &config.database_url,

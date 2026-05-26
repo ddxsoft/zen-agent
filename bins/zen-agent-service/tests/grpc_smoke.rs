@@ -208,6 +208,29 @@ async fn grpc_mcp_operator_lists_inspects_and_checks_disabled_server() -> Result
 }
 
 #[tokio::test]
+async fn grpc_mcp_operator_lists_http_config_without_eager_connection() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_mcp_operator_service_with_http_config().await?;
+    let mut client = ExtensionControlClient::connect(endpoint).await?;
+
+    let reply = client
+        .list_mcp_servers(ListMcpServersRequest {})
+        .await?
+        .into_inner();
+    let docs = reply
+        .servers
+        .iter()
+        .find(|server| server.server_id == "docs_http")
+        .expect("docs_http listed");
+    assert_eq!(docs.transport, "http");
+    assert_eq!(docs.runtime_state, "enabled");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_mcp_operator_disable_enable_round_trips_state() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_mcp_operator_service().await?;
     let mut client = ExtensionControlClient::connect(endpoint).await?;
@@ -3910,6 +3933,47 @@ timeout_secs = 10
 startup_policy = "manual"
 allowed_tool_name_prefixes = ["mcp.docs."]
 allowed_resource_uri_prefixes = ["mcp://docs/"]
+read_only = true
+"#,
+    )?;
+    spawn_service_with_resolved_config(config).await
+}
+
+async fn spawn_mcp_operator_service_with_http_config() -> Result<(
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<Result<()>>,
+)> {
+    let temp_root =
+        std::env::temp_dir().join(format!("zen-agent-grpc-mcp-http-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_root)?;
+    let layout = zen_agent_core::initialize_workspace_local_profile(&temp_root)?;
+    seed_default_skill_descriptors(&layout)?;
+    let mut config = zen_agent_service::config::resolve_service_config(
+        None,
+        None,
+        Some(layout.profile_dir.clone()),
+    )?;
+    config.background_scheduler_enabled = false;
+    let mcp_dir = config.workspace_root.join(".zen-agent").join("mcp");
+    std::fs::create_dir_all(&mcp_dir)?;
+    std::fs::write(
+        mcp_dir.join("docs-http.toml"),
+        r#"
+server_id = "docs_http"
+display_name = "Docs HTTP"
+enabled = true
+transport = "http"
+endpoint_url = "https://mcp.example.test/rpc"
+credential_ref = "credential.mcp.docs"
+header_ref_names = ["Authorization"]
+timeout_secs = 8
+connect_timeout_secs = 2
+request_timeout_secs = 2
+max_response_bytes = 65536
+startup_policy = "manual"
+allowed_tool_name_prefixes = ["mcp.docs_http."]
+allowed_resource_uri_prefixes = ["https://mcp.example.test/resources/"]
 read_only = true
 "#,
     )?;
