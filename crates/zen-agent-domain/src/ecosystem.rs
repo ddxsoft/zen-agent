@@ -6,6 +6,8 @@ pub enum EcosystemSourceKind {
     SkillPackageContext,
     SkillPackageExecutable,
     PluginLocalExecutable,
+    RemoteRegistryHttp,
+    RemoteRegistryFile,
 }
 
 impl EcosystemSourceKind {
@@ -17,6 +19,8 @@ impl EcosystemSourceKind {
             Self::SkillPackageContext => "skill_package.context",
             Self::SkillPackageExecutable => "skill_package.executable",
             Self::PluginLocalExecutable => "plugin.local_executable",
+            Self::RemoteRegistryHttp => "remote_registry.http",
+            Self::RemoteRegistryFile => "remote_registry.file",
         }
     }
 }
@@ -150,6 +154,9 @@ impl EcosystemReasonMapping {
             "mcp.config.invalid" | "mcp.static_config.invalid" => {
                 EcosystemReasonCode::SourceConfigInvalid
             }
+            "remote_registry.config.invalid" | "remote_registry.tls.required" => {
+                EcosystemReasonCode::SourceConfigInvalid
+            }
             "mcp.transport.endpoint.invalid"
             | "mcp.transport.tls_required"
             | "mcp.transport.localhost_denied"
@@ -157,9 +164,17 @@ impl EcosystemReasonMapping {
             "mcp.credential.missing" | "mcp.transport.credential_ref_missing" => {
                 EcosystemReasonCode::SourceCredentialMissing
             }
+            "remote_registry.credential.missing" => {
+                EcosystemReasonCode::SourceCredentialMissing
+            }
             "mcp.trust.transport_denied" | "mcp.trust.network_egress_denied" => {
                 EcosystemReasonCode::SourceTrustBlocked
             }
+            "remote_registry.trust.blocked"
+            | "remote_registry.network_egress.denied"
+            | "remote_registry.entry.kind.unsupported"
+            | "remote_registry.entry.license.blocked"
+            | "remote_registry.entry.publisher.blocked" => EcosystemReasonCode::SourceTrustBlocked,
             "executable_source.sandbox.missing_capability" => {
                 EcosystemReasonCode::SourceSandboxBlocked
             }

@@ -21,6 +21,14 @@ fn ecosystem_vocabulary_string_values_are_stable() {
         EcosystemSourceKind::PluginLocalExecutable.as_str(),
         "plugin.local_executable"
     );
+    assert_eq!(
+        EcosystemSourceKind::RemoteRegistryHttp.as_str(),
+        "remote_registry.http"
+    );
+    assert_eq!(
+        EcosystemSourceKind::RemoteRegistryFile.as_str(),
+        "remote_registry.file"
+    );
 
     assert_eq!(EcosystemSourceState::Configured.as_str(), "configured");
     assert_eq!(EcosystemSourceState::Disabled.as_str(), "disabled");
@@ -191,6 +199,36 @@ fn ecosystem_reason_mapping_normalizes_existing_source_reasons() {
             .ecosystem_reason,
         EcosystemReasonCode::SourceTrustBlocked
     );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.config.invalid")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceConfigInvalid
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.trust.blocked")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.credential.missing")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceCredentialMissing
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.network_egress.denied")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.entry.license.blocked")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
+    assert_eq!(
+        EcosystemReasonMapping::from_source_reason("remote_registry.entry.publisher.blocked")
+            .ecosystem_reason,
+        EcosystemReasonCode::SourceTrustBlocked
+    );
 }
 
 #[test]
@@ -312,4 +350,62 @@ fn ecosystem_snapshot_can_represent_mcp_http_and_sse_sources() {
     let value = serde_json::to_value(&snapshot).expect("serialize");
     assert_eq!(value["sources"][0]["source_kind"], "mcp.http");
     assert_eq!(value["sources"][1]["source_kind"], "mcp.sse");
+}
+
+#[test]
+fn ecosystem_snapshot_can_represent_remote_registry_sources() {
+    let snapshot = LocalEcosystemSnapshot {
+        ecosystem_ready: false,
+        source_count: 2,
+        visible_tool_count: 0,
+        hidden_tool_count: 0,
+        mcp_server_count: 0,
+        skill_package_count: 0,
+        plugin_source_count: 0,
+        invalid_count: 1,
+        trust_blocked_count: 1,
+        credential_missing_count: 0,
+        degraded_count: 0,
+        conflicted_count: 0,
+        side_effects: "none".to_owned(),
+        next_actions: vec!["Review remote registry policy.".to_owned()],
+        sources: vec![
+            EcosystemSourceSnapshot {
+                source_id: "registry.docs".to_owned(),
+                display_name: "Docs Registry".to_owned(),
+                source_kind: "remote_registry.http".to_owned(),
+                state: "invalid_config".to_owned(),
+                reason_code: "ecosystem.source.config.invalid".to_owned(),
+                original_reason_code: Some("remote_registry.tls.required".to_owned()),
+                trust_state: Some("needs_review".to_owned()),
+                credential_refs: vec!["credential.registry.docs".to_owned()],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: "evidence_only".to_owned(),
+                latest_evidence: Some("static readiness".to_owned()),
+                next_actions: vec!["Use HTTPS or explicit localhost policy.".to_owned()],
+            },
+            EcosystemSourceSnapshot {
+                source_id: "registry.local".to_owned(),
+                display_name: "Local Registry Fixture".to_owned(),
+                source_kind: "remote_registry.file".to_owned(),
+                state: "trust_blocked".to_owned(),
+                reason_code: "ecosystem.source.trust.blocked".to_owned(),
+                original_reason_code: Some("remote_registry.entry.publisher.blocked".to_owned()),
+                trust_state: Some("blocked".to_owned()),
+                credential_refs: vec![],
+                lifecycle_state: Some("configured".to_owned()),
+                recoverable: false,
+                rollback_posture: "evidence_only".to_owned(),
+                latest_evidence: Some("static readiness".to_owned()),
+                next_actions: vec!["Allow publisher before refresh.".to_owned()],
+            },
+        ],
+        tools: vec![],
+    };
+
+    let value = serde_json::to_value(&snapshot).expect("serialize");
+    assert_eq!(value["sources"][0]["source_kind"], "remote_registry.http");
+    assert_eq!(value["sources"][1]["source_kind"], "remote_registry.file");
+    assert_eq!(value["visible_tool_count"], 0);
 }
