@@ -104,6 +104,13 @@ pub enum RemoteRegistryReasonCode {
     EntryKindUnsupported,
     EntryLicenseBlocked,
     EntryPublisherBlocked,
+    FetchTimeout,
+    FetchFailed,
+    IndexTooLarge,
+    IndexInvalid,
+    EntryDigestInvalid,
+    EntryReviewRequired,
+    RefreshSucceeded,
 }
 
 impl RemoteRegistryReasonCode {
@@ -117,8 +124,66 @@ impl RemoteRegistryReasonCode {
             Self::EntryKindUnsupported => "remote_registry.entry.kind.unsupported",
             Self::EntryLicenseBlocked => "remote_registry.entry.license.blocked",
             Self::EntryPublisherBlocked => "remote_registry.entry.publisher.blocked",
+            Self::FetchTimeout => "remote_registry.fetch.timeout",
+            Self::FetchFailed => "remote_registry.fetch.failed",
+            Self::IndexTooLarge => "remote_registry.index.too_large",
+            Self::IndexInvalid => "remote_registry.index.invalid",
+            Self::EntryDigestInvalid => "remote_registry.entry.digest.invalid",
+            Self::EntryReviewRequired => "remote_registry.entry.review_required",
+            Self::RefreshSucceeded => "remote_registry.refresh.succeeded",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteCatalogEntryManifestSnapshot {
+    pub entry_id: String,
+    pub kind: RemoteCatalogEntryKind,
+    pub state: RemoteCatalogEntryState,
+    pub name: String,
+    pub summary: String,
+    pub publisher: String,
+    pub publisher_url: Option<String>,
+    pub provenance_url: Option<String>,
+    pub source_url: Option<String>,
+    pub version: String,
+    pub digest_algorithm: String,
+    pub digest: String,
+    pub license: String,
+    pub capability_declarations: Vec<String>,
+    pub required_credentials: Vec<String>,
+    pub required_transports: Vec<String>,
+    pub declared_tools: Vec<String>,
+    pub declared_resources: Vec<String>,
+    pub declared_sandbox_profile: Option<String>,
+    pub declared_approval_requirement: Option<String>,
+    pub declared_budget_hint: Option<String>,
+    pub compatibility: Vec<String>,
+    pub reason_code: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteRegistryRefreshEvidence {
+    pub evidence_id: String,
+    pub registry_id: String,
+    pub transport: RemoteRegistryTransport,
+    pub index_url_summary: String,
+    pub trust_policy_ref: Option<String>,
+    pub credential_refs: Vec<String>,
+    pub network_egress_allowed: bool,
+    pub request_timeout_secs: u64,
+    pub max_index_bytes: u64,
+    pub index_digest_algorithm: String,
+    pub index_digest: String,
+    pub entry_count: usize,
+    pub blocked_entry_count: usize,
+    pub degraded_entry_count: usize,
+    pub reason_code: String,
+    pub redaction_marker: String,
+    pub refreshed_at: String,
+    pub entries: Vec<RemoteCatalogEntryManifestSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

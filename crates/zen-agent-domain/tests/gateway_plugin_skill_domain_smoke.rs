@@ -525,3 +525,100 @@ fn remote_registry_source_config_rejects_unsafe_or_unbounded_values() {
         .to_string()
         .contains("credential refs must be names only"));
 }
+
+#[test]
+fn remote_catalog_entry_and_refresh_evidence_are_redaction_safe() {
+    use zen_agent_domain::{
+        RemoteCatalogEntryKind, RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState,
+        RemoteRegistryRefreshEvidence, RemoteRegistryTransport,
+    };
+
+    let entry = RemoteCatalogEntryManifestSnapshot {
+        entry_id: "skill.docs-search".to_owned(),
+        kind: RemoteCatalogEntryKind::SkillPackage,
+        state: RemoteCatalogEntryState::ReviewRequired,
+        name: "Docs Search".to_owned(),
+        summary: "Search internal documentation.".to_owned(),
+        publisher: "docs-team".to_owned(),
+        publisher_url: Some("https://registry.example.test/publishers/docs-team".to_owned()),
+        provenance_url: Some("https://registry.example.test/provenance/docs-search".to_owned()),
+        source_url: Some("https://registry.example.test/sources/docs-search".to_owned()),
+        version: "1.0.0".to_owned(),
+        digest_algorithm: "sha256".to_owned(),
+        digest: "0123456789abcdef".repeat(4),
+        license: "MIT".to_owned(),
+        capability_declarations: vec!["prompt_context".to_owned()],
+        required_credentials: vec!["credential.registry.docs".to_owned()],
+        required_transports: vec!["http".to_owned()],
+        declared_tools: vec![],
+        declared_resources: vec![],
+        declared_sandbox_profile: Some("workspace_read".to_owned()),
+        declared_approval_requirement: Some("operator_review".to_owned()),
+        declared_budget_hint: Some("low".to_owned()),
+        compatibility: vec!["zen-agent>=0.7.2".to_owned()],
+        reason_code: "remote_registry.entry.review_required".to_owned(),
+        created_at: Some("2026-05-26T00:00:00Z".to_owned()),
+        updated_at: Some("2026-05-26T00:00:00Z".to_owned()),
+    };
+
+    let evidence = RemoteRegistryRefreshEvidence {
+        evidence_id: "evidence.registry.docs.1".to_owned(),
+        registry_id: "registry.docs".to_owned(),
+        transport: RemoteRegistryTransport::Http,
+        index_url_summary: "https://registry.example.test".to_owned(),
+        trust_policy_ref: Some("trust.registry.docs".to_owned()),
+        credential_refs: vec!["credential.registry.docs".to_owned()],
+        network_egress_allowed: true,
+        request_timeout_secs: 10,
+        max_index_bytes: 524288,
+        index_digest_algorithm: "sha256".to_owned(),
+        index_digest: "abcdef".repeat(10),
+        entry_count: 1,
+        blocked_entry_count: 0,
+        degraded_entry_count: 0,
+        reason_code: "remote_registry.refresh.succeeded".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+        refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
+        entries: vec![entry],
+    };
+
+    let json = serde_json::to_string(&evidence).expect("serialize");
+    assert!(json.contains("skill.docs-search"));
+    assert!(json.contains("\"redaction_marker\":\"names_only\""));
+    assert!(!json.contains("sk-live-secret"));
+    assert!(!json.contains("TOKEN_VALUE"));
+}
+
+#[test]
+fn remote_registry_m2_reason_codes_are_stable() {
+    use zen_agent_domain::RemoteRegistryReasonCode;
+
+    assert_eq!(
+        RemoteRegistryReasonCode::FetchTimeout.as_str(),
+        "remote_registry.fetch.timeout"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::FetchFailed.as_str(),
+        "remote_registry.fetch.failed"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::IndexTooLarge.as_str(),
+        "remote_registry.index.too_large"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::IndexInvalid.as_str(),
+        "remote_registry.index.invalid"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::EntryDigestInvalid.as_str(),
+        "remote_registry.entry.digest.invalid"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::EntryReviewRequired.as_str(),
+        "remote_registry.entry.review_required"
+    );
+    assert_eq!(
+        RemoteRegistryReasonCode::RefreshSucceeded.as_str(),
+        "remote_registry.refresh.succeeded"
+    );
+}
