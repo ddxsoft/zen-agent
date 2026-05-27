@@ -1,9 +1,33 @@
 use anyhow::{anyhow, Result};
 use time::{Date, Duration, Month, OffsetDateTime, Time};
+use uuid::Uuid;
 use zen_agent_domain::{
-    ScheduleIntent, ScheduleIntentRecurrence, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-    ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy, WatchTrigger,
+    AutonomyLevel, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview, ScheduleRunReasonCode,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy, WatchTrigger,
+    WatchTriggerState,
 };
+use zen_agent_ports::{
+    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
+    ExtensionCatalogPort, GatewayBindingStorePort, LearningIntentStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    RuntimeEventStorePort, SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort, TaskStorePort,
+    ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
+};
+
+use crate::stewardship::{
+    api::{
+        DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
+        ListUpcomingSchedulesRequest, PreviewScheduleRequest, RejectScheduleIntentRequest,
+    },
+    snapshot::{
+        build_schedule_intent_snapshot, build_schedule_run_preview_snapshot,
+        ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationTickResult,
+    },
+};
+use crate::session_runtime::SessionRuntimeAppService;
 
 pub use crate::stewardship::snapshot::ParsedScheduleIntent;
 
@@ -29,6 +53,431 @@ pub fn build_schedule_run_preview_for_test(
     retry_policy: ScheduleRetryPolicy,
 ) -> Result<ScheduleRunPreview> {
     build_schedule_run_preview(intent, trigger, now, missed_run_policy, retry_policy)
+}
+
+pub(crate) async fn preview_schedule_snapshot(
+    store: &(impl StewardshipStorePort + ?Sized),
+    request: PreviewScheduleRequest,
+) -> Result<Option<ScheduleRunPreviewSnapshot>> {
+    let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(&request.schedule_intent_id)?);
+    let Some(intent) = store.get_schedule_intent(&schedule_intent_id).await? else {
+        return Ok(None);
+    };
+    let trigger = find_related_recurring_trigger(store, &intent, &schedule_intent_id).await?;
+    let preview = build_schedule_run_preview(
+        &intent,
+        trigger.as_ref(),
+        request.now,
+        intent.missed_run_policy,
+        intent.retry_policy,
+    )?;
+    build_schedule_run_preview_snapshot(preview).map(Some)
+}
+
+pub(crate) async fn list_upcoming_schedule_snapshots(
+    store: &(impl StewardshipStorePort + ?Sized),
+    request: ListUpcomingSchedulesRequest,
+) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+    let limit = request.limit.max(1);
+    let intents = store
+        .list_schedule_intents(&request.workspace_id, None, limit)
+        .await?;
+    let mut previews = Vec::new();
+    for intent in intents {
+        let trigger =
+            find_related_recurring_trigger(store, &intent, &intent.schedule_intent_id).await?;
+        previews.push(build_schedule_run_preview(
+            &intent,
+            trigger.as_ref(),
+            request.now,
+            intent.missed_run_policy,
+            intent.retry_policy,
+        )?);
+    }
+    previews.sort_by_key(|preview| preview.next_due_at);
+    previews
+        .into_iter()
+        .take(limit)
+        .map(build_schedule_run_preview_snapshot)
+        .collect()
+}
+
+pub(crate) async fn reject_schedule_intent_snapshot(
+    store: &(impl StewardshipStorePort + ?Sized),
+    request: RejectScheduleIntentRequest,
+    now: OffsetDateTime,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let schedule_intent_id = ScheduleIntentId(Uuid::parse_str(&request.schedule_intent_id)?);
+    let Some(mut intent) = store.get_schedule_intent(&schedule_intent_id).await? else {
+        return Ok(None);
+    };
+    intent.reject(request.review_note, now);
+    build_schedule_intent_snapshot(store.upsert_schedule_intent(intent).await?).map(Some)
+}
+
+pub(crate) async fn execute_due_scheduled_automation_runs<
+    S,
+    E,
+    T,
+    TE,
+    TC,
+    AR,
+    BJ,
+    N,
+    P,
+    R,
+    X,
+    M,
+    Y,
+    Z,
+    Q,
+    K,
+    H,
+    I,
+    J,
+    L,
+    G,
+    U,
+>(
+    runtime: &SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >,
+    request: ExecuteScheduledAutomationRunsRequest,
+) -> Result<ScheduledAutomationTickResult>
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
+    let candidates = runtime
+        .stewardship_store()
+        .list_scheduled_automation_candidates(&request.workspace_id, request.limit)
+        .await?;
+    let inspected_count = candidates.len();
+    let mut persisted_runs = Vec::new();
+    let mut deduped_count = 0;
+    let mut missed_count = 0;
+
+    for trigger in candidates {
+        let dedupe_key = crate::session_runtime::scheduled_automation_dedupe_key(&trigger);
+        if runtime
+            .stewardship_store()
+            .get_scheduled_automation_run_by_dedupe_key(&dedupe_key)
+            .await?
+            .is_some()
+        {
+            deduped_count += 1;
+            continue;
+        }
+        let Some(follow_up) = runtime
+            .stewardship_store()
+            .get_follow_up(&trigger.follow_up_task_id)
+            .await?
+        else {
+            continue;
+        };
+        let Some(goal) = runtime.stewardship_store().get_goal(&trigger.goal_id).await? else {
+            continue;
+        };
+        let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
+            Some(intent_id) => runtime.stewardship_store().get_schedule_intent(intent_id).await?,
+            None => None,
+        };
+        let missed_run_policy = schedule_intent
+            .as_ref()
+            .map(|intent| intent.missed_run_policy)
+            .unwrap_or(ScheduleMissedRunPolicy::RunLatestOnly);
+        let missed_run_reason = trigger
+            .degraded_reason
+            .starts_with("schedule.run.missed")
+            .then(|| trigger.degraded_reason.clone());
+        if missed_run_reason.is_some() {
+            missed_count += 1;
+        }
+
+        let run = if matches!(
+            trigger.scheduler_gate_policy,
+            SchedulerGatePolicy::Paused | SchedulerGatePolicy::Throttled
+        ) {
+            runtime.build_scheduled_automation_run(
+                &goal,
+                &follow_up,
+                &trigger,
+                schedule_intent.as_ref(),
+                ScheduledAutomationRunKind::ObserveOnly,
+                ScheduledAutomationRunState::Blocked,
+                &dedupe_key,
+                "BLOCKED",
+                None,
+                None,
+                None,
+                None,
+                None,
+                format!(
+                    "scheduler gate {} blocked scheduled automation",
+                    trigger.scheduler_gate_policy.as_str()
+                ),
+                String::new(),
+                request.now,
+            )
+        } else if matches!(
+            missed_run_policy,
+            ScheduleMissedRunPolicy::SkipMissed | ScheduleMissedRunPolicy::RequireOperatorReview
+        ) && missed_run_reason.is_some()
+        {
+            let reason = missed_run_reason.unwrap_or_default();
+            runtime.build_scheduled_automation_run(
+                &goal,
+                &follow_up,
+                &trigger,
+                schedule_intent.as_ref(),
+                ScheduledAutomationRunKind::ObserveOnly,
+                ScheduledAutomationRunState::Degraded,
+                &dedupe_key,
+                "BLOCKED",
+                None,
+                None,
+                None,
+                None,
+                None,
+                String::new(),
+                if missed_run_policy == ScheduleMissedRunPolicy::RequireOperatorReview {
+                    format!("{reason}; schedule.run.degraded operator review required")
+                } else {
+                    reason
+                },
+                request.now,
+            )
+        } else {
+            match schedule_intent
+                .as_ref()
+                .map(|intent| &intent.required_autonomy_level)
+            {
+                Some(AutonomyLevel::ObserveOnly) | None => runtime.build_scheduled_automation_run(
+                    &goal,
+                    &follow_up,
+                    &trigger,
+                    schedule_intent.as_ref(),
+                    ScheduledAutomationRunKind::ObserveOnly,
+                    ScheduledAutomationRunState::Observed,
+                    &dedupe_key,
+                    "OBSERVE_ONLY",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    String::new(),
+                    String::new(),
+                    request.now,
+                ),
+                Some(AutonomyLevel::DraftOnly) => {
+                    let draft = runtime
+                        .draft_resume_follow_up(DraftFollowUpResumeRequest {
+                            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
+                            operator_reason: format!(
+                                "scheduled automation trigger {} run {}",
+                                trigger.watch_trigger_id.0, trigger.run_count
+                            ),
+                        })
+                        .await?;
+                    if draft.status == "DRAFT_CREATED" {
+                        runtime.build_scheduled_automation_run(
+                            &goal,
+                            &follow_up,
+                            &trigger,
+                            schedule_intent.as_ref(),
+                            ScheduledAutomationRunKind::DraftOnly,
+                            ScheduledAutomationRunState::DraftCreated,
+                            &dedupe_key,
+                            &draft.autonomy_decision_kind,
+                            None,
+                            None,
+                            None,
+                            Some(draft.draft_task_id),
+                            None,
+                            String::new(),
+                            String::new(),
+                            request.now,
+                        )
+                    } else {
+                        runtime.build_scheduled_automation_run(
+                            &goal,
+                            &follow_up,
+                            &trigger,
+                            schedule_intent.as_ref(),
+                            ScheduledAutomationRunKind::DraftOnly,
+                            ScheduledAutomationRunState::Blocked,
+                            &dedupe_key,
+                            &draft.autonomy_decision_kind,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            draft.blocked_reason,
+                            String::new(),
+                            request.now,
+                        )
+                    }
+                }
+                Some(AutonomyLevel::AskBeforeAction) => {
+                    let approval_request_id = runtime
+                        .create_scheduled_automation_approval_request(
+                            &goal,
+                            &follow_up,
+                            &trigger,
+                            schedule_intent.as_ref(),
+                            &dedupe_key,
+                            request.now,
+                        )
+                        .await?;
+                    runtime.build_scheduled_automation_run(
+                        &goal,
+                        &follow_up,
+                        &trigger,
+                        schedule_intent.as_ref(),
+                        ScheduledAutomationRunKind::ApprovalRequired,
+                        ScheduledAutomationRunState::ApprovalPending,
+                        &dedupe_key,
+                        "REQUIRES_APPROVAL",
+                        Some(approval_request_id),
+                        None,
+                        None,
+                        None,
+                        None,
+                        String::new(),
+                        String::new(),
+                        request.now,
+                    )
+                }
+                Some(AutonomyLevel::ScopedAutoAction) => {
+                    if schedule_intent
+                        .as_ref()
+                        .and_then(|intent| intent.target_channel_id.as_ref())
+                        .is_some()
+                    {
+                        runtime
+                            .execute_scoped_scheduled_channel_send(
+                                &goal,
+                                &follow_up,
+                                &trigger,
+                                schedule_intent.as_ref().expect("schedule intent"),
+                                &dedupe_key,
+                                request.now,
+                            )
+                            .await?
+                    } else if schedule_intent
+                        .as_ref()
+                        .is_some_and(|intent| !intent.allowed_tools.is_empty())
+                    {
+                        runtime
+                            .execute_scoped_scheduled_tool_execution(
+                                &goal,
+                                &follow_up,
+                                &trigger,
+                                schedule_intent.as_ref().expect("schedule intent"),
+                                &dedupe_key,
+                                request.now,
+                            )
+                            .await?
+                    } else {
+                        runtime.build_scheduled_automation_run(
+                            &goal,
+                            &follow_up,
+                            &trigger,
+                            schedule_intent.as_ref(),
+                            ScheduledAutomationRunKind::ScopedToolExecution,
+                            ScheduledAutomationRunState::Blocked,
+                            &dedupe_key,
+                            "BLOCKED",
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            "scoped scheduled automation requires target channel or allowed tool"
+                                .to_owned(),
+                            String::new(),
+                            request.now,
+                        )
+                    }
+                }
+            }
+        };
+
+        let run = runtime
+            .stewardship_store()
+            .upsert_scheduled_automation_run(run)
+            .await?;
+        runtime
+            .record_scheduled_automation_goal_memory_link(&run)
+            .await?;
+        persisted_runs.push(run);
+    }
+
+    let mut result = ScheduledAutomationTickResult::from_runs(inspected_count, &persisted_runs);
+    result.deduped_count = deduped_count;
+    result.missed_count = missed_count;
+    Ok(result)
+}
+
+async fn find_related_recurring_trigger(
+    store: &(impl StewardshipStorePort + ?Sized),
+    intent: &ScheduleIntent,
+    schedule_intent_id: &ScheduleIntentId,
+) -> Result<Option<WatchTrigger>> {
+    let Some(goal_id) = intent.goal_id.as_ref() else {
+        return Ok(None);
+    };
+    Ok(store
+        .list_watch_triggers_for_goal(goal_id, 100)
+        .await?
+        .into_iter()
+        .find(|trigger| {
+            trigger.origin_schedule_intent_id.as_ref() == Some(schedule_intent_id)
+                && trigger.state != WatchTriggerState::Canceled
+        }))
 }
 
 pub(crate) fn build_schedule_run_preview(
@@ -90,9 +539,7 @@ pub(crate) fn build_schedule_run_preview(
         match missed_run_policy {
             ScheduleMissedRunPolicy::SkipMissed => "missed runs will be skipped",
             ScheduleMissedRunPolicy::RunLatestOnly => "latest missed run only",
-            ScheduleMissedRunPolicy::RequireOperatorReview => {
-                "missed run requires operator review"
-            }
+            ScheduleMissedRunPolicy::RequireOperatorReview => "missed run requires operator review",
         }
     } else {
         "no missed run"

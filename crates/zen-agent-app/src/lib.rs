@@ -179,15 +179,16 @@ pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
     CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-    ExecuteScheduledAutomationRunsRequest, ManualFollowUpResumeRequest, NonTimeTriggerFireResult,
-    PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+    ExecuteScheduledAutomationRunsRequest, ListUpcomingSchedulesRequest,
+    ManualFollowUpResumeRequest, NonTimeTriggerFireResult, PauseRecurringTriggerRequest,
+    PreviewScheduleRequest, RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
 };
 pub use stewardship::snapshot::{
     build_scheduled_automation_run_snapshot, AggregatedDiagnosticsSnapshot,
     DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
     GoalMemoryLinkSnapshot, ParsedScheduleIntent, ScheduleIntentSnapshot,
-    ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
-    WatchTriggerSnapshot,
+    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
+    StewardshipGoalSnapshot, WatchTriggerSnapshot,
 };
 pub use stewardship::workflow::schedules::{
     build_schedule_run_preview_for_test, compute_next_due_after_for_test,
@@ -196,10 +197,11 @@ pub use stewardship::workflow::schedules::{
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, DelegatedTaskPlanSnapshot,
-    ExecutableSourceDiagnosticsSnapshot, RememberedApprovalDecisionSnapshot, TaskDiagnosticsSnapshot,
-    TaskEventDeltaSnapshot, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
-    TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
-    ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot,
+    ExecutableSourceDiagnosticsSnapshot, RememberedApprovalDecisionSnapshot,
+    TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskRuntimeSnapshot,
+    ToolCallSnapshot, ToolDiagnosticsEntrySnapshot, ToolDiagnosticsSnapshot,
+    ToolRegistryConflictSnapshot,
 };
 
 #[derive(Debug, Clone)]

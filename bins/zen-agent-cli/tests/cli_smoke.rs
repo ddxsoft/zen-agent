@@ -1555,6 +1555,45 @@ fn cli_formats_stewardship_goals_followups_and_triggers() {
 }
 
 #[test]
+fn cli_formats_schedule_preview_surface() {
+    let preview = zen_agent_cli::client::ScheduleRunPreviewSnapshot {
+        schedule_intent_id: "sched-1".to_owned(),
+        watch_trigger_id: "trigger-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        action_summary: "daily report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        upcoming_due_at: vec![
+            "2026-05-18T09:00:00Z".to_owned(),
+            "2026-05-19T09:00:00Z".to_owned(),
+            "2026-05-20T09:00:00Z".to_owned(),
+        ],
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        missed_run_policy: "RUN_LATEST_ONLY".to_owned(),
+        missed_run_outcome: "no missed run".to_owned(),
+        retry_policy: "DEGRADE_AFTER_LIMIT".to_owned(),
+        retry_posture: "no retry scheduled in preview".to_owned(),
+        reason_code: "schedule.preview.ready".to_owned(),
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        side_effects: "none".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_schedule_preview(&preview);
+    assert!(rendered.contains("schedule_intent_id: sched-1"));
+    assert!(rendered.contains("next_due_at: 2026-05-18T09:00:00Z"));
+    assert!(rendered.contains("missed_run_policy: RUN_LATEST_ONLY"));
+    assert!(rendered.contains("retry_policy: DEGRADE_AFTER_LIMIT"));
+    assert!(rendered.contains("reason_code: schedule.preview.ready"));
+    assert!(rendered.contains("side_effects: none"));
+    assert!(rendered.contains("redaction_marker: names_only"));
+}
+
+#[test]
 fn cli_formats_memory_evidence_snapshots() {
     let chunks = vec![zen_agent_cli::client::MemoryEvidenceSnapshot {
         chunk_id: "mev:test".to_owned(),
@@ -1657,6 +1696,9 @@ fn cli_formats_scheduled_automation_runs_and_tick_result() {
         scheduled_automation_run_id: "run-1".to_owned(),
         goal_id: "goal-1".to_owned(),
         watch_trigger_id: "trigger-1".to_owned(),
+        dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
+            .to_owned(),
         kind: "OBSERVE_ONLY".to_owned(),
         state: "OBSERVED".to_owned(),
         autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),
@@ -1674,6 +1716,7 @@ fn cli_formats_scheduled_automation_runs_and_tick_result() {
     assert!(runs.contains("scheduled_automation_run_id: run-1"));
     assert!(runs.contains("state: OBSERVED"));
     assert!(runs.contains("autonomy_decision_kind: OBSERVE_ONLY"));
+    assert!(runs.contains("graph_evidence_pointer: SCHEDULED_GRAPH_HANDOFF:"));
     assert!(result.contains("inspected_count: 1"));
     assert!(result.contains("observed_count: 1"));
 }

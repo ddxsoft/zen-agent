@@ -1039,6 +1039,81 @@ async fn grpc_stewardship_control_creates_lists_gets_and_cancels_schedule_intent
 }
 
 #[tokio::test]
+async fn grpc_stewardship_previews_rejects_and_lists_upcoming_schedules() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut stewardship =
+        zen_agent_proto::control::stewardship_control_client::StewardshipControlClient::connect(
+            endpoint.clone(),
+        )
+        .await?;
+    let goal = stewardship
+        .create_stewardship_goal(zen_agent_proto::control::CreateStewardshipGoalRequest {
+            title: "Daily report".to_owned(),
+            success_criteria: "Draft daily report.".to_owned(),
+            stewardship_scope: "schedule".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .goal
+        .expect("goal");
+    let intent = stewardship
+        .create_schedule_intent(zen_agent_proto::control::CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: goal.goal_id,
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: String::new(),
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .intent
+        .expect("intent");
+
+    let preview = stewardship
+        .preview_schedule(zen_agent_proto::control::PreviewScheduleRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            now: "2026-05-17T08:00:00Z".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .preview
+        .expect("preview");
+    assert_eq!(preview.side_effects, "none");
+    assert_eq!(preview.reason_code, "schedule.preview.ready");
+
+    let rejected = stewardship
+        .reject_schedule_intent(zen_agent_proto::control::RejectScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            review_note: "operator rejected from grpc".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .intent
+        .expect("rejected");
+    assert_eq!(rejected.review_state, "REJECTED");
+
+    let upcoming = stewardship
+        .list_upcoming_schedules(zen_agent_proto::control::ListUpcomingSchedulesRequest {
+            workspace_id: "default".to_owned(),
+            now: "2026-05-17T08:00:00Z".to_owned(),
+            limit: 10,
+        })
+        .await?
+        .into_inner();
+    assert_eq!(upcoming.previews.len(), 1);
+    assert_eq!(
+        upcoming.previews[0].schedule_intent_id,
+        intent.schedule_intent_id
+    );
+    assert_eq!(upcoming.previews[0].redaction_marker, "names_only");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_autonomy_control_grants_revokes_and_audits_delegations() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut sessions =
@@ -1375,11 +1450,15 @@ async fn grpc_session_shell_reports_runtime_state_capability() -> Result<()> {
             "CreateScheduleIntent".to_owned(),
             "ListScheduleIntents".to_owned(),
             "GetScheduleIntent".to_owned(),
+            "PreviewSchedule".to_owned(),
+            "ApproveScheduleIntent".to_owned(),
             "CancelScheduleIntent".to_owned(),
+            "RejectScheduleIntent".to_owned(),
             "ActivateScheduleIntent".to_owned(),
             "PauseRecurringTrigger".to_owned(),
             "ResumeRecurringTrigger".to_owned(),
             "CancelRecurringTrigger".to_owned(),
+            "ListUpcomingSchedules".to_owned(),
             "EvaluateFollowUpTriggers".to_owned(),
             "ExecuteScheduledAutomationRuns".to_owned(),
             "ListScheduledAutomationRuns".to_owned(),

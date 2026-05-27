@@ -1,9 +1,13 @@
 use anyhow::Result;
+use time::{Duration, OffsetDateTime};
+use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_app::{
-    CreateFollowUpRequest, CreateStewardshipGoalRequest, CreateWatchTriggerRequest,
+    ActivateScheduleIntentRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, ExecuteScheduledAutomationRunsRequest,
     RespondApprovalOptions,
 };
 use zen_agent_domain::{TaskGraphPropagationPolicy, TaskLifecycleState};
+use zen_agent_ports::StewardshipStorePort;
 
 #[tokio::test]
 async fn submit_prompt_creates_completed_task_and_links_it_to_session() -> Result<()> {
@@ -373,6 +377,101 @@ async fn delegated_task_plan_approval_creates_child_task_and_graph_edge() -> Res
 }
 
 #[tokio::test]
+async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_widening(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("m3-graph-handoff");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    service
+        .set_workspace_autonomy_level("default", "OBSERVE_ONLY")
+        .await?;
+    let parent_session = service.start_session().await?;
+    let parent = service
+        .submit_prompt(parent_session.session_id.clone(), "parent scheduled graph".to_owned())
+        .await?;
+    let plan = service
+        .task()
+        .create_delegated_task_plan_for_test(
+            parent.task_id.clone(),
+            "bounded child".to_owned(),
+            vec!["core".to_owned()],
+            vec!["workspace_read".to_owned()],
+            1,
+            "parent_or_stricter".to_owned(),
+            "operator requested bounded child".to_owned(),
+        )
+        .await?;
+    let approved = service
+        .task()
+        .approve_delegated_task_plan_for_test(
+            plan.plan_id.clone(),
+            "approved bounded child".to_owned(),
+        )
+        .await?;
+    let before_graph = service
+        .task()
+        .inspect_static_task_graph(parent.task_id.clone())
+        .await?;
+    assert_eq!(before_graph.child_count, 1);
+
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Scheduled graph evidence".to_owned(),
+            success_criteria: "records bounded handoff evidence".to_owned(),
+            stewardship_scope: "task graph".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC observe parent graph".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec![],
+            required_autonomy_level: "OBSERVE_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&intent.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "activate graph evidence schedule".to_owned(),
+        })
+        .await?;
+    let due = force_recurring_trigger_due(&db_url, &activated.watch_trigger_id).await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::minutes(1), 10)
+        .await?;
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::minutes(2),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.observed_count, 1);
+    let runs = service
+        .list_scheduled_automation_runs_for_goal(goal.goal_id, 10)
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0]
+        .graph_evidence_pointer
+        .starts_with("SCHEDULED_GRAPH_HANDOFF:"));
+    let after_graph = service
+        .task()
+        .inspect_static_task_graph(parent.task_id)
+        .await?;
+    assert_eq!(after_graph.child_count, 1);
+    assert_eq!(approved.scope.allowed_toolsets, vec!["core"]);
+    assert_eq!(approved.scope.sandbox_capabilities, vec!["workspace_read"]);
+    assert_eq!(approved.scope.approval_posture, "parent_or_stricter");
+    Ok(())
+}
+
+#[tokio::test]
 async fn task_graph_cancel_preserves_child_evidence() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let parent_session = service.start_session().await?;
@@ -688,4 +787,28 @@ async fn draft_task_diagnostics_include_followup_resume_evidence() -> Result<()>
     assert_eq!(evidence.goal_id, goal.goal_id);
     assert_eq!(evidence.status, "DRAFT_CREATED");
     Ok(())
+}
+
+async fn force_recurring_trigger_due(
+    db_url: &str,
+    trigger_id: &str,
+) -> Result<OffsetDateTime> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let mut trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
+    trigger.due_at = Some(due);
+    trigger.next_due_at = Some(due);
+    store.upsert_watch_trigger(trigger).await?;
+    Ok(due)
+}
+
+fn temp_sqlite_database_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }

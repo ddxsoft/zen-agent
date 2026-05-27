@@ -7,13 +7,14 @@ use zen_agent_app::{
     CancelRecurringTriggerRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
-    PauseRecurringTriggerRequest, RespondApprovalOptions, ResumeRecurringTriggerRequest,
+    ListUpcomingSchedulesRequest, PauseRecurringTriggerRequest, PreviewScheduleRequest,
+    RejectScheduleIntentRequest, RespondApprovalOptions, ResumeRecurringTriggerRequest,
     SqliteSessionRuntimeAppService,
 };
 use zen_agent_domain::{
     ScheduleIntentId, ScheduleIntentRecurrence, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, StewardshipGoalId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, ScheduleMissedRunPolicy,
+    SchedulerGatePolicy, SchedulerGateReason, StewardshipGoalId,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -342,6 +343,187 @@ async fn daily_report_natural_language_creates_schedule_intent_only() -> anyhow:
 }
 
 #[tokio::test]
+async fn schedule_preview_service_is_side_effect_free() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Daily report".to_owned(),
+            success_criteria: "draft every day".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+
+    let preview = service
+        .preview_schedule(PreviewScheduleRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            now: time::macros::datetime!(2026-05-17 08:00 UTC),
+        })
+        .await?
+        .expect("preview");
+
+    assert_eq!(preview.reason_code, "schedule.preview.ready");
+    assert_eq!(preview.side_effects, "none");
+    assert_eq!(preview.missed_run_policy, "RUN_LATEST_ONLY");
+    assert_eq!(preview.retry_policy, "DEGRADE_AFTER_LIMIT");
+    assert_eq!(preview.upcoming_due_at.len(), 3);
+    assert_eq!(preview.watch_trigger_id, None);
+    assert_eq!(
+        service
+            .list_watch_triggers_for_goal(&goal.goal_id, 10)
+            .await?
+            .len(),
+        0
+    );
+    assert_eq!(
+        service
+            .list_scheduled_automation_runs_for_goal(goal.goal_id.clone(), 10)
+            .await?
+            .len(),
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejected_schedule_intent_cannot_activate_recurring_trigger() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Daily report".to_owned(),
+            success_criteria: "draft every day".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let intent = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+
+    let rejected = service
+        .reject_schedule_intent(RejectScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id.clone(),
+            review_note: "operator rejected schedule".to_owned(),
+        })
+        .await?
+        .expect("rejected intent");
+
+    assert_eq!(rejected.review_state, "REJECTED");
+    assert!(rejected.review_note.contains("operator rejected"));
+    let activation = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: intent.schedule_intent_id,
+            operator_note: "should not activate".to_owned(),
+        })
+        .await;
+    assert!(activation.is_err());
+    assert_eq!(
+        service
+            .list_watch_triggers_for_goal(&goal.goal_id, 10)
+            .await?
+            .len(),
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_upcoming_schedules_returns_service_owned_previews() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service
+        .set_workspace_autonomy_level("default", "DRAFT_ONLY")
+        .await?;
+    let goal = service
+        .create_stewardship_goal(CreateStewardshipGoalRequest {
+            title: "Daily report".to_owned(),
+            success_criteria: "draft every day".to_owned(),
+            stewardship_scope: "reporting".to_owned(),
+        })
+        .await?;
+    let first = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 09:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    let second = service
+        .create_schedule_intent(CreateScheduleIntentRequest {
+            workspace_id: "default".to_owned(),
+            goal_id: Some(goal.goal_id.clone()),
+            natural_language: "daily at 10:00 UTC draft project report".to_owned(),
+            target_channel_id: None,
+            allowed_tools: vec!["native.fs.read".to_owned()],
+            required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        })
+        .await?;
+    service
+        .approve_schedule_intent(&first.schedule_intent_id, "operator approved".to_owned())
+        .await?
+        .expect("approved");
+    let activated = service
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id: first.schedule_intent_id.clone(),
+            operator_note: "create recurring trigger".to_owned(),
+        })
+        .await?;
+    assert!(activated.created);
+
+    let previews = service
+        .list_upcoming_schedules(ListUpcomingSchedulesRequest {
+            workspace_id: "default".to_owned(),
+            now: time::macros::datetime!(2026-05-17 08:00 UTC),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(previews.len(), 2);
+    assert!(previews[0].next_due_at <= previews[1].next_due_at);
+    assert!(previews
+        .iter()
+        .all(|preview| preview.side_effects == "none"));
+    assert!(previews.iter().any(|preview| {
+        preview.schedule_intent_id == first.schedule_intent_id
+            && preview.watch_trigger_id.as_deref() == Some(activated.watch_trigger_id.as_str())
+    }));
+    assert!(previews
+        .iter()
+        .any(|preview| preview.schedule_intent_id == second.schedule_intent_id));
+    assert_eq!(
+        service
+            .list_scheduled_automation_runs_for_goal(goal.goal_id.clone(), 10)
+            .await?
+            .len(),
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn ambiguous_schedule_asks_for_clarification_and_creates_no_trigger() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     let intent = service
@@ -593,7 +775,8 @@ async fn scheduled_automation_run_is_idempotent_per_trigger_run_count() -> anyho
     let second = service.execute_scheduled_automation_runs(request).await?;
 
     assert_eq!(first.observed_count, 1);
-    assert_eq!(second.inspected_count, 0);
+    assert_eq!(second.inspected_count, 1);
+    assert_eq!(second.deduped_count, 1);
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     assert_eq!(
         store
@@ -640,6 +823,141 @@ async fn paused_recurring_trigger_does_not_fire_and_records_gate_evidence() -> a
         .await?
         .iter()
         .any(|link| link.source_description.contains("PAUSED")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn missed_run_skip_policy_records_skipped_evidence() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m3-missed-skip");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::SkipMissed)
+        .await?;
+    let due = force_recurring_trigger_due_at(
+        &db_url,
+        &trigger_id,
+        OffsetDateTime::now_utc() - Duration::days(3),
+    )
+    .await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::days(3), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::days(3) + Duration::minutes(1),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.missed_count, 1);
+    assert_eq!(tick.degraded_count, 1);
+    assert_eq!(tick.observed_count, 0);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::Degraded);
+    assert!(runs[0].degraded_reason.contains("schedule.run.missed"));
+    assert!(runs[0].draft_task_id.is_none());
+    assert!(runs[0].approval_request_id.is_none());
+    assert!(runs[0].delivery_attempt_id.is_none());
+    assert!(runs[0].tool_call_id.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn missed_run_latest_only_policy_runs_one_due_window() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m3-missed-latest");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    set_schedule_missed_run_policy(&db_url, &trigger_id, ScheduleMissedRunPolicy::RunLatestOnly)
+        .await?;
+    let due = force_recurring_trigger_due_at(
+        &db_url,
+        &trigger_id,
+        OffsetDateTime::now_utc() - Duration::days(3),
+    )
+    .await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::days(3), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::days(3) + Duration::minutes(1),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.missed_count, 1);
+    assert_eq!(tick.observed_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::Observed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Result<()> {
+    let db_url = temp_sqlite_database_url("m3-missed-review");
+    let service = build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let (goal_id, trigger_id) =
+        create_approved_recurring_trigger_for_level(&service, "OBSERVE_ONLY").await?;
+    set_schedule_missed_run_policy(
+        &db_url,
+        &trigger_id,
+        ScheduleMissedRunPolicy::RequireOperatorReview,
+    )
+    .await?;
+    let due = force_recurring_trigger_due_at(
+        &db_url,
+        &trigger_id,
+        OffsetDateTime::now_utc() - Duration::days(3),
+    )
+    .await?;
+    service
+        .evaluate_follow_up_triggers(due + Duration::days(3), 10)
+        .await?;
+
+    let tick = service
+        .execute_scheduled_automation_runs(ExecuteScheduledAutomationRunsRequest {
+            workspace_id: "default".to_owned(),
+            now: due + Duration::days(3) + Duration::minutes(1),
+            limit: 10,
+        })
+        .await?;
+
+    assert_eq!(tick.missed_count, 1);
+    assert_eq!(tick.degraded_count, 1);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let runs = store
+        .list_scheduled_automation_runs_for_goal(
+            &zen_agent_domain::StewardshipGoalId(uuid::Uuid::parse_str(&goal_id)?),
+            10,
+        )
+        .await?;
+    assert_eq!(runs[0].state, ScheduledAutomationRunState::Degraded);
+    assert!(runs[0]
+        .degraded_reason
+        .contains("operator review required"));
+    assert!(runs[0].draft_task_id.is_none());
+    assert!(runs[0].approval_request_id.is_none());
+    assert!(runs[0].delivery_attempt_id.is_none());
+    assert!(runs[0].tool_call_id.is_none());
     Ok(())
 }
 
@@ -1332,6 +1650,15 @@ async fn force_recurring_trigger_due(
     db_url: &str,
     trigger_id: &str,
 ) -> anyhow::Result<OffsetDateTime> {
+    force_recurring_trigger_due_at(db_url, trigger_id, OffsetDateTime::now_utc() - Duration::minutes(5))
+        .await
+}
+
+async fn force_recurring_trigger_due_at(
+    db_url: &str,
+    trigger_id: &str,
+    due: OffsetDateTime,
+) -> anyhow::Result<OffsetDateTime> {
     let store = SqliteRuntimeStateStore::connect(db_url).await?;
     let mut trigger = store
         .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
@@ -1339,11 +1666,35 @@ async fn force_recurring_trigger_due(
         )?))
         .await?
         .expect("trigger");
-    let due = OffsetDateTime::now_utc() - Duration::minutes(5);
     trigger.due_at = Some(due);
     trigger.next_due_at = Some(due);
     store.upsert_watch_trigger(trigger).await?;
     Ok(due)
+}
+
+async fn set_schedule_missed_run_policy(
+    db_url: &str,
+    trigger_id: &str,
+    policy: ScheduleMissedRunPolicy,
+) -> anyhow::Result<()> {
+    let store = SqliteRuntimeStateStore::connect(db_url).await?;
+    let trigger = store
+        .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(
+            trigger_id,
+        )?))
+        .await?
+        .expect("trigger");
+    let intent_id = trigger
+        .origin_schedule_intent_id
+        .as_ref()
+        .expect("schedule intent id");
+    let mut intent = store
+        .get_schedule_intent(intent_id)
+        .await?
+        .expect("schedule intent");
+    intent.missed_run_policy = policy;
+    store.upsert_schedule_intent(intent).await?;
+    Ok(())
 }
 
 fn scheduled_run_fixture(

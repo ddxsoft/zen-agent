@@ -21,9 +21,11 @@ use crate::client::{
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
     ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
+    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
     SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -966,6 +968,150 @@ pub fn render_schedule_intents_to_string(
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+pub fn render_schedule_preview_queue_to_string(
+    previews: &[ScheduleRunPreviewSnapshot],
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let ready_count = previews
+                .iter()
+                .filter(|preview| preview.reason_code == "schedule.preview.ready")
+                .count();
+            let body = if previews.is_empty() {
+                "ready=0\nSchedule previews: none".to_owned()
+            } else {
+                let rows = previews
+                    .iter()
+                    .map(format_schedule_preview_queue_row)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("ready={ready_count} total={}\n{rows}", previews.len())
+            };
+            frame.render_widget(
+                Paragraph::new(body)
+                    .block(
+                        Block::default()
+                            .title("Schedule Preview Queue")
+                            .borders(Borders::ALL),
+                    )
+                    .wrap(Wrap { trim: true }),
+                frame.area(),
+            );
+        })
+        .expect("draw schedule preview queue");
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+fn format_schedule_preview_queue_row(preview: &ScheduleRunPreviewSnapshot) -> String {
+    format!(
+        concat!(
+            "{} goal={} trigger={} next={}\n",
+            "gate={} gate_reason={} missed_run_policy: {} retry_policy: {}\n",
+            "retry_posture={} blocked={} degraded={} reason={}\n",
+            "side_effects: {} redaction_marker: {} upcoming={}"
+        ),
+        preview.schedule_intent_id,
+        preview.goal_id,
+        if preview.watch_trigger_id.is_empty() {
+            "none"
+        } else {
+            preview.watch_trigger_id.as_str()
+        },
+        preview.next_due_at,
+        preview.scheduler_gate_policy,
+        non_empty_value(&preview.scheduler_gate_reason, "none"),
+        preview.missed_run_policy,
+        preview.retry_policy,
+        preview.retry_posture,
+        non_empty_value(&preview.blocked_reason, "none"),
+        non_empty_value(&preview.degraded_reason, "none"),
+        preview.reason_code,
+        preview.side_effects,
+        preview.redaction_marker,
+        preview.upcoming_due_at.join(",")
+    )
+}
+
+pub fn render_scheduled_automation_run_diagnostics_for_test(
+    runs: &[ScheduledAutomationRunSnapshot],
+    tick: Option<&ScheduledAutomationTickResult>,
+    width: u16,
+    height: u16,
+) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    terminal
+        .draw(|frame| {
+            let count_line = tick
+                .map(|tick| {
+                    format!(
+                        "deduped_count={} missed_count={} retry_scheduled_count={}\n",
+                        tick.deduped_count, tick.missed_count, tick.retry_scheduled_count
+                    )
+                })
+                .unwrap_or_default();
+            let body = if runs.is_empty() {
+                "scheduled_automation_runs: none".to_owned()
+            } else {
+                let rows = runs
+                    .iter()
+                    .map(format_scheduled_automation_run_row)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("{count_line}{rows}")
+            };
+            frame.render_widget(
+                Paragraph::new(body)
+                    .block(
+                        Block::default()
+                            .title("Scheduled Automation Runs")
+                            .borders(Borders::ALL),
+                    )
+                    .wrap(Wrap { trim: true }),
+                frame.area(),
+            );
+        })
+        .expect("draw scheduled automation runs");
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+fn format_scheduled_automation_run_row(run: &ScheduledAutomationRunSnapshot) -> String {
+    format!(
+        concat!(
+            "{} goal={} trigger={} state={} kind={} dedupe_key={}\n",
+            "gate={} gate_reason={} blocked={} degraded={}\n",
+            "graph_evidence_pointer={}"
+        ),
+        run.scheduled_automation_run_id,
+        run.goal_id,
+        run.watch_trigger_id,
+        run.state,
+        run.kind,
+        run.dedupe_key,
+        run.scheduler_gate_policy,
+        non_empty_value(&run.scheduler_gate_reason, "none"),
+        non_empty_value(&run.blocked_reason, "none"),
+        non_empty_value(&run.degraded_reason, "none"),
+        non_empty_value(&run.graph_evidence_pointer, "none"),
+    )
 }
 
 pub fn render_skill_lifecycle_to_string(

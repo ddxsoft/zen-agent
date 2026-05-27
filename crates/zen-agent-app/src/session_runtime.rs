@@ -37,8 +37,8 @@ use zen_agent_domain::{
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
     RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
     SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
     SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
     SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
@@ -191,8 +191,9 @@ use crate::{
         ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
         CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
         CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-        ExecuteScheduledAutomationRunsRequest, NonTimeTriggerFireResult,
-        PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+        ExecuteScheduledAutomationRunsRequest, ListUpcomingSchedulesRequest,
+        NonTimeTriggerFireResult, PauseRecurringTriggerRequest, PreviewScheduleRequest,
+        RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
     },
     stewardship::snapshot::{
         build_follow_up_snapshot, build_goal_memory_link_snapshot,
@@ -202,10 +203,14 @@ use crate::{
     stewardship::snapshot::{
         AggregatedDiagnosticsSnapshot, DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult,
         FollowUpTaskSnapshot, GoalMemoryLinkSnapshot, ScheduleIntentSnapshot,
-        ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, StewardshipGoalSnapshot,
-        WatchTriggerSnapshot,
+        ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
+        StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
-    stewardship::workflow::schedules::{compute_next_due_after, parse_schedule_intent_text},
+    stewardship::workflow::schedules::{
+        compute_next_due_after, execute_due_scheduled_automation_runs,
+        list_upcoming_schedule_snapshots, parse_schedule_intent_text, preview_schedule_snapshot,
+        reject_schedule_intent_snapshot,
+    },
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
         approvals::{
@@ -638,6 +643,10 @@ pub struct SessionRuntimeAppService<
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
+    pub(crate) fn stewardship_store(&self) -> &U {
+        &self.stewardship_store
+    }
+
     pub fn new(
         session_store: S,
         runtime_event_store: E,
@@ -1848,6 +1857,20 @@ where
             .transpose()
     }
 
+    pub async fn preview_schedule(
+        &self,
+        request: PreviewScheduleRequest,
+    ) -> Result<Option<ScheduleRunPreviewSnapshot>> {
+        preview_schedule_snapshot(&self.stewardship_store, request).await
+    }
+
+    pub async fn list_upcoming_schedules(
+        &self,
+        request: ListUpcomingSchedulesRequest,
+    ) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+        list_upcoming_schedule_snapshots(&self.stewardship_store, request).await
+    }
+
     pub async fn cancel_schedule_intent(
         &self,
         schedule_intent_id: &str,
@@ -1890,6 +1913,14 @@ where
                 .await?,
         )
         .map(Some)
+    }
+
+    pub async fn reject_schedule_intent(
+        &self,
+        request: RejectScheduleIntentRequest,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        reject_schedule_intent_snapshot(&self.stewardship_store, request, OffsetDateTime::now_utc())
+            .await
     }
 
     pub async fn activate_schedule_intent(
@@ -2633,6 +2664,28 @@ where
                 let Some(recurrence) = trigger.recurrence.clone() else {
                     continue;
                 };
+                let missed_run_policy = match trigger.origin_schedule_intent_id.as_ref() {
+                    Some(intent_id) => self
+                        .stewardship_store
+                        .get_schedule_intent(intent_id)
+                        .await?
+                        .map(|intent| intent.missed_run_policy)
+                        .unwrap_or(ScheduleMissedRunPolicy::RunLatestOnly),
+                    None => ScheduleMissedRunPolicy::RunLatestOnly,
+                };
+                let missed_run_reason = match trigger.due_at {
+                    Some(due_at) => compute_next_due_after(&recurrence, due_at)
+                        .ok()
+                        .filter(|next_after_due| *next_after_due <= now)
+                        .map(|_| {
+                            format!(
+                                "schedule.run.missed policy={} due_at={}",
+                                missed_run_policy.as_str(),
+                                format_rfc3339(due_at).unwrap_or_else(|_| "unknown".to_owned())
+                            )
+                        }),
+                    None => None,
+                };
                 let next_due = match compute_next_due_after(&recurrence, now) {
                     Ok(next_due) => next_due,
                     Err(error) => {
@@ -2659,6 +2712,9 @@ where
                     }
                 };
                 trigger.mark_recurring_fired("recurring TIME trigger fired", next_due, now);
+                if let Some(missed_run_reason) = missed_run_reason {
+                    trigger.degraded_reason = missed_run_reason;
+                }
                 follow_up.mark_ready("recurring TIME trigger fired", now);
                 rescheduled_trigger_count += 1;
             } else {
@@ -2736,236 +2792,7 @@ where
         &self,
         request: ExecuteScheduledAutomationRunsRequest,
     ) -> Result<ScheduledAutomationTickResult> {
-        let candidates = self
-            .stewardship_store
-            .list_scheduled_automation_candidates(&request.workspace_id, request.limit)
-            .await?;
-        let inspected_count = candidates.len();
-        let mut persisted_runs = Vec::new();
-
-        for trigger in candidates {
-            let dedupe_key = scheduled_automation_dedupe_key(&trigger);
-            if self
-                .stewardship_store
-                .get_scheduled_automation_run_by_dedupe_key(&dedupe_key)
-                .await?
-                .is_some()
-            {
-                continue;
-            }
-            let Some(follow_up) = self
-                .stewardship_store
-                .get_follow_up(&trigger.follow_up_task_id)
-                .await?
-            else {
-                continue;
-            };
-            let Some(goal) = self.stewardship_store.get_goal(&trigger.goal_id).await? else {
-                continue;
-            };
-            let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
-                Some(intent_id) => {
-                    self.stewardship_store
-                        .get_schedule_intent(intent_id)
-                        .await?
-                }
-                None => None,
-            };
-
-            let run = if matches!(
-                trigger.scheduler_gate_policy,
-                SchedulerGatePolicy::Paused | SchedulerGatePolicy::Throttled
-            ) {
-                self.build_scheduled_automation_run(
-                    &goal,
-                    &follow_up,
-                    &trigger,
-                    schedule_intent.as_ref(),
-                    ScheduledAutomationRunKind::ObserveOnly,
-                    ScheduledAutomationRunState::Blocked,
-                    &dedupe_key,
-                    "BLOCKED",
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    format!(
-                        "scheduler gate {} blocked scheduled automation",
-                        trigger.scheduler_gate_policy.as_str()
-                    ),
-                    String::new(),
-                    request.now,
-                )
-            } else {
-                match schedule_intent
-                    .as_ref()
-                    .map(|intent| &intent.required_autonomy_level)
-                {
-                    Some(AutonomyLevel::ObserveOnly) | None => self.build_scheduled_automation_run(
-                        &goal,
-                        &follow_up,
-                        &trigger,
-                        schedule_intent.as_ref(),
-                        ScheduledAutomationRunKind::ObserveOnly,
-                        ScheduledAutomationRunState::Observed,
-                        &dedupe_key,
-                        "OBSERVE_ONLY",
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        String::new(),
-                        String::new(),
-                        request.now,
-                    ),
-                    Some(AutonomyLevel::DraftOnly) => {
-                        let draft = self
-                            .draft_resume_follow_up(DraftFollowUpResumeRequest {
-                                follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                                operator_reason: format!(
-                                    "scheduled automation trigger {} run {}",
-                                    trigger.watch_trigger_id.0, trigger.run_count
-                                ),
-                            })
-                            .await?;
-                        if draft.status == "DRAFT_CREATED" {
-                            self.build_scheduled_automation_run(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref(),
-                                ScheduledAutomationRunKind::DraftOnly,
-                                ScheduledAutomationRunState::DraftCreated,
-                                &dedupe_key,
-                                &draft.autonomy_decision_kind,
-                                None,
-                                None,
-                                None,
-                                Some(draft.draft_task_id),
-                                None,
-                                String::new(),
-                                String::new(),
-                                request.now,
-                            )
-                        } else {
-                            self.build_scheduled_automation_run(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref(),
-                                ScheduledAutomationRunKind::DraftOnly,
-                                ScheduledAutomationRunState::Blocked,
-                                &dedupe_key,
-                                &draft.autonomy_decision_kind,
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                draft.blocked_reason,
-                                String::new(),
-                                request.now,
-                            )
-                        }
-                    }
-                    Some(AutonomyLevel::AskBeforeAction) => {
-                        let approval_request_id = self
-                            .create_scheduled_automation_approval_request(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref(),
-                                &dedupe_key,
-                                request.now,
-                            )
-                            .await?;
-                        self.build_scheduled_automation_run(
-                            &goal,
-                            &follow_up,
-                            &trigger,
-                            schedule_intent.as_ref(),
-                            ScheduledAutomationRunKind::ApprovalRequired,
-                            ScheduledAutomationRunState::ApprovalPending,
-                            &dedupe_key,
-                            "REQUIRES_APPROVAL",
-                            Some(approval_request_id),
-                            None,
-                            None,
-                            None,
-                            None,
-                            String::new(),
-                            String::new(),
-                            request.now,
-                        )
-                    }
-                    Some(AutonomyLevel::ScopedAutoAction) => {
-                        if schedule_intent
-                            .as_ref()
-                            .and_then(|intent| intent.target_channel_id.as_ref())
-                            .is_some()
-                        {
-                            self.execute_scoped_scheduled_channel_send(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref().expect("schedule intent"),
-                                &dedupe_key,
-                                request.now,
-                            )
-                            .await?
-                        } else if schedule_intent
-                            .as_ref()
-                            .is_some_and(|intent| !intent.allowed_tools.is_empty())
-                        {
-                            self.execute_scoped_scheduled_tool_execution(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref().expect("schedule intent"),
-                                &dedupe_key,
-                                request.now,
-                            )
-                            .await?
-                        } else {
-                            self.build_scheduled_automation_run(
-                                &goal,
-                                &follow_up,
-                                &trigger,
-                                schedule_intent.as_ref(),
-                                ScheduledAutomationRunKind::ScopedToolExecution,
-                                ScheduledAutomationRunState::Blocked,
-                                &dedupe_key,
-                                "BLOCKED",
-                                None,
-                                None,
-                                None,
-                                None,
-                                None,
-                                "scoped scheduled automation requires target channel or allowed tool"
-                                    .to_owned(),
-                                String::new(),
-                                request.now,
-                            )
-                        }
-                    }
-                }
-            };
-
-            let run = self
-                .stewardship_store
-                .upsert_scheduled_automation_run(run)
-                .await?;
-            self.record_scheduled_automation_goal_memory_link(&run)
-                .await?;
-            persisted_runs.push(run);
-        }
-
-        Ok(ScheduledAutomationTickResult::from_runs(
-            inspected_count,
-            &persisted_runs,
-        ))
+        execute_due_scheduled_automation_runs(self, request).await
     }
 
     pub async fn list_scheduled_automation_runs_for_goal(
@@ -2983,7 +2810,7 @@ where
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build_scheduled_automation_run(
+    pub(crate) fn build_scheduled_automation_run(
         &self,
         goal: &StewardshipGoal,
         follow_up: &FollowUpTask,
@@ -3043,7 +2870,7 @@ where
         }
     }
 
-    async fn record_scheduled_automation_goal_memory_link(
+    pub(crate) async fn record_scheduled_automation_goal_memory_link(
         &self,
         run: &ScheduledAutomationRun,
     ) -> Result<GoalMemoryLinkSnapshot> {
@@ -3064,7 +2891,7 @@ where
         .await
     }
 
-    async fn create_scheduled_automation_approval_request(
+    pub(crate) async fn create_scheduled_automation_approval_request(
         &self,
         goal: &StewardshipGoal,
         follow_up: &FollowUpTask,
@@ -3158,7 +2985,7 @@ where
         Ok(approval.approval_request_id.0.to_string())
     }
 
-    async fn execute_scoped_scheduled_channel_send(
+    pub(crate) async fn execute_scoped_scheduled_channel_send(
         &self,
         goal: &StewardshipGoal,
         follow_up: &FollowUpTask,
@@ -3295,7 +3122,7 @@ where
         ))
     }
 
-    async fn execute_scoped_scheduled_tool_execution(
+    pub(crate) async fn execute_scoped_scheduled_tool_execution(
         &self,
         goal: &StewardshipGoal,
         follow_up: &FollowUpTask,
@@ -12564,7 +12391,7 @@ fn build_draft_resume_prompt(
     prompt
 }
 
-fn scheduled_automation_dedupe_key(trigger: &WatchTrigger) -> String {
+pub(crate) fn scheduled_automation_dedupe_key(trigger: &WatchTrigger) -> String {
     format!(
         "WATCH_TRIGGER:{}:RUN:{}",
         trigger.watch_trigger_id.0, trigger.run_count

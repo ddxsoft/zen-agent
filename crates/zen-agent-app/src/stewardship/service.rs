@@ -17,13 +17,14 @@ use crate::{
         ActivateScheduleIntentRequest, ActivateScheduleIntentResult, CancelRecurringTriggerRequest,
         CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
         CreateWatchTriggerRequest, DraftFollowUpResumeRequest,
-        ExecuteScheduledAutomationRunsRequest, ManualFollowUpResumeRequest,
-        PauseRecurringTriggerRequest, ResumeRecurringTriggerRequest,
+        ExecuteScheduledAutomationRunsRequest, ListUpcomingSchedulesRequest,
+        ManualFollowUpResumeRequest, PauseRecurringTriggerRequest, PreviewScheduleRequest,
+        RejectScheduleIntentRequest, ResumeRecurringTriggerRequest,
     },
     stewardship::snapshot::{
         DraftFollowUpResumeSnapshot, FollowUpSchedulerTickResult, FollowUpTaskSnapshot,
-        GoalMemoryLinkSnapshot, ScheduleIntentSnapshot, ScheduledAutomationTickResult,
-        StewardshipGoalSnapshot, WatchTriggerSnapshot,
+        GoalMemoryLinkSnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
+        ScheduledAutomationTickResult, StewardshipGoalSnapshot, WatchTriggerSnapshot,
     },
 };
 
@@ -198,6 +199,20 @@ where
         self.runtime.get_schedule_intent(schedule_intent_id).await
     }
 
+    pub async fn preview_schedule(
+        &self,
+        request: PreviewScheduleRequest,
+    ) -> Result<Option<ScheduleRunPreviewSnapshot>> {
+        self.runtime.preview_schedule(request).await
+    }
+
+    pub async fn list_upcoming_schedules(
+        &self,
+        request: ListUpcomingSchedulesRequest,
+    ) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+        self.runtime.list_upcoming_schedules(request).await
+    }
+
     pub async fn cancel_schedule_intent(
         &self,
         schedule_intent_id: &str,
@@ -216,6 +231,13 @@ where
         self.runtime
             .approve_schedule_intent(schedule_intent_id, review_note)
             .await
+    }
+
+    pub async fn reject_schedule_intent(
+        &self,
+        request: RejectScheduleIntentRequest,
+    ) -> Result<Option<ScheduleIntentSnapshot>> {
+        self.runtime.reject_schedule_intent(request).await
     }
 
     pub async fn activate_schedule_intent(

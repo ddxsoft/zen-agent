@@ -18,8 +18,8 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest, CancelTaskGraphRequest,
-    CancelTaskRequest,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest,
+    CancelTaskGraphRequest, CancelTaskRequest,
     ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
@@ -48,8 +48,8 @@ use zen_agent_proto::control::{
     ListProviderProfilesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTaskGraphsRequest,
-    ListTasksRequest,
-    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ListTasksRequest, ListUpcomingSchedulesRequest, ListWatchTriggersRequest,
+    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -62,9 +62,10 @@ use zen_agent_proto::control::{
     RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
-    RetireSkillRegistryEntryRequest,
-    ReviewLearningIntentRequest, ReviewSkillCandidateRequest, RollbackSkillRegistryEntryRequest,
-    RouteLearningIntentRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest, ReviewSkillCandidateRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
     SkillRegistryEntrySnapshot as ProtoSkillRegistryEntrySnapshot,
     SkillVersionSnapshot as ProtoSkillVersionSnapshot,
@@ -1090,6 +1091,52 @@ pub struct ScheduleIntentSnapshot {
     pub watch_trigger_created: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduleRunPreviewSnapshot {
+    pub schedule_intent_id: String,
+    pub watch_trigger_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub upcoming_due_at: Vec<String>,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub missed_run_policy: String,
+    pub missed_run_outcome: String,
+    pub retry_policy: String,
+    pub retry_posture: String,
+    pub reason_code: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub side_effects: String,
+    pub redaction_marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduledAutomationRunSnapshot {
+    pub scheduled_automation_run_id: String,
+    pub goal_id: String,
+    pub watch_trigger_id: String,
+    pub kind: String,
+    pub state: String,
+    pub dedupe_key: String,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub graph_evidence_pointer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduledAutomationTickResult {
+    pub deduped_count: u64,
+    pub missed_count: u64,
+    pub retry_scheduled_count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalMemoryLinkSnapshot {
     pub goal_memory_link_id: String,
@@ -1864,6 +1911,28 @@ pub async fn fetch_watch_triggers(
         .collect())
 }
 
+pub async fn fetch_upcoming_schedules(
+    endpoint: String,
+    workspace_id: String,
+    now: String,
+    limit: usize,
+) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_upcoming_schedules(ListUpcomingSchedulesRequest {
+            workspace_id,
+            now,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .previews
+        .into_iter()
+        .map(map_schedule_run_preview_snapshot)
+        .collect())
+}
+
 pub async fn fetch_goal_memory_links(
     endpoint: String,
     goal_id: String,
@@ -2419,7 +2488,9 @@ pub async fn resume_parent_from_task_graph(
         })
         .await?
         .into_inner();
-    Ok(reply.projection.map(map_task_graph_resume_projection_snapshot))
+    Ok(reply
+        .projection
+        .map(map_task_graph_resume_projection_snapshot))
 }
 
 fn map_session_snapshot(session: zen_agent_proto::control::GetSessionReply) -> SessionSnapshot {
@@ -2802,6 +2873,33 @@ fn map_watch_trigger_snapshot(trigger: ProtoWatchTriggerSnapshot) -> WatchTrigge
         scheduler_gate_reason: trigger.scheduler_gate_reason,
         pause_reason: trigger.pause_reason,
         degraded_reason: trigger.degraded_reason,
+    }
+}
+
+fn map_schedule_run_preview_snapshot(
+    preview: ProtoScheduleRunPreviewSnapshot,
+) -> ScheduleRunPreviewSnapshot {
+    ScheduleRunPreviewSnapshot {
+        schedule_intent_id: preview.schedule_intent_id,
+        watch_trigger_id: preview.watch_trigger_id,
+        workspace_id: preview.workspace_id,
+        goal_id: preview.goal_id,
+        action_summary: preview.action_summary,
+        recurrence_summary: preview.recurrence_summary,
+        timezone: preview.timezone,
+        next_due_at: preview.next_due_at,
+        upcoming_due_at: preview.upcoming_due_at,
+        scheduler_gate_policy: preview.scheduler_gate_policy,
+        scheduler_gate_reason: preview.scheduler_gate_reason,
+        missed_run_policy: preview.missed_run_policy,
+        missed_run_outcome: preview.missed_run_outcome,
+        retry_policy: preview.retry_policy,
+        retry_posture: preview.retry_posture,
+        reason_code: preview.reason_code,
+        blocked_reason: preview.blocked_reason,
+        degraded_reason: preview.degraded_reason,
+        side_effects: preview.side_effects,
+        redaction_marker: preview.redaction_marker,
     }
 }
 

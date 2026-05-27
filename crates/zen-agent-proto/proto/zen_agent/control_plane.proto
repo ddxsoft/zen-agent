@@ -2030,6 +2030,29 @@ message ScheduleIntentSnapshot {
   string updated_at = 23;
 }
 
+message ScheduleRunPreviewSnapshot {
+  string schedule_intent_id = 1;
+  string watch_trigger_id = 2;
+  string workspace_id = 3;
+  string goal_id = 4;
+  string action_summary = 5;
+  string recurrence_summary = 6;
+  string timezone = 7;
+  string next_due_at = 8;
+  repeated string upcoming_due_at = 9;
+  string scheduler_gate_policy = 10;
+  string scheduler_gate_reason = 11;
+  string missed_run_policy = 12;
+  string missed_run_outcome = 13;
+  string retry_policy = 14;
+  string retry_posture = 15;
+  string reason_code = 16;
+  string blocked_reason = 17;
+  string degraded_reason = 18;
+  string side_effects = 19;
+  string redaction_marker = 20;
+}
+
 message ScheduledAutomationRunSnapshot {
   string scheduled_automation_run_id = 1;
   string workspace_id = 2;
@@ -2056,6 +2079,7 @@ message ScheduledAutomationRunSnapshot {
   string degraded_reason = 23;
   string created_at = 24;
   string updated_at = 25;
+  string graph_evidence_pointer = 26;
 }
 
 message GoalMemoryLinkSnapshot {
@@ -2281,12 +2305,39 @@ message GetScheduleIntentReply {
   optional ScheduleIntentSnapshot intent = 1;
 }
 
+message PreviewScheduleRequest {
+  string schedule_intent_id = 1;
+  string now = 2;
+}
+
+message PreviewScheduleReply {
+  optional ScheduleRunPreviewSnapshot preview = 1;
+}
+
+message ApproveScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string review_note = 2;
+}
+
+message ApproveScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
 message CancelScheduleIntentRequest {
   string schedule_intent_id = 1;
   string reason = 2;
 }
 
 message CancelScheduleIntentReply {
+  optional ScheduleIntentSnapshot intent = 1;
+}
+
+message RejectScheduleIntentRequest {
+  string schedule_intent_id = 1;
+  string review_note = 2;
+}
+
+message RejectScheduleIntentReply {
   optional ScheduleIntentSnapshot intent = 1;
 }
 
@@ -2329,6 +2380,16 @@ message CancelRecurringTriggerReply {
   optional WatchTriggerSnapshot trigger = 1;
 }
 
+message ListUpcomingSchedulesRequest {
+  string workspace_id = 1;
+  string now = 2;
+  uint32 limit = 3;
+}
+
+message ListUpcomingSchedulesReply {
+  repeated ScheduleRunPreviewSnapshot previews = 1;
+}
+
 message EvaluateFollowUpTriggersRequest {
   uint32 limit = 1;
 }
@@ -2356,6 +2417,9 @@ message ExecuteScheduledAutomationRunsReply {
   uint64 tool_executed_count = 6;
   uint64 blocked_count = 7;
   uint64 degraded_count = 8;
+  uint64 deduped_count = 9;
+  uint64 missed_count = 10;
+  uint64 retry_scheduled_count = 11;
 }
 
 message ListScheduledAutomationRunsRequest {
@@ -2576,11 +2640,15 @@ service StewardshipControl {
   rpc CreateScheduleIntent(CreateScheduleIntentRequest) returns (CreateScheduleIntentReply);
   rpc ListScheduleIntents(ListScheduleIntentsRequest) returns (ListScheduleIntentsReply);
   rpc GetScheduleIntent(GetScheduleIntentRequest) returns (GetScheduleIntentReply);
+  rpc PreviewSchedule(PreviewScheduleRequest) returns (PreviewScheduleReply);
+  rpc ApproveScheduleIntent(ApproveScheduleIntentRequest) returns (ApproveScheduleIntentReply);
   rpc CancelScheduleIntent(CancelScheduleIntentRequest) returns (CancelScheduleIntentReply);
+  rpc RejectScheduleIntent(RejectScheduleIntentRequest) returns (RejectScheduleIntentReply);
   rpc ActivateScheduleIntent(ActivateScheduleIntentRequest) returns (ActivateScheduleIntentReply);
   rpc PauseRecurringTrigger(PauseRecurringTriggerRequest) returns (PauseRecurringTriggerReply);
   rpc ResumeRecurringTrigger(ResumeRecurringTriggerRequest) returns (ResumeRecurringTriggerReply);
   rpc CancelRecurringTrigger(CancelRecurringTriggerRequest) returns (CancelRecurringTriggerReply);
+  rpc ListUpcomingSchedules(ListUpcomingSchedulesRequest) returns (ListUpcomingSchedulesReply);
   rpc EvaluateFollowUpTriggers(EvaluateFollowUpTriggersRequest) returns (EvaluateFollowUpTriggersReply);
   rpc ExecuteScheduledAutomationRuns(ExecuteScheduledAutomationRunsRequest) returns (ExecuteScheduledAutomationRunsReply);
   rpc ListScheduledAutomationRuns(ListScheduledAutomationRunsRequest) returns (ListScheduledAutomationRunsReply);

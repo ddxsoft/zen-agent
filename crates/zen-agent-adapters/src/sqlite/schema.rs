@@ -1461,6 +1461,20 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     .await?;
     ensure_column(
         pool,
+        "schedule_intents",
+        "missed_run_policy",
+        "TEXT NOT NULL DEFAULT 'RUN_LATEST_ONLY'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "schedule_intents",
+        "retry_policy",
+        "TEXT NOT NULL DEFAULT 'DEGRADE_AFTER_LIMIT'",
+    )
+    .await?;
+    ensure_column(
+        pool,
         "goal_memory_links",
         "dedupe_key",
         "TEXT NOT NULL DEFAULT ''",

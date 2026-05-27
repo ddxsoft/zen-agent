@@ -68,6 +68,25 @@ pub struct CreateScheduleIntentRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewScheduleRequest {
+    pub schedule_intent_id: String,
+    pub now: time::OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectScheduleIntentRequest {
+    pub schedule_intent_id: String,
+    pub review_note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListUpcomingSchedulesRequest {
+    pub workspace_id: String,
+    pub now: time::OffsetDateTime,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivateScheduleIntentRequest {
     pub schedule_intent_id: String,
     pub operator_note: String,

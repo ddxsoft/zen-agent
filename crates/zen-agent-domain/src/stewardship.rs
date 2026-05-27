@@ -553,6 +553,8 @@ pub struct ScheduleIntent {
     pub target_channel_id: Option<String>,
     pub allowed_tools: Vec<String>,
     pub required_autonomy_level: AutonomyLevel,
+    pub missed_run_policy: ScheduleMissedRunPolicy,
+    pub retry_policy: ScheduleRetryPolicy,
     pub source_text: String,
     pub prompt_guard_verdict: String,
     pub state: ScheduleIntentState,
@@ -596,6 +598,8 @@ impl ScheduleIntent {
             target_channel_id,
             allowed_tools,
             required_autonomy_level,
+            missed_run_policy: ScheduleMissedRunPolicy::RunLatestOnly,
+            retry_policy: ScheduleRetryPolicy::DegradeAfterLimit,
             source_text: source_text.into(),
             prompt_guard_verdict: prompt_guard_verdict.into(),
             state: ScheduleIntentState::PendingReview,
@@ -680,6 +684,13 @@ impl ScheduleIntent {
     pub fn approve(&mut self, note: impl Into<String>, now: OffsetDateTime) {
         self.state = ScheduleIntentState::Approved;
         self.review_state = ScheduleIntentReviewState::Approved;
+        self.review_note = note.into();
+        self.updated_at = now;
+    }
+
+    pub fn reject(&mut self, note: impl Into<String>, now: OffsetDateTime) {
+        self.state = ScheduleIntentState::ReviewNeeded;
+        self.review_state = ScheduleIntentReviewState::Rejected;
         self.review_note = note.into();
         self.updated_at = now;
     }

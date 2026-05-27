@@ -7,8 +7,9 @@ use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink,
     GoalMemoryLinkId, GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy,
     SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState,
     TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
@@ -459,11 +460,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 schedule_intent_id, workspace_id, goal_id, goal_proposal, action_summary,
                 recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
                 recurrence_day_of_month, cron_expression, timezone, next_due_at, target_action,
-                target_channel_id, allowed_tools_json, required_autonomy_level, source_text,
-                prompt_guard_verdict, state, review_state, review_note, blocked_reason,
-                cancel_reason, created_at, updated_at
+                target_channel_id, allowed_tools_json, required_autonomy_level,
+                missed_run_policy, retry_policy, source_text, prompt_guard_verdict, state,
+                review_state, review_note, blocked_reason, cancel_reason, created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
             ON CONFLICT(schedule_intent_id) DO UPDATE SET
                 workspace_id = excluded.workspace_id,
                 goal_id = excluded.goal_id,
@@ -481,6 +482,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                 target_channel_id = excluded.target_channel_id,
                 allowed_tools_json = excluded.allowed_tools_json,
                 required_autonomy_level = excluded.required_autonomy_level,
+                missed_run_policy = excluded.missed_run_policy,
+                retry_policy = excluded.retry_policy,
                 source_text = excluded.source_text,
                 prompt_guard_verdict = excluded.prompt_guard_verdict,
                 state = excluded.state,
@@ -508,6 +511,8 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
         .bind(intent.target_channel_id.clone().unwrap_or_default())
         .bind(serde_json::to_string(&intent.allowed_tools)?)
         .bind(intent.required_autonomy_level.as_str())
+        .bind(intent.missed_run_policy.as_str())
+        .bind(intent.retry_policy.as_str())
         .bind(intent.source_text.clone())
         .bind(intent.prompt_guard_verdict.clone())
         .bind(intent.state.as_str())
@@ -532,7 +537,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                    recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
                    recurrence_day_of_month, cron_expression, timezone, next_due_at,
                    target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
-                   source_text, prompt_guard_verdict, state, review_state, review_note,
+                   missed_run_policy, retry_policy, source_text, prompt_guard_verdict, state, review_state, review_note,
                    blocked_reason, cancel_reason, created_at, updated_at
             FROM schedule_intents
             WHERE schedule_intent_id = ?1
@@ -557,7 +562,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                        recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
                        recurrence_day_of_month, cron_expression, timezone, next_due_at,
                        target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
-                       source_text, prompt_guard_verdict, state, review_state, review_note,
+                       missed_run_policy, retry_policy, source_text, prompt_guard_verdict, state, review_state, review_note,
                        blocked_reason, cancel_reason, created_at, updated_at
                 FROM schedule_intents
                 WHERE workspace_id = ?1 AND state = ?2
@@ -577,7 +582,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                        recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
                        recurrence_day_of_month, cron_expression, timezone, next_due_at,
                        target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
-                       source_text, prompt_guard_verdict, state, review_state, review_note,
+                       missed_run_policy, retry_policy, source_text, prompt_guard_verdict, state, review_state, review_note,
                        blocked_reason, cancel_reason, created_at, updated_at
                 FROM schedule_intents
                 WHERE workspace_id = ?1
@@ -604,7 +609,7 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                    recurrence_kind, recurrence_hour, recurrence_minute, recurrence_weekday,
                    recurrence_day_of_month, cron_expression, timezone, next_due_at,
                    target_action, target_channel_id, allowed_tools_json, required_autonomy_level,
-                   source_text, prompt_guard_verdict, state, review_state, review_note,
+                   missed_run_policy, retry_policy, source_text, prompt_guard_verdict, state, review_state, review_note,
                    blocked_reason, cancel_reason, created_at, updated_at
             FROM schedule_intents
             WHERE goal_id = ?1
@@ -747,14 +752,11 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
                    wt.task_id, wt.fire_reason, wt.cancel_reason, wt.created_at, wt.updated_at
             FROM watch_triggers wt
             INNER JOIN stewardship_goals sg ON sg.goal_id = wt.goal_id
-            LEFT JOIN scheduled_automation_runs sar
-              ON sar.dedupe_key = ('WATCH_TRIGGER:' || wt.watch_trigger_id || ':RUN:' || wt.run_count)
             WHERE sg.workspace_id = ?1
               AND wt.kind = 'TIME'
               AND wt.recurrence_kind IS NOT NULL
               AND wt.run_count > 0
               AND wt.last_fired_at IS NOT NULL
-              AND sar.scheduled_automation_run_id IS NULL
             ORDER BY wt.last_fired_at ASC, wt.watch_trigger_id ASC
             LIMIT ?2
             "#,
@@ -982,6 +984,10 @@ fn map_schedule_intent_row(row: sqlx::sqlite::SqliteRow) -> Result<ScheduleInten
         required_autonomy_level: AutonomyLevel::from_str(
             row.get::<&str, _>("required_autonomy_level"),
         )?,
+        missed_run_policy: ScheduleMissedRunPolicy::parse(row.get::<&str, _>(
+            "missed_run_policy",
+        ))?,
+        retry_policy: ScheduleRetryPolicy::parse(row.get::<&str, _>("retry_policy"))?,
         source_text: row.get("source_text"),
         prompt_guard_verdict: row.get("prompt_guard_verdict"),
         state: parse_schedule_intent_state(row.get::<&str, _>("state"))?,

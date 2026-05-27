@@ -9,7 +9,8 @@ use zen_agent_proto::control::{
     profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
-    AutonomyAuditEventSnapshot, AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
+    ApproveScheduleIntentReply, ApproveScheduleIntentRequest, AutonomyAuditEventSnapshot,
+    AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
     CancelChildTaskRequest, CancelTaskGraphRequest, CancelTaskReply, CheckMcpServerReply,
     CheckMcpServerRequest, CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot,
     DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
@@ -35,6 +36,7 @@ use zen_agent_proto::control::{
     ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
     ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
+    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
     McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot, ProviderProfileSnapshot,
     ProviderStatusSnapshot,
@@ -45,8 +47,9 @@ use zen_agent_proto::control::{
     ResumeSessionReply, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
     ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    RouteLearningIntentReply, RouteLearningIntentRequest, ScheduledAutomationRunSnapshot,
-    SetExecutableSourceLifecycleReply,
+    PreviewScheduleReply, PreviewScheduleRequest, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
+    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
     SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
     SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
@@ -1182,7 +1185,7 @@ fn proto_exposes_m2_stewardship_control_contract() {
 }
 
 #[test]
-fn proto_exposes_m6_scheduled_automation_run_contract() {
+fn proto_exposes_v074_m3_scheduled_tick_diagnostics() {
     let _client = std::any::type_name::<StewardshipControlClient<tonic::transport::Channel>>();
     let run = ScheduledAutomationRunSnapshot {
         scheduled_automation_run_id: "run-1".to_owned(),
@@ -1210,7 +1213,12 @@ fn proto_exposes_m6_scheduled_automation_run_contract() {
         degraded_reason: String::new(),
         created_at: "2026-05-17T00:00:00Z".to_owned(),
         updated_at: "2026-05-17T00:00:00Z".to_owned(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
+            .to_owned(),
     };
+    assert!(run
+        .graph_evidence_pointer
+        .starts_with("SCHEDULED_GRAPH_HANDOFF:"));
     let tick = ExecuteScheduledAutomationRunsReply {
         inspected_count: 1,
         observed_count: 1,
@@ -1220,7 +1228,13 @@ fn proto_exposes_m6_scheduled_automation_run_contract() {
         tool_executed_count: 0,
         blocked_count: 0,
         degraded_count: 0,
+        deduped_count: 1,
+        missed_count: 2,
+        retry_scheduled_count: 3,
     };
+    assert_eq!(tick.deduped_count, 1);
+    assert_eq!(tick.missed_count, 2);
+    assert_eq!(tick.retry_scheduled_count, 3);
     let diagnostics = zen_agent_proto::control::AggregatedDiagnosticsSnapshot {
         learning_intent_count: 1,
         pending_learning_intent_count: 1,
@@ -1264,6 +1278,72 @@ fn proto_exposes_m6_scheduled_automation_run_contract() {
     assert_eq!(diagnostics.latest_tool_compaction_original_bytes, 128);
     assert_eq!(diagnostics.latest_tool_compaction_compacted_bytes, 64);
     assert_eq!(diagnostics.latest_scheduled_automation_state, "OBSERVED");
+}
+
+#[test]
+fn proto_exposes_v074_m2_schedule_preview_and_review_contract() {
+    let preview = ScheduleRunPreviewSnapshot {
+        schedule_intent_id: "sched-1".to_owned(),
+        watch_trigger_id: "trigger-1".to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        action_summary: "daily report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: "2026-05-18T09:00:00Z".to_owned(),
+        upcoming_due_at: vec![
+            "2026-05-18T09:00:00Z".to_owned(),
+            "2026-05-19T09:00:00Z".to_owned(),
+            "2026-05-20T09:00:00Z".to_owned(),
+        ],
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        missed_run_policy: "RUN_LATEST_ONLY".to_owned(),
+        missed_run_outcome: "no missed run".to_owned(),
+        retry_policy: "DEGRADE_AFTER_LIMIT".to_owned(),
+        retry_posture: "no retry scheduled in preview".to_owned(),
+        reason_code: "schedule.preview.ready".to_owned(),
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        side_effects: "none".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+    let reply = PreviewScheduleReply {
+        preview: Some(preview.clone()),
+    };
+    let upcoming = ListUpcomingSchedulesReply {
+        previews: vec![preview.clone()],
+    };
+    let approve_reply = ApproveScheduleIntentReply { intent: None };
+    let reject_reply = RejectScheduleIntentReply { intent: None };
+
+    let _ = PreviewScheduleRequest {
+        schedule_intent_id: preview.schedule_intent_id.clone(),
+        now: "2026-05-17T08:00:00Z".to_owned(),
+    };
+    let _ = ApproveScheduleIntentRequest {
+        schedule_intent_id: preview.schedule_intent_id.clone(),
+        review_note: "operator approved".to_owned(),
+    };
+    let _ = RejectScheduleIntentRequest {
+        schedule_intent_id: preview.schedule_intent_id.clone(),
+        review_note: "operator rejected".to_owned(),
+    };
+    let _ = ListUpcomingSchedulesRequest {
+        workspace_id: "default".to_owned(),
+        now: "2026-05-17T08:00:00Z".to_owned(),
+        limit: 10,
+    };
+
+    let rendered = reply.preview.expect("preview");
+    assert_eq!(rendered.reason_code, "schedule.preview.ready");
+    assert_eq!(rendered.side_effects, "none");
+    assert_eq!(rendered.missed_run_policy, "RUN_LATEST_ONLY");
+    assert_eq!(rendered.retry_policy, "DEGRADE_AFTER_LIMIT");
+    assert_eq!(rendered.upcoming_due_at.len(), 3);
+    assert_eq!(upcoming.previews[0].redaction_marker, "names_only");
+    assert!(approve_reply.intent.is_none());
+    assert!(reject_reply.intent.is_none());
 }
 
 #[test]

@@ -552,6 +552,10 @@ pub(crate) enum StewardshipCommand {
         #[command(subcommand)]
         command: TriggerCommand,
     },
+    Schedule {
+        #[command(subcommand)]
+        command: ScheduleCommand,
+    },
     ScheduledAutomation {
         #[command(subcommand)]
         command: ScheduledAutomationCommand,
@@ -788,6 +792,64 @@ pub(crate) enum TriggerCommand {
 }
 
 #[derive(Debug, Subcommand)]
+pub(crate) enum ScheduleCommand {
+    Preview {
+        schedule_intent_id: String,
+        #[arg(long)]
+        now: String,
+    },
+    Inspect {
+        schedule_intent_id: String,
+    },
+    List {
+        #[arg(long, default_value = "default")]
+        workspace: String,
+        #[arg(long)]
+        state: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Upcoming {
+        #[arg(long, default_value = "default")]
+        workspace: String,
+        #[arg(long)]
+        now: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Approve {
+        schedule_intent_id: String,
+        #[arg(long, default_value = "approved from cli")]
+        reason: String,
+    },
+    Reject {
+        schedule_intent_id: String,
+        #[arg(long, default_value = "rejected from cli")]
+        reason: String,
+    },
+    Activate {
+        schedule_intent_id: String,
+        #[arg(long, default_value = "activated from cli")]
+        reason: String,
+    },
+    Pause {
+        watch_trigger_id: String,
+        #[arg(long, default_value = "paused from cli")]
+        reason: String,
+    },
+    Resume {
+        watch_trigger_id: String,
+        #[arg(long, default_value = "resumed from cli")]
+        reason: String,
+    },
+    Cancel {
+        watch_trigger_id: String,
+        #[arg(long, default_value = "canceled from cli")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 pub(crate) enum ScheduledAutomationCommand {
     Tick {
         #[arg(long, default_value = "default")]
@@ -816,9 +878,9 @@ mod tests {
     use super::{
         AutonomyCommand, AutonomyLevelCommand, ChannelCommand, ChannelResetCommand, Cli, Command,
         DelegationCommand, ExecutableSourceCommand, LearningIntentCommand, McpCommand,
-        ProfileCommand, RegistryCommand, ScheduledAutomationCommand, SkillCandidateCommand,
-        SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand, StewardshipGoalCommand,
-        TaskGraphCommand, TaskGraphPlanCommand,
+        ProfileCommand, RegistryCommand, ScheduleCommand, ScheduledAutomationCommand,
+        SkillCandidateCommand, SkillLifecycleCommand, SkillPackageCommand, StewardshipCommand,
+        StewardshipGoalCommand, TaskGraphCommand, TaskGraphPlanCommand,
     };
     use clap::Parser;
 
@@ -890,13 +952,7 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = Cli::parse_from([
-            "zen-agent-cli",
-            "task-graph",
-            "plan",
-            "approve",
-            "plan-1",
-        ]);
+        let cli = Cli::parse_from(["zen-agent-cli", "task-graph", "plan", "approve", "plan-1"]);
         assert!(matches!(
             cli.command,
             Command::TaskGraph {
@@ -1492,6 +1548,86 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn cli_parser_accepts_schedule_commands() {
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "stewardship",
+            "schedule",
+            "preview",
+            "sched-1",
+            "--now",
+            "2026-05-17T08:00:00Z",
+        ]);
+        match cli.command {
+            Command::Stewardship {
+                command:
+                    StewardshipCommand::Schedule {
+                        command:
+                            ScheduleCommand::Preview {
+                                schedule_intent_id,
+                                now,
+                            },
+                    },
+            } => {
+                assert_eq!(schedule_intent_id, "sched-1");
+                assert_eq!(now, "2026-05-17T08:00:00Z");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::parse_from([
+            "zen-agent-cli",
+            "stewardship",
+            "schedule",
+            "upcoming",
+            "--workspace",
+            "default",
+            "--now",
+            "2026-05-17T08:00:00Z",
+            "--limit",
+            "5",
+        ]);
+        match cli.command {
+            Command::Stewardship {
+                command:
+                    StewardshipCommand::Schedule {
+                        command:
+                            ScheduleCommand::Upcoming {
+                                workspace,
+                                now,
+                                limit,
+                            },
+                    },
+            } => {
+                assert_eq!(workspace, "default");
+                assert_eq!(now, "2026-05-17T08:00:00Z");
+                assert_eq!(limit, 5);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        for args in [
+            ["stewardship", "schedule", "inspect", "sched-1"].as_slice(),
+            ["stewardship", "schedule", "list"].as_slice(),
+            ["stewardship", "schedule", "approve", "sched-1"].as_slice(),
+            ["stewardship", "schedule", "reject", "sched-1"].as_slice(),
+            ["stewardship", "schedule", "activate", "sched-1"].as_slice(),
+            ["stewardship", "schedule", "pause", "trigger-1"].as_slice(),
+            ["stewardship", "schedule", "resume", "trigger-1"].as_slice(),
+            ["stewardship", "schedule", "cancel", "trigger-1"].as_slice(),
+        ] {
+            let mut full = vec!["zen-agent-cli"];
+            full.extend_from_slice(args);
+            assert!(matches!(
+                Cli::parse_from(full).command,
+                Command::Stewardship {
+                    command: StewardshipCommand::Schedule { .. }
+                }
+            ));
+        }
     }
 
     #[test]
@@ -2371,6 +2507,142 @@ async fn run_cli(cli: Cli) -> Result<()> {
                         "{}",
                         zen_agent_cli::run_trigger_resume_command(endpoint, follow_up_id, reason)
                             .await?
+                    );
+                }
+            },
+            StewardshipCommand::Schedule { command } => match command {
+                ScheduleCommand::Preview {
+                    schedule_intent_id,
+                    now,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_preview_command(
+                            endpoint,
+                            schedule_intent_id,
+                            now,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Inspect { schedule_intent_id } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_intent_inspect_command(
+                            endpoint,
+                            schedule_intent_id,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::List {
+                    workspace,
+                    state,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_intent_list_command(
+                            endpoint, workspace, state, limit,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Upcoming {
+                    workspace,
+                    now,
+                    limit,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_upcoming_command(
+                            endpoint, workspace, now, limit,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Approve {
+                    schedule_intent_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_approve_command(
+                            endpoint,
+                            schedule_intent_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Reject {
+                    schedule_intent_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_reject_command(
+                            endpoint,
+                            schedule_intent_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Activate {
+                    schedule_intent_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_activate_command(
+                            endpoint,
+                            schedule_intent_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Pause {
+                    watch_trigger_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_pause_command(
+                            endpoint,
+                            watch_trigger_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Resume {
+                    watch_trigger_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_resume_command(
+                            endpoint,
+                            watch_trigger_id,
+                            reason,
+                        )
+                        .await?
+                    );
+                }
+                ScheduleCommand::Cancel {
+                    watch_trigger_id,
+                    reason,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_schedule_cancel_command(
+                            endpoint,
+                            watch_trigger_id,
+                            reason,
+                        )
+                        .await?
                     );
                 }
             },

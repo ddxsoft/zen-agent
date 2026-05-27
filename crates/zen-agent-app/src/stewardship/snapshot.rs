@@ -1,7 +1,8 @@
 use anyhow::Result;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zen_agent_domain::{
-    FollowUpTask, GoalMemoryLink, ScheduledAutomationRun, StewardshipGoal, WatchTrigger,
+    FollowUpTask, GoalMemoryLink, ScheduleIntent, ScheduleRunPreview, ScheduledAutomationRun,
+    StewardshipGoal, WatchTrigger,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +94,7 @@ pub struct ScheduledAutomationRunSnapshot {
     pub audit_event_id: String,
     pub blocked_reason: String,
     pub degraded_reason: String,
+    pub graph_evidence_pointer: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -186,6 +188,33 @@ pub struct ScheduledAutomationTickResult {
     pub tool_executed_count: usize,
     pub blocked_count: usize,
     pub degraded_count: usize,
+    pub deduped_count: usize,
+    pub missed_count: usize,
+    pub retry_scheduled_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleRunPreviewSnapshot {
+    pub schedule_intent_id: String,
+    pub watch_trigger_id: Option<String>,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub upcoming_due_at: Vec<String>,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: Option<String>,
+    pub missed_run_policy: String,
+    pub missed_run_outcome: String,
+    pub retry_policy: String,
+    pub retry_posture: String,
+    pub reason_code: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub side_effects: String,
+    pub redaction_marker: String,
 }
 
 impl ScheduledAutomationTickResult {
@@ -199,6 +228,9 @@ impl ScheduledAutomationTickResult {
             tool_executed_count: 0,
             blocked_count: 0,
             degraded_count: 0,
+            deduped_count: 0,
+            missed_count: 0,
+            retry_scheduled_count: 0,
         }
     }
 
@@ -286,6 +318,46 @@ pub struct ParsedScheduleIntent {
     pub state: String,
     pub review_note: String,
     pub ambiguous_reason: String,
+}
+
+pub(crate) fn build_schedule_intent_snapshot(
+    intent: ScheduleIntent,
+) -> Result<ScheduleIntentSnapshot> {
+    build_schedule_intent_snapshot_with_trigger_state(intent, false)
+}
+
+pub(crate) fn build_schedule_intent_snapshot_with_trigger_state(
+    intent: ScheduleIntent,
+    watch_trigger_created: bool,
+) -> Result<ScheduleIntentSnapshot> {
+    Ok(ScheduleIntentSnapshot {
+        schedule_intent_id: intent.schedule_intent_id.0.to_string(),
+        workspace_id: intent.workspace_id,
+        goal_id: intent
+            .goal_id
+            .map(|goal_id| goal_id.0.to_string())
+            .unwrap_or_default(),
+        goal_proposal: intent.goal_proposal,
+        action_summary: intent.action_summary,
+        recurrence_kind: intent.recurrence.kind().to_owned(),
+        recurrence_summary: intent.recurrence.summary(),
+        timezone: intent.timezone,
+        next_due_at: format_rfc3339(intent.next_due_at)?,
+        target_action: intent.target_action.as_str().to_owned(),
+        target_channel_id: intent.target_channel_id.unwrap_or_default(),
+        allowed_tools: intent.allowed_tools,
+        required_autonomy_level: intent.required_autonomy_level.as_str().to_owned(),
+        source_text: intent.source_text,
+        prompt_guard_verdict: intent.prompt_guard_verdict,
+        state: intent.state.as_str().to_owned(),
+        review_state: intent.review_state.as_str().to_owned(),
+        review_note: intent.review_note,
+        blocked_reason: intent.blocked_reason,
+        cancel_reason: intent.cancel_reason,
+        watch_trigger_created,
+        created_at: format_rfc3339(intent.created_at)?,
+        updated_at: format_rfc3339(intent.updated_at)?,
+    })
 }
 
 pub(crate) fn build_stewardship_goal_snapshot(
@@ -382,6 +454,7 @@ pub fn build_scheduled_automation_run_snapshot(
         trigger_run_count: run.trigger_run_count,
         kind: run.kind.as_str().to_owned(),
         state: run.state.as_str().to_owned(),
+        graph_evidence_pointer: format!("SCHEDULED_GRAPH_HANDOFF:{}", run.dedupe_key),
         dedupe_key: run.dedupe_key,
         action_summary: run.action_summary,
         autonomy_level: run.autonomy_level,
@@ -398,6 +471,42 @@ pub fn build_scheduled_automation_run_snapshot(
         degraded_reason: run.degraded_reason,
         created_at: format_rfc3339(run.created_at)?,
         updated_at: format_rfc3339(run.updated_at)?,
+    })
+}
+
+pub(crate) fn build_schedule_run_preview_snapshot(
+    preview: ScheduleRunPreview,
+) -> Result<ScheduleRunPreviewSnapshot> {
+    Ok(ScheduleRunPreviewSnapshot {
+        schedule_intent_id: preview.schedule_intent_id.0.to_string(),
+        watch_trigger_id: preview.watch_trigger_id.map(|id| id.0.to_string()),
+        workspace_id: preview.workspace_id,
+        goal_id: preview
+            .goal_id
+            .map(|id| id.0.to_string())
+            .unwrap_or_default(),
+        action_summary: preview.action_summary,
+        recurrence_summary: preview.recurrence_summary,
+        timezone: preview.timezone,
+        next_due_at: format_rfc3339(preview.next_due_at)?,
+        upcoming_due_at: preview
+            .upcoming_due_at
+            .into_iter()
+            .map(format_rfc3339)
+            .collect::<Result<Vec<_>>>()?,
+        scheduler_gate_policy: preview.scheduler_gate_policy.as_str().to_owned(),
+        scheduler_gate_reason: preview
+            .scheduler_gate_reason
+            .map(|reason| reason.as_str().to_owned()),
+        missed_run_policy: preview.missed_run_policy.as_str().to_owned(),
+        missed_run_outcome: preview.missed_run_outcome,
+        retry_policy: preview.retry_policy.as_str().to_owned(),
+        retry_posture: preview.retry_posture,
+        reason_code: preview.reason_code.as_str().to_owned(),
+        blocked_reason: preview.blocked_reason,
+        degraded_reason: preview.degraded_reason,
+        side_effects: preview.side_effects,
+        redaction_marker: preview.redaction_marker,
     })
 }
 

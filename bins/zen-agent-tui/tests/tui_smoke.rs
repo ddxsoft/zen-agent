@@ -40,6 +40,105 @@ fn task_graph_diagnostics_render_service_owned_counts() {
     assert!(rendered.contains("Task Graph"));
     assert!(rendered.contains("child_failed"));
 }
+
+#[test]
+fn tui_renders_schedule_preview_queue() {
+    let previews = vec![
+        schedule_preview_fixture("sched-1", "trigger-1", "2026-05-18T09:00:00Z"),
+        schedule_preview_fixture("sched-2", "", "2026-05-18T10:00:00Z"),
+    ];
+
+    let rendered = zen_agent_tui::ui::render_schedule_preview_queue_to_string(&previews, 180, 18);
+
+    assert!(rendered.contains("sched-1"));
+    assert!(rendered.contains("2026-05-18T09:00:00Z"));
+    assert!(rendered.contains("gate=NORMAL"));
+    assert!(rendered.contains("gate_reason=none"));
+    assert!(rendered.contains("missed_run_policy: RUN_LATEST_ONLY"));
+    assert!(rendered.contains("retry_policy: DEGRADE_AFTER_LIMIT"));
+    assert!(rendered.contains("retry_posture=no retry scheduled in preview"));
+    assert!(rendered.contains("blocked=none"));
+    assert!(rendered.contains("degraded=none"));
+    assert!(rendered.contains("side_effects: none"));
+    assert!(rendered.contains("redaction_marker: names_only"));
+}
+
+#[test]
+fn tui_renders_scheduled_automation_run_diagnostics() {
+    let runs = vec![zen_agent_tui::client::ScheduledAutomationRunSnapshot {
+        scheduled_automation_run_id: "run-1".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        watch_trigger_id: "trigger-1".to_owned(),
+        kind: "OBSERVE_ONLY".to_owned(),
+        state: "OBSERVED".to_owned(),
+        dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
+            .to_owned(),
+    }];
+    let tick = zen_agent_tui::client::ScheduledAutomationTickResult {
+        deduped_count: 1,
+        missed_count: 2,
+        retry_scheduled_count: 3,
+    };
+
+    let rendered = zen_agent_tui::ui::render_scheduled_automation_run_diagnostics_for_test(
+        &runs,
+        Some(&tick),
+        180,
+        12,
+    );
+
+    assert!(rendered.contains("run-1"));
+    assert!(rendered.contains("state=OBSERVED"));
+    assert!(rendered.contains("kind=OBSERVE_ONLY"));
+    assert!(rendered.contains("dedupe_key=WATCH_TRIGGER:trigger-1:RUN:1"));
+    assert!(rendered.contains("gate=NORMAL"));
+    assert!(rendered.contains("gate_reason=none"));
+    assert!(rendered.contains("blocked=none"));
+    assert!(rendered.contains("degraded=none"));
+    assert!(rendered.contains("graph_evidence_pointer=SCHEDULED_GRAPH_HANDOFF:"));
+    assert!(rendered.contains("deduped_count=1"));
+    assert!(rendered.contains("missed_count=2"));
+    assert!(rendered.contains("retry_scheduled_count=3"));
+}
+
+fn schedule_preview_fixture(
+    schedule_intent_id: &str,
+    watch_trigger_id: &str,
+    next_due_at: &str,
+) -> zen_agent_tui::client::ScheduleRunPreviewSnapshot {
+    zen_agent_tui::client::ScheduleRunPreviewSnapshot {
+        schedule_intent_id: schedule_intent_id.to_owned(),
+        watch_trigger_id: watch_trigger_id.to_owned(),
+        workspace_id: "default".to_owned(),
+        goal_id: "goal-1".to_owned(),
+        action_summary: "daily report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: next_due_at.to_owned(),
+        upcoming_due_at: vec![
+            next_due_at.to_owned(),
+            "2026-05-19T09:00:00Z".to_owned(),
+            "2026-05-20T09:00:00Z".to_owned(),
+        ],
+        scheduler_gate_policy: "NORMAL".to_owned(),
+        scheduler_gate_reason: String::new(),
+        missed_run_policy: "RUN_LATEST_ONLY".to_owned(),
+        missed_run_outcome: "no missed run".to_owned(),
+        retry_policy: "DEGRADE_AFTER_LIMIT".to_owned(),
+        retry_posture: "no retry scheduled in preview".to_owned(),
+        reason_code: "schedule.preview.ready".to_owned(),
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        side_effects: "none".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    }
+}
+
 use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;

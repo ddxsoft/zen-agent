@@ -1303,6 +1303,64 @@ pub fn format_schedule_intents(intents: &[client::ScheduleIntentSnapshot]) -> St
         + "\n"
 }
 
+pub fn format_schedule_preview(preview: &client::ScheduleRunPreviewSnapshot) -> String {
+    format!(
+        concat!(
+            "schedule_intent_id: {schedule_intent_id}\n",
+            "watch_trigger_id: {watch_trigger_id}\n",
+            "workspace_id: {workspace_id}\n",
+            "goal_id: {goal_id}\n",
+            "action_summary: {action_summary}\n",
+            "recurrence_summary: {recurrence_summary}\n",
+            "timezone: {timezone}\n",
+            "next_due_at: {next_due_at}\n",
+            "upcoming_due_at: {upcoming_due_at}\n",
+            "scheduler_gate_policy: {scheduler_gate_policy}\n",
+            "scheduler_gate_reason: {scheduler_gate_reason}\n",
+            "missed_run_policy: {missed_run_policy}\n",
+            "missed_run_outcome: {missed_run_outcome}\n",
+            "retry_policy: {retry_policy}\n",
+            "retry_posture: {retry_posture}\n",
+            "reason_code: {reason_code}\n",
+            "blocked_reason: {blocked_reason}\n",
+            "degraded_reason: {degraded_reason}\n",
+            "side_effects: {side_effects}\n",
+            "redaction_marker: {redaction_marker}\n"
+        ),
+        schedule_intent_id = preview.schedule_intent_id,
+        watch_trigger_id = preview.watch_trigger_id,
+        workspace_id = preview.workspace_id,
+        goal_id = preview.goal_id,
+        action_summary = preview.action_summary,
+        recurrence_summary = preview.recurrence_summary,
+        timezone = preview.timezone,
+        next_due_at = preview.next_due_at,
+        upcoming_due_at = preview.upcoming_due_at.join(","),
+        scheduler_gate_policy = preview.scheduler_gate_policy,
+        scheduler_gate_reason = preview.scheduler_gate_reason,
+        missed_run_policy = preview.missed_run_policy,
+        missed_run_outcome = preview.missed_run_outcome,
+        retry_policy = preview.retry_policy,
+        retry_posture = preview.retry_posture,
+        reason_code = preview.reason_code,
+        blocked_reason = preview.blocked_reason,
+        degraded_reason = preview.degraded_reason,
+        side_effects = preview.side_effects,
+        redaction_marker = preview.redaction_marker,
+    )
+}
+
+pub fn format_schedule_previews(previews: &[client::ScheduleRunPreviewSnapshot]) -> String {
+    if previews.is_empty() {
+        return "schedule previews: none\n".to_owned();
+    }
+    previews
+        .iter()
+        .map(format_schedule_preview)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn format_goal_memory_links(links: &[client::GoalMemoryLinkSnapshot]) -> String {
     links
         .iter()
@@ -1344,7 +1402,8 @@ pub fn format_scheduled_automation_runs(runs: &[client::ScheduledAutomationRunSn
                     "tool_call_id: {tool}\n",
                     "approval_request_id: {approval}\n",
                     "blocked_reason: {blocked}\n",
-                    "degraded_reason: {degraded}\n"
+                    "degraded_reason: {degraded}\n",
+                    "graph_evidence_pointer: {graph_evidence_pointer}\n"
                 ),
                 id = run.scheduled_automation_run_id,
                 goal_id = run.goal_id,
@@ -1357,6 +1416,7 @@ pub fn format_scheduled_automation_runs(runs: &[client::ScheduledAutomationRunSn
                 approval = run.approval_request_id,
                 blocked = run.blocked_reason,
                 degraded = run.degraded_reason,
+                graph_evidence_pointer = run.graph_evidence_pointer,
             )
         })
         .collect::<Vec<_>>()
@@ -1375,7 +1435,10 @@ pub fn format_scheduled_automation_tick_result(
             "delivery_queued_count: {deliveries}\n",
             "tool_executed_count: {tools}\n",
             "blocked_count: {blocked}\n",
-            "degraded_count: {degraded}\n"
+            "degraded_count: {degraded}\n",
+            "deduped_count: {deduped}\n",
+            "missed_count: {missed}\n",
+            "retry_scheduled_count: {retry_scheduled}\n"
         ),
         inspected = result.inspected_count,
         observed = result.observed_count,
@@ -1385,6 +1448,9 @@ pub fn format_scheduled_automation_tick_result(
         tools = result.tool_executed_count,
         blocked = result.blocked_count,
         degraded = result.degraded_count,
+        deduped = result.deduped_count,
+        missed = result.missed_count,
+        retry_scheduled = result.retry_scheduled_count,
     )
 }
 
@@ -2906,6 +2972,93 @@ pub async fn run_schedule_intent_cancel_command(
         .unwrap_or_default())
 }
 
+pub async fn run_schedule_preview_command(
+    endpoint: String,
+    schedule_intent_id: String,
+    now: String,
+) -> Result<String> {
+    let preview = client::preview_schedule(endpoint, schedule_intent_id, now).await?;
+    Ok(preview
+        .map(|preview| format_schedule_preview(&preview))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_upcoming_command(
+    endpoint: String,
+    workspace_id: String,
+    now: String,
+    limit: usize,
+) -> Result<String> {
+    let previews = client::list_upcoming_schedules(endpoint, workspace_id, now, limit).await?;
+    Ok(format_schedule_previews(&previews))
+}
+
+pub async fn run_schedule_approve_command(
+    endpoint: String,
+    schedule_intent_id: String,
+    reason: String,
+) -> Result<String> {
+    let intent = client::approve_schedule_intent(endpoint, schedule_intent_id, reason).await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_reject_command(
+    endpoint: String,
+    schedule_intent_id: String,
+    reason: String,
+) -> Result<String> {
+    let intent = client::reject_schedule_intent(endpoint, schedule_intent_id, reason).await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_activate_command(
+    endpoint: String,
+    schedule_intent_id: String,
+    reason: String,
+) -> Result<String> {
+    let intent = client::activate_schedule_intent(endpoint, schedule_intent_id, reason).await?;
+    Ok(intent
+        .map(|intent| format_schedule_intents(&[intent]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_pause_command(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<String> {
+    let trigger = client::pause_recurring_trigger(endpoint, watch_trigger_id, reason).await?;
+    Ok(trigger
+        .map(|trigger| format_watch_triggers(&[trigger]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_resume_command(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<String> {
+    let trigger = client::resume_recurring_trigger(endpoint, watch_trigger_id, reason).await?;
+    Ok(trigger
+        .map(|trigger| format_watch_triggers(&[trigger]))
+        .unwrap_or_default())
+}
+
+pub async fn run_schedule_cancel_command(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<String> {
+    let trigger = client::cancel_recurring_trigger(endpoint, watch_trigger_id, reason).await?;
+    Ok(trigger
+        .map(|trigger| format_watch_triggers(&[trigger]))
+        .unwrap_or_default())
+}
+
 pub async fn run_trigger_tick_command(endpoint: String, limit: usize) -> Result<String> {
     let evaluated = client::evaluate_follow_up_triggers(endpoint, limit).await?;
     Ok(format!(
@@ -3967,7 +4120,9 @@ pub fn format_delegated_task_plan(plan: &client::DelegatedTaskPlanSnapshot) -> S
         scope_sandbox = scope
             .map(|scope| scope.sandbox_capabilities.join(","))
             .unwrap_or_default(),
-        scope_budget_cap_units = scope.map(|scope| scope.budget_cap_units).unwrap_or_default(),
+        scope_budget_cap_units = scope
+            .map(|scope| scope.budget_cap_units)
+            .unwrap_or_default(),
         scope_approval_posture = scope
             .map(|scope| scope.approval_posture.as_str())
             .unwrap_or(""),

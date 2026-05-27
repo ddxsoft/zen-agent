@@ -13,25 +13,25 @@ use zen_agent_proto::control::{
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
-    ActivateSkillVersionRequest,
+    ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
     AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
     ApprovalRequestSnapshot as ProtoApprovalRequestSnapshot, ApproveChannelBindingRequest,
-    ApproveRemoteRegistryReviewRequest,
+    ApproveRemoteRegistryReviewRequest, ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
     BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
-    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest,
-    CancelFollowUpRequest, CancelScheduleIntentRequest, CancelTaskGraphRequest, CancelTaskRequest,
-    ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
+    BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest, CancelFollowUpRequest,
+    CancelRecurringTriggerRequest, CancelScheduleIntentRequest, CancelTaskGraphRequest,
+    CancelTaskRequest, ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
     ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
     CompatibilityEntry as ProtoCompatibilityEntry, CreateDelegatedTaskPlanRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
-    CreateWatchTriggerRequest,
-    DecideAutonomyRequest, DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
+    CreateWatchTriggerRequest, DecideAutonomyRequest,
+    DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
     DraftFollowUpResumeSnapshot as ProtoDraftFollowUpResumeSnapshot, DraftResumeFollowUpRequest,
@@ -47,10 +47,9 @@ use zen_agent_proto::control::{
     GetReadinessRequest, GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
     GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
-    GetVersionRequest,
-    GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot, GrantDelegationScopeRequest,
-    HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
-    InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
+    GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
+    GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
+    ImportSkillPackageRequest, InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
@@ -66,8 +65,9 @@ use zen_agent_proto::control::{
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
     ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
     ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
-    ListTaskGraphsRequest, ListTasksRequest, ListWatchTriggersRequest,
-    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot, ManualResumeFollowUpRequest,
+    ListTaskGraphsRequest, ListTasksRequest, ListUpcomingSchedulesRequest,
+    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
@@ -76,14 +76,16 @@ use zen_agent_proto::control::{
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor as ProtoModelDescriptor, PollChannelTransportReply,
-    PollChannelTransportRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ModelDescriptor as ProtoModelDescriptor, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleRequest,
+    ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadRequest,
     RefreshRemoteRegistryRequest, RejectChannelBindingRequest, RejectRemoteRegistryReviewRequest,
+    RejectScheduleIntentRequest,
     RememberedApprovalDecisionSnapshot as ProtoRememberedApprovalDecisionSnapshot,
     RemoteCatalogEntryOperatorSnapshot as ProtoRemoteCatalogEntryOperatorSnapshot,
     RemoteRegistryInstallReviewSnapshot as ProtoRemoteRegistryInstallReviewSnapshot,
@@ -91,12 +93,13 @@ use zen_agent_proto::control::{
     RemoteRegistrySourceOperatorSnapshot as ProtoRemoteRegistrySourceOperatorSnapshot,
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     ResetChannelBindingRequest, ResetProfileFactsRequest, RespondApprovalRequest,
-    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, RetireSkillRegistryEntryRequest,
-    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateRequest, RevokeDelegationScopeRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerRequest, ResumeSessionRequest,
+    RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
     SetChannelEnabledRequest, SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest,
     SetSkillPackageStateRequest, SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
@@ -1380,6 +1383,30 @@ pub struct ScheduleIntentSnapshot {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScheduleRunPreviewSnapshot {
+    pub schedule_intent_id: String,
+    pub watch_trigger_id: String,
+    pub workspace_id: String,
+    pub goal_id: String,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: String,
+    pub upcoming_due_at: Vec<String>,
+    pub scheduler_gate_policy: String,
+    pub scheduler_gate_reason: String,
+    pub missed_run_policy: String,
+    pub missed_run_outcome: String,
+    pub retry_policy: String,
+    pub retry_posture: String,
+    pub reason_code: String,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub side_effects: String,
+    pub redaction_marker: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalMemoryLinkSnapshot {
     pub goal_memory_link_id: String,
@@ -1414,6 +1441,7 @@ pub struct ScheduledAutomationRunSnapshot {
     pub audit_event_id: String,
     pub blocked_reason: String,
     pub degraded_reason: String,
+    pub graph_evidence_pointer: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1428,6 +1456,9 @@ pub struct ScheduledAutomationTickResult {
     pub tool_executed_count: u64,
     pub blocked_count: u64,
     pub degraded_count: u64,
+    pub deduped_count: u64,
+    pub missed_count: u64,
+    pub retry_scheduled_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2987,6 +3018,140 @@ pub async fn cancel_schedule_intent(
     Ok(reply.intent.map(map_schedule_intent_snapshot))
 }
 
+pub async fn preview_schedule(
+    endpoint: String,
+    schedule_intent_id: String,
+    now: String,
+) -> Result<Option<ScheduleRunPreviewSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .preview_schedule(PreviewScheduleRequest {
+            schedule_intent_id,
+            now,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.preview.map(map_schedule_run_preview_snapshot))
+}
+
+pub async fn approve_schedule_intent(
+    endpoint: String,
+    schedule_intent_id: String,
+    review_note: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .approve_schedule_intent(ApproveScheduleIntentRequest {
+            schedule_intent_id,
+            review_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
+}
+
+pub async fn reject_schedule_intent(
+    endpoint: String,
+    schedule_intent_id: String,
+    review_note: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .reject_schedule_intent(RejectScheduleIntentRequest {
+            schedule_intent_id,
+            review_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
+}
+
+pub async fn activate_schedule_intent(
+    endpoint: String,
+    schedule_intent_id: String,
+    operator_note: String,
+) -> Result<Option<ScheduleIntentSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .activate_schedule_intent(ActivateScheduleIntentRequest {
+            schedule_intent_id,
+            operator_note,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.intent.map(map_schedule_intent_snapshot))
+}
+
+pub async fn pause_recurring_trigger(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<Option<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .pause_recurring_trigger(PauseRecurringTriggerRequest {
+            watch_trigger_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.trigger.map(map_watch_trigger_snapshot))
+}
+
+pub async fn resume_recurring_trigger(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<Option<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .resume_recurring_trigger(ResumeRecurringTriggerRequest {
+            watch_trigger_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.trigger.map(map_watch_trigger_snapshot))
+}
+
+pub async fn cancel_recurring_trigger(
+    endpoint: String,
+    watch_trigger_id: String,
+    reason: String,
+) -> Result<Option<WatchTriggerSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .cancel_recurring_trigger(CancelRecurringTriggerRequest {
+            watch_trigger_id,
+            reason,
+        })
+        .await?
+        .into_inner();
+    Ok(reply.trigger.map(map_watch_trigger_snapshot))
+}
+
+pub async fn list_upcoming_schedules(
+    endpoint: String,
+    workspace_id: String,
+    now: String,
+    limit: usize,
+) -> Result<Vec<ScheduleRunPreviewSnapshot>> {
+    let mut stewardship = StewardshipControlClient::connect(endpoint).await?;
+    let reply = stewardship
+        .list_upcoming_schedules(ListUpcomingSchedulesRequest {
+            workspace_id,
+            now,
+            limit: limit as u32,
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .previews
+        .into_iter()
+        .map(map_schedule_run_preview_snapshot)
+        .collect())
+}
+
 pub async fn evaluate_follow_up_triggers(
     endpoint: String,
     limit: usize,
@@ -3026,6 +3191,9 @@ pub async fn execute_scheduled_automation_runs(
         tool_executed_count: reply.tool_executed_count,
         blocked_count: reply.blocked_count,
         degraded_count: reply.degraded_count,
+        deduped_count: reply.deduped_count,
+        missed_count: reply.missed_count,
+        retry_scheduled_count: reply.retry_scheduled_count,
     })
 }
 
@@ -4150,7 +4318,9 @@ pub async fn resume_parent_from_task_graph(
         })
         .await?
         .into_inner();
-    Ok(reply.projection.map(map_task_graph_resume_projection_snapshot))
+    Ok(reply
+        .projection
+        .map(map_task_graph_resume_projection_snapshot))
 }
 
 fn map_channel_prompt_evidence_snapshot(
@@ -4720,6 +4890,33 @@ fn map_schedule_intent_snapshot(intent: ProtoScheduleIntentSnapshot) -> Schedule
         watch_trigger_created: intent.watch_trigger_created,
         created_at: intent.created_at,
         updated_at: intent.updated_at,
+    }
+}
+
+fn map_schedule_run_preview_snapshot(
+    preview: ProtoScheduleRunPreviewSnapshot,
+) -> ScheduleRunPreviewSnapshot {
+    ScheduleRunPreviewSnapshot {
+        schedule_intent_id: preview.schedule_intent_id,
+        watch_trigger_id: preview.watch_trigger_id,
+        workspace_id: preview.workspace_id,
+        goal_id: preview.goal_id,
+        action_summary: preview.action_summary,
+        recurrence_summary: preview.recurrence_summary,
+        timezone: preview.timezone,
+        next_due_at: preview.next_due_at,
+        upcoming_due_at: preview.upcoming_due_at,
+        scheduler_gate_policy: preview.scheduler_gate_policy,
+        scheduler_gate_reason: preview.scheduler_gate_reason,
+        missed_run_policy: preview.missed_run_policy,
+        missed_run_outcome: preview.missed_run_outcome,
+        retry_policy: preview.retry_policy,
+        retry_posture: preview.retry_posture,
+        reason_code: preview.reason_code,
+        blocked_reason: preview.blocked_reason,
+        degraded_reason: preview.degraded_reason,
+        side_effects: preview.side_effects,
+        redaction_marker: preview.redaction_marker,
     }
 }
 
@@ -5376,6 +5573,7 @@ fn map_scheduled_automation_run_snapshot(
         audit_event_id: run.audit_event_id,
         blocked_reason: run.blocked_reason,
         degraded_reason: run.degraded_reason,
+        graph_evidence_pointer: run.graph_evidence_pointer,
         created_at: run.created_at,
         updated_at: run.updated_at,
     }
