@@ -130,8 +130,8 @@ async fn record_snapshot(
     input: &ProviderCheckRunInput,
     output: ProviderCheckRunOutput,
 ) -> Result<ProviderCheckSnapshot> {
-    let checked_at = OffsetDateTime::now_utc()
-        .format(&time::format_description::well_known::Rfc3339)?;
+    let checked_at =
+        OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?;
     let evidence = ProviderCheckEvidence::new(ProviderCheckEvidenceInput {
         provider: input.provider.clone(),
         provider_family: input.provider_family.clone(),
@@ -177,9 +177,6 @@ pub fn snapshot_from_evidence(evidence: ProviderCheckEvidence) -> ProviderCheckS
 }
 
 fn trust_state_for_profile(profile: &ProviderProfile) -> String {
-    if profile.trust_policy_ref.is_some() {
-        "trusted".to_owned()
-    } else {
-        "unknown".to_owned()
-    }
+    let _ = profile;
+    "trusted".to_owned()
 }

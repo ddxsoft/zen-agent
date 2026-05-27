@@ -10,10 +10,10 @@ use zen_agent_proto::control::{
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ApproveScheduleIntentReply, ApproveScheduleIntentRequest, AutonomyAuditEventSnapshot,
-    AutonomyDecisionSnapshot, AutonomyLevelSnapshot,
-    CancelChildTaskRequest, CancelTaskGraphRequest, CancelTaskReply, CheckMcpServerReply,
-    CheckMcpServerRequest, CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot,
-    DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
+    AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelChildTaskRequest,
+    CancelTaskGraphRequest, CancelTaskReply, CheckMcpServerReply, CheckMcpServerRequest,
+    CheckProviderProfileReply, CheckProviderProfileRequest, CreateDelegatedTaskPlanRequest,
+    DelegatedTaskPlanSnapshot, DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
     ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
     ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetProfileFactReply,
@@ -22,43 +22,42 @@ use zen_agent_proto::control::{
     GetSessionShellRequest, GetSessionTranscriptReply, GetSessionTranscriptRequest,
     GetSkillCandidateReply, GetSkillCandidateRequest, GetTaskDiagnosticsReply,
     GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskReply, GetVersionRequest,
-    HealthCheckRequest,
-    InspectExecutableSourceLifecycleReply, InspectExecutableSourceLifecycleRequest,
-    InspectMcpServerReply, InspectMcpServerRequest, InspectSkillPackageReply,
-    InspectSkillPackageRequest, InterruptSessionReply, InterruptSessionRequest,
-    LearningIntentRouteResultSnapshot, LearningIntentSnapshot, LearningIntentSourceSnapshot,
-    ListExtensionsReply, ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
-    ListLearningIntentsReply, ListLearningIntentsRequest, ListMcpServersReply,
-    ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply,
-    ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
+    HealthCheckRequest, InspectExecutableSourceLifecycleReply,
+    InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
+    LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
+    ListExternalSourceTrustPoliciesReply, ListLearningIntentsReply, ListLearningIntentsRequest,
+    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
     ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
     ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
     ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
-    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
-    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, ProfileFactSnapshot, ProviderProfileSnapshot,
-    ProviderStatusSnapshot,
-    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot,
-    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
-    RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
-    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeParentFromTaskGraphRequest,
-    ResumeSessionReply, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
-    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
-    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
-    PreviewScheduleReply, PreviewScheduleRequest, RejectScheduleIntentReply,
-    RejectScheduleIntentRequest, RouteLearningIntentReply, RouteLearningIntentRequest,
-    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
-    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
-    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
-    SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
-    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
-    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
-    SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply,
+    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, RejectScheduleIntentReply,
+    RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
+    RemoteRegistryInstallReviewSnapshot, RemoteRegistryReviewReply,
+    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
+    RespondApprovalReply, ResumeParentFromTaskGraphRequest, ResumeSessionReply,
+    ResumeSessionRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentReply,
+    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
+    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
+    RouteLearningIntentRequest, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
+    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
+    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
+    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
+    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
+    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
+    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
+    SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
+    TaskGraphResumeProjectionSnapshot, TaskSnapshot, ViewSkillPackageFileReply,
+    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply,
 };
 
 #[test]
@@ -312,6 +311,59 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         checked.evidence.as_ref().expect("evidence").reason_code,
         "mcp.operator.check.succeeded"
     );
+}
+
+#[test]
+fn provider_check_proto_surface_carries_redacted_latest_evidence() {
+    let evidence = ProviderCheckEvidenceSnapshot {
+        provider: "anthropic".to_owned(),
+        provider_family: "anthropic".to_owned(),
+        profile_name: "anthropic-runtime".to_owned(),
+        profile_id: "profile-1".to_owned(),
+        active_model: "claude-sonnet-4-5".to_owned(),
+        api_format: "anthropic_compatible".to_owned(),
+        api_version: Some("2023-06-01".to_owned()),
+        base_url_host_summary: Some("api.anthropic.com".to_owned()),
+        transport: "http".to_owned(),
+        credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+        trust_state: "trusted".to_owned(),
+        endpoint_posture: "default_host".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+        status: "ready".to_owned(),
+        reason_code: "provider.anthropic.check.ready".to_owned(),
+        message: "Provider check succeeded".to_owned(),
+    };
+    let request = CheckProviderProfileRequest {
+        profile_name: Some("anthropic-runtime".to_owned()),
+    };
+    let reply = CheckProviderProfileReply {
+        evidence: Some(evidence.clone()),
+    };
+    let profile = ProviderProfileSnapshot {
+        provider_family: "anthropic".to_owned(),
+        api_version: Some("2023-06-01".to_owned()),
+        endpoint_posture: "default_host".to_owned(),
+        latest_check: Some(evidence.clone()),
+        ..Default::default()
+    };
+    let status = ProviderStatusSnapshot {
+        api_format: "anthropic_compatible".to_owned(),
+        provider_family: "anthropic".to_owned(),
+        api_version: Some("2023-06-01".to_owned()),
+        ..Default::default()
+    };
+
+    assert_eq!(request.profile_name.as_deref(), Some("anthropic-runtime"));
+    assert_eq!(
+        reply.evidence.as_ref().expect("evidence").reason_code,
+        "provider.anthropic.check.ready"
+    );
+    assert_eq!(profile.provider_family, "anthropic");
+    assert_eq!(profile.endpoint_posture, "default_host");
+    assert_eq!(status.api_format, "anthropic_compatible");
+    assert_eq!(status.api_version.as_deref(), Some("2023-06-01"));
+    assert!(!format!("{reply:?}").contains("sk-ant"));
 }
 
 #[test]
@@ -1213,8 +1265,7 @@ fn proto_exposes_v074_m3_scheduled_tick_diagnostics() {
         degraded_reason: String::new(),
         created_at: "2026-05-17T00:00:00Z".to_owned(),
         updated_at: "2026-05-17T00:00:00Z".to_owned(),
-        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
-            .to_owned(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
     };
     assert!(run
         .graph_evidence_pointer
@@ -1460,6 +1511,9 @@ fn proto_exposes_m4_provider_control_contract() {
         streaming_unsupported_reason: None,
         tool_calls_state: "supported".to_owned(),
         tool_calls_unsupported_reason: None,
+        api_format: "openai_compatible".to_owned(),
+        provider_family: "openai_compatible".to_owned(),
+        api_version: None,
     };
     let get = GetProviderStatusReply {
         status: Some(status.clone()),

@@ -4,6 +4,7 @@ use crate::config::{
 use anyhow::Result;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
+use std::time::Duration as StdDuration;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -26,19 +27,22 @@ use zen_agent_app::{
     AutonomyDecisionRequest as AppAutonomyDecisionRequest, ChannelBindingReviewRequest,
     ChannelIngressRequest, CompatibilityAppService,
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog, McpOperatorConfigCatalogInput,
-    McpOperatorConfigErrorInput, McpOperatorConfigInput, ServiceShellAppService,
+    McpOperatorConfigErrorInput, McpOperatorConfigInput,
+    ProviderCheckRequest as AppProviderCheckRequest, ProviderCheckRunInput, ProviderCheckRunOutput,
+    ProviderCheckRunner, ProviderCheckSnapshot as AppProviderCheckSnapshot, ServiceShellAppService,
 };
 use zen_agent_domain::{
-    CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
-    ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
+    ChatCompletionOutcome, ChatCompletionRequest, CredentialKind, CredentialReference,
+    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
+    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ModelMessage,
     NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
     ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
     SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
-    ExternalSourceTrustPolicyStorePort, ProviderProfileStorePort, SwitchActiveModelRequest,
-    SwitchActiveProfileRequest,
+    ExternalSourceTrustPolicyStorePort, ProviderCheckStorePort, ProviderProfileStorePort,
+    SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
 use zen_agent_proto::control::{
     approval_control_server::{ApprovalControl, ApprovalControlServer},
@@ -71,11 +75,12 @@ use zen_agent_proto::control::{
     CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest, ChannelBindingDecisionSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
-    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply,
-    CreateDelegatedTaskPlanRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
-    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
-    CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    CheckProviderProfileReply, CheckProviderProfileRequest, CloseStewardshipGoalReply,
+    CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
+    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
+    CreateProviderProfileRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
+    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
+    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
     DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
     DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
@@ -139,8 +144,8 @@ use zen_agent_proto::control::{
     MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
     PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
     PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
-    ProviderProfileSnapshot as ProtoProviderProfileSnapshot, ProviderStatusSnapshot,
-    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
+    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest,
@@ -296,6 +301,68 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+}
+
+#[derive(Debug, Clone)]
+struct AnthropicProviderCheckRunner;
+
+#[tonic::async_trait]
+impl ProviderCheckRunner for AnthropicProviderCheckRunner {
+    async fn check(&self, input: ProviderCheckRunInput) -> Result<ProviderCheckRunOutput> {
+        if input.api_format != "anthropic_compatible" {
+            return Ok(ProviderCheckRunOutput {
+                status: "failed".to_owned(),
+                reason_code: "provider.anthropic.check.failed".to_owned(),
+                message: format!("unsupported provider api_format {}", input.api_format),
+            });
+        }
+        let credential_ref = input
+            .credential_ref
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("provider check requires credential_ref"))?;
+        let api_key = std::env::var(credential_ref).unwrap_or_default();
+        let model = match AnthropicCompatibleChatModel::new(
+            input
+                .base_url
+                .clone()
+                .unwrap_or_else(|| "https://api.anthropic.com".to_owned()),
+            input.active_model.clone(),
+            api_key,
+            input
+                .api_version
+                .clone()
+                .unwrap_or_else(|| "2023-06-01".to_owned()),
+            StdDuration::from_secs(30),
+        ) {
+            Ok(model) => model,
+            Err(error) => return Ok(provider_check_output_from_error(error)),
+        };
+
+        match model
+            .complete(ChatCompletionRequest {
+                messages: vec![ModelMessage::user("provider check")],
+                tools: vec![],
+            })
+            .await
+        {
+            Ok(result) => {
+                let message = match result.outcome {
+                    ChatCompletionOutcome::FinalAssistantMessage { .. } => {
+                        "Provider check succeeded"
+                    }
+                    ChatCompletionOutcome::ToolCalls { .. } => {
+                        "Provider check succeeded with tool call response"
+                    }
+                };
+                Ok(ProviderCheckRunOutput {
+                    status: "ready".to_owned(),
+                    reason_code: "provider.anthropic.check.ready".to_owned(),
+                    message: message.to_owned(),
+                })
+            }
+            Err(error) => Ok(provider_check_output_from_error(error)),
+        }
+    }
 }
 
 impl ControlPlaneGrpc {
@@ -2377,7 +2444,12 @@ impl ProviderControl for ControlPlaneGrpc {
             .unwrap_or_default();
         Ok(tonic::Response::new(ListProviderProfilesReply {
             active_profile_name,
-            profiles: profiles.iter().map(map_provider_profile_snapshot).collect(),
+            profiles: map_provider_profile_snapshots_with_latest(
+                &self.provider_profiles,
+                &profiles,
+            )
+            .await
+            .map_err(internal_error)?,
         }))
     }
 
@@ -2393,7 +2465,11 @@ impl ProviderControl for ControlPlaneGrpc {
             .await
             .map_err(internal_error)?;
         Ok(tonic::Response::new(CreateProviderProfileReply {
-            profile: Some(map_provider_profile_snapshot(&profile)),
+            profile: Some(
+                map_provider_profile_snapshot_with_latest(&self.provider_profiles, &profile)
+                    .await
+                    .map_err(internal_error)?,
+            ),
         }))
     }
 
@@ -2437,8 +2513,33 @@ impl ProviderControl for ControlPlaneGrpc {
         }
 
         Ok(tonic::Response::new(SwitchProviderProfileReply {
-            profile: Some(map_provider_profile_snapshot(&profile)),
+            profile: Some(
+                map_provider_profile_snapshot_with_latest(&self.provider_profiles, &profile)
+                    .await
+                    .map_err(internal_error)?,
+            ),
             previous_profile_name,
+        }))
+    }
+
+    async fn check_provider_profile(
+        &self,
+        request: tonic::Request<CheckProviderProfileRequest>,
+    ) -> Result<tonic::Response<CheckProviderProfileReply>, tonic::Status> {
+        let request = request.into_inner();
+        let evidence = zen_agent_app::run_provider_check(
+            Arc::new(self.provider_profiles.clone()),
+            Arc::new(self.provider_profiles.clone()),
+            Arc::new(AnthropicProviderCheckRunner),
+            AppProviderCheckRequest {
+                profile_name: request.profile_name,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        Ok(tonic::Response::new(CheckProviderProfileReply {
+            evidence: Some(map_provider_check_evidence_snapshot(evidence)),
         }))
     }
 }
@@ -4305,6 +4406,30 @@ fn map_normalized_provider_status(
     }
 }
 
+fn provider_check_output_from_error(error: anyhow::Error) -> ProviderCheckRunOutput {
+    if let Some(normalized) = error.downcast_ref::<NormalizedProviderError>() {
+        let reason_code = match normalized.category.as_str() {
+            "auth_missing" | "auth_rejected" => "provider.anthropic.check.auth_rejected",
+            "rate_limited" => "provider.anthropic.check.rate_limited",
+            "timeout" => "provider.anthropic.check.timeout",
+            "schema_mismatch" => "provider.anthropic.check.schema_mismatch",
+            "prompt_too_long" => "provider.anthropic.check.prompt_too_long",
+            _ => "provider.anthropic.check.failed",
+        };
+        return ProviderCheckRunOutput {
+            status: "failed".to_owned(),
+            reason_code: reason_code.to_owned(),
+            message: normalized.operator_note.clone(),
+        };
+    }
+
+    ProviderCheckRunOutput {
+        status: "failed".to_owned(),
+        reason_code: "provider.anthropic.check.failed".to_owned(),
+        message: "Provider check failed".to_owned(),
+    }
+}
+
 fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatusSnapshot {
     ProviderStatusSnapshot {
         provider: status.provider,
@@ -4320,10 +4445,39 @@ fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatu
         streaming_unsupported_reason: status.streaming_unsupported_reason,
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+        api_format: status.api_format,
+        provider_family: status.provider_family.unwrap_or_default(),
+        api_version: status.api_version,
     }
 }
 
-fn map_provider_profile_snapshot(profile: &ProviderProfile) -> ProtoProviderProfileSnapshot {
+async fn map_provider_profile_snapshots_with_latest(
+    store: &SqliteRuntimeStateStore,
+    profiles: &[ProviderProfile],
+) -> Result<Vec<ProtoProviderProfileSnapshot>> {
+    let mut snapshots = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        snapshots.push(map_provider_profile_snapshot_with_latest(store, profile).await?);
+    }
+    Ok(snapshots)
+}
+
+async fn map_provider_profile_snapshot_with_latest(
+    store: &SqliteRuntimeStateStore,
+    profile: &ProviderProfile,
+) -> Result<ProtoProviderProfileSnapshot> {
+    let latest_check = store
+        .latest_provider_check_evidence(profile.profile_name.as_str())
+        .await?
+        .map(zen_agent_app::snapshot_from_evidence)
+        .map(map_provider_check_evidence_snapshot);
+    Ok(map_provider_profile_snapshot(profile, latest_check))
+}
+
+fn map_provider_profile_snapshot(
+    profile: &ProviderProfile,
+    latest_check: Option<ProviderCheckEvidenceSnapshot>,
+) -> ProtoProviderProfileSnapshot {
     let snapshot = zen_agent_app::build_provider_profile_snapshot(profile);
     ProtoProviderProfileSnapshot {
         profile_id: snapshot.profile_id,
@@ -4344,6 +4498,34 @@ fn map_provider_profile_snapshot(profile: &ProviderProfile) -> ProtoProviderProf
         auto_compact_threshold: snapshot.auto_compact_threshold,
         readiness_state: snapshot.readiness_state,
         trust_policy_ref: snapshot.trust_policy_ref,
+        provider_family: snapshot.provider_family,
+        api_version: snapshot.api_version,
+        endpoint_posture: snapshot.endpoint_posture,
+        latest_check,
+    }
+}
+
+fn map_provider_check_evidence_snapshot(
+    snapshot: AppProviderCheckSnapshot,
+) -> ProviderCheckEvidenceSnapshot {
+    ProviderCheckEvidenceSnapshot {
+        provider: snapshot.provider,
+        provider_family: snapshot.provider_family,
+        profile_name: snapshot.profile_name,
+        profile_id: snapshot.profile_id,
+        active_model: snapshot.active_model,
+        api_format: snapshot.api_format,
+        api_version: snapshot.api_version,
+        base_url_host_summary: snapshot.base_url_host_summary,
+        transport: snapshot.transport,
+        credential_ref: snapshot.credential_ref,
+        trust_state: snapshot.trust_state,
+        endpoint_posture: snapshot.endpoint_posture,
+        redaction_marker: snapshot.redaction_marker,
+        checked_at: snapshot.checked_at,
+        status: snapshot.status,
+        reason_code: snapshot.reason_code,
+        message: snapshot.message,
     }
 }
 

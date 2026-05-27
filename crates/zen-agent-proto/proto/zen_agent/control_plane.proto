@@ -1674,6 +1674,9 @@ message ProviderStatusSnapshot {
   optional string streaming_unsupported_reason = 11;
   string tool_calls_state = 12;
   optional string tool_calls_unsupported_reason = 13;
+  string api_format = 14;
+  string provider_family = 15;
+  optional string api_version = 16;
 }
 
 message ModelDescriptor {
@@ -1710,6 +1713,34 @@ message SwitchModelReply {
   string previous_model = 2;
 }
 
+message ProviderCheckEvidenceSnapshot {
+  string provider = 1;
+  string provider_family = 2;
+  string profile_name = 3;
+  string profile_id = 4;
+  string active_model = 5;
+  string api_format = 6;
+  optional string api_version = 7;
+  optional string base_url_host_summary = 8;
+  string transport = 9;
+  optional string credential_ref = 10;
+  string trust_state = 11;
+  string endpoint_posture = 12;
+  string redaction_marker = 13;
+  string checked_at = 14;
+  string status = 15;
+  string reason_code = 16;
+  string message = 17;
+}
+
+message CheckProviderProfileRequest {
+  optional string profile_name = 1;
+}
+
+message CheckProviderProfileReply {
+  optional ProviderCheckEvidenceSnapshot evidence = 1;
+}
+
 message ProviderProfileSnapshot {
   string profile_id = 1;
   string profile_name = 2;
@@ -1729,6 +1760,10 @@ message ProviderProfileSnapshot {
   uint32 auto_compact_threshold = 16;
   string readiness_state = 17;
   optional string trust_policy_ref = 18;
+  string provider_family = 19;
+  optional string api_version = 20;
+  string endpoint_posture = 21;
+  optional ProviderCheckEvidenceSnapshot latest_check = 22;
 }
 
 message ListProviderProfilesRequest {}
@@ -2674,6 +2709,7 @@ service ProviderControl {
   rpc ListProviderProfiles(ListProviderProfilesRequest) returns (ListProviderProfilesReply);
   rpc CreateProviderProfile(CreateProviderProfileRequest) returns (CreateProviderProfileReply);
   rpc SwitchProviderProfile(SwitchProviderProfileRequest) returns (SwitchProviderProfileReply);
+  rpc CheckProviderProfile(CheckProviderProfileRequest) returns (CheckProviderProfileReply);
 }
 
 service SessionControl {

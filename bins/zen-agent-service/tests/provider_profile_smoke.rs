@@ -9,10 +9,10 @@ use uuid::Uuid;
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
-    CreateProviderProfileRequest, GetProviderStatusRequest, GetReadinessRequest,
-    GetSessionDiagnosticsRequest, ListExternalSourceTrustPoliciesRequest, ListModelsRequest,
-    ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest, SwitchModelRequest,
-    SwitchProviderProfileRequest,
+    CheckProviderProfileRequest, CreateProviderProfileRequest, GetProviderStatusRequest,
+    GetReadinessRequest, GetSessionDiagnosticsRequest, ListExternalSourceTrustPoliciesRequest,
+    ListModelsRequest, ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest,
+    SwitchModelRequest, SwitchProviderProfileRequest,
 };
 
 static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -373,6 +373,95 @@ async fn anthropic_provider_profile_switch_builds_runtime_model() -> Result<()> 
         .await?
         .into_inner();
     assert!(!format!("{inspected:?}").contains("sk-ant-service-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_ANTHROPIC_API_KEY");
+    Ok(())
+}
+
+#[tokio::test]
+async fn anthropic_provider_check_records_latest_redacted_evidence() -> Result<()> {
+    let _env_guard = ENV_LOCK.lock().await;
+    std::env::set_var("ZEN_AGENT_TEST_ANTHROPIC_API_KEY", "sk-ant-service-secret");
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let anthropic = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{
+              "id":"msg_check",
+              "type":"message",
+              "role":"assistant",
+              "content":[{"type":"text","text":"provider-check-ok"}],
+              "stop_reason":"end_turn"
+            }"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    provider
+        .create_provider_profile(CreateProviderProfileRequest {
+            profile_json: serde_json::json!({
+                "profile_name": "anthropic-runtime",
+                "provider": "anthropic",
+                "api_format": "anthropic_compatible",
+                "auth_source": "credential_ref",
+                "credential_ref": "ZEN_AGENT_TEST_ANTHROPIC_API_KEY",
+                "base_url": anthropic.base_url(),
+                "api_version": "2023-06-01",
+                "default_model": "claude-sonnet-4-5",
+                "active_model": "claude-sonnet-4-5",
+                "allowed_models": [
+                    {
+                        "model": "claude-sonnet-4-5",
+                        "display_name": "Claude Sonnet 4.5",
+                        "max_context_units": 200000,
+                        "supports_tools": true,
+                        "supports_streaming": false,
+                        "streaming_unsupported_reason": "provider_runtime.streaming_not_enabled"
+                    }
+                ],
+                "tool_calls_state": "supported",
+                "streaming_state": "unsupported",
+                "streaming_unsupported_reason": "provider_runtime.streaming_not_enabled",
+                "max_context_units": 200000,
+                "auto_compact_threshold": 150000
+            })
+            .to_string(),
+        })
+        .await?;
+    provider
+        .switch_provider_profile(SwitchProviderProfileRequest {
+            profile_name: "anthropic-runtime".to_owned(),
+        })
+        .await?;
+
+    let evidence = provider
+        .check_provider_profile(CheckProviderProfileRequest {
+            profile_name: Some("anthropic-runtime".to_owned()),
+        })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("provider check evidence");
+
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/v1/messages");
+    assert_eq!(requests[0].header("anthropic-version"), Some("2023-06-01"));
+
+    assert_eq!(evidence.provider, "anthropic");
+    assert_eq!(evidence.provider_family, "anthropic");
+    assert_eq!(evidence.api_format, "anthropic_compatible");
+    assert_eq!(evidence.api_version.as_deref(), Some("2023-06-01"));
+    assert_eq!(evidence.status, "ready");
+    assert_eq!(evidence.reason_code, "provider.anthropic.check.ready");
+    assert_eq!(evidence.redaction_marker, "secret_redacted");
+    assert!(!format!("{evidence:?}").contains("sk-ant-service-secret"));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
