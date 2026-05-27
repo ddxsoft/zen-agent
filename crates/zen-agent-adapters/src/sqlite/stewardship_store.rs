@@ -757,6 +757,12 @@ impl StewardshipStorePort for SqliteRuntimeStateStore {
               AND wt.recurrence_kind IS NOT NULL
               AND wt.run_count > 0
               AND wt.last_fired_at IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1
+                FROM scheduled_automation_runs sar
+                WHERE sar.watch_trigger_id = wt.watch_trigger_id
+                  AND sar.trigger_run_count = wt.run_count
+              )
             ORDER BY wt.last_fired_at ASC, wt.watch_trigger_id ASC
             LIMIT ?2
             "#,

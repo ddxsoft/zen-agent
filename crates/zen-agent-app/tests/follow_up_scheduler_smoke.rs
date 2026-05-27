@@ -775,8 +775,8 @@ async fn scheduled_automation_run_is_idempotent_per_trigger_run_count() -> anyho
     let second = service.execute_scheduled_automation_runs(request).await?;
 
     assert_eq!(first.observed_count, 1);
-    assert_eq!(second.inspected_count, 1);
-    assert_eq!(second.deduped_count, 1);
+    assert_eq!(second.inspected_count, 0);
+    assert_eq!(second.deduped_count, 0);
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     assert_eq!(
         store

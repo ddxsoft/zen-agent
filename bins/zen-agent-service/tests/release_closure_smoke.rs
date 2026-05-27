@@ -1854,6 +1854,91 @@ fn v0_7_3_release_closure_links_task_graph_operator_limits_and_rollback() {
     assert!(design.contains("Delegation / Subagent Task Graph Baseline"));
 }
 
+#[test]
+fn v0_7_4_release_closure_links_scheduler_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.4/2026-05-27-zen-agent-v0.7.4-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.4/2026-05-27-zen-agent-v0.7.4-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.4/2026-05-27-zen-agent-v0.7.4-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-27-zen-agent-v0.7.4-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-27-zen-agent-v0.7.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-27-zen-agent-v0.7.4-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-27-zen-agent-v0.7.4-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-27-zen-agent-v0.7.4-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("Scheduler / Cron Productization"));
+    assert!(closure.contains("service-owned scheduler tick"));
+    assert!(closure.contains("schedule authorization snapshot"));
+    assert!(closure.contains("side-effect-free next-run preview"));
+    assert!(closure.contains("stable scheduled automation dedupe"));
+    assert!(closure.contains("missed-run policy"));
+    assert!(closure.contains("retry/degraded evidence"));
+    assert!(closure.contains("bounded task graph handoff"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(closure.contains(
+        "docs/operations/2026-05-27-zen-agent-v0.7.4-m1-scheduler-vocabulary-and-authorization-foundation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-27-zen-agent-v0.7.4-m2-schedule-review-preview-and-lifecycle-surfaces-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-27-zen-agent-v0.7.4-m3-due-run-execution-dedupe-and-graph-handoff-notes.md"
+    ));
+    assert!(operator.contains("## Preview Schedule"));
+    assert!(operator.contains("## Approve Or Reject Schedule"));
+    assert!(operator.contains("## Activate Recurring Schedule"));
+    assert!(operator.contains("## Pause Resume Or Cancel Schedule"));
+    assert!(operator.contains("## Run Scheduler Tick"));
+    assert!(operator.contains("## Inspect Scheduled Automation Run"));
+    assert!(operator.contains("## Inspect Task Graph Handoff Evidence"));
+    assert!(limitations.contains("no arbitrary cron shell"));
+    assert!(limitations.contains("no model-created hidden schedule"));
+    assert!(limitations.contains("no unapproved recurring job"));
+    assert!(limitations.contains("no scheduled subagent executor"));
+    assert!(limitations.contains("no agent pool"));
+    assert!(limitations.contains("no cross-workspace scheduled execution"));
+    assert!(limitations.contains("no child task permission widening"));
+    assert!(limitations.contains("no provider/channel expansion"));
+    assert!(limitations.contains("no MCP OAuth"));
+    assert!(limitations.contains("no marketplace auto-install"));
+    assert!(limitations.contains("no auto-update"));
+    assert!(limitations.contains("no publisher identity, signature, rating, or review"));
+    assert!(limitations.contains("no remote package payload download"));
+    assert!(limitations.contains("no browser/computer/voice/vision/image"));
+    assert!(limitations.contains("no ACP adapter"));
+    assert!(limitations.contains("no remote SCM, PR, review comment, or CI integration"));
+    assert!(limitations.contains("no Git mutating tools"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(limitations.contains("no package manager mutation"));
+    assert!(limitations.contains("no AST-aware refactor"));
+    assert!(limitations.contains("no arbitrary shell repair"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("schedule intents"));
+    assert!(rollback.contains("authorization decisions"));
+    assert!(rollback.contains("watch triggers"));
+    assert!(rollback.contains("scheduled automation runs"));
+    assert!(rollback.contains("delivery attempts"));
+    assert!(rollback.contains("tool calls"));
+    assert!(rollback.contains("approval requests"));
+    assert!(rollback.contains("budget charges"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("task graph handoff evidence"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+    assert!(design.contains("Scheduler / Cron Productization"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
