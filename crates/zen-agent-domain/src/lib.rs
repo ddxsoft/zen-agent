@@ -171,7 +171,7 @@ pub use stewardship::{
     GoalMemoryLinkKind, ScheduleAuthorizationSnapshot, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-    ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduleRunPreview, ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
     ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
     SchedulerGateReason, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
     WatchTriggerId, WatchTriggerKind, WatchTriggerState,

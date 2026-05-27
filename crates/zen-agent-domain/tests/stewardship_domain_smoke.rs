@@ -698,3 +698,80 @@ fn schedule_authorization_snapshot_rejects_missing_review_evidence() {
     let err = snapshot.validate().unwrap_err();
     assert!(err.to_string().contains("workspace id is required"));
 }
+
+#[test]
+fn schedule_run_preview_validates_side_effect_free_projection() -> anyhow::Result<()> {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+        ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy,
+        StewardshipGoalId, WatchTriggerId,
+    };
+
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let preview = ScheduleRunPreview {
+        schedule_intent_id: ScheduleIntentId(Uuid::from_u128(1)),
+        watch_trigger_id: Some(WatchTriggerId(Uuid::from_u128(2))),
+        workspace_id: "workspace-1".to_owned(),
+        goal_id: Some(StewardshipGoalId(Uuid::from_u128(3))),
+        action_summary: "daily status report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: now + time::Duration::hours(1),
+        upcoming_due_at: vec![now + time::Duration::hours(1)],
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        scheduler_gate_reason: None,
+        missed_run_policy: ScheduleMissedRunPolicy::RunLatestOnly,
+        missed_run_outcome: "no missed run".to_owned(),
+        retry_policy: ScheduleRetryPolicy::DegradeAfterLimit,
+        retry_posture: "no retry scheduled in preview".to_owned(),
+        reason_code: ScheduleRunReasonCode::PreviewReady,
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        side_effects: "none".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    preview.validate(now)?;
+    assert_eq!(preview.reason_code.as_str(), "schedule.preview.ready");
+    assert_eq!(preview.side_effects, "none");
+    Ok(())
+}
+
+#[test]
+fn schedule_run_preview_rejects_side_effect_claims() {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+        ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy,
+    };
+
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let preview = ScheduleRunPreview {
+        schedule_intent_id: ScheduleIntentId(Uuid::from_u128(1)),
+        watch_trigger_id: None,
+        workspace_id: "workspace-1".to_owned(),
+        goal_id: None,
+        action_summary: "daily status report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        next_due_at: now + time::Duration::hours(1),
+        upcoming_due_at: vec![],
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        scheduler_gate_reason: None,
+        missed_run_policy: ScheduleMissedRunPolicy::SkipMissed,
+        missed_run_outcome: "no missed run".to_owned(),
+        retry_policy: ScheduleRetryPolicy::NoRetry,
+        retry_posture: "none".to_owned(),
+        reason_code: ScheduleRunReasonCode::PreviewReady,
+        blocked_reason: String::new(),
+        degraded_reason: String::new(),
+        side_effects: "creates_run".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    let err = preview.validate(now).unwrap_err();
+    assert!(err.to_string().contains("side effects must be none"));
+}

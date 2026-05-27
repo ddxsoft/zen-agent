@@ -768,6 +768,72 @@ impl ScheduleAuthorizationSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleRunPreview {
+    pub schedule_intent_id: ScheduleIntentId,
+    pub watch_trigger_id: Option<WatchTriggerId>,
+    pub workspace_id: String,
+    pub goal_id: Option<StewardshipGoalId>,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub next_due_at: OffsetDateTime,
+    pub upcoming_due_at: Vec<OffsetDateTime>,
+    pub scheduler_gate_policy: SchedulerGatePolicy,
+    pub scheduler_gate_reason: Option<SchedulerGateReason>,
+    pub missed_run_policy: ScheduleMissedRunPolicy,
+    pub missed_run_outcome: String,
+    pub retry_policy: ScheduleRetryPolicy,
+    pub retry_posture: String,
+    pub reason_code: ScheduleRunReasonCode,
+    pub blocked_reason: String,
+    pub degraded_reason: String,
+    pub side_effects: String,
+    pub redaction_marker: String,
+}
+
+impl ScheduleRunPreview {
+    pub fn validate(&self, now: OffsetDateTime) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "schedule run preview workspace id is required"
+        );
+        ensure!(
+            !self.action_summary.trim().is_empty(),
+            "schedule run preview action summary is required"
+        );
+        ensure!(
+            !self.recurrence_summary.trim().is_empty(),
+            "schedule run preview recurrence summary is required"
+        );
+        ensure!(
+            valid_schedule_timezone(&self.timezone),
+            "schedule run preview timezone is unsupported"
+        );
+        ensure!(
+            self.next_due_at > now,
+            "schedule run preview next_due_at must be after now"
+        );
+        ensure!(
+            !self.missed_run_outcome.trim().is_empty(),
+            "schedule run preview missed run outcome is required"
+        );
+        ensure!(
+            !self.retry_posture.trim().is_empty(),
+            "schedule run preview retry posture is required"
+        );
+        ensure!(
+            self.side_effects == "none",
+            "schedule run preview side effects must be none"
+        );
+        ensure!(
+            !self.redaction_marker.trim().is_empty(),
+            "schedule run preview redaction marker is required"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StewardshipGoal {
     pub goal_id: StewardshipGoalId,
     pub workspace_id: String,
