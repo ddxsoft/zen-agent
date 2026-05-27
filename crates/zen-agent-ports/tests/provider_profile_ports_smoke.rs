@@ -106,6 +106,7 @@ async fn provider_profile_store_port_lists_switches_profile_and_model() -> Resul
         ProviderAuthSource::None,
         None,
         None,
+        None,
         "stub".to_owned(),
         "stub".to_owned(),
         vec![

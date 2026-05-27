@@ -3962,6 +3962,7 @@ fn build_default_provider_profile_from_status(
         },
         credential_ref,
         status.base_url.clone(),
+        None,
         status.active_model.clone(),
         status.active_model.clone(),
         status
@@ -4079,6 +4080,7 @@ fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
             .get("base_url")
             .and_then(|value| value.as_str())
             .map(str::to_owned),
+        None,
         string_field(&value, "default_model")?,
         string_field(&value, "active_model")?,
         allowed_models,

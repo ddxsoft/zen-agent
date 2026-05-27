@@ -94,6 +94,7 @@ fn provider_profile_validates_models_context_and_credential_ref() -> Result<()> 
         ProviderAuthSource::CredentialRef,
         Some(CredentialReference::new("provider.openai.default")?),
         Some("https://api.example.test/v1".to_owned()),
+        None,
         "qwen2.5-coder".to_owned(),
         "qwen2.5-coder".to_owned(),
         vec![ProviderModelDescriptor::new(
@@ -126,6 +127,147 @@ fn provider_profile_validates_models_context_and_credential_ref() -> Result<()> 
 }
 
 #[test]
+fn anthropic_provider_profile_requires_credential_and_api_version() -> Result<()> {
+    let profile = ProviderProfile::new(
+        ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000751")?,
+        ProviderProfileName::new("anthropic-default")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        Some(CredentialReference::new("provider.anthropic.default")?),
+        Some("https://api.anthropic.com".to_owned()),
+        Some("2023-06-01".to_owned()),
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![ProviderModelDescriptor::new(
+            "claude-sonnet",
+            "Claude Sonnet",
+            Some(200_000),
+            true,
+            false,
+        )],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        Some("not_enabled_in_m1".to_owned()),
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Ready,
+        Some("provider.anthropic.default".to_owned()),
+    )?;
+
+    assert_eq!(profile.provider_family().as_str(), "anthropic");
+    assert_eq!(profile.api_version.as_deref(), Some("2023-06-01"));
+    assert_eq!(profile.endpoint_posture(true).as_str(), "default_host");
+    assert_eq!(
+        profile.base_url_host_summary.as_deref(),
+        Some("api.anthropic.com")
+    );
+    let serialized = serde_json::to_string(&profile)?;
+    assert!(serialized.contains("provider.anthropic.default"));
+    assert!(!serialized.contains("sk-ant-live-secret"));
+    Ok(())
+}
+
+#[test]
+fn anthropic_provider_profile_rejects_missing_api_version_or_credential() -> Result<()> {
+    let model = ProviderModelDescriptor::new(
+        "claude-sonnet",
+        "Claude Sonnet",
+        Some(200_000),
+        true,
+        false,
+    );
+
+    let missing_api_version = ProviderProfile::new(
+        ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000752")?,
+        ProviderProfileName::new("anthropic-missing-version")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        Some(CredentialReference::new("provider.anthropic.default")?),
+        Some("https://api.anthropic.com".to_owned()),
+        None,
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![model.clone()],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        None,
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Blocked,
+        Some("provider.anthropic.default".to_owned()),
+    );
+    assert!(missing_api_version
+        .unwrap_err()
+        .to_string()
+        .contains("api_version"));
+
+    let missing_credential = ProviderProfile::new(
+        ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000753")?,
+        ProviderProfileName::new("anthropic-missing-credential")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        None,
+        Some("https://api.anthropic.com".to_owned()),
+        Some("2023-06-01".to_owned()),
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![model],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        None,
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Blocked,
+        Some("provider.anthropic.default".to_owned()),
+    );
+    assert!(missing_credential
+        .unwrap_err()
+        .to_string()
+        .contains("credential_ref"));
+    Ok(())
+}
+
+#[test]
+fn anthropic_provider_profile_blocks_insecure_public_http_endpoint() -> Result<()> {
+    let profile = ProviderProfile::new(
+        ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000754")?,
+        ProviderProfileName::new("anthropic-insecure")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        Some(CredentialReference::new("provider.anthropic.default")?),
+        Some("http://api.anthropic.com".to_owned()),
+        Some("2023-06-01".to_owned()),
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![ProviderModelDescriptor::new(
+            "claude-sonnet",
+            "Claude Sonnet",
+            Some(200_000),
+            true,
+            false,
+        )],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        None,
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Blocked,
+        Some("provider.anthropic.default".to_owned()),
+    );
+
+    assert!(profile.unwrap_err().to_string().contains("insecure http"));
+    Ok(())
+}
+
+#[test]
 fn provider_profile_rejects_disallowed_active_model_and_invalid_context() -> Result<()> {
     let model = ProviderModelDescriptor::new("allowed", "Allowed", Some(8_000), true, true);
     let base = ProviderProfile::new(
@@ -134,6 +276,7 @@ fn provider_profile_rejects_disallowed_active_model_and_invalid_context() -> Res
         "stub".to_owned(),
         ProviderApiFormat::Stub,
         ProviderAuthSource::None,
+        None,
         None,
         None,
         "allowed".to_owned(),
@@ -156,6 +299,7 @@ fn provider_profile_rejects_disallowed_active_model_and_invalid_context() -> Res
         "stub".to_owned(),
         ProviderApiFormat::Stub,
         ProviderAuthSource::None,
+        None,
         None,
         None,
         "allowed".to_owned(),

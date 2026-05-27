@@ -210,6 +210,7 @@ pub struct ProviderProfile {
     pub credential_ref: Option<CredentialReference>,
     pub base_url: Option<String>,
     pub base_url_host_summary: Option<String>,
+    pub api_version: Option<String>,
     pub default_model: String,
     pub active_model: String,
     pub allowed_models: Vec<ProviderModelDescriptor>,
@@ -235,6 +236,7 @@ impl ProviderProfile {
         auth_source: ProviderAuthSource,
         credential_ref: Option<CredentialReference>,
         base_url: Option<String>,
+        api_version: Option<String>,
         default_model: String,
         active_model: String,
         allowed_models: Vec<ProviderModelDescriptor>,
@@ -257,6 +259,7 @@ impl ProviderProfile {
             credential_ref,
             base_url_host_summary: base_url.as_deref().and_then(host_summary),
             base_url,
+            api_version,
             default_model,
             active_model,
             allowed_models,
@@ -317,7 +320,66 @@ impl ProviderProfile {
                 "credential_ref must be absent when auth_source is none"
             ));
         }
+        if self.api_format == ProviderApiFormat::AnthropicCompatible {
+            if self.provider != "anthropic" {
+                return Err(anyhow!(
+                    "anthropic-compatible provider profile must use provider anthropic"
+                ));
+            }
+            if self.auth_source != ProviderAuthSource::CredentialRef || self.credential_ref.is_none()
+            {
+                return Err(anyhow!(
+                    "credential_ref is required for anthropic-compatible provider profile"
+                ));
+            }
+            if self
+                .api_version
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .is_none()
+            {
+                return Err(anyhow!(
+                    "api_version is required for anthropic-compatible provider profile"
+                ));
+            }
+            if self.endpoint_posture(true) == ProviderEndpointPosture::BlockedInsecureHttp {
+                return Err(anyhow!(
+                    "anthropic-compatible provider profile blocks insecure http endpoint"
+                ));
+            }
+        }
         Ok(())
+    }
+
+    pub fn provider_family(&self) -> ProviderFamily {
+        match self.api_format {
+            ProviderApiFormat::Stub => ProviderFamily::Stub,
+            ProviderApiFormat::OpenAiCompatible => ProviderFamily::OpenAiCompatible,
+            ProviderApiFormat::AnthropicCompatible => ProviderFamily::Anthropic,
+        }
+    }
+
+    pub fn endpoint_posture(&self, allow_network_egress: bool) -> ProviderEndpointPosture {
+        if !allow_network_egress {
+            return ProviderEndpointPosture::NetworkEgressDenied;
+        }
+        let Some(base_url) = self.base_url.as_deref() else {
+            return ProviderEndpointPosture::CustomHost;
+        };
+        if base_url.starts_with("http://")
+            && !base_url.contains("://localhost")
+            && !base_url.contains("://127.0.0.1")
+        {
+            return ProviderEndpointPosture::BlockedInsecureHttp;
+        }
+        if self.api_format == ProviderApiFormat::AnthropicCompatible
+            && self.base_url_host_summary.as_deref() == Some("api.anthropic.com")
+        {
+            ProviderEndpointPosture::DefaultHost
+        } else {
+            ProviderEndpointPosture::CustomHost
+        }
     }
 
     pub fn active_model_descriptor(&self) -> Option<&ProviderModelDescriptor> {

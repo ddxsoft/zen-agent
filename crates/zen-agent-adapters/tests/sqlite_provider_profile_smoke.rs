@@ -58,6 +58,7 @@ fn profile(name: &str, default_model: &str, active_model: &str) -> Result<Provid
         ProviderAuthSource::None,
         None,
         None,
+        None,
         default_model.to_owned(),
         active_model.to_owned(),
         vec![
