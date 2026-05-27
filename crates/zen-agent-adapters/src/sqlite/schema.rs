@@ -378,6 +378,42 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
 
     sqlx::query(
         r#"
+        CREATE TABLE IF NOT EXISTS provider_check_evidence (
+          id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          provider_family TEXT NOT NULL,
+          profile_name TEXT NOT NULL,
+          profile_id TEXT NOT NULL,
+          active_model TEXT NOT NULL,
+          api_format TEXT NOT NULL,
+          api_version TEXT,
+          base_url_host_summary TEXT,
+          transport TEXT NOT NULL,
+          credential_ref TEXT,
+          trust_state TEXT NOT NULL,
+          endpoint_posture TEXT NOT NULL,
+          redaction_marker TEXT NOT NULL,
+          checked_at TEXT NOT NULL,
+          status TEXT NOT NULL,
+          reason_code TEXT NOT NULL,
+          message TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_provider_check_evidence_latest
+        ON provider_check_evidence(profile_name, checked_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
         CREATE TABLE IF NOT EXISTS hook_definitions (
             hook_id TEXT PRIMARY KEY,
             hook_name TEXT NOT NULL UNIQUE,

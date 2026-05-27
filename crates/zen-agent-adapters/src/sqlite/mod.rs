@@ -12,6 +12,7 @@ mod learning_store;
 mod mcp_operator_store;
 mod memory_store;
 mod profile_store;
+mod provider_check_store;
 mod provider_profile_store;
 mod remote_registry_evidence_store;
 mod remote_registry_review_store;
