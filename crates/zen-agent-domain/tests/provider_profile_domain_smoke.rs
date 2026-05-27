@@ -1,7 +1,8 @@
 use anyhow::Result;
 use zen_agent_domain::{
     CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
-    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    ProviderCheckEvidence, ProviderCheckEvidenceInput, ProviderProfile, ProviderProfileId,
+    ProviderProfileName, ProviderProfileReadinessState,
 };
 
 #[test]
@@ -71,6 +72,35 @@ fn anthropic_provider_vocabulary_string_values_are_stable() {
         ProviderProfileReasonCode::AnthropicApiVersionMissing.as_str(),
         "provider.anthropic.api_version.missing"
     );
+}
+
+#[test]
+fn provider_check_evidence_is_redaction_safe_and_serializable() -> anyhow::Result<()> {
+    let evidence = ProviderCheckEvidence::new(ProviderCheckEvidenceInput {
+        provider: "anthropic".to_owned(),
+        provider_family: "anthropic".to_owned(),
+        profile_name: "anthropic-runtime".to_owned(),
+        profile_id: "profile-1".to_owned(),
+        active_model: "claude-sonnet-4-5".to_owned(),
+        api_format: "anthropic_compatible".to_owned(),
+        api_version: Some("2023-06-01".to_owned()),
+        base_url_host_summary: Some("api.anthropic.com".to_owned()),
+        transport: "http".to_owned(),
+        credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+        trust_state: "trusted".to_owned(),
+        endpoint_posture: "default_host".to_owned(),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+        status: "ready".to_owned(),
+        reason_code: "provider.anthropic.check.ready".to_owned(),
+        message: "Provider check succeeded".to_owned(),
+    })?;
+
+    assert_eq!(evidence.provider_family, "anthropic");
+    assert_eq!(evidence.api_format, "anthropic_compatible");
+    assert_eq!(evidence.redaction_marker, "secret_redacted");
+    assert!(serde_json::to_string(&evidence)?.contains("credential_ref"));
+    assert!(!serde_json::to_string(&evidence)?.contains("sk-ant"));
+    Ok(())
 }
 
 #[test]

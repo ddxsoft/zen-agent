@@ -122,6 +122,105 @@ impl ProviderProfileReasonCode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderCheckStatus {
+    Ready,
+    Blocked,
+    Failed,
+}
+
+impl ProviderCheckStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCheckEvidenceInput {
+    pub provider: String,
+    pub provider_family: String,
+    pub profile_name: String,
+    pub profile_id: String,
+    pub active_model: String,
+    pub api_format: String,
+    pub api_version: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub transport: String,
+    pub credential_ref: Option<String>,
+    pub trust_state: String,
+    pub endpoint_posture: String,
+    pub checked_at: String,
+    pub status: String,
+    pub reason_code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCheckEvidence {
+    pub provider: String,
+    pub provider_family: String,
+    pub profile_name: String,
+    pub profile_id: String,
+    pub active_model: String,
+    pub api_format: String,
+    pub api_version: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub transport: String,
+    pub credential_ref: Option<String>,
+    pub trust_state: String,
+    pub endpoint_posture: String,
+    pub redaction_marker: String,
+    pub checked_at: String,
+    pub status: String,
+    pub reason_code: String,
+    pub message: String,
+}
+
+impl ProviderCheckEvidence {
+    pub fn new(input: ProviderCheckEvidenceInput) -> Result<Self> {
+        require_non_empty("provider", &input.provider)?;
+        require_non_empty("provider_family", &input.provider_family)?;
+        require_non_empty("profile_name", &input.profile_name)?;
+        require_non_empty("profile_id", &input.profile_id)?;
+        require_non_empty("active_model", &input.active_model)?;
+        require_non_empty("api_format", &input.api_format)?;
+        require_non_empty("transport", &input.transport)?;
+        require_non_empty("trust_state", &input.trust_state)?;
+        require_non_empty("endpoint_posture", &input.endpoint_posture)?;
+        require_non_empty("checked_at", &input.checked_at)?;
+        require_non_empty("status", &input.status)?;
+        require_non_empty("reason_code", &input.reason_code)?;
+        require_non_empty("message", &input.message)?;
+        if let Some(credential_ref) = input.credential_ref.as_deref() {
+            reject_secret_like_credential_ref(credential_ref)?;
+        }
+
+        Ok(Self {
+            provider: input.provider,
+            provider_family: input.provider_family,
+            profile_name: input.profile_name,
+            profile_id: input.profile_id,
+            active_model: input.active_model,
+            api_format: input.api_format,
+            api_version: input.api_version,
+            base_url_host_summary: input.base_url_host_summary,
+            transport: input.transport,
+            credential_ref: input.credential_ref,
+            trust_state: input.trust_state,
+            endpoint_posture: input.endpoint_posture,
+            redaction_marker: "secret_redacted".to_owned(),
+            checked_at: input.checked_at,
+            status: input.status,
+            reason_code: input.reason_code,
+            message: input.message,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProviderAuthSource {
     None,
     CredentialRef,
@@ -398,4 +497,19 @@ fn host_summary(value: &str) -> Option<String> {
         .next()
         .filter(|host| !host.is_empty())
         .map(str::to_owned)
+}
+
+fn require_non_empty(field: &str, value: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        return Err(anyhow!("{field} must not be empty"));
+    }
+    Ok(())
+}
+
+fn reject_secret_like_credential_ref(value: &str) -> Result<()> {
+    let lower = value.to_ascii_lowercase();
+    if lower.starts_with("sk-") || lower.contains("secret") {
+        return Err(anyhow!("credential_ref must be a redacted reference, not a secret value"));
+    }
+    Ok(())
 }
