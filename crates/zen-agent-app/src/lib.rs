@@ -9,6 +9,7 @@ mod hook;
 mod learning;
 mod mcp;
 mod memory;
+mod provider_check;
 mod provider_profile;
 pub mod readiness;
 mod service_shell;
@@ -110,6 +111,10 @@ pub use mcp::snapshot::{
     McpServerDiagnosticsSnapshot, McpToolInvokeOutcomeSnapshot,
 };
 pub use memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
+pub use provider_check::{
+    run_provider_check, snapshot_from_evidence, ProviderCheckRequest, ProviderCheckRunInput,
+    ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,
+};
 pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
