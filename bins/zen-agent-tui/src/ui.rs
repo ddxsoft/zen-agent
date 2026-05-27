@@ -2176,14 +2176,17 @@ pub fn render_chat_workflow_to_string(
 }
 
 pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> String {
-    let backend = TestBackend::new(100, 10);
+    let backend = TestBackend::new(120, 14);
     let mut terminal = Terminal::new(backend).expect("test backend");
     terminal
         .draw(|frame| {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "provider: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}\nstreaming_state: {}\ntool_calls_state: {}\ntool_calls_unsupported_reason: {}",
+                    "provider: {}\nprovider_family: {}\napi_format: {}\napi_version: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}\nstreaming_state: {}\ntool_calls_state: {}\ntool_calls_unsupported_reason: {}",
                     snapshot.provider,
+                    snapshot.provider_family,
+                    snapshot.api_format,
+                    snapshot.api_version.clone().unwrap_or_default(),
                     snapshot.active_model,
                     snapshot.streaming,
                     snapshot.tool_calls,
@@ -2223,15 +2226,26 @@ pub fn render_provider_profiles_for_test(
         .draw(|frame| {
             let mut lines = vec![format!("active_profile: {active_profile_name}")];
             for profile in profiles {
+                let latest_check = profile.latest_check.as_ref();
                 lines.push(format!(
-                    "profile: {} provider={} active_model={} readiness={} context={}/{} credential_ref={}",
+                    "profile: {} provider={} family={} api_format={} api_version={} endpoint={} active_model={} readiness={} context={}/{} credential_ref={} latest_check={} redaction_marker={}",
                     profile.profile_name,
                     profile.provider,
+                    profile.provider_family,
+                    profile.api_format,
+                    profile.api_version.clone().unwrap_or_default(),
+                    profile.endpoint_posture,
                     profile.active_model,
                     profile.readiness_state,
                     profile.auto_compact_threshold,
                     profile.max_context_units,
                     profile.credential_ref.clone().unwrap_or_default(),
+                    latest_check
+                        .map(|check| check.reason_code.as_str())
+                        .unwrap_or(""),
+                    latest_check
+                        .map(|check| check.redaction_marker.as_str())
+                        .unwrap_or(""),
                 ));
             }
             frame.render_widget(

@@ -1950,6 +1950,9 @@ fn chat_screen_renders_m3_context_memory_and_recovery_diagnostics() {
 fn tui_provider_status_smoke() {
     let snapshot = zen_agent_tui::client::ProviderStatusSnapshot {
         provider: "openai-compatible".to_owned(),
+        api_format: "openai_compatible".to_owned(),
+        provider_family: "openai_compatible".to_owned(),
+        api_version: None,
         active_model: "qwen2.5-coder".to_owned(),
         base_url: Some("http://127.0.0.1:11434/v1".to_owned()),
         api_key_env: Some("OPENAI_API_KEY".to_owned()),
@@ -1980,7 +1983,10 @@ fn tui_renders_provider_profile_summary() {
             profile_id: "profile-1".to_owned(),
             profile_name: "local-stub".to_owned(),
             provider: "stub".to_owned(),
+            provider_family: "stub".to_owned(),
             api_format: "stub".to_owned(),
+            api_version: None,
+            endpoint_posture: "custom_host".to_owned(),
             auth_source: "none".to_owned(),
             credential_ref: None,
             base_url_host_summary: None,
@@ -1995,10 +2001,65 @@ fn tui_renders_provider_profile_summary() {
             auto_compact_threshold: 6000,
             readiness_state: "ready".to_owned(),
             trust_policy_ref: None,
+            latest_check: None,
         }],
     );
     assert!(rendered.contains("active_profile"));
     assert!(rendered.contains("local-stub"));
+}
+
+#[test]
+fn tui_renders_provider_profile_latest_check() {
+    let rendered = zen_agent_tui::ui::render_provider_profiles_for_test(
+        "anthropic-runtime",
+        &[zen_agent_tui::client::ProviderProfileSnapshot {
+            profile_id: "profile-1".to_owned(),
+            profile_name: "anthropic-runtime".to_owned(),
+            provider: "anthropic".to_owned(),
+            provider_family: "anthropic".to_owned(),
+            api_format: "anthropic_compatible".to_owned(),
+            api_version: Some("2023-06-01".to_owned()),
+            endpoint_posture: "default_host".to_owned(),
+            auth_source: "credential_ref".to_owned(),
+            credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+            base_url_host_summary: Some("api.anthropic.com".to_owned()),
+            default_model: "claude-sonnet-4-5".to_owned(),
+            active_model: "claude-sonnet-4-5".to_owned(),
+            allowed_model_count: 1,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("provider_runtime.streaming_not_enabled".to_owned()),
+            max_context_units: 200_000,
+            auto_compact_threshold: 150_000,
+            readiness_state: "ready".to_owned(),
+            trust_policy_ref: Some("provider.anthropic.default".to_owned()),
+            latest_check: Some(zen_agent_tui::client::ProviderCheckEvidenceSnapshot {
+                provider: "anthropic".to_owned(),
+                provider_family: "anthropic".to_owned(),
+                profile_name: "anthropic-runtime".to_owned(),
+                profile_id: "profile-1".to_owned(),
+                active_model: "claude-sonnet-4-5".to_owned(),
+                api_format: "anthropic_compatible".to_owned(),
+                api_version: Some("2023-06-01".to_owned()),
+                base_url_host_summary: Some("api.anthropic.com".to_owned()),
+                transport: "http".to_owned(),
+                credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+                trust_state: "trusted".to_owned(),
+                endpoint_posture: "default_host".to_owned(),
+                redaction_marker: "secret_redacted".to_owned(),
+                checked_at: "2026-05-28T00:00:00Z".to_owned(),
+                status: "ready".to_owned(),
+                reason_code: "provider.anthropic.check.ready".to_owned(),
+                message: "Provider check succeeded".to_owned(),
+            }),
+        }],
+    );
+
+    assert!(rendered.contains("anthropic"));
+    assert!(rendered.contains("provider.anthropic.check.ready"));
+    assert!(rendered.contains("secret_redacted"));
+    assert!(!rendered.contains("sk-ant"));
 }
 
 #[test]
@@ -2033,6 +2094,9 @@ fn tui_renders_provider_status_with_normalized_capability_metadata() {
     let rendered = zen_agent_tui::ui::render_provider_status_for_test(
         &zen_agent_tui::client::ProviderStatusSnapshot {
             provider: "stub".to_owned(),
+            api_format: "stub".to_owned(),
+            provider_family: "stub".to_owned(),
+            api_version: None,
             active_model: "stub-alt".to_owned(),
             base_url: None,
             api_key_env: None,
