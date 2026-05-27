@@ -698,6 +698,76 @@ impl ScheduleIntent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleAuthorizationSnapshot {
+    pub schedule_intent_id: ScheduleIntentId,
+    pub watch_trigger_id: Option<WatchTriggerId>,
+    pub workspace_id: String,
+    pub goal_id: Option<StewardshipGoalId>,
+    pub action_summary: String,
+    pub recurrence_summary: String,
+    pub timezone: String,
+    pub target_action: ScheduleIntentTargetAction,
+    pub target_channel_id: Option<String>,
+    pub allowed_tools: Vec<String>,
+    pub required_autonomy_level: String,
+    pub scheduler_gate_policy: SchedulerGatePolicy,
+    pub missed_run_policy: ScheduleMissedRunPolicy,
+    pub retry_policy: ScheduleRetryPolicy,
+    pub operator_reason: String,
+    pub approved_by: String,
+    pub approved_at: Option<OffsetDateTime>,
+    pub redaction_marker: String,
+}
+
+impl ScheduleAuthorizationSnapshot {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "schedule authorization workspace id is required"
+        );
+        ensure!(
+            !self.action_summary.trim().is_empty(),
+            "schedule authorization action summary is required"
+        );
+        ensure!(
+            !self.recurrence_summary.trim().is_empty(),
+            "schedule authorization recurrence summary is required"
+        );
+        ensure!(
+            valid_schedule_timezone(&self.timezone),
+            "schedule authorization timezone is unsupported"
+        );
+        ensure!(
+            self.allowed_tools
+                .iter()
+                .all(|tool| !tool.trim().is_empty()),
+            "schedule authorization allowed tools must not contain empty names"
+        );
+        ensure!(
+            !self.required_autonomy_level.trim().is_empty(),
+            "schedule authorization required autonomy level is required"
+        );
+        ensure!(
+            !self.operator_reason.trim().is_empty(),
+            "schedule authorization operator reason is required"
+        );
+        ensure!(
+            !self.approved_by.trim().is_empty(),
+            "schedule authorization approved_by is required"
+        );
+        ensure!(
+            self.approved_at.is_some(),
+            "schedule authorization approved_at is required"
+        );
+        ensure!(
+            !self.redaction_marker.trim().is_empty(),
+            "schedule authorization redaction marker is required"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StewardshipGoal {
     pub goal_id: StewardshipGoalId,
     pub workspace_id: String,

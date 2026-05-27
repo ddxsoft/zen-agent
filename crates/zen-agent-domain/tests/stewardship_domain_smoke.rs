@@ -626,3 +626,75 @@ fn scheduler_productization_policy_and_reason_values_are_stable() {
         "schedule.run.blocked"
     );
 }
+
+#[test]
+fn schedule_authorization_snapshot_validates_operator_review_boundary() -> anyhow::Result<()> {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ScheduleAuthorizationSnapshot, ScheduleIntentId, ScheduleIntentTargetAction,
+        ScheduleMissedRunPolicy, ScheduleRetryPolicy, SchedulerGatePolicy,
+        StewardshipGoalId, WatchTriggerId,
+    };
+
+    let approved_at = OffsetDateTime::UNIX_EPOCH;
+    let snapshot = ScheduleAuthorizationSnapshot {
+        schedule_intent_id: ScheduleIntentId(Uuid::from_u128(1)),
+        watch_trigger_id: Some(WatchTriggerId(Uuid::from_u128(2))),
+        workspace_id: "workspace-1".to_owned(),
+        goal_id: Some(StewardshipGoalId(Uuid::from_u128(3))),
+        action_summary: "daily status report".to_owned(),
+        recurrence_summary: "DAILY 09:00".to_owned(),
+        timezone: "UTC".to_owned(),
+        target_action: ScheduleIntentTargetAction::DraftReport,
+        target_channel_id: Some("channel.email.primary".to_owned()),
+        allowed_tools: vec!["native.echo".to_owned()],
+        required_autonomy_level: "DRAFT_ONLY".to_owned(),
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        missed_run_policy: ScheduleMissedRunPolicy::RunLatestOnly,
+        retry_policy: ScheduleRetryPolicy::DegradeAfterLimit,
+        operator_reason: "operator approved daily status report".to_owned(),
+        approved_by: "local-operator".to_owned(),
+        approved_at: Some(approved_at),
+        redaction_marker: "names_only".to_owned(),
+    };
+
+    snapshot.validate()?;
+    assert_eq!(snapshot.missed_run_policy.as_str(), "RUN_LATEST_ONLY");
+    assert_eq!(snapshot.retry_policy.as_str(), "DEGRADE_AFTER_LIMIT");
+    Ok(())
+}
+
+#[test]
+fn schedule_authorization_snapshot_rejects_missing_review_evidence() {
+    use time::OffsetDateTime;
+    use uuid::Uuid;
+    use zen_agent_domain::{
+        ScheduleAuthorizationSnapshot, ScheduleIntentId, ScheduleIntentTargetAction,
+        ScheduleMissedRunPolicy, ScheduleRetryPolicy, SchedulerGatePolicy,
+    };
+
+    let snapshot = ScheduleAuthorizationSnapshot {
+        schedule_intent_id: ScheduleIntentId(Uuid::from_u128(1)),
+        watch_trigger_id: None,
+        workspace_id: String::new(),
+        goal_id: None,
+        action_summary: String::new(),
+        recurrence_summary: String::new(),
+        timezone: "UTC".to_owned(),
+        target_action: ScheduleIntentTargetAction::DraftReport,
+        target_channel_id: None,
+        allowed_tools: vec!["".to_owned()],
+        required_autonomy_level: String::new(),
+        scheduler_gate_policy: SchedulerGatePolicy::Normal,
+        missed_run_policy: ScheduleMissedRunPolicy::SkipMissed,
+        retry_policy: ScheduleRetryPolicy::NoRetry,
+        operator_reason: String::new(),
+        approved_by: String::new(),
+        approved_at: Some(OffsetDateTime::UNIX_EPOCH),
+        redaction_marker: String::new(),
+    };
+
+    let err = snapshot.validate().unwrap_err();
+    assert!(err.to_string().contains("workspace id is required"));
+}

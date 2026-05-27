@@ -168,12 +168,13 @@ pub use skill_lifecycle::{
 };
 pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
-    GoalMemoryLinkKind, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
-    ScheduleIntentReviewState, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunReasonCode, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, StewardshipGoal, StewardshipGoalId,
-    StewardshipGoalState, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    GoalMemoryLinkKind, ScheduleAuthorizationSnapshot, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+    ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 pub use task::{
     DelegatedTaskPlanDecision, DelegatedTaskPlanId, DelegatedTaskPlanRecord,
