@@ -629,6 +629,9 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
     format!(
         concat!(
             "provider: {provider}\n",
+            "provider_family: {provider_family}\n",
+            "api_format: {api_format}\n",
+            "api_version: {api_version}\n",
             "active_model: {active_model}\n",
             "base_url: {base_url}\n",
             "api_key_env: {api_key_env}\n",
@@ -643,6 +646,9 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             "tool_calls_unsupported_reason: {tool_calls_unsupported_reason}\n"
         ),
         provider = snapshot.provider,
+        provider_family = snapshot.provider_family,
+        api_format = snapshot.api_format,
+        api_version = snapshot.api_version.clone().unwrap_or_default(),
         active_model = snapshot.active_model,
         base_url = snapshot.base_url.clone().unwrap_or_default(),
         api_key_env = snapshot.api_key_env.clone().unwrap_or_default(),
@@ -667,6 +673,47 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             .tool_calls_unsupported_reason
             .clone()
             .unwrap_or_default(),
+    )
+}
+
+pub fn format_provider_check(snapshot: &client::ProviderCheckEvidenceSnapshot) -> String {
+    format!(
+        concat!(
+            "provider: {provider}\n",
+            "provider_family: {provider_family}\n",
+            "profile_name: {profile_name}\n",
+            "profile_id: {profile_id}\n",
+            "active_model: {active_model}\n",
+            "api_format: {api_format}\n",
+            "api_version: {api_version}\n",
+            "base_url_host_summary: {base_url_host_summary}\n",
+            "transport: {transport}\n",
+            "credential_ref: {credential_ref}\n",
+            "trust_state: {trust_state}\n",
+            "endpoint_posture: {endpoint_posture}\n",
+            "redaction_marker: {redaction_marker}\n",
+            "checked_at: {checked_at}\n",
+            "status: {status}\n",
+            "reason_code: {reason_code}\n",
+            "message: {message}\n"
+        ),
+        provider = snapshot.provider,
+        provider_family = snapshot.provider_family,
+        profile_name = snapshot.profile_name,
+        profile_id = snapshot.profile_id,
+        active_model = snapshot.active_model,
+        api_format = snapshot.api_format,
+        api_version = snapshot.api_version.clone().unwrap_or_default(),
+        base_url_host_summary = snapshot.base_url_host_summary.clone().unwrap_or_default(),
+        transport = snapshot.transport,
+        credential_ref = snapshot.credential_ref.clone().unwrap_or_default(),
+        trust_state = snapshot.trust_state,
+        endpoint_posture = snapshot.endpoint_posture,
+        redaction_marker = snapshot.redaction_marker,
+        checked_at = snapshot.checked_at,
+        status = snapshot.status,
+        reason_code = snapshot.reason_code,
+        message = snapshot.message,
     )
 }
 
@@ -720,7 +767,10 @@ pub fn format_provider_profiles(
             concat!(
                 "profile: {profile_name}\n",
                 "provider: {provider}\n",
+                "provider_family: {provider_family}\n",
                 "api_format: {api_format}\n",
+                "api_version: {api_version}\n",
+                "endpoint_posture: {endpoint_posture}\n",
                 "auth_source: {auth_source}\n",
                 "credential_ref: {credential_ref}\n",
                 "base_url_host_summary: {base_url_host_summary}\n",
@@ -732,11 +782,15 @@ pub fn format_provider_profiles(
                 "max_context_units: {max_context_units}\n",
                 "auto_compact_threshold: {auto_compact_threshold}\n",
                 "readiness_state: {readiness_state}\n",
-                "trust_policy_ref: {trust_policy_ref}\n"
+                "trust_policy_ref: {trust_policy_ref}\n",
+                "latest_check: {latest_check}\n"
             ),
             profile_name = profile.profile_name,
             provider = profile.provider,
+            provider_family = profile.provider_family,
             api_format = profile.api_format,
+            api_version = profile.api_version.clone().unwrap_or_default(),
+            endpoint_posture = profile.endpoint_posture,
             auth_source = profile.auth_source,
             credential_ref = profile.credential_ref.clone().unwrap_or_default(),
             base_url_host_summary = profile.base_url_host_summary.clone().unwrap_or_default(),
@@ -749,6 +803,11 @@ pub fn format_provider_profiles(
             auto_compact_threshold = profile.auto_compact_threshold,
             readiness_state = profile.readiness_state,
             trust_policy_ref = profile.trust_policy_ref.clone().unwrap_or_default(),
+            latest_check = profile
+                .latest_check
+                .as_ref()
+                .map(|check| check.reason_code.clone())
+                .unwrap_or_default(),
         ));
     }
     lines.join("\n")
@@ -3282,6 +3341,14 @@ pub async fn run_switch_provider_profile_command(
     let snapshot = client::switch_provider_profile(endpoint, profile_name).await?;
     let active_profile_name = snapshot.profile_name.clone();
     Ok(format_provider_profiles(&active_profile_name, &[snapshot]))
+}
+
+pub async fn run_provider_check_command(
+    endpoint: String,
+    profile_name: Option<String>,
+) -> Result<String> {
+    let snapshot = client::check_provider_profile(endpoint, profile_name).await?;
+    Ok(format_provider_check(&snapshot))
 }
 
 pub async fn run_prompt_command_with_skills(

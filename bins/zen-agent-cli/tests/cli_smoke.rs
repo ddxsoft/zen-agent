@@ -84,7 +84,10 @@ fn cli_formats_provider_profile_list_without_secret_values() {
             profile_id: "profile-1".to_owned(),
             profile_name: "local-stub".to_owned(),
             provider: "stub".to_owned(),
+            provider_family: "stub".to_owned(),
             api_format: "stub".to_owned(),
+            api_version: None,
+            endpoint_posture: "custom_host".to_owned(),
             auth_source: "none".to_owned(),
             credential_ref: None,
             base_url_host_summary: None,
@@ -99,11 +102,98 @@ fn cli_formats_provider_profile_list_without_secret_values() {
             auto_compact_threshold: 6000,
             readiness_state: "ready".to_owned(),
             trust_policy_ref: None,
+            latest_check: None,
         }],
     );
     assert!(rendered.contains("active_profile: local-stub"));
     assert!(rendered.contains("profile: local-stub"));
     assert!(!rendered.contains("sk-live-secret"));
+}
+
+#[test]
+fn cli_formats_provider_check_without_secret_values() {
+    let rendered =
+        zen_agent_cli::format_provider_check(&zen_agent_cli::client::ProviderCheckEvidenceSnapshot {
+            provider: "anthropic".to_owned(),
+            provider_family: "anthropic".to_owned(),
+            profile_name: "anthropic-runtime".to_owned(),
+            profile_id: "profile-1".to_owned(),
+            active_model: "claude-sonnet-4-5".to_owned(),
+            api_format: "anthropic_compatible".to_owned(),
+            api_version: Some("2023-06-01".to_owned()),
+            base_url_host_summary: Some("api.anthropic.com".to_owned()),
+            transport: "http".to_owned(),
+            credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+            trust_state: "trusted".to_owned(),
+            endpoint_posture: "default_host".to_owned(),
+            redaction_marker: "secret_redacted".to_owned(),
+            checked_at: "2026-05-28T00:00:00Z".to_owned(),
+            status: "ready".to_owned(),
+            reason_code: "provider.anthropic.check.ready".to_owned(),
+            message: "Provider check succeeded".to_owned(),
+        });
+
+    assert!(rendered.contains("provider_family: anthropic"));
+    assert!(rendered.contains("api_format: anthropic_compatible"));
+    assert!(rendered.contains("api_version: 2023-06-01"));
+    assert!(rendered.contains("reason_code: provider.anthropic.check.ready"));
+    assert!(rendered.contains("redaction_marker: secret_redacted"));
+    assert!(!rendered.contains("sk-ant"));
+}
+
+#[test]
+fn cli_formats_provider_profiles_with_latest_check() {
+    let latest = zen_agent_cli::client::ProviderCheckEvidenceSnapshot {
+        provider: "anthropic".to_owned(),
+        provider_family: "anthropic".to_owned(),
+        profile_name: "anthropic-runtime".to_owned(),
+        profile_id: "profile-1".to_owned(),
+        active_model: "claude-sonnet-4-5".to_owned(),
+        api_format: "anthropic_compatible".to_owned(),
+        api_version: Some("2023-06-01".to_owned()),
+        base_url_host_summary: Some("api.anthropic.com".to_owned()),
+        transport: "http".to_owned(),
+        credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+        trust_state: "trusted".to_owned(),
+        endpoint_posture: "default_host".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+        status: "ready".to_owned(),
+        reason_code: "provider.anthropic.check.ready".to_owned(),
+        message: "Provider check succeeded".to_owned(),
+    };
+    let rendered = zen_agent_cli::format_provider_profiles(
+        "anthropic-runtime",
+        &[zen_agent_cli::client::ProviderProfileSnapshot {
+            profile_id: "profile-1".to_owned(),
+            profile_name: "anthropic-runtime".to_owned(),
+            provider: "anthropic".to_owned(),
+            provider_family: "anthropic".to_owned(),
+            api_format: "anthropic_compatible".to_owned(),
+            api_version: Some("2023-06-01".to_owned()),
+            endpoint_posture: "default_host".to_owned(),
+            auth_source: "credential_ref".to_owned(),
+            credential_ref: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+            base_url_host_summary: Some("api.anthropic.com".to_owned()),
+            default_model: "claude-sonnet-4-5".to_owned(),
+            active_model: "claude-sonnet-4-5".to_owned(),
+            allowed_model_count: 1,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("provider_runtime.streaming_not_enabled".to_owned()),
+            max_context_units: 200_000,
+            auto_compact_threshold: 150_000,
+            readiness_state: "ready".to_owned(),
+            trust_policy_ref: Some("provider.anthropic.default".to_owned()),
+            latest_check: Some(latest),
+        }],
+    );
+
+    assert!(rendered.contains("provider_family: anthropic"));
+    assert!(rendered.contains("api_version: 2023-06-01"));
+    assert!(rendered.contains("latest_check: provider.anthropic.check.ready"));
+    assert!(!rendered.contains("sk-ant"));
 }
 
 #[test]
@@ -2008,11 +2098,42 @@ fn cli_formats_provider_status_with_normalized_capability_metadata() {
             streaming_unsupported_reason: None,
             tool_calls_state: "unsupported".to_owned(),
             tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+            api_format: "stub".to_owned(),
+            provider_family: "stub".to_owned(),
+            api_version: None,
         });
 
     assert!(rendered.contains("streaming_state: supported"));
     assert!(rendered.contains("tool_calls_state: unsupported"));
     assert!(rendered.contains("tool_calls_unsupported_reason: model_unsupported"));
+}
+
+#[test]
+fn cli_provider_status_formats_provider_family_and_api_version() {
+    let rendered =
+        zen_agent_cli::format_provider_status(&zen_agent_cli::client::ProviderStatusSnapshot {
+            provider: "anthropic".to_owned(),
+            active_model: "claude-sonnet-4-5".to_owned(),
+            base_url: Some("https://api.anthropic.com".to_owned()),
+            api_key_env: Some("ZEN_AGENT_TEST_ANTHROPIC_API_KEY".to_owned()),
+            timeout_secs: 30,
+            streaming: false,
+            tool_calls: true,
+            max_context_units: Some(200_000),
+            unsupported_feature_reason: None,
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("provider_runtime.streaming_not_enabled".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            api_format: "anthropic_compatible".to_owned(),
+            provider_family: "anthropic".to_owned(),
+            api_version: Some("2023-06-01".to_owned()),
+        });
+
+    assert!(rendered.contains("provider_family: anthropic"));
+    assert!(rendered.contains("api_format: anthropic_compatible"));
+    assert!(rendered.contains("api_version: 2023-06-01"));
+    assert!(!rendered.contains("sk-ant"));
 }
 
 #[test]

@@ -43,9 +43,10 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
-    GetReadinessRequest, GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
-    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    CheckProviderProfileRequest, GetAutonomyLevelRequest, GetFollowUpRequest,
+    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
+    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
+    GetSessionTranscriptRequest, GetSkillCandidateRequest,
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
@@ -79,6 +80,7 @@ use zen_agent_proto::control::{
     ModelDescriptor as ProtoModelDescriptor, PauseRecurringTriggerRequest,
     PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleRequest,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ProviderCheckEvidenceSnapshot as ProtoProviderCheckEvidenceSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderStatusSnapshot as ProtoProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
@@ -800,6 +802,9 @@ pub struct McpRuntimeDiagnosticsSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderStatusSnapshot {
     pub provider: String,
+    pub api_format: String,
+    pub provider_family: String,
+    pub api_version: Option<String>,
     pub active_model: String,
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
@@ -819,7 +824,10 @@ pub struct ProviderProfileSnapshot {
     pub profile_id: String,
     pub profile_name: String,
     pub provider: String,
+    pub provider_family: String,
     pub api_format: String,
+    pub api_version: Option<String>,
+    pub endpoint_posture: String,
     pub auth_source: String,
     pub credential_ref: Option<String>,
     pub base_url_host_summary: Option<String>,
@@ -834,6 +842,28 @@ pub struct ProviderProfileSnapshot {
     pub auto_compact_threshold: u32,
     pub readiness_state: String,
     pub trust_policy_ref: Option<String>,
+    pub latest_check: Option<ProviderCheckEvidenceSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCheckEvidenceSnapshot {
+    pub provider: String,
+    pub provider_family: String,
+    pub profile_name: String,
+    pub profile_id: String,
+    pub active_model: String,
+    pub api_format: String,
+    pub api_version: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub transport: String,
+    pub credential_ref: Option<String>,
+    pub trust_state: String,
+    pub endpoint_posture: String,
+    pub redaction_marker: String,
+    pub checked_at: String,
+    pub status: String,
+    pub reason_code: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4114,6 +4144,20 @@ pub async fn switch_provider_profile(
     ))
 }
 
+pub async fn check_provider_profile(
+    endpoint: String,
+    profile_name: Option<String>,
+) -> Result<ProviderCheckEvidenceSnapshot> {
+    let mut provider = ProviderControlClient::connect(endpoint).await?;
+    let reply = provider
+        .check_provider_profile(CheckProviderProfileRequest { profile_name })
+        .await?
+        .into_inner();
+    Ok(map_provider_check_evidence_snapshot(
+        reply.evidence.expect("provider check evidence should exist"),
+    ))
+}
+
 pub async fn interrupt_session(endpoint: String, session_id: String) -> Result<SessionSnapshot> {
     let mut session = SessionControlClient::connect(endpoint).await?;
     let reply = session
@@ -4578,6 +4622,9 @@ fn map_runtime_event_delta_snapshot(event: ProtoRuntimeEventSnapshot) -> Runtime
 fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> ProviderStatusSnapshot {
     ProviderStatusSnapshot {
         provider: status.provider,
+        api_format: status.api_format,
+        provider_family: status.provider_family,
+        api_version: status.api_version,
         active_model: status.active_model,
         base_url: status.base_url,
         api_key_env: status.api_key_env,
@@ -4598,7 +4645,10 @@ fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> Provi
         profile_id: profile.profile_id,
         profile_name: profile.profile_name,
         provider: profile.provider,
+        provider_family: profile.provider_family,
         api_format: profile.api_format,
+        api_version: profile.api_version,
+        endpoint_posture: profile.endpoint_posture,
         auth_source: profile.auth_source,
         credential_ref: profile.credential_ref,
         base_url_host_summary: profile.base_url_host_summary,
@@ -4613,6 +4663,31 @@ fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> Provi
         auto_compact_threshold: profile.auto_compact_threshold,
         readiness_state: profile.readiness_state,
         trust_policy_ref: profile.trust_policy_ref,
+        latest_check: profile.latest_check.map(map_provider_check_evidence_snapshot),
+    }
+}
+
+fn map_provider_check_evidence_snapshot(
+    evidence: ProtoProviderCheckEvidenceSnapshot,
+) -> ProviderCheckEvidenceSnapshot {
+    ProviderCheckEvidenceSnapshot {
+        provider: evidence.provider,
+        provider_family: evidence.provider_family,
+        profile_name: evidence.profile_name,
+        profile_id: evidence.profile_id,
+        active_model: evidence.active_model,
+        api_format: evidence.api_format,
+        api_version: evidence.api_version,
+        base_url_host_summary: evidence.base_url_host_summary,
+        transport: evidence.transport,
+        credential_ref: evidence.credential_ref,
+        trust_state: evidence.trust_state,
+        endpoint_posture: evidence.endpoint_posture,
+        redaction_marker: evidence.redaction_marker,
+        checked_at: evidence.checked_at,
+        status: evidence.status,
+        reason_code: evidence.reason_code,
+        message: evidence.message,
     }
 }
 
