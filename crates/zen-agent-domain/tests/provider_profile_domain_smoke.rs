@@ -18,6 +18,62 @@ fn provider_profile_vocabulary_string_values_are_stable() {
 }
 
 #[test]
+fn anthropic_provider_vocabulary_string_values_are_stable() {
+    use zen_agent_domain::{
+        ProviderEndpointPosture, ProviderFamily, ProviderProfileReasonCode,
+    };
+
+    assert_eq!(
+        ProviderApiFormat::AnthropicCompatible.as_str(),
+        "anthropic_compatible"
+    );
+    assert_eq!(ProviderFamily::Anthropic.as_str(), "anthropic");
+    assert_eq!(
+        ProviderFamily::parse("anthropic").unwrap(),
+        ProviderFamily::Anthropic
+    );
+    assert!(ProviderFamily::parse("gemini").is_err());
+
+    assert_eq!(
+        ProviderEndpointPosture::DefaultHost.as_str(),
+        "default_host"
+    );
+    assert_eq!(
+        ProviderEndpointPosture::CustomHost.as_str(),
+        "custom_host"
+    );
+    assert_eq!(
+        ProviderEndpointPosture::BlockedInsecureHttp.as_str(),
+        "blocked_insecure_http"
+    );
+    assert_eq!(
+        ProviderEndpointPosture::NetworkEgressDenied.as_str(),
+        "network_egress_denied"
+    );
+
+    assert_eq!(
+        ProviderProfileReasonCode::AnthropicProfileReady.as_str(),
+        "provider.anthropic.profile.ready"
+    );
+    assert_eq!(
+        ProviderProfileReasonCode::AnthropicCredentialMissing.as_str(),
+        "provider.anthropic.credential.missing"
+    );
+    assert_eq!(
+        ProviderProfileReasonCode::AnthropicTrustBlocked.as_str(),
+        "provider.anthropic.trust.blocked"
+    );
+    assert_eq!(
+        ProviderProfileReasonCode::AnthropicEndpointInvalid.as_str(),
+        "provider.anthropic.endpoint.invalid"
+    );
+    assert_eq!(
+        ProviderProfileReasonCode::AnthropicApiVersionMissing.as_str(),
+        "provider.anthropic.api_version.missing"
+    );
+}
+
+#[test]
 fn provider_profile_name_rejects_empty_or_unsafe_values() -> Result<()> {
     let name = ProviderProfileName::new("default-openai")?;
     assert_eq!(name.as_str(), "default-openai");

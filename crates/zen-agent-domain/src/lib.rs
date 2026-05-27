@@ -135,8 +135,9 @@ pub use profile::{
 };
 pub use provider_error::NormalizedProviderError;
 pub use provider_profile::{
-    ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor, ProviderProfile,
-    ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    ProviderApiFormat, ProviderAuthSource, ProviderEndpointPosture, ProviderFamily,
+    ProviderModelDescriptor, ProviderProfile, ProviderProfileId, ProviderProfileName,
+    ProviderProfileReadinessState, ProviderProfileReasonCode,
 };
 pub use readiness::{ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState};
 pub use runtime_event::{

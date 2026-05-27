@@ -42,6 +42,7 @@ impl ProviderProfileName {
 pub enum ProviderApiFormat {
     Stub,
     OpenAiCompatible,
+    AnthropicCompatible,
 }
 
 impl ProviderApiFormat {
@@ -49,6 +50,73 @@ impl ProviderApiFormat {
         match self {
             Self::Stub => "stub",
             Self::OpenAiCompatible => "openai_compatible",
+            Self::AnthropicCompatible => "anthropic_compatible",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderFamily {
+    Stub,
+    OpenAiCompatible,
+    Anthropic,
+}
+
+impl ProviderFamily {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stub => "stub",
+            Self::OpenAiCompatible => "openai_compatible",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "stub" => Ok(Self::Stub),
+            "openai_compatible" => Ok(Self::OpenAiCompatible),
+            "anthropic" => Ok(Self::Anthropic),
+            other => Err(anyhow!("unknown provider family: {other}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderEndpointPosture {
+    DefaultHost,
+    CustomHost,
+    BlockedInsecureHttp,
+    NetworkEgressDenied,
+}
+
+impl ProviderEndpointPosture {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DefaultHost => "default_host",
+            Self::CustomHost => "custom_host",
+            Self::BlockedInsecureHttp => "blocked_insecure_http",
+            Self::NetworkEgressDenied => "network_egress_denied",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProviderProfileReasonCode {
+    AnthropicProfileReady,
+    AnthropicCredentialMissing,
+    AnthropicTrustBlocked,
+    AnthropicEndpointInvalid,
+    AnthropicApiVersionMissing,
+}
+
+impl ProviderProfileReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AnthropicProfileReady => "provider.anthropic.profile.ready",
+            Self::AnthropicCredentialMissing => "provider.anthropic.credential.missing",
+            Self::AnthropicTrustBlocked => "provider.anthropic.trust.blocked",
+            Self::AnthropicEndpointInvalid => "provider.anthropic.endpoint.invalid",
+            Self::AnthropicApiVersionMissing => "provider.anthropic.api_version.missing",
         }
     }
 }
