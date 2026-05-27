@@ -137,6 +137,91 @@ impl SchedulerGateReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleMissedRunPolicy {
+    SkipMissed,
+    RunLatestOnly,
+    RequireOperatorReview,
+}
+
+impl ScheduleMissedRunPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SkipMissed => "SKIP_MISSED",
+            Self::RunLatestOnly => "RUN_LATEST_ONLY",
+            Self::RequireOperatorReview => "REQUIRE_OPERATOR_REVIEW",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "SKIP_MISSED" => Ok(Self::SkipMissed),
+            "RUN_LATEST_ONLY" => Ok(Self::RunLatestOnly),
+            "REQUIRE_OPERATOR_REVIEW" => Ok(Self::RequireOperatorReview),
+            other => anyhow::bail!("unknown missed run policy: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleRetryPolicy {
+    NoRetry,
+    RetryWithBackoff,
+    DegradeAfterLimit,
+}
+
+impl ScheduleRetryPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NoRetry => "NO_RETRY",
+            Self::RetryWithBackoff => "RETRY_WITH_BACKOFF",
+            Self::DegradeAfterLimit => "DEGRADE_AFTER_LIMIT",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "NO_RETRY" => Ok(Self::NoRetry),
+            "RETRY_WITH_BACKOFF" => Ok(Self::RetryWithBackoff),
+            "DEGRADE_AFTER_LIMIT" => Ok(Self::DegradeAfterLimit),
+            other => anyhow::bail!("unknown schedule retry policy: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScheduleRunReasonCode {
+    AuthorizationRequired,
+    AuthorizationApproved,
+    PreviewReady,
+    RunDue,
+    RunDeduped,
+    RunMissed,
+    RunGated,
+    RetryScheduled,
+    RunDegraded,
+    RunCompleted,
+    RunBlocked,
+}
+
+impl ScheduleRunReasonCode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AuthorizationRequired => "schedule.authorization.required",
+            Self::AuthorizationApproved => "schedule.authorization.approved",
+            Self::PreviewReady => "schedule.preview.ready",
+            Self::RunDue => "schedule.run.due",
+            Self::RunDeduped => "schedule.run.deduped",
+            Self::RunMissed => "schedule.run.missed",
+            Self::RunGated => "schedule.run.gated",
+            Self::RetryScheduled => "schedule.run.retry_scheduled",
+            Self::RunDegraded => "schedule.run.degraded",
+            Self::RunCompleted => "schedule.run.completed",
+            Self::RunBlocked => "schedule.run.blocked",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GoalMemoryLinkKind {
     ExperienceRecord,

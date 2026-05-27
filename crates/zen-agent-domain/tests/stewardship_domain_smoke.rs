@@ -547,3 +547,82 @@ fn recurring_watch_trigger_pause_throttle_and_cancel_keep_audit_fields() {
     assert!(!trigger.cancel_reason.is_empty());
     assert!(trigger.validate().is_ok());
 }
+
+#[test]
+fn scheduler_productization_policy_and_reason_values_are_stable() {
+    use zen_agent_domain::{
+        ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunReasonCode,
+    };
+
+    assert_eq!(ScheduleMissedRunPolicy::SkipMissed.as_str(), "SKIP_MISSED");
+    assert_eq!(
+        ScheduleMissedRunPolicy::RunLatestOnly.as_str(),
+        "RUN_LATEST_ONLY"
+    );
+    assert_eq!(
+        ScheduleMissedRunPolicy::RequireOperatorReview.as_str(),
+        "REQUIRE_OPERATOR_REVIEW"
+    );
+    assert_eq!(
+        ScheduleMissedRunPolicy::parse("RUN_LATEST_ONLY").unwrap(),
+        ScheduleMissedRunPolicy::RunLatestOnly
+    );
+    assert!(ScheduleMissedRunPolicy::parse("RUN_ALL_MISSED").is_err());
+
+    assert_eq!(ScheduleRetryPolicy::NoRetry.as_str(), "NO_RETRY");
+    assert_eq!(
+        ScheduleRetryPolicy::RetryWithBackoff.as_str(),
+        "RETRY_WITH_BACKOFF"
+    );
+    assert_eq!(
+        ScheduleRetryPolicy::DegradeAfterLimit.as_str(),
+        "DEGRADE_AFTER_LIMIT"
+    );
+    assert_eq!(
+        ScheduleRetryPolicy::parse("DEGRADE_AFTER_LIMIT").unwrap(),
+        ScheduleRetryPolicy::DegradeAfterLimit
+    );
+    assert!(ScheduleRetryPolicy::parse("FOREVER").is_err());
+
+    assert_eq!(
+        ScheduleRunReasonCode::AuthorizationRequired.as_str(),
+        "schedule.authorization.required"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::AuthorizationApproved.as_str(),
+        "schedule.authorization.approved"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::PreviewReady.as_str(),
+        "schedule.preview.ready"
+    );
+    assert_eq!(ScheduleRunReasonCode::RunDue.as_str(), "schedule.run.due");
+    assert_eq!(
+        ScheduleRunReasonCode::RunDeduped.as_str(),
+        "schedule.run.deduped"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RunMissed.as_str(),
+        "schedule.run.missed"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RunGated.as_str(),
+        "schedule.run.gated"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RetryScheduled.as_str(),
+        "schedule.run.retry_scheduled"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RunDegraded.as_str(),
+        "schedule.run.degraded"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RunCompleted.as_str(),
+        "schedule.run.completed"
+    );
+    assert_eq!(
+        ScheduleRunReasonCode::RunBlocked.as_str(),
+        "schedule.run.blocked"
+    );
+}
