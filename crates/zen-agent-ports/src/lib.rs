@@ -21,6 +21,7 @@ mod mcp_operator_store;
 mod memory_store;
 mod policy;
 mod profile_store;
+mod provider_check_store;
 mod provider_profile_store;
 mod remote_registry;
 mod runtime_event_store;
@@ -88,6 +89,7 @@ pub use mcp_operator_store::McpOperatorStorePort;
 pub use memory_store::{MemoryEvidenceStorePort, MemoryStorePort};
 pub use policy::{PolicyEvaluatorPort, PromptGuardPort, PromptGuardRequest};
 pub use profile_store::ProfileFactStorePort;
+pub use provider_check_store::ProviderCheckStorePort;
 pub use provider_profile_store::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
 };
