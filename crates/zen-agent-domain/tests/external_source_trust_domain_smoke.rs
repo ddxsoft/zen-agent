@@ -227,3 +227,43 @@ fn registry_http_trust_policy_requires_network_egress() -> Result<()> {
     assert!(invalid.unwrap_err().to_string().contains("network egress"));
     Ok(())
 }
+
+#[test]
+fn provider_http_trust_policy_requires_explicit_network_egress() -> Result<()> {
+    let valid = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000755")?,
+        ExternalSourceKind::Provider,
+        ExternalSourceId::new("provider.anthropic.default")?,
+        vec![CredentialScope::Provider],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("provider-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    )?;
+    assert!(valid.allowed_transports.contains(&SourceTransport::Http));
+    assert!(valid.allow_network_egress);
+
+    let invalid = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000756")?,
+        ExternalSourceKind::Provider,
+        ExternalSourceId::new("provider.anthropic.default")?,
+        vec![CredentialScope::Provider],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        false,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("provider-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::Trusted,
+    );
+
+    assert!(invalid.unwrap_err().to_string().contains("network egress"));
+    Ok(())
+}

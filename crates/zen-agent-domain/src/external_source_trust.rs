@@ -239,6 +239,30 @@ impl ExternalSourceTrustPolicy {
                 "MCP HTTP/SSE trust policy must use env reference or no secret injection"
             ));
         }
+        let provider_http_transport = self.source_kind == ExternalSourceKind::Provider
+            && self.allowed_transports.contains(&SourceTransport::Http);
+        if provider_http_transport && !self.allow_network_egress {
+            return Err(anyhow!(
+                "provider HTTP trust policy requires explicit network egress"
+            ));
+        }
+        if provider_http_transport
+            && !self
+                .allowed_credential_scopes
+                .iter()
+                .any(|scope| *scope == CredentialScope::Provider)
+        {
+            return Err(anyhow!(
+                "provider HTTP trust policy requires provider credential scope"
+            ));
+        }
+        if provider_http_transport
+            && self.secret_injection_mode == SecretInjectionMode::FileReferenceOnly
+        {
+            return Err(anyhow!(
+                "provider HTTP trust policy must use env reference or no secret injection"
+            ));
+        }
         let registry_source = self.source_kind == ExternalSourceKind::Registry;
         if registry_source
             && !self
