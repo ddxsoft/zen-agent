@@ -81,5 +81,7 @@
 - `v0.7.1` does not support no MCP OAuth, no remote marketplace/registry/install, no automatic endpoint discovery, no subagent, no scheduler, no browser/computer, no provider/channel expansion, no automatic rollback, no package manager mutation, no AST-aware refactor, and no arbitrary shell repair.
 - `v0.7.2` adds a remote registry / marketplace governance baseline with read-only remote catalog evidence, install review, staged proposal only, and thin service-owned client rendering. no Hermes/OpenHarness parity is claimed.
 - `v0.7.2` does not support no remote install, no remote execution, no marketplace search/ranking/payment/reviews, no MCP OAuth, no endpoint autodiscovery, no subagent, no scheduler, no browser/computer, no provider/channel expansion, no automatic rollback, no package manager mutation, no AST-aware refactor, and no arbitrary shell repair.
+- `v0.7.3` adds a delegation / subagent task graph baseline with explicit delegated task plan review, service-owned graph diagnostics, bounded parent resume projection, and thin service-owned client rendering. no Hermes/OpenHarness parity is claimed.
+- `v0.7.3` does not support no free subagent, no cross-workspace delegation, no model-visible subagent tool, no scheduler/cron, no remote execution, no provider/channel expansion, no automatic rollback, no package manager mutation, no AST-aware refactor, and no arbitrary shell repair.
 - No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目

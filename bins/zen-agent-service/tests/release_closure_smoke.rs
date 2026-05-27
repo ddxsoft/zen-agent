@@ -1792,6 +1792,68 @@ fn v0_7_2_release_closure_links_remote_registry_operator_limits_and_rollback() {
     assert!(design.contains("Remote Registry / Marketplace Governance"));
 }
 
+#[test]
+fn v0_7_3_release_closure_links_task_graph_operator_limits_and_rollback() {
+    let design = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.3/2026-05-26-zen-agent-v0.7.3-design.md",
+    );
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.3/2026-05-26-zen-agent-v0.7.3-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.3/2026-05-26-zen-agent-v0.7.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.3-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-26-zen-agent-v0.7.3-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("Delegation / Subagent Task Graph Baseline"));
+    assert!(closure.contains("task graph vocabulary"));
+    assert!(closure.contains("delegated task plan"));
+    assert!(closure.contains("scope narrowing"));
+    assert!(closure.contains("graph diagnostics"));
+    assert!(closure.contains("service-owned snapshots"));
+    assert!(closure.contains("bounded parent resume projection"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(closure.contains(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-m2-delegated-task-planning-and-isolation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-m3-graph-progress-diagnostics-and-operator-surfaces-notes.md"
+    ));
+    assert!(operator.contains("Inspect Task Graph"));
+    assert!(operator.contains("Create Delegated Task Plan"));
+    assert!(operator.contains("Review Delegated Task Plan"));
+    assert!(operator.contains("Inspect Child Task Diagnostics"));
+    assert!(operator.contains("Cancel Child Or Graph"));
+    assert!(operator.contains("Resume Parent From Graph Evidence"));
+    assert!(limitations.contains("no free subagent"));
+    assert!(limitations.contains("no cross-workspace delegation"));
+    assert!(limitations.contains("no scheduler/cron"));
+    assert!(limitations.contains("no raw child transcript merge"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("task graph edges"));
+    assert!(rollback.contains("delegated plan decisions"));
+    assert!(rollback.contains("child task records"));
+    assert!(rollback.contains("task events"));
+    assert!(rollback.contains("approval requests"));
+    assert!(rollback.contains("budget charges"));
+    assert!(validation.contains("Serialized Workspace Validation"));
+    assert!(design.contains("Delegation / Subagent Task Graph Baseline"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

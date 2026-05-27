@@ -998,3 +998,45 @@ fn v0_7_2_m4_docs_freeze_remote_registry_operator_limits_rollback_and_matrix() {
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_7_3_m4_docs_freeze_task_graph_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.3/2026-05-26-zen-agent-v0.7.3-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.3/2026-05-26-zen-agent-v0.7.3-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.3-operator-guide.md");
+    let limitations = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-known-limitations.md",
+    );
+    let rollback = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-rollback-boundary.md",
+    );
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-26-zen-agent-v0.7.3-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("M4 | Release Closure"));
+    assert!(milestones.contains(
+        "2026-05-26-zen-agent-v0.7.3-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.7.3` |"));
+    assert!(matrix.contains("`V0.7.3-M2`"));
+    assert!(matrix.contains("`V0.7.3-M3`"));
+    assert!(matrix.contains("`V0.7.3-M4`"));
+    assert!(hermes.contains("delegation / subagent task graph baseline"));
+    assert!(hermes.contains("no Hermes/OpenHarness parity"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("## Inspect Task Graph"));
+    assert!(limitations.contains("no free subagent"));
+    assert!(limitations.contains("no cross-workspace delegation"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}
