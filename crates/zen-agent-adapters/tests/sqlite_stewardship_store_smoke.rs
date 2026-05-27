@@ -5,10 +5,10 @@ use zen_agent_adapters::SqliteRuntimeStateStore;
 use zen_agent_domain::{
     AutonomyLevel, FollowUpTask, FollowUpTaskId, GoalMemoryLink, GoalMemoryLinkKind,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence, ScheduleIntentTargetAction,
-    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
-    StewardshipGoal, StewardshipGoalId, TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind,
-    WatchTriggerState,
+    ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId,
+    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -491,6 +491,84 @@ async fn sqlite_scheduled_automation_runs_are_idempotent_and_listed_by_goal() ->
         .await?;
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].state, ScheduledAutomationRunState::Observed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_schedule_rows_remain_compatible_with_m1_preview_vocabulary() -> Result<()> {
+    let db_url = temp_sqlite_database_url("stewardship-v074-m1-compat");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = time::OffsetDateTime::UNIX_EPOCH;
+    let goal = StewardshipGoal::new(
+        StewardshipGoalId(Uuid::new_v4()),
+        "workspace-1",
+        "Daily report",
+        "Report should remain schedulable.",
+        "scheduler compatibility",
+        now,
+    );
+    let goal = store.upsert_goal(goal).await?;
+    let intent = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::new_v4()),
+        "workspace-1",
+        Some(goal.goal_id.clone()),
+        "",
+        "daily report",
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + time::Duration::hours(1),
+        ScheduleIntentTargetAction::DraftReport,
+        None,
+        vec!["native.echo".to_owned()],
+        zen_agent_domain::AutonomyLevel::DraftOnly,
+        "daily at 09:00 UTC daily report",
+        "ALLOW",
+        now,
+    );
+    let intent = store.upsert_schedule_intent(intent).await?;
+    let follow_up = FollowUpTask::new(
+        FollowUpTaskId(Uuid::new_v4()),
+        goal.goal_id.clone(),
+        SessionId(Uuid::new_v4()),
+        "daily report",
+        now,
+    );
+    let follow_up = store.upsert_follow_up(follow_up).await?;
+    let trigger = WatchTrigger::recurring_time_due(
+        Uuid::new_v4(),
+        goal.goal_id.clone(),
+        follow_up.follow_up_task_id,
+        intent.schedule_intent_id.clone(),
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + time::Duration::hours(1),
+        now,
+    );
+    let trigger = store.upsert_watch_trigger(trigger).await?;
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let reloaded_intent = reopened
+        .get_schedule_intent(&intent.schedule_intent_id)
+        .await?
+        .expect("intent");
+    let reloaded_trigger = reopened
+        .get_watch_trigger(&trigger.watch_trigger_id)
+        .await?
+        .expect("trigger");
+
+    assert_eq!(reloaded_intent.action_summary, "daily report");
+    assert_eq!(
+        reloaded_trigger.recurrence.as_ref().unwrap().summary(),
+        "DAILY 09:00"
+    );
+    assert_eq!(
+        ScheduleMissedRunPolicy::RunLatestOnly.as_str(),
+        "RUN_LATEST_ONLY"
+    );
+    assert_eq!(
+        ScheduleRetryPolicy::DegradeAfterLimit.as_str(),
+        "DEGRADE_AFTER_LIMIT"
+    );
     Ok(())
 }
 
