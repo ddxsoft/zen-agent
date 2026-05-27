@@ -1,0 +1,355 @@
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use reqwest::StatusCode;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputField, ToolSpec,
+};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
+
+const DEFAULT_MAX_TOKENS: u32 = 1024;
+const MAX_PROVIDER_ERROR_BODY_BYTES: usize = 4096;
+
+#[derive(Debug, Clone)]
+pub struct AnthropicCompatibleChatModel {
+    client: reqwest::Client,
+    base_url: String,
+    model: String,
+    api_key: String,
+    api_version: String,
+}
+
+impl AnthropicCompatibleChatModel {
+    pub fn new(
+        base_url: String,
+        model: String,
+        api_key: String,
+        api_version: String,
+        timeout: Duration,
+    ) -> Result<Self> {
+        if api_key.trim().is_empty() {
+            return Err(NormalizedProviderError::auth_missing("api_key").into());
+        }
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .build()
+            .context("failed to build reqwest client")?;
+
+        Ok(Self {
+            client,
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            model,
+            api_key,
+            api_version,
+        })
+    }
+
+    fn endpoint(&self) -> String {
+        format!("{}/v1/messages", self.base_url)
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for AnthropicCompatibleChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let body = map_request(&self.model, &request)?;
+        let response = self
+            .client
+            .post(self.endpoint())
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", &self.api_version)
+            .json(&body)
+            .send()
+            .await
+            .map_err(classify_transport_error)?;
+
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(NormalizedProviderError::auth_rejected(status.as_u16()).into());
+        }
+        if !status.is_success() {
+            let response_text = read_bounded_response_body(response).await?;
+            let response_text = redact_secret(response_text, &self.api_key);
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                return Err(NormalizedProviderError::rate_limited(status.as_u16()).into());
+            }
+            if NormalizedProviderError::is_prompt_too_long_message(&response_text) {
+                return Err(NormalizedProviderError::prompt_too_long(response_text).into());
+            }
+            return Err(http_error_for_status(status.as_u16(), &response_text).into());
+        }
+
+        let response_text = response.text().await.map_err(|error| {
+            NormalizedProviderError::http_error(format!(
+                "failed to read provider response body: {error}"
+            ))
+        })?;
+        let decoded: AnthropicMessagesResponse = serde_json::from_str(&response_text)
+            .map_err(|error| NormalizedProviderError::schema_mismatch(error.to_string()))?;
+        let mut tool_calls = Vec::new();
+        for block in decoded.content {
+            match block.block_type.as_str() {
+                "tool_use" => {
+                    let id = block.id.ok_or_else(|| {
+                        NormalizedProviderError::schema_mismatch(
+                            "anthropic tool_use block missing id",
+                        )
+                    })?;
+                    let name = block.name.ok_or_else(|| {
+                        NormalizedProviderError::schema_mismatch(
+                            "anthropic tool_use block missing name",
+                        )
+                    })?;
+                    let input = block.input.unwrap_or_else(|| json!({}));
+                    if !input.is_object() {
+                        return Err(NormalizedProviderError::schema_mismatch(
+                            "anthropic tool_use input must be a json object",
+                        )
+                        .into());
+                    }
+                    tool_calls.push(ModelToolCall {
+                        tool_call_id: id,
+                        tool_name: name,
+                        arguments_json: input.to_string(),
+                    });
+                }
+                "text" => {
+                    if let Some(text) = block.text.filter(|text| !text.is_empty()) {
+                        return Ok(ChatCompletionResult {
+                            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                                assistant_message: ModelMessage::assistant(text),
+                            },
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if !tool_calls.is_empty() {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+            });
+        }
+
+        Err(NormalizedProviderError::schema_mismatch(
+            "provider response missing assistant text content",
+        )
+        .into())
+    }
+
+    fn provider_label(&self) -> String {
+        "anthropic".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        self.model.clone()
+    }
+
+    fn supports_tools(&self) -> bool {
+        true
+    }
+
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: self.provider_label(),
+            model: self.model_label(),
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("provider_runtime.streaming_not_enabled".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: None,
+        }
+    }
+}
+
+fn classify_transport_error(error: reqwest::Error) -> anyhow::Error {
+    if error.is_timeout() {
+        NormalizedProviderError::timeout("provider request timed out").into()
+    } else {
+        NormalizedProviderError::http_error(format!("provider transport failure: {error}")).into()
+    }
+}
+
+async fn read_bounded_response_body(
+    mut response: reqwest::Response,
+) -> Result<String, NormalizedProviderError> {
+    let mut body = Vec::new();
+    while body.len() < MAX_PROVIDER_ERROR_BODY_BYTES {
+        let chunk = response.chunk().await.map_err(|error| {
+            NormalizedProviderError::http_error(format!(
+                "failed to read provider response body: {error}"
+            ))
+        })?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        let remaining = MAX_PROVIDER_ERROR_BODY_BYTES - body.len();
+        body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+    }
+
+    let mut text = String::from_utf8_lossy(&body).into_owned();
+    if body.len() == MAX_PROVIDER_ERROR_BODY_BYTES {
+        text.push_str("...[truncated]");
+    }
+    Ok(text)
+}
+
+fn redact_secret(message: String, secret: &str) -> String {
+    if secret.is_empty() {
+        message
+    } else {
+        message.replace(secret, "[redacted]")
+    }
+}
+
+fn http_error_for_status(status: u16, response_text: &str) -> NormalizedProviderError {
+    NormalizedProviderError::http_error(format!(
+        "provider returned http status {status} body {response_text}"
+    ))
+}
+
+fn map_request(model: &str, request: &ChatCompletionRequest) -> Result<Value> {
+    let system = request
+        .messages
+        .iter()
+        .filter(|message| matches!(message.role, ModelMessageRole::System))
+        .map(|message| message.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let messages = request
+        .messages
+        .iter()
+        .filter(|message| !matches!(message.role, ModelMessageRole::System))
+        .map(map_message)
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut body = json!({
+        "model": model,
+        "max_tokens": DEFAULT_MAX_TOKENS,
+        "messages": messages,
+    });
+    if !system.is_empty() {
+        body["system"] = Value::String(system);
+    }
+    if !request.tools.is_empty() {
+        body["tools"] = Value::Array(request.tools.iter().map(map_tool_spec).collect());
+    }
+    Ok(body)
+}
+
+fn map_message(message: &ModelMessage) -> Result<Value> {
+    let value = match message.role {
+        ModelMessageRole::System => Value::Null,
+        ModelMessageRole::User => json!({
+            "role": "user",
+            "content": [{"type": "text", "text": message.content}],
+        }),
+        ModelMessageRole::Assistant => {
+            if message.tool_calls.is_empty() {
+                json!({
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": message.content}],
+                })
+            } else {
+                json!({
+                    "role": "assistant",
+                    "content": message
+                        .tool_calls
+                        .iter()
+                        .map(map_tool_call)
+                        .collect::<Result<Vec<_>>>()?,
+                })
+            }
+        }
+        ModelMessageRole::Tool => json!({
+            "role": "user",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": message.tool_call_id,
+                "content": message.content,
+            }],
+        }),
+    };
+    Ok(value)
+}
+
+fn map_tool_call(tool_call: &ModelToolCall) -> Result<Value> {
+    let input: Value = serde_json::from_str(&tool_call.arguments_json).map_err(|error| {
+        NormalizedProviderError::schema_mismatch(format!(
+            "anthropic tool call arguments_json is invalid json: {error}"
+        ))
+    })?;
+    if !input.is_object() {
+        return Err(NormalizedProviderError::schema_mismatch(
+            "anthropic tool call arguments_json must be a json object",
+        )
+        .into());
+    }
+
+    Ok(json!({
+        "type": "tool_use",
+        "id": tool_call.tool_call_id,
+        "name": tool_call.tool_name,
+        "input": input,
+    }))
+}
+
+fn map_tool_spec(tool: &ToolSpec) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": {
+            "type": "object",
+            "properties": tool
+                .input_schema
+                .required_fields
+                .iter()
+                .map(|field| (field.name.clone(), map_input_field(field)))
+                .collect::<serde_json::Map<_, _>>(),
+            "required": tool
+                .input_schema
+                .required_fields
+                .iter()
+                .map(|field| Value::String(field.name.clone()))
+                .collect::<Vec<_>>(),
+            "additionalProperties": false,
+        }
+    })
+}
+
+fn map_input_field(field: &ToolInputField) -> Value {
+    let value_type = match field.value_type.as_str() {
+        "string" | "number" | "integer" | "boolean" | "object" | "array" => {
+            field.value_type.clone()
+        }
+        _ => "string".to_owned(),
+    };
+
+    json!({
+        "type": value_type,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicMessagesResponse {
+    content: Vec<AnthropicContentBlock>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicContentBlock {
+    #[serde(rename = "type")]
+    block_type: String,
+    text: Option<String>,
+    id: Option<String>,
+    name: Option<String>,
+    input: Option<Value>,
+}

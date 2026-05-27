@@ -28,7 +28,7 @@ pub use extensions::{
     FileRemoteRegistryCatalog, FilesystemSkillCatalog, HttpRemoteRegistryCatalog,
     NormalizedRemoteRegistryIndex, StaticExtensionCatalog,
 };
-pub use llm::{OpenAiCompatibleChatModel, StubChatModel};
+pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };
@@ -45,10 +45,10 @@ pub use mcp_protocol::{
     map_mcp_tool_call_result as map_mcp_tool_call_result_for_test,
     map_mcp_tools_list_result as map_mcp_tools_list_result_for_test,
 };
+pub use mcp_sse::{McpSseClient, McpSseServerConfig};
 pub use mcp_stdio::{
     FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
 };
-pub use mcp_sse::{McpSseClient, McpSseServerConfig};
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,
 };

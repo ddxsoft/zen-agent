@@ -1,15 +1,21 @@
 use anyhow::Result;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
 use zen_agent_proto::control::{
+    diagnostics_control_client::DiagnosticsControlClient,
+    provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
     CreateProviderProfileRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, ListExternalSourceTrustPoliciesRequest, ListModelsRequest,
     ListProviderProfilesRequest, StartSessionRequest, SubmitPromptRequest, SwitchModelRequest,
     SwitchProviderProfileRequest,
-    diagnostics_control_client::DiagnosticsControlClient,
-    provider_control_client::ProviderControlClient, session_control_client::SessionControlClient,
 };
+
+static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[tokio::test]
 async fn provider_control_reports_and_switches_service_owned_model() -> Result<()> {
@@ -144,11 +150,9 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
         .await
         .expect_err("stub-alt should reject tool capability path");
     assert_eq!(error.code(), tonic::Code::FailedPrecondition);
-    assert!(
-        error
-            .message()
-            .contains("tool calls unsupported for active model")
-    );
+    assert!(error
+        .message()
+        .contains("tool calls unsupported for active model"));
 
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
     let inspected = diagnostics
@@ -166,11 +170,9 @@ async fn unsupported_capability_is_classified_in_diagnostics() -> Result<()> {
     );
     assert_eq!(inspected.latest_provider_error_provider, "stub");
     assert_eq!(inspected.latest_provider_error_model, "stub-alt");
-    assert!(
-        inspected
-            .latest_provider_error_note
-            .contains("requested capability")
-    );
+    assert!(inspected
+        .latest_provider_error_note
+        .contains("requested capability"));
     assert_eq!(inspected.active_model, "stub-alt");
     assert!(inspected.runtime_events.iter().any(|event| {
         event.event_type == "ProviderErrorClassified"
@@ -197,11 +199,9 @@ async fn switch_model_rejects_unconfigured_model_without_mutating_active_model()
         .await
         .expect_err("unconfigured model should fail");
     assert_eq!(error.code(), tonic::Code::InvalidArgument);
-    assert!(
-        error
-            .message()
-            .contains("requested model is not configured")
-    );
+    assert!(error
+        .message()
+        .contains("requested model is not configured"));
 
     let status = provider
         .get_provider_status(GetProviderStatusRequest {})
@@ -226,11 +226,10 @@ async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<
         .await?
         .into_inner();
     assert_eq!(list.active_profile_name, "default");
-    assert!(
-        list.profiles
-            .iter()
-            .any(|profile| profile.profile_name == "default")
-    );
+    assert!(list
+        .profiles
+        .iter()
+        .any(|profile| profile.profile_name == "default"));
 
     let created = provider
         .create_provider_profile(CreateProviderProfileRequest {
@@ -283,6 +282,105 @@ async fn provider_control_lists_creates_and_switches_named_profiles() -> Result<
 }
 
 #[tokio::test]
+async fn anthropic_provider_profile_switch_builds_runtime_model() -> Result<()> {
+    let _env_guard = ENV_LOCK.lock().await;
+    std::env::set_var("ZEN_AGENT_TEST_ANTHROPIC_API_KEY", "sk-ant-service-secret");
+
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let anthropic = TestHttpServer::spawn(
+        vec![HttpResponseSpec::json(
+            200,
+            r#"{
+              "id":"msg_service",
+              "type":"message",
+              "role":"assistant",
+              "content":[{"type":"text","text":"anthropic-runtime-ok"}],
+              "stop_reason":"end_turn"
+            }"#,
+        )],
+        captured.clone(),
+    )
+    .await?;
+    let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
+    let mut provider = ProviderControlClient::connect(endpoint.clone()).await?;
+
+    provider
+        .create_provider_profile(CreateProviderProfileRequest {
+            profile_json: serde_json::json!({
+                "profile_name": "anthropic-runtime",
+                "provider": "anthropic",
+                "api_format": "anthropic_compatible",
+                "auth_source": "credential_ref",
+                "credential_ref": "ZEN_AGENT_TEST_ANTHROPIC_API_KEY",
+                "base_url": anthropic.base_url(),
+                "api_version": "2023-06-01",
+                "default_model": "claude-sonnet-4-5",
+                "active_model": "claude-sonnet-4-5",
+                "allowed_models": [
+                    {
+                        "model": "claude-sonnet-4-5",
+                        "display_name": "Claude Sonnet 4.5",
+                        "max_context_units": 200000,
+                        "supports_tools": true,
+                        "supports_streaming": false,
+                        "streaming_unsupported_reason": "provider_runtime.streaming_not_enabled"
+                    }
+                ],
+                "tool_calls_state": "supported",
+                "streaming_state": "unsupported",
+                "streaming_unsupported_reason": "provider_runtime.streaming_not_enabled",
+                "max_context_units": 200000,
+                "auto_compact_threshold": 150000
+            })
+            .to_string(),
+        })
+        .await?;
+    provider
+        .switch_provider_profile(SwitchProviderProfileRequest {
+            profile_name: "anthropic-runtime".to_owned(),
+        })
+        .await?;
+
+    let mut session = SessionControlClient::connect(endpoint.clone()).await?;
+    let started = session
+        .start_session(StartSessionRequest {})
+        .await?
+        .into_inner();
+    let reply = session
+        .submit_prompt(SubmitPromptRequest {
+            session_id: started.session_id.clone(),
+            prompt_text: "service hello".to_owned(),
+            skill_names: vec![],
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.assistant_text, "anthropic-runtime-ok");
+    let requests = captured.lock().await.clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/v1/messages");
+    assert_eq!(requests[0].header("anthropic-version"), Some("2023-06-01"));
+    let body: serde_json::Value = serde_json::from_slice(&requests[0].body)?;
+    assert_eq!(body["model"], "claude-sonnet-4-5");
+
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint).await?;
+    let inspected = diagnostics
+        .get_session_diagnostics(GetSessionDiagnosticsRequest {
+            session_id: started.session_id,
+            after_sequence_no: 0,
+            limit: 32,
+        })
+        .await?
+        .into_inner();
+    assert!(!format!("{inspected:?}").contains("sk-ant-service-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_ANTHROPIC_API_KEY");
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_active_provider_profile_and_context_threshold() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_provider_profile_service().await?;
     let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
@@ -306,17 +404,167 @@ async fn readiness_reports_active_provider_profile_and_context_threshold() -> Re
         .find(|check| check.check_id == "provider_profile.active")
         .expect("profile readiness");
     assert_eq!(profile.category, "provider");
-    assert!(
-        profile
-            .evidence_json
-            .contains("\"active_profile_name\":\"default\"")
-    );
+    assert!(profile
+        .evidence_json
+        .contains("\"active_profile_name\":\"default\""));
     assert!(profile.evidence_json.contains("\"auto_compact_threshold\""));
     assert!(profile.evidence_json.contains("\"side_effects\":\"none\""));
 
     let _ = shutdown_tx.send(());
     server_task.await??;
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct CapturedRequest {
+    path: String,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl CapturedRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct HttpResponseSpec {
+    status_code: u16,
+    body: String,
+    delay: Duration,
+}
+
+impl HttpResponseSpec {
+    fn json(status_code: u16, body: &str) -> Self {
+        Self {
+            status_code,
+            body: body.to_owned(),
+            delay: Duration::from_millis(0),
+        }
+    }
+}
+
+struct TestHttpServer {
+    base_url: String,
+}
+
+impl TestHttpServer {
+    async fn spawn(
+        responses: Vec<HttpResponseSpec>,
+        captured: Arc<Mutex<Vec<CapturedRequest>>>,
+    ) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let response_specs = Arc::new(Mutex::new(responses));
+
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(value) => value,
+                    Err(_) => break,
+                };
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end;
+                loop {
+                    let read = match socket.read(&mut chunk).await {
+                        Ok(read) => read,
+                        Err(_) => return,
+                    };
+                    if read == 0 {
+                        return;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                    if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                        header_end = pos + 4;
+                        break;
+                    }
+                }
+
+                let header_text = String::from_utf8_lossy(&buffer[..header_end]);
+                let (path, headers, content_length) = parse_headers(&header_text);
+                while buffer.len() < header_end + content_length {
+                    let read = match socket.read(&mut chunk).await {
+                        Ok(read) => read,
+                        Err(_) => return,
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                }
+
+                captured.lock().await.push(CapturedRequest {
+                    path,
+                    headers,
+                    body: buffer[header_end..header_end + content_length].to_vec(),
+                });
+
+                let spec = {
+                    let mut guard = response_specs.lock().await;
+                    if guard.is_empty() {
+                        return;
+                    }
+                    guard.remove(0)
+                };
+                if !spec.delay.is_zero() {
+                    tokio::time::sleep(spec.delay).await;
+                }
+                let status_text = match spec.status_code {
+                    200 => "OK",
+                    400 => "Bad Request",
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    429 => "Too Many Requests",
+                    502 => "Bad Gateway",
+                    _ => "Error",
+                };
+                let response = format!(
+                    "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    spec.status_code,
+                    status_text,
+                    spec.body.len(),
+                    spec.body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        Ok(Self {
+            base_url: format!("http://{addr}"),
+        })
+    }
+
+    fn base_url(&self) -> String {
+        self.base_url.clone()
+    }
+}
+
+fn parse_headers(header_text: &str) -> (String, HashMap<String, String>, usize) {
+    let mut lines = header_text.lines();
+    let request_line = lines.next().unwrap_or_default();
+    let path = request_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    let mut headers = HashMap::new();
+    let mut content_length = 0;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim().to_owned();
+        if name == "content-length" {
+            content_length = value.parse::<usize>().unwrap_or(0);
+        }
+        headers.insert(name, value);
+    }
+    (path, headers, content_length)
 }
 
 #[tokio::test]

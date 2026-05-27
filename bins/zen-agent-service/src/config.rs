@@ -51,6 +51,9 @@ pub struct ResolvedModelEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProviderStatus {
     pub provider: String,
+    pub api_format: String,
+    pub provider_family: Option<String>,
+    pub api_version: Option<String>,
     pub active_model: String,
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
@@ -136,6 +139,9 @@ impl ResolvedChatModelConfig {
                     .unwrap_or_else(|| "stub".to_owned());
                 ResolvedProviderStatus {
                     provider: "stub".to_owned(),
+                    api_format: "stub".to_owned(),
+                    provider_family: Some("stub".to_owned()),
+                    api_version: None,
                     active_model,
                     base_url: None,
                     api_key_env: None,
@@ -193,6 +199,9 @@ impl ResolvedChatModelConfig {
                 let active_entry = models.iter().find(|entry| entry.model == *model);
                 ResolvedProviderStatus {
                     provider: "openai-compatible".to_owned(),
+                    api_format: "openai_compatible".to_owned(),
+                    provider_family: Some("openai".to_owned()),
+                    api_version: None,
                     active_model: model.clone(),
                     base_url: Some(base_url.clone()),
                     api_key_env: Some(api_key_env.clone()),

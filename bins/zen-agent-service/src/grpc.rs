@@ -15,9 +15,9 @@ use tokio_stream::{
 };
 use tonic::transport::Server;
 use zen_agent_adapters::{
-    load_mcp_server_configs_from_dir, CredentialDefinition, FileRemoteRegistryCatalog,
-    FilesystemSkillCatalog, LocalCredentialPool, McpClientRouter, McpHttpClient,
-    McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
+    load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
+    FileRemoteRegistryCatalog, FilesystemSkillCatalog, LocalCredentialPool, McpClientRouter,
+    McpHttpClient, McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
     McpStdioServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
     StaticCompatibilityCatalog, StubChatModel,
 };
@@ -31,9 +31,9 @@ use zen_agent_app::{
 use zen_agent_domain::{
     CredentialKind, CredentialReference, CredentialScope, ExternalSourceId, ExternalSourceKind,
     ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState,
-    ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor, ProviderProfile,
-    ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState, SecretInjectionMode,
-    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
+    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
@@ -190,6 +190,7 @@ use zen_agent_proto::control::{
 pub enum ConfiguredChatModel {
     Stub(StubChatModel),
     OpenAiCompatible(OpenAiCompatibleChatModel),
+    AnthropicCompatible(AnthropicCompatibleChatModel),
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +208,7 @@ impl ChatModelPort for ConfiguredChatModel {
         match self {
             Self::Stub(model) => model.complete(request).await,
             Self::OpenAiCompatible(model) => model.complete(request).await,
+            Self::AnthropicCompatible(model) => model.complete(request).await,
         }
     }
 }
@@ -3898,9 +3900,9 @@ fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatMo
 fn build_chat_model_from_provider_status(
     status: &ResolvedProviderStatus,
 ) -> Result<ConfiguredChatModel> {
-    match status.provider.as_str() {
+    match status.api_format.as_str() {
         "stub" => Ok(ConfiguredChatModel::Stub(StubChatModel)),
-        "openai-compatible" => {
+        "openai_compatible" => {
             let base_url = status
                 .base_url
                 .clone()
@@ -3923,8 +3925,36 @@ fn build_chat_model_from_provider_status(
                 )?,
             ))
         }
+        "anthropic_compatible" => {
+            let base_url = status
+                .base_url
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing base_url"))?;
+            let api_key_env = status
+                .api_key_env
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_key_env"))?;
+            let api_key = std::env::var(&api_key_env)
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| NormalizedProviderError::auth_missing(&api_key_env))?;
+            let api_version = status
+                .api_version
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("provider status missing api_version"))?;
+            Ok(ConfiguredChatModel::AnthropicCompatible(
+                AnthropicCompatibleChatModel::new(
+                    base_url,
+                    status.active_model.clone(),
+                    api_key,
+                    api_version,
+                    std::time::Duration::from_secs(status.timeout_secs),
+                )?,
+            ))
+        }
         provider => Err(anyhow::anyhow!(
-            "unsupported provider in runtime status `{provider}`"
+            "unsupported provider api format in runtime status `{provider}`"
         )),
     }
 }
@@ -3962,7 +3992,7 @@ fn build_default_provider_profile_from_status(
         },
         credential_ref,
         status.base_url.clone(),
-        None,
+        status.api_version.clone(),
         status.active_model.clone(),
         status.active_model.clone(),
         status
@@ -4013,6 +4043,9 @@ fn resolved_status_from_provider_profile(profile: &ProviderProfile) -> ResolvedP
     let active = profile.active_model_descriptor();
     ResolvedProviderStatus {
         provider: profile.provider.clone(),
+        api_format: profile.api_format.as_str().to_owned(),
+        provider_family: Some(profile.provider_family().as_str().to_owned()),
+        api_version: profile.api_version.clone(),
         active_model: profile.active_model.clone(),
         base_url: profile.base_url.clone(),
         api_key_env: profile
@@ -4069,6 +4102,10 @@ fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
         .map(provider_model_descriptor_from_json)
         .collect::<Result<Vec<_>>>()?;
     let max_context_units = u32_field(&value, "max_context_units")?;
+    let api_version = value
+        .get("api_version")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
     ProviderProfile::new(
         ProviderProfileId(uuid::Uuid::new_v4()),
         ProviderProfileName::new(profile_name)?,
@@ -4080,7 +4117,7 @@ fn provider_profile_from_json(value: &str) -> Result<ProviderProfile> {
             .get("base_url")
             .and_then(|value| value.as_str())
             .map(str::to_owned),
-        None,
+        api_version,
         string_field(&value, "default_model")?,
         string_field(&value, "active_model")?,
         allowed_models,
@@ -4194,6 +4231,7 @@ fn api_format_from_provider(provider: &str) -> Result<ProviderApiFormat> {
     match provider {
         "stub" => Ok(ProviderApiFormat::Stub),
         "openai-compatible" | "openai_compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        "anthropic" => Ok(ProviderApiFormat::AnthropicCompatible),
         _ => Err(anyhow::anyhow!("unsupported provider profile api format")),
     }
 }
@@ -4202,6 +4240,9 @@ fn parse_provider_api_format(value: &str) -> Result<ProviderApiFormat> {
     match value {
         "stub" => Ok(ProviderApiFormat::Stub),
         "openai_compatible" | "openai-compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        "anthropic_compatible" | "anthropic-compatible" => {
+            Ok(ProviderApiFormat::AnthropicCompatible)
+        }
         _ => Err(anyhow::anyhow!("unknown provider api_format: {value}")),
     }
 }

@@ -209,6 +209,15 @@ fn normalized_provider_error_classifies_prompt_too_long() {
 }
 
 #[test]
+fn normalized_provider_error_classifies_rate_limit() {
+    let error = NormalizedProviderError::rate_limited(429);
+
+    assert_eq!(error.category, "rate_limited");
+    assert!(error.message.contains("429"));
+    assert!(error.operator_note.contains("Back off"));
+}
+
+#[test]
 fn provider_error_message_classifier_detects_context_length_variants() {
     assert!(NormalizedProviderError::is_prompt_too_long_message(
         "This model's maximum context length is 8192 tokens"

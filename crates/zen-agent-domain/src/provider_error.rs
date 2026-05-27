@@ -24,6 +24,16 @@ impl NormalizedProviderError {
         }
     }
 
+    pub fn rate_limited(status: u16) -> Self {
+        Self {
+            category: "rate_limited".to_owned(),
+            message: format!("provider rate limited request with http status {status}"),
+            operator_note:
+                "Back off, retry later, or switch to a provider/profile with available quota."
+                    .to_owned(),
+        }
+    }
+
     pub fn timeout(message: impl Into<String>) -> Self {
         Self {
             category: "timeout".to_owned(),
