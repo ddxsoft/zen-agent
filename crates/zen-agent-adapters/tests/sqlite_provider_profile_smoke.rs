@@ -49,6 +49,54 @@ async fn sqlite_provider_profile_store_persists_active_profile_and_model() -> Re
     Ok(())
 }
 
+#[tokio::test]
+async fn sqlite_provider_profile_store_persists_anthropic_api_version() -> Result<()> {
+    let db_url = temp_sqlite_database_url("provider-profile-anthropic");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let profile = ProviderProfile::new(
+        ProviderProfileId(Uuid::new_v4()),
+        ProviderProfileName::new("anthropic-default")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        Some(zen_agent_domain::CredentialReference::new(
+            "provider.anthropic.default",
+        )?),
+        Some("https://api.anthropic.com".to_owned()),
+        Some("2023-06-01".to_owned()),
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![ProviderModelDescriptor::new(
+            "claude-sonnet",
+            "Claude Sonnet",
+            Some(200_000),
+            true,
+            false,
+        )],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        Some("not_enabled_in_m1".to_owned()),
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Ready,
+        Some("provider.anthropic.default".to_owned()),
+    )?;
+
+    store.upsert_provider_profile(profile).await?;
+    drop(store);
+
+    let reopened = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let reloaded = reopened
+        .get_provider_profile_by_name(&ProviderProfileName::new("anthropic-default")?)
+        .await?
+        .expect("anthropic profile");
+    assert_eq!(reloaded.api_format.as_str(), "anthropic_compatible");
+    assert_eq!(reloaded.api_version.as_deref(), Some("2023-06-01"));
+    assert_eq!(reloaded.provider_family().as_str(), "anthropic");
+    Ok(())
+}
+
 fn profile(name: &str, default_model: &str, active_model: &str) -> Result<ProviderProfile> {
     ProviderProfile::new(
         ProviderProfileId(Uuid::new_v4()),

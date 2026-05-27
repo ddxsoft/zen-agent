@@ -54,6 +54,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
                 credential_ref,
                 base_url,
                 base_url_host_summary,
+                api_version,
                 default_model,
                 active_model,
                 allowed_models_json,
@@ -69,7 +70,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
                 created_at,
                 updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
             ON CONFLICT(profile_name) DO UPDATE SET
                 profile_id = excluded.profile_id,
                 provider = excluded.provider,
@@ -78,6 +79,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
                 credential_ref = excluded.credential_ref,
                 base_url = excluded.base_url,
                 base_url_host_summary = excluded.base_url_host_summary,
+                api_version = excluded.api_version,
                 default_model = excluded.default_model,
                 active_model = excluded.active_model,
                 allowed_models_json = excluded.allowed_models_json,
@@ -106,6 +108,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         )
         .bind(profile.base_url.clone())
         .bind(profile.base_url_host_summary.clone())
+        .bind(profile.api_version.clone())
         .bind(profile.default_model.clone())
         .bind(profile.active_model.clone())
         .bind(serde_json::to_string(&profile.allowed_models)?)
@@ -132,7 +135,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         let rows = sqlx::query(
             r#"
             SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
-                   base_url, base_url_host_summary, default_model, active_model,
+                   base_url, base_url_host_summary, api_version, default_model, active_model,
                    allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
                    streaming_state, streaming_unsupported_reason, max_context_units,
                    auto_compact_threshold, readiness_state, trust_policy_ref, created_at,
@@ -154,7 +157,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         let row = sqlx::query(
             r#"
             SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
-                   base_url, base_url_host_summary, default_model, active_model,
+                   base_url, base_url_host_summary, api_version, default_model, active_model,
                    allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
                    streaming_state, streaming_unsupported_reason, max_context_units,
                    auto_compact_threshold, readiness_state, trust_policy_ref, created_at,
@@ -174,7 +177,7 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         let row = sqlx::query(
             r#"
             SELECT profile_id, profile_name, provider, api_format, auth_source, credential_ref,
-                   base_url, base_url_host_summary, default_model, active_model,
+                   base_url, base_url_host_summary, api_version, default_model, active_model,
                    allowed_models_json, tool_calls_state, tool_calls_unsupported_reason,
                    streaming_state, streaming_unsupported_reason, max_context_units,
                    auto_compact_threshold, readiness_state, trust_policy_ref, created_at,
@@ -274,6 +277,7 @@ fn map_provider_profile_row(row: sqlx::sqlite::SqliteRow) -> Result<ProviderProf
             .transpose()?,
         base_url: row.get("base_url"),
         base_url_host_summary: row.get("base_url_host_summary"),
+        api_version: row.get("api_version"),
         default_model: row.get("default_model"),
         active_model: row.get("active_model"),
         allowed_models: serde_json::from_str(row.get::<&str, _>("allowed_models_json"))?,
@@ -299,6 +303,7 @@ fn parse_api_format(value: &str) -> Result<ProviderApiFormat> {
     match value {
         "stub" => Ok(ProviderApiFormat::Stub),
         "openai_compatible" => Ok(ProviderApiFormat::OpenAiCompatible),
+        "anthropic_compatible" => Ok(ProviderApiFormat::AnthropicCompatible),
         _ => Err(anyhow!("unknown provider api format: {value}")),
     }
 }

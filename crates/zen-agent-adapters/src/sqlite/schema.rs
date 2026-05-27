@@ -329,6 +329,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             credential_ref TEXT,
             base_url TEXT,
             base_url_host_summary TEXT,
+            api_version TEXT,
             default_model TEXT NOT NULL,
             active_model TEXT NOT NULL,
             allowed_models_json TEXT NOT NULL,
@@ -348,6 +349,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    ensure_column(pool, "provider_profiles", "api_version", "TEXT").await?;
 
     sqlx::query(
         r#"
