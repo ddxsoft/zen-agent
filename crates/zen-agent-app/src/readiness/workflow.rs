@@ -38,7 +38,10 @@ pub struct ProviderReadinessInput {
 pub struct ProviderProfileReadinessInput {
     pub active_profile_name: Option<String>,
     pub provider: Option<String>,
+    pub provider_family: Option<String>,
     pub api_format: Option<String>,
+    pub api_version: Option<String>,
+    pub endpoint_posture: Option<String>,
     pub base_url_host_summary: Option<String>,
     pub credential_ref: Option<String>,
     pub credential_state: Option<String>,
@@ -759,7 +762,10 @@ pub fn build_provider_profile_readiness_check(
         serde_json::json!({
             "active_profile_name": input.active_profile_name,
             "provider": input.provider,
+            "provider_family": input.provider_family,
             "api_format": input.api_format,
+            "api_version": input.api_version,
+            "endpoint_posture": input.endpoint_posture,
             "base_url_host_summary": input.base_url_host_summary,
             "credential_ref": input.credential_ref,
             "credential_state": input.credential_state,
@@ -774,7 +780,7 @@ pub fn build_provider_profile_readiness_check(
             "trust_policy_ref": input.trust_policy_ref,
             "trust_policy_state": input.trust_policy_state,
             "reason_codes": input.reason_codes,
-            "side_effects": "none",
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
         }),
         next_action,
     )

@@ -4639,7 +4639,10 @@ fn provider_profile_readiness_reports_active_profile_and_threshold() {
         zen_agent_app::ProviderProfileReadinessInput {
             active_profile_name: Some("local-stub".to_owned()),
             provider: Some("stub".to_owned()),
+            provider_family: Some("stub".to_owned()),
             api_format: Some("stub".to_owned()),
+            api_version: None,
+            endpoint_posture: None,
             base_url_host_summary: None,
             credential_ref: None,
             credential_state: None,
@@ -4681,6 +4684,98 @@ fn provider_profile_readiness_blocks_missing_or_invalid_active_profile() {
         missing.reason_code,
         "readiness.provider_profile.missing_active"
     );
+}
+
+#[test]
+fn provider_profile_snapshot_includes_anthropic_readiness_metadata() -> anyhow::Result<()> {
+    use zen_agent_app::build_provider_profile_snapshot;
+    use zen_agent_domain::{
+        CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
+        ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    };
+
+    let profile = ProviderProfile::new(
+        ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000755")?,
+        ProviderProfileName::new("anthropic-default")?,
+        "anthropic".to_owned(),
+        ProviderApiFormat::AnthropicCompatible,
+        ProviderAuthSource::CredentialRef,
+        Some(CredentialReference::new("provider.anthropic.default")?),
+        Some("https://api.anthropic.com".to_owned()),
+        Some("2023-06-01".to_owned()),
+        "claude-sonnet".to_owned(),
+        "claude-sonnet".to_owned(),
+        vec![ProviderModelDescriptor::new(
+            "claude-sonnet",
+            "Claude Sonnet",
+            Some(200_000),
+            true,
+            false,
+        )],
+        "supported".to_owned(),
+        None,
+        "unsupported".to_owned(),
+        Some("not_enabled_in_m1".to_owned()),
+        200_000,
+        160_000,
+        ProviderProfileReadinessState::Ready,
+        Some("provider.anthropic.default".to_owned()),
+    )?;
+
+    let snapshot = build_provider_profile_snapshot(&profile);
+    assert_eq!(snapshot.provider_family, "anthropic");
+    assert_eq!(snapshot.api_format, "anthropic_compatible");
+    assert_eq!(snapshot.api_version.as_deref(), Some("2023-06-01"));
+    assert_eq!(snapshot.endpoint_posture, "default_host");
+    assert_eq!(
+        snapshot.credential_ref.as_deref(),
+        Some("provider.anthropic.default")
+    );
+    Ok(())
+}
+
+#[test]
+fn provider_profile_anthropic_readiness_metadata_renders_without_side_effects() {
+    use zen_agent_app::{
+        build_provider_profile_readiness_check_for_test, ProviderProfileReadinessInput,
+    };
+
+    let check = build_provider_profile_readiness_check_for_test(ProviderProfileReadinessInput {
+        active_profile_name: Some("anthropic-default".to_owned()),
+        provider: Some("anthropic".to_owned()),
+        provider_family: Some("anthropic".to_owned()),
+        api_format: Some("anthropic_compatible".to_owned()),
+        api_version: Some("2023-06-01".to_owned()),
+        endpoint_posture: Some("default_host".to_owned()),
+        base_url_host_summary: Some("api.anthropic.com".to_owned()),
+        credential_ref: Some("provider.anthropic.default".to_owned()),
+        credential_state: Some("configured".to_owned()),
+        default_model: Some("claude-sonnet".to_owned()),
+        active_model: Some("claude-sonnet".to_owned()),
+        allowed_model_count: 1,
+        tool_calls_state: "supported".to_owned(),
+        streaming_state: "unsupported".to_owned(),
+        max_context_units: Some(200_000),
+        auto_compact_threshold: Some(160_000),
+        readiness_state: "ready".to_owned(),
+        trust_policy_ref: Some("provider.anthropic.default".to_owned()),
+        trust_policy_state: Some("trusted".to_owned()),
+        reason_codes: vec!["provider.anthropic.profile.ready".to_owned()],
+    });
+
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "readiness.provider_profile.ready");
+    assert!(check
+        .evidence_json
+        .contains("\"provider_family\":\"anthropic\""));
+    assert!(check
+        .evidence_json
+        .contains("\"api_version\":\"2023-06-01\""));
+    assert!(check
+        .evidence_json
+        .contains("\"endpoint_posture\":\"default_host\""));
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(!check.evidence_json.contains("sk-ant-live-secret"));
 }
 
 struct DiagnosticsSkillPackageFixture {

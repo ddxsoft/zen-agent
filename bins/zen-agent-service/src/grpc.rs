@@ -4312,7 +4312,10 @@ fn provider_profile_readiness_input(
     zen_agent_app::ProviderProfileReadinessInput {
         active_profile_name: Some(profile.profile_name.as_str().to_owned()),
         provider: Some(profile.provider.clone()),
+        provider_family: Some(profile.provider_family().as_str().to_owned()),
         api_format: Some(profile.api_format.as_str().to_owned()),
+        api_version: profile.api_version.clone(),
+        endpoint_posture: Some(profile.endpoint_posture(true).as_str().to_owned()),
         base_url_host_summary: profile.base_url_host_summary.clone(),
         credential_ref: profile
             .credential_ref
