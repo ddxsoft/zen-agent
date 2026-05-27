@@ -1,6 +1,9 @@
 use anyhow::{anyhow, Result};
 use time::{Date, Duration, Month, OffsetDateTime, Time};
-use zen_agent_domain::ScheduleIntentRecurrence;
+use zen_agent_domain::{
+    ScheduleIntent, ScheduleIntentRecurrence, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+    ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy, WatchTrigger,
+};
 
 pub use crate::stewardship::snapshot::ParsedScheduleIntent;
 
@@ -16,6 +19,110 @@ pub fn compute_next_due_after_for_test(
     after: OffsetDateTime,
 ) -> Result<OffsetDateTime> {
     compute_next_due_after(recurrence, after)
+}
+
+pub fn build_schedule_run_preview_for_test(
+    intent: &ScheduleIntent,
+    trigger: Option<&WatchTrigger>,
+    now: OffsetDateTime,
+    missed_run_policy: ScheduleMissedRunPolicy,
+    retry_policy: ScheduleRetryPolicy,
+) -> Result<ScheduleRunPreview> {
+    build_schedule_run_preview(intent, trigger, now, missed_run_policy, retry_policy)
+}
+
+pub(crate) fn build_schedule_run_preview(
+    intent: &ScheduleIntent,
+    trigger: Option<&WatchTrigger>,
+    now: OffsetDateTime,
+    missed_run_policy: ScheduleMissedRunPolicy,
+    retry_policy: ScheduleRetryPolicy,
+) -> Result<ScheduleRunPreview> {
+    let next_due_at = trigger
+        .and_then(|trigger| trigger.next_due_at.or(trigger.due_at))
+        .unwrap_or(intent.next_due_at);
+    let next_due_at = if next_due_at > now {
+        next_due_at
+    } else {
+        compute_next_due_after(&intent.recurrence, now)?
+    };
+
+    let mut upcoming_due_at = Vec::new();
+    let mut cursor = now;
+    for _ in 0..3 {
+        let due = compute_next_due_after(&intent.recurrence, cursor)?;
+        upcoming_due_at.push(due);
+        cursor = due;
+    }
+
+    let scheduler_gate_policy = trigger
+        .map(|trigger| trigger.scheduler_gate_policy.clone())
+        .unwrap_or(SchedulerGatePolicy::Normal);
+    let scheduler_gate_reason = trigger.and_then(|trigger| trigger.scheduler_gate_reason.clone());
+    let blocked_reason = trigger
+        .and_then(|trigger| {
+            if trigger.scheduler_gate_policy == SchedulerGatePolicy::Paused
+                && !trigger.degraded_reason.trim().is_empty()
+            {
+                Some(trigger.degraded_reason.clone())
+            } else if trigger.scheduler_gate_policy == SchedulerGatePolicy::Paused {
+                Some("scheduler gate paused".to_owned())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let degraded_reason = trigger
+        .and_then(|trigger| {
+            if !trigger.degraded_reason.trim().is_empty()
+                && trigger.scheduler_gate_policy != SchedulerGatePolicy::Paused
+            {
+                Some(trigger.degraded_reason.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let missed_run_outcome = if trigger
+        .and_then(|trigger| trigger.last_fired_at)
+        .is_some_and(|last_fired_at| last_fired_at < now && next_due_at < now)
+    {
+        match missed_run_policy {
+            ScheduleMissedRunPolicy::SkipMissed => "missed runs will be skipped",
+            ScheduleMissedRunPolicy::RunLatestOnly => "latest missed run only",
+            ScheduleMissedRunPolicy::RequireOperatorReview => {
+                "missed run requires operator review"
+            }
+        }
+    } else {
+        "no missed run"
+    }
+    .to_owned();
+
+    let preview = ScheduleRunPreview {
+        schedule_intent_id: intent.schedule_intent_id.clone(),
+        watch_trigger_id: trigger.map(|trigger| trigger.watch_trigger_id.clone()),
+        workspace_id: intent.workspace_id.clone(),
+        goal_id: intent.goal_id.clone(),
+        action_summary: intent.action_summary.clone(),
+        recurrence_summary: intent.recurrence.summary(),
+        timezone: intent.timezone.clone(),
+        next_due_at,
+        upcoming_due_at,
+        scheduler_gate_policy,
+        scheduler_gate_reason,
+        missed_run_policy,
+        missed_run_outcome,
+        retry_policy,
+        retry_posture: "no retry scheduled in preview".to_owned(),
+        reason_code: ScheduleRunReasonCode::PreviewReady,
+        blocked_reason,
+        degraded_reason,
+        side_effects: "none".to_owned(),
+        redaction_marker: "names_only".to_owned(),
+    };
+    preview.validate(now)?;
+    Ok(preview)
 }
 
 pub(crate) fn compute_next_due_after(

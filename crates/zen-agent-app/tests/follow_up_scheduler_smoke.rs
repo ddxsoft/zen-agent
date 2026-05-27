@@ -186,6 +186,122 @@ fn recurrence_weekly_monthly_and_simple_cron_compute_next_due() -> anyhow::Resul
     Ok(())
 }
 
+#[test]
+fn schedule_preview_builder_projects_next_run_without_side_effects() -> anyhow::Result<()> {
+    use time::{Duration, OffsetDateTime};
+    use uuid::Uuid;
+    use zen_agent_app::build_schedule_run_preview_for_test;
+    use zen_agent_domain::{
+        AutonomyLevel, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+        ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+        ScheduleRunReasonCode, StewardshipGoalId,
+    };
+
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let intent = ScheduleIntent::new(
+        ScheduleIntentId(Uuid::from_u128(1)),
+        "workspace-1",
+        Some(StewardshipGoalId(Uuid::from_u128(2))),
+        "",
+        "daily status report",
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::hours(1),
+        ScheduleIntentTargetAction::DraftReport,
+        Some("channel.email.primary".to_owned()),
+        vec!["native.echo".to_owned()],
+        AutonomyLevel::DraftOnly,
+        "daily at 09:00 UTC status report",
+        "ALLOW",
+        now,
+    );
+
+    let preview = build_schedule_run_preview_for_test(
+        &intent,
+        None,
+        now,
+        ScheduleMissedRunPolicy::RunLatestOnly,
+        ScheduleRetryPolicy::DegradeAfterLimit,
+    )?;
+
+    assert_eq!(preview.workspace_id, "workspace-1");
+    assert_eq!(preview.reason_code, ScheduleRunReasonCode::PreviewReady);
+    assert_eq!(preview.side_effects, "none");
+    assert_eq!(preview.missed_run_outcome, "no missed run");
+    assert_eq!(preview.retry_posture, "no retry scheduled in preview");
+    assert!(preview.next_due_at > now);
+    assert_eq!(preview.upcoming_due_at.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn schedule_preview_builder_reports_paused_gate_without_firing_trigger() -> anyhow::Result<()> {
+    use time::{Duration, OffsetDateTime};
+    use uuid::Uuid;
+    use zen_agent_app::build_schedule_run_preview_for_test;
+    use zen_agent_domain::{
+        AutonomyLevel, ScheduleIntent, ScheduleIntentId, ScheduleIntentRecurrence,
+        ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
+        SchedulerGatePolicy, SchedulerGateReason, StewardshipGoalId, WatchTrigger,
+    };
+
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let goal_id = StewardshipGoalId(Uuid::from_u128(2));
+    let intent_id = ScheduleIntentId(Uuid::from_u128(1));
+    let intent = ScheduleIntent::new(
+        intent_id.clone(),
+        "workspace-1",
+        Some(goal_id.clone()),
+        "",
+        "daily status report",
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::hours(1),
+        ScheduleIntentTargetAction::DraftReport,
+        None,
+        vec![],
+        AutonomyLevel::DraftOnly,
+        "daily at 09:00 UTC status report",
+        "ALLOW",
+        now,
+    );
+    let mut trigger = WatchTrigger::recurring_time_due(
+        Uuid::from_u128(3),
+        goal_id,
+        zen_agent_domain::FollowUpTaskId(Uuid::from_u128(4)),
+        intent_id,
+        ScheduleIntentRecurrence::Daily { hour: 9, minute: 0 },
+        "UTC",
+        now + Duration::hours(1),
+        now,
+    );
+    trigger.mark_gate_delayed(
+        SchedulerGatePolicy::Paused,
+        SchedulerGateReason::UserDisabled,
+        "operator paused schedule",
+        now,
+    );
+
+    let preview = build_schedule_run_preview_for_test(
+        &intent,
+        Some(&trigger),
+        now,
+        ScheduleMissedRunPolicy::RequireOperatorReview,
+        ScheduleRetryPolicy::NoRetry,
+    )?;
+
+    assert_eq!(preview.scheduler_gate_policy, SchedulerGatePolicy::Paused);
+    assert_eq!(
+        preview.scheduler_gate_reason,
+        Some(SchedulerGateReason::UserDisabled)
+    );
+    assert_eq!(preview.blocked_reason, "operator paused schedule");
+    assert_eq!(preview.side_effects, "none");
+    assert_eq!(trigger.run_count, 0);
+    assert!(trigger.last_fired_at.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn daily_report_natural_language_creates_schedule_intent_only() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;

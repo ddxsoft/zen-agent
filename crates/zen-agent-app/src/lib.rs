@@ -190,7 +190,8 @@ pub use stewardship::snapshot::{
     WatchTriggerSnapshot,
 };
 pub use stewardship::workflow::schedules::{
-    compute_next_due_after_for_test, parse_schedule_intent_text_for_test,
+    build_schedule_run_preview_for_test, compute_next_due_after_for_test,
+    parse_schedule_intent_text_for_test,
 };
 pub use task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use task::snapshot::{
