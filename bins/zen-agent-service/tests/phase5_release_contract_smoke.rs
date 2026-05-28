@@ -1120,3 +1120,49 @@ fn v0_7_5_m4_docs_freeze_anthropic_provider_operator_limits_rollback_and_matrix(
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_7_6_m4_docs_freeze_feishu_channel_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.6/2026-05-28-zen-agent-v0.7.6-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.6/2026-05-28-zen-agent-v0.7.6-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-28-zen-agent-v0.7.6-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("M4 | Release Closure"));
+    assert!(milestones.contains(
+        "2026-05-28-zen-agent-v0.7.6-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.7.6` |"));
+    assert!(matrix.contains("`V0.7.6-M1`"));
+    assert!(matrix.contains("`V0.7.6-M2`"));
+    assert!(matrix.contains("`V0.7.6-M3`"));
+    assert!(matrix.contains("`V0.7.6-M4`"));
+    assert!(hermes.contains("Feishu channel production pilot"));
+    assert!(hermes.contains("service-owned channel truth"));
+    assert!(hermes.contains("no Hermes/OpenHands parity"));
+    assert!(hermes.contains("no multi-channel expansion"));
+    assert!(hermes.contains("no OAuth"));
+    assert!(hermes.contains("no provider streaming runtime"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("## Run Explicit Feishu Transport Check"));
+    assert!(operator.contains("## Review Binding Queue"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no rich text"));
+    assert!(limitations.contains("no CLI/TUI local Feishu calls"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}
