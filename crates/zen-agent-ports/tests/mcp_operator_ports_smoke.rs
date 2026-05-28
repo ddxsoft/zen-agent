@@ -108,8 +108,12 @@ async fn mcp_operator_store_returns_latest_check_evidence() -> Result<()> {
         .await?
         .is_none());
 
-    store.record_mcp_server_check_evidence(evidence("one")).await?;
-    store.record_mcp_server_check_evidence(evidence("two")).await?;
+    store
+        .record_mcp_server_check_evidence(evidence("one"))
+        .await?;
+    store
+        .record_mcp_server_check_evidence(evidence("two"))
+        .await?;
 
     let latest = store
         .latest_mcp_server_check_evidence(&workspace_id, "docs")

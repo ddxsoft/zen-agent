@@ -124,6 +124,9 @@ fn mcp_catalog_normalizer_hides_non_read_only_tools() -> Result<()> {
 
     assert_eq!(source.source.tools[0].availability.as_str(), "disabled");
     assert_eq!(source.source.tools[0].scope.as_str(), "internal_only");
-    assert_eq!(source.source.tools[0].permission_level.as_str(), "dangerous");
+    assert_eq!(
+        source.source.tools[0].permission_level.as_str(),
+        "dangerous"
+    );
     Ok(())
 }

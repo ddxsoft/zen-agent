@@ -189,7 +189,10 @@ async fn v0_6_7_m3_patch_and_readonly_git_are_available() -> Result<()> {
         assert_eq!(git_tool.availability, ToolAvailability::Available);
         assert_eq!(git_tool.permission_level, ToolPermissionLevel::Read);
         assert_eq!(git_tool.toolset, "git");
-        assert_eq!(git_tool.required_sandbox_capabilities, vec!["workspace_read"]);
+        assert_eq!(
+            git_tool.required_sandbox_capabilities,
+            vec!["workspace_read"]
+        );
         assert!(!git_tool.requires_approval_hint);
         assert_eq!(
             git_tool.default_compaction_rule,

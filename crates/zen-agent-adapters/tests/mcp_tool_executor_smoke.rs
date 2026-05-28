@@ -98,7 +98,11 @@ async fn mcp_tool_executor_accepts_transport_neutral_backend_and_records_transpo
 
 #[tokio::test]
 async fn mcp_tool_executor_rejects_malformed_normalized_names() -> Result<()> {
-    let mcp = Arc::new(McpStdioClient::fake_for_test("docs", Vec::new(), Vec::new()));
+    let mcp = Arc::new(McpStdioClient::fake_for_test(
+        "docs",
+        Vec::new(),
+        Vec::new(),
+    ));
     let executor = McpToolExecutor::new(mcp);
 
     let error = executor

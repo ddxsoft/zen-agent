@@ -112,8 +112,8 @@ fn cli_formats_provider_profile_list_without_secret_values() {
 
 #[test]
 fn cli_formats_provider_check_without_secret_values() {
-    let rendered =
-        zen_agent_cli::format_provider_check(&zen_agent_cli::client::ProviderCheckEvidenceSnapshot {
+    let rendered = zen_agent_cli::format_provider_check(
+        &zen_agent_cli::client::ProviderCheckEvidenceSnapshot {
             provider: "anthropic".to_owned(),
             provider_family: "anthropic".to_owned(),
             profile_name: "anthropic-runtime".to_owned(),
@@ -131,7 +131,8 @@ fn cli_formats_provider_check_without_secret_values() {
             status: "ready".to_owned(),
             reason_code: "provider.anthropic.check.ready".to_owned(),
             message: "Provider check succeeded".to_owned(),
-        });
+        },
+    );
 
     assert!(rendered.contains("provider_family: anthropic"));
     assert!(rendered.contains("api_format: anthropic_compatible"));
@@ -1787,8 +1788,7 @@ fn cli_formats_scheduled_automation_runs_and_tick_result() {
         goal_id: "goal-1".to_owned(),
         watch_trigger_id: "trigger-1".to_owned(),
         dedupe_key: "WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
-        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
-            .to_owned(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
         kind: "OBSERVE_ONLY".to_owned(),
         state: "OBSERVED".to_owned(),
         autonomy_decision_kind: "OBSERVE_ONLY".to_owned(),

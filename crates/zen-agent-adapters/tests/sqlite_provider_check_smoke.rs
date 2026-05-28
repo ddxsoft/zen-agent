@@ -55,11 +55,7 @@ async fn sqlite_provider_check_store_persists_latest_redacted_evidence_by_profil
     Ok(())
 }
 
-fn evidence(
-    profile_name: &str,
-    checked_at: &str,
-    status: &str,
-) -> Result<ProviderCheckEvidence> {
+fn evidence(profile_name: &str, checked_at: &str, status: &str) -> Result<ProviderCheckEvidence> {
     ProviderCheckEvidence::new(ProviderCheckEvidenceInput {
         provider: "anthropic".to_owned(),
         provider_family: "anthropic".to_owned(),

@@ -22,7 +22,12 @@ impl ProviderProfileStorePort for InMemoryProviderProfileStore {
         let mut profiles = self.profiles.lock().expect("profile lock poisoned");
         profiles.retain(|item| item.profile_name != profile.profile_name);
         profiles.push(profile.clone());
-        if self.active_name.lock().expect("active lock poisoned").is_none() {
+        if self
+            .active_name
+            .lock()
+            .expect("active lock poisoned")
+            .is_none()
+        {
             *self.active_name.lock().expect("active lock poisoned") =
                 Some(profile.profile_name.as_str().to_owned());
         }
@@ -47,7 +52,11 @@ impl ProviderProfileStorePort for InMemoryProviderProfileStore {
     }
 
     async fn get_active_provider_profile(&self) -> Result<Option<ProviderProfile>> {
-        let active = self.active_name.lock().expect("active lock poisoned").clone();
+        let active = self
+            .active_name
+            .lock()
+            .expect("active lock poisoned")
+            .clone();
         Ok(active.and_then(|name| {
             self.profiles
                 .lock()

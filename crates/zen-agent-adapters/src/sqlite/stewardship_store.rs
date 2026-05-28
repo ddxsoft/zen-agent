@@ -9,9 +9,9 @@ use zen_agent_domain::{
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
     ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, StewardshipGoal, StewardshipGoalId, StewardshipGoalState,
-    TaskId, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    StewardshipGoal, StewardshipGoalId, StewardshipGoalState, TaskId, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -990,9 +990,7 @@ fn map_schedule_intent_row(row: sqlx::sqlite::SqliteRow) -> Result<ScheduleInten
         required_autonomy_level: AutonomyLevel::from_str(
             row.get::<&str, _>("required_autonomy_level"),
         )?,
-        missed_run_policy: ScheduleMissedRunPolicy::parse(row.get::<&str, _>(
-            "missed_run_policy",
-        ))?,
+        missed_run_policy: ScheduleMissedRunPolicy::parse(row.get::<&str, _>("missed_run_policy"))?,
         retry_policy: ScheduleRetryPolicy::parse(row.get::<&str, _>("retry_policy"))?,
         source_text: row.get("source_text"),
         prompt_guard_verdict: row.get("prompt_guard_verdict"),

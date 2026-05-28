@@ -12,8 +12,8 @@ use zen_agent_domain::{
 };
 
 use super::coder_paths::{
-    canonical_workspace_root, canonicalize_existing_parent_path,
-    classify_workspace_mutation_path, normalize_relative_path,
+    canonical_workspace_root, canonicalize_existing_parent_path, classify_workspace_mutation_path,
+    normalize_relative_path,
 };
 
 const MAX_PATCH_BYTES: usize = 64 * 1024;
@@ -95,9 +95,7 @@ pub fn parse_native_fs_patch(
     if input.apply_mode.trim().is_empty() || input.apply_mode == "strict" {
         parse_strict_patch(workspace_root, input)
     } else {
-        Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ))
+        Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()))
     }
 }
 
@@ -132,9 +130,7 @@ pub fn preview_native_fs_patch(
         }
         let bytes = fs::read(&target_path)?;
         if bytes.len() > MAX_PATCH_FILE_BYTES {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
         let before_content = String::from_utf8(bytes)?;
         let before_hash = sha256_hash(&before_content);
@@ -192,9 +188,7 @@ pub fn preview_native_fs_patch(
     };
 
     if changed_line_total > MAX_CHANGED_LINES {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ));
+        return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
     }
 
     Ok(NativeFsPatchPreviewRecord {
@@ -268,9 +262,7 @@ fn parse_strict_patch(
     input: NativeFsPatchInput,
 ) -> Result<ParsedNativeFsPatch> {
     if input.patch.trim().is_empty() || input.patch.len() > MAX_PATCH_BYTES {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ));
+        return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
     }
     if input.patch.contains("Binary files ") || input.patch.contains("GIT binary patch") {
         return Err(anyhow!(
@@ -282,9 +274,7 @@ fn parse_strict_patch(
         || input.patch.contains("deleted file mode ")
         || input.patch.contains("new file mode ")
     {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ));
+        return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
     }
 
     let root = canonical_workspace_root(workspace_root)?;
@@ -300,29 +290,23 @@ fn parse_strict_patch(
             continue;
         }
         if !line.starts_with("--- ") {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
 
         let old_path = parse_file_header(line, "--- ")?;
         index += 1;
-        let new_header = lines.get(index).ok_or_else(|| {
-            anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str())
-        })?;
+        let new_header = lines
+            .get(index)
+            .ok_or_else(|| anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()))?;
         let new_path = parse_file_header(new_header, "+++ ")?;
         index += 1;
 
         if old_path == "/dev/null" || new_path == "/dev/null" {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
         let path = strip_diff_prefix(&new_path);
         if strip_diff_prefix(&old_path) != path {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
         validate_expected_file(&path, &input.expected_files)?;
         let safety = classify_workspace_mutation_path(&root, &path);
@@ -340,9 +324,7 @@ fn parse_strict_patch(
                 break;
             }
             if !hunk_header.starts_with("@@ ") {
-                return Err(anyhow!(
-                    CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-                ));
+                return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
             }
             let (old_start, old_count, new_start, new_count) = parse_hunk_header(hunk_header)?;
             index += 1;
@@ -365,9 +347,7 @@ fn parse_strict_patch(
             }
             total_hunks += 1;
             if total_hunks > MAX_PATCH_HUNKS {
-                return Err(anyhow!(
-                    CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-                ));
+                return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
             }
             hunks.push(ParsedPatchHunk {
                 header: hunk_header.to_owned(),
@@ -380,22 +360,16 @@ fn parse_strict_patch(
         }
 
         if hunks.is_empty() {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
         files.push(ParsedPatchFile { path, hunks });
         if files.len() > MAX_PATCH_FILES {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ));
+            return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
         }
     }
 
     if files.is_empty() {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ));
+        return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
     }
 
     let changed_files = files
@@ -407,9 +381,7 @@ fn parse_strict_patch(
         .map(|file| file.changed_lines)
         .sum::<u32>();
     if changed_line_total > MAX_CHANGED_LINES {
-        return Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ));
+        return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()));
     }
 
     let diff = CoderDiffPreview {
@@ -457,9 +429,7 @@ fn validate_expected_file(path: &str, expected_files: &[String]) -> Result<()> {
     {
         Ok(())
     } else {
-        Err(anyhow!(
-            CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-        ))
+        Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str()))
     }
 }
 
@@ -502,11 +472,7 @@ fn parse_patch_line(line: &str) -> Result<(ParsedPatchLineKind, String)> {
         Some(b' ') => (ParsedPatchLineKind::Context, &line[1..]),
         Some(b'-') => (ParsedPatchLineKind::Remove, &line[1..]),
         Some(b'+') => (ParsedPatchLineKind::Add, &line[1..]),
-        _ => {
-            return Err(anyhow!(
-                CoderMutationReasonCode::FsPatchInvalidDiff.as_str()
-            ))
-        }
+        _ => return Err(anyhow!(CoderMutationReasonCode::FsPatchInvalidDiff.as_str())),
     };
     Ok((kind, text.to_owned()))
 }

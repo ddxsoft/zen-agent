@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
-    ProviderCheckEvidence, ProviderCheckEvidenceInput, ProviderProfile, ProviderProfileId,
+    CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderCheckEvidence,
+    ProviderCheckEvidenceInput, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
     ProviderProfileName, ProviderProfileReadinessState,
 };
 
@@ -20,9 +20,7 @@ fn provider_profile_vocabulary_string_values_are_stable() {
 
 #[test]
 fn anthropic_provider_vocabulary_string_values_are_stable() {
-    use zen_agent_domain::{
-        ProviderEndpointPosture, ProviderFamily, ProviderProfileReasonCode,
-    };
+    use zen_agent_domain::{ProviderEndpointPosture, ProviderFamily, ProviderProfileReasonCode};
 
     assert_eq!(
         ProviderApiFormat::AnthropicCompatible.as_str(),
@@ -39,10 +37,7 @@ fn anthropic_provider_vocabulary_string_values_are_stable() {
         ProviderEndpointPosture::DefaultHost.as_str(),
         "default_host"
     );
-    assert_eq!(
-        ProviderEndpointPosture::CustomHost.as_str(),
-        "custom_host"
-    );
+    assert_eq!(ProviderEndpointPosture::CustomHost.as_str(), "custom_host");
     assert_eq!(
         ProviderEndpointPosture::BlockedInsecureHttp.as_str(),
         "blocked_insecure_http"
@@ -201,13 +196,8 @@ fn anthropic_provider_profile_requires_credential_and_api_version() -> Result<()
 
 #[test]
 fn anthropic_provider_profile_rejects_missing_api_version_or_credential() -> Result<()> {
-    let model = ProviderModelDescriptor::new(
-        "claude-sonnet",
-        "Claude Sonnet",
-        Some(200_000),
-        true,
-        false,
-    );
+    let model =
+        ProviderModelDescriptor::new("claude-sonnet", "Claude Sonnet", Some(200_000), true, false);
 
     let missing_api_version = ProviderProfile::new(
         ProviderProfileId::new_for_test("00000000-0000-0000-0000-000000000752")?,

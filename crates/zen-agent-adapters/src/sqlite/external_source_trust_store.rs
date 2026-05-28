@@ -191,9 +191,7 @@ impl ExternalSourceTrustPolicyStorePort for SqliteRuntimeStateStore {
 
 fn map_trust_policy_row(row: sqlx::sqlite::SqliteRow) -> Result<ExternalSourceTrustPolicy> {
     let policy = ExternalSourceTrustPolicy {
-        policy_id: ExternalSourceTrustPolicyId(Uuid::parse_str(
-            row.get::<&str, _>("policy_id"),
-        )?),
+        policy_id: ExternalSourceTrustPolicyId(Uuid::parse_str(row.get::<&str, _>("policy_id"))?),
         source_kind: parse_source_kind(row.get::<&str, _>("source_kind"))?,
         source_id: ExternalSourceId::new(row.get::<&str, _>("source_id"))?,
         allowed_credential_scopes: parse_json_array(
@@ -230,10 +228,7 @@ fn map_trust_policy_row(row: sqlx::sqlite::SqliteRow) -> Result<ExternalSourceTr
     Ok(policy)
 }
 
-fn parse_json_array<T>(
-    value: &str,
-    parse_item: impl Fn(&str) -> Result<T>,
-) -> Result<Vec<T>> {
+fn parse_json_array<T>(value: &str, parse_item: impl Fn(&str) -> Result<T>) -> Result<Vec<T>> {
     serde_json::from_str::<Vec<String>>(value)?
         .into_iter()
         .map(|item| parse_item(&item))
@@ -315,6 +310,8 @@ fn parse_readiness_state(value: &str) -> Result<ExternalSourceTrustReadinessStat
         "trusted" => Ok(ExternalSourceTrustReadinessState::Trusted),
         "needs_review" => Ok(ExternalSourceTrustReadinessState::NeedsReview),
         "blocked" => Ok(ExternalSourceTrustReadinessState::Blocked),
-        _ => Err(anyhow!("unknown external source trust readiness state: {value}")),
+        _ => Err(anyhow!(
+            "unknown external source trust readiness state: {value}"
+        )),
     }
 }

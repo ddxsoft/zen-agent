@@ -66,7 +66,9 @@ read_only = false
     assert!(report.configs.is_empty());
     assert_eq!(report.errors.len(), 1);
     assert_eq!(report.errors[0].reason_code, "mcp.transport.unsupported");
-    assert!(report.errors[0].message.contains("unsupported mcp transport"));
+    assert!(report.errors[0]
+        .message
+        .contains("unsupported mcp transport"));
     Ok(())
 }
 
@@ -107,7 +109,10 @@ read_only = true
         config.endpoint_url.as_deref(),
         Some("https://mcp.example.test/rpc")
     );
-    assert_eq!(config.credential_ref.as_deref(), Some("credential.mcp.docs"));
+    assert_eq!(
+        config.credential_ref.as_deref(),
+        Some("credential.mcp.docs")
+    );
     assert_eq!(config.header_ref_names, vec!["Authorization".to_owned()]);
     assert!(!format!("{config:?}").contains("sk-live-secret"));
     Ok(())
@@ -196,7 +201,10 @@ read_only = true
 
     assert!(report.configs.is_empty());
     assert_eq!(report.errors.len(), 1);
-    assert_eq!(report.errors[0].reason_code, "mcp.transport.localhost_denied");
+    assert_eq!(
+        report.errors[0].reason_code,
+        "mcp.transport.localhost_denied"
+    );
     Ok(())
 }
 

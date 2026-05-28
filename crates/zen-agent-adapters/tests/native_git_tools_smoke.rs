@@ -1,11 +1,11 @@
 use anyhow::Result;
 use zen_agent_adapters::{
-    BuiltinToolOutputCompactor,
     query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
-    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+    BuiltinToolOutputCompactor, NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput,
+    NativeGitStatusInput,
 };
-use zen_agent_domain::{CoderMutationReasonCode, ReadonlyGitOutputState};
 use zen_agent_domain::ToolOutputCompactionRule;
+use zen_agent_domain::{CoderMutationReasonCode, ReadonlyGitOutputState};
 use zen_agent_ports::{ToolOutputCompactionRequest, ToolOutputCompactorPort};
 
 #[test]

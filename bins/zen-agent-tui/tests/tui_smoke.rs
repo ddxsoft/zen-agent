@@ -76,8 +76,7 @@ fn tui_renders_scheduled_automation_run_diagnostics() {
         scheduler_gate_reason: String::new(),
         blocked_reason: String::new(),
         degraded_reason: String::new(),
-        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1"
-            .to_owned(),
+        graph_evidence_pointer: "SCHEDULED_GRAPH_HANDOFF:WATCH_TRIGGER:trigger-1:RUN:1".to_owned(),
     }];
     let tick = zen_agent_tui::client::ScheduledAutomationTickResult {
         deduped_count: 1,

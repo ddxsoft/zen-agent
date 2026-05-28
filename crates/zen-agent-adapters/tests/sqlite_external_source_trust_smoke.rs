@@ -27,10 +27,7 @@ async fn sqlite_trust_policy_store_persists_and_filters_by_source() -> Result<()
         })
         .await?;
     let fetched = store
-        .get_trust_policy_for_source(
-            ExternalSourceKind::Mcp,
-            &ExternalSourceId::new("mcp.docs")?,
-        )
+        .get_trust_policy_for_source(ExternalSourceKind::Mcp, &ExternalSourceId::new("mcp.docs")?)
         .await?
         .expect("mcp policy");
 

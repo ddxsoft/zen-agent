@@ -27,10 +27,10 @@ use zen_agent_proto::control::{
     ChannelIdentityBindingSnapshot as ProtoChannelIdentityBindingSnapshot,
     ChannelIngressDiagnosticSnapshot as ProtoChannelIngressDiagnosticSnapshot,
     ChannelSnapshot as ProtoChannelSnapshot,
-    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CloseStewardshipGoalRequest,
-    CompatibilityEntry as ProtoCompatibilityEntry, CreateDelegatedTaskPlanRequest,
-    CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
-    CreateWatchTriggerRequest, DecideAutonomyRequest,
+    ChannelThreadBindingSnapshot as ProtoChannelThreadBindingSnapshot, CheckProviderProfileRequest,
+    CloseStewardshipGoalRequest, CompatibilityEntry as ProtoCompatibilityEntry,
+    CreateDelegatedTaskPlanRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,
+    CreateStewardshipGoalRequest, CreateWatchTriggerRequest, DecideAutonomyRequest,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot,
     DeliveryAttemptSnapshot as ProtoDeliveryAttemptSnapshot, DisableProfileFactRequest,
     DisableSkillRegistryEntryRequest,
@@ -43,10 +43,9 @@ use zen_agent_proto::control::{
     ExplainSkillPackageRequest, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
-    CheckProviderProfileRequest, GetAutonomyLevelRequest, GetFollowUpRequest,
-    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest, GetScheduleIntentRequest,
-    GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
-    GetSessionTranscriptRequest, GetSkillCandidateRequest,
+    GetAutonomyLevelRequest, GetFollowUpRequest, GetProfileFactRequest, GetProviderStatusRequest,
+    GetReadinessRequest, GetScheduleIntentRequest, GetSessionDiagnosticsRequest, GetSessionRequest,
+    GetSessionShellRequest, GetSessionTranscriptRequest, GetSkillCandidateRequest,
     GetStewardshipGoalRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeRequest, HealthCheckRequest, ImportSkillCandidateRequest,
@@ -4154,7 +4153,9 @@ pub async fn check_provider_profile(
         .await?
         .into_inner();
     Ok(map_provider_check_evidence_snapshot(
-        reply.evidence.expect("provider check evidence should exist"),
+        reply
+            .evidence
+            .expect("provider check evidence should exist"),
     ))
 }
 
@@ -4663,7 +4664,9 @@ fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> Provi
         auto_compact_threshold: profile.auto_compact_threshold,
         readiness_state: profile.readiness_state,
         trust_policy_ref: profile.trust_policy_ref,
-        latest_check: profile.latest_check.map(map_provider_check_evidence_snapshot),
+        latest_check: profile
+            .latest_check
+            .map(map_provider_check_evidence_snapshot),
     }
 }
 

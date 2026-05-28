@@ -12,8 +12,8 @@ use zen_agent_domain::{
 };
 
 use super::coder_paths::{
-    canonical_workspace_root, canonicalize_existing_parent_path,
-    classify_workspace_mutation_path, normalize_relative_path,
+    canonical_workspace_root, canonicalize_existing_parent_path, classify_workspace_mutation_path,
+    normalize_relative_path,
 };
 
 const MAX_EDIT_FILE_BYTES: usize = 256 * 1024;

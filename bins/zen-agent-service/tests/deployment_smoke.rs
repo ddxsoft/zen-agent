@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::{Duration, sleep};
+use tokio::time::{sleep, Duration};
 use zen_agent_proto::control::{
     diagnostics_control_client::DiagnosticsControlClient,
     session_control_client::SessionControlClient, GetSessionDiagnosticsRequest,

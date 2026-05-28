@@ -12,8 +12,8 @@ use zen_agent_app::{
     SqliteSessionRuntimeAppService,
 };
 use zen_agent_domain::{
-    ScheduleIntentId, ScheduleIntentRecurrence, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, ScheduleMissedRunPolicy,
+    ScheduleIntentId, ScheduleIntentRecurrence, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
     SchedulerGatePolicy, SchedulerGateReason, StewardshipGoalId,
 };
 use zen_agent_ports::StewardshipStorePort;
@@ -951,9 +951,7 @@ async fn missed_run_review_policy_blocks_until_operator_review() -> anyhow::Resu
         )
         .await?;
     assert_eq!(runs[0].state, ScheduledAutomationRunState::Degraded);
-    assert!(runs[0]
-        .degraded_reason
-        .contains("operator review required"));
+    assert!(runs[0].degraded_reason.contains("operator review required"));
     assert!(runs[0].draft_task_id.is_none());
     assert!(runs[0].approval_request_id.is_none());
     assert!(runs[0].delivery_attempt_id.is_none());
@@ -1650,8 +1648,12 @@ async fn force_recurring_trigger_due(
     db_url: &str,
     trigger_id: &str,
 ) -> anyhow::Result<OffsetDateTime> {
-    force_recurring_trigger_due_at(db_url, trigger_id, OffsetDateTime::now_utc() - Duration::minutes(5))
-        .await
+    force_recurring_trigger_due_at(
+        db_url,
+        trigger_id,
+        OffsetDateTime::now_utc() - Duration::minutes(5),
+    )
+    .await
 }
 
 async fn force_recurring_trigger_due_at(

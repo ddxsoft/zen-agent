@@ -229,7 +229,9 @@ fn success_outcome(
             entry_count: index.entry_count,
             blocked_entry_count: index.blocked_entry_count,
             degraded_entry_count: index.degraded_entry_count,
-            reason_code: RemoteRegistryReasonCode::RefreshSucceeded.as_str().to_owned(),
+            reason_code: RemoteRegistryReasonCode::RefreshSucceeded
+                .as_str()
+                .to_owned(),
             redaction_marker: "names_only".to_owned(),
             refreshed_at: "2026-05-26T00:00:00Z".to_owned(),
             entries: index.entries,
@@ -311,15 +313,24 @@ fn normalize_entry(
             .to_owned();
     } else if raw.digest_algorithm != source.required_digest_algorithm
         || raw.digest.len() < 32
-        || !raw.digest.chars().all(|character| character.is_ascii_hexdigit())
+        || !raw
+            .digest
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
     {
         state = RemoteCatalogEntryState::Blocked;
         reason_code = RemoteRegistryReasonCode::EntryDigestInvalid
             .as_str()
             .to_owned();
-    } else if raw.required_credentials.iter().any(|value| looks_secret_like(value)) {
+    } else if raw
+        .required_credentials
+        .iter()
+        .any(|value| looks_secret_like(value))
+    {
         state = RemoteCatalogEntryState::Blocked;
-        reason_code = RemoteRegistryReasonCode::CredentialMissing.as_str().to_owned();
+        reason_code = RemoteRegistryReasonCode::CredentialMissing
+            .as_str()
+            .to_owned();
     }
 
     RemoteCatalogEntryManifestSnapshot {
@@ -336,7 +347,11 @@ fn normalize_entry(
         digest_algorithm: bounded(raw.digest_algorithm),
         digest: bounded(raw.digest),
         license: bounded(raw.license),
-        capability_declarations: raw.capability_declarations.into_iter().map(bounded).collect(),
+        capability_declarations: raw
+            .capability_declarations
+            .into_iter()
+            .map(bounded)
+            .collect(),
         required_credentials: raw
             .required_credentials
             .into_iter()

@@ -64,10 +64,7 @@ impl ContextProjectionStorePort for InMemoryProjectionStore {
         &self,
         checkpoint: CompactionCheckpointRecord,
     ) -> Result<CompactionCheckpointRecord> {
-        *self
-            .checkpoint
-            .lock()
-            .expect("checkpoint lock poisoned") = Some(checkpoint.clone());
+        *self.checkpoint.lock().expect("checkpoint lock poisoned") = Some(checkpoint.clone());
         Ok(checkpoint)
     }
 

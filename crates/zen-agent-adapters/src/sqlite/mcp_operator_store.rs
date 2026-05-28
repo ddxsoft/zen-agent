@@ -50,7 +50,11 @@ impl McpOperatorStorePort for SqliteRuntimeStateStore {
         )
         .bind(override_record.workspace_id)
         .bind(override_record.server_id)
-        .bind(if override_record.enabled { 1_i64 } else { 0_i64 })
+        .bind(if override_record.enabled {
+            1_i64
+        } else {
+            0_i64
+        })
         .bind(override_record.disabled_reason)
         .bind(override_record.updated_at)
         .execute(&self.pool)

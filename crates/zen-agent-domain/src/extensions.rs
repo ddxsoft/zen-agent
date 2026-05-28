@@ -55,7 +55,9 @@ impl RemoteCatalogEntryKind {
             "mcp_server" => Ok(Self::McpServer),
             "plugin_executable" => Ok(Self::PluginExecutable),
             "documentation_only" => Ok(Self::DocumentationOnly),
-            _ => Err(anyhow::anyhow!("unsupported remote catalog entry kind: {value}")),
+            _ => Err(anyhow::anyhow!(
+                "unsupported remote catalog entry kind: {value}"
+            )),
         }
     }
 }
@@ -402,8 +404,7 @@ fn validate_registry_http_url(index_url: &str, allow_localhost: bool) -> anyhow:
         return Ok(());
     }
     if allow_localhost
-        && (index_url.starts_with("http://localhost")
-            || index_url.starts_with("http://127.0.0.1"))
+        && (index_url.starts_with("http://localhost") || index_url.starts_with("http://127.0.0.1"))
     {
         return Ok(());
     }

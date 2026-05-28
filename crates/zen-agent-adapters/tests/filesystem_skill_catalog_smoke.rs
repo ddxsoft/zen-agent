@@ -85,7 +85,10 @@ async fn registry_fixture_file_refresh_rejects_malformed_index() -> Result<()> {
         .refresh_registry_catalog(RemoteRegistryRefreshRequest { source })
         .await?;
 
-    assert_eq!(outcome.evidence.reason_code, "remote_registry.index.invalid");
+    assert_eq!(
+        outcome.evidence.reason_code,
+        "remote_registry.index.invalid"
+    );
     assert_eq!(outcome.evidence.entry_count, 0);
     Ok(())
 }
@@ -1031,7 +1034,8 @@ async fn example_context_planner_is_attachable() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     std::fs::create_dir_all(&profile_dir)?;
-    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
 
     let package = catalog
         .get_skill_package("context-planner")
@@ -1051,7 +1055,8 @@ async fn example_local_echo_tool_has_authoring_warnings_or_clean_but_no_errors()
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     std::fs::create_dir_all(&profile_dir)?;
-    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
 
     let diagnostic = catalog
         .list_skill_authoring_diagnostics()
@@ -1072,7 +1077,8 @@ async fn example_local_echo_tool_exposes_executable_source_descriptor() -> Resul
     let temp = tempfile::tempdir()?;
     let profile_dir = temp.path().join(".zen-agent").join("skills");
     std::fs::create_dir_all(&profile_dir)?;
-    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
+    let catalog =
+        zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, examples_skills_dir());
 
     let sources = catalog.list_local_executable_sources().await?;
     let source = sources

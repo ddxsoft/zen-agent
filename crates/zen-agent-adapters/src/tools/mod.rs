@@ -18,11 +18,6 @@ pub use coder_patch::{
     apply_native_fs_patch, parse_native_fs_patch, preview_native_fs_patch,
     NativeFsPatchApplyContext, NativeFsPatchInput, ParsedNativeFsPatch,
 };
-pub use readonly_git::{
-    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
-    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
-    ReadonlyGitQueryRecord,
-};
 pub use legacy_tool_compatibility_executor::LegacyToolCompatibilityExecutor;
 pub use local_skill_executable_tool_executor::LocalSkillExecutableToolExecutor;
 pub use mcp_tool_executor::McpToolExecutor;
@@ -32,6 +27,11 @@ pub use native_tool_executor::{
     PathSafetyClassification, ShellCommandClassification,
 };
 pub use output_compactor::BuiltinToolOutputCompactor;
+pub use readonly_git::{
+    query_native_git_diff, query_native_git_log, query_native_git_show, query_native_git_status,
+    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
+    ReadonlyGitQueryRecord,
+};
 pub use registry::{
     local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, CompositeToolRegistry,

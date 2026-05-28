@@ -2717,7 +2717,9 @@ fn map_provider_profile_snapshot(profile: ProtoProviderProfileSnapshot) -> Provi
         auto_compact_threshold: profile.auto_compact_threshold,
         readiness_state: profile.readiness_state,
         trust_policy_ref: profile.trust_policy_ref,
-        latest_check: profile.latest_check.map(map_provider_check_evidence_snapshot),
+        latest_check: profile
+            .latest_check
+            .map(map_provider_check_evidence_snapshot),
     }
 }
 

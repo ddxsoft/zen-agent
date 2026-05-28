@@ -106,12 +106,9 @@ impl SseMcpFixture {
                     let response = match read_http_request(&mut socket).await {
                         Ok((method, _body)) if method == "GET" => sse_response(mode),
                         Ok((_, body)) => json_rpc_response(body),
-                        Err(error) => http_response(
-                            400,
-                            "Bad Request",
-                            "application/json",
-                            error.to_string(),
-                        ),
+                        Err(error) => {
+                            http_response(400, "Bad Request", "application/json", error.to_string())
+                        }
                     };
                     let _ = socket.write_all(response.as_bytes()).await;
                 });

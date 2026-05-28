@@ -244,7 +244,8 @@ fn validate_remote_endpoint(
     if host.is_empty() {
         return Err(anyhow!("mcp {transport} endpoint_url host is invalid"));
     }
-    let localhost = matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost");
+    let localhost =
+        matches!(host, "localhost" | "127.0.0.1" | "::1") || host.ends_with(".localhost");
     if localhost && !allow_localhost {
         return Err(anyhow!(
             "mcp {transport} endpoint_url localhost is denied unless allow_localhost is true"

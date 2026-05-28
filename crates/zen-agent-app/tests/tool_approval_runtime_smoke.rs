@@ -550,10 +550,7 @@ async fn native_fs_edit_approval_contains_diff_and_rollback_safety_context() -> 
     assert_eq!(output["contract_kind"], "coder_mutation_outcome");
     assert_eq!(output["status"], "applied");
     assert_eq!(output["changed_files"][0]["path"], "note.txt");
-    assert_eq!(
-        output["rollback_hint"]["kind"],
-        "RestorePreviousContent"
-    );
+    assert_eq!(output["rollback_hint"]["kind"], "RestorePreviousContent");
     assert!(output["rollback_hint"]["before_hashes"]
         .as_object()
         .expect("rollback hashes")
@@ -623,7 +620,9 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
     assert_eq!(waiting.task_lifecycle_state, "WAITING_APPROVAL");
     assert_eq!(safety.path.as_deref(), Some("src/lib.rs"));
     assert_eq!(safety.sandbox_profile_name, "WORKSPACE_WRITE");
-    assert!(safety.operator_explanation.contains("structured workspace patch"));
+    assert!(safety
+        .operator_explanation
+        .contains("structured workspace patch"));
     assert!(safety.operator_explanation.contains("rollback context"));
     assert!(safety.pattern_key.contains("native.fs.patch"));
     assert!(safety.pattern_key.contains("patch_sha256:"));
@@ -650,10 +649,7 @@ async fn native_fs_patch_approval_contains_patch_digest_and_rollback_context() -
     assert_eq!(output["tool_name"], "native.fs.patch");
     assert_eq!(output["status"], "applied");
     assert_eq!(output["changed_files"][0]["path"], "src/lib.rs");
-    assert_eq!(
-        output["rollback_hint"]["kind"],
-        "RestorePreviousContents"
-    );
+    assert_eq!(output["rollback_hint"]["kind"], "RestorePreviousContents");
     Ok(())
 }
 

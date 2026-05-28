@@ -550,9 +550,7 @@ fn recurring_watch_trigger_pause_throttle_and_cancel_keep_audit_fields() {
 
 #[test]
 fn scheduler_productization_policy_and_reason_values_are_stable() {
-    use zen_agent_domain::{
-        ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunReasonCode,
-    };
+    use zen_agent_domain::{ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunReasonCode};
 
     assert_eq!(ScheduleMissedRunPolicy::SkipMissed.as_str(), "SKIP_MISSED");
     assert_eq!(
@@ -633,8 +631,8 @@ fn schedule_authorization_snapshot_validates_operator_review_boundary() -> anyho
     use uuid::Uuid;
     use zen_agent_domain::{
         ScheduleAuthorizationSnapshot, ScheduleIntentId, ScheduleIntentTargetAction,
-        ScheduleMissedRunPolicy, ScheduleRetryPolicy, SchedulerGatePolicy,
-        StewardshipGoalId, WatchTriggerId,
+        ScheduleMissedRunPolicy, ScheduleRetryPolicy, SchedulerGatePolicy, StewardshipGoalId,
+        WatchTriggerId,
     };
 
     let approved_at = OffsetDateTime::UNIX_EPOCH;
@@ -704,9 +702,8 @@ fn schedule_run_preview_validates_side_effect_free_projection() -> anyhow::Resul
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-        ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy,
-        StewardshipGoalId, WatchTriggerId,
+        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview,
+        ScheduleRunReasonCode, SchedulerGatePolicy, StewardshipGoalId, WatchTriggerId,
     };
 
     let now = OffsetDateTime::UNIX_EPOCH;
@@ -744,8 +741,8 @@ fn schedule_run_preview_rejects_side_effect_claims() {
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-        ScheduleRunPreview, ScheduleRunReasonCode, SchedulerGatePolicy,
+        ScheduleIntentId, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview,
+        ScheduleRunReasonCode, SchedulerGatePolicy,
     };
 
     let now = OffsetDateTime::UNIX_EPOCH;

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, SkillAuthoringDiagnostics,
-    RemoteRegistrySourceConfig, SkillDescriptor, SkillPackageDescriptor,
+    GatewayDescriptor, LocalExecutableSourceSnapshot, PluginDescriptor, RemoteRegistrySourceConfig,
+    SkillAuthoringDiagnostics, SkillDescriptor, SkillPackageDescriptor,
     SkillPackageFileViewDescriptor,
 };
 

@@ -98,7 +98,10 @@ impl McpClientPort for McpClientRouter {
     }
 
     async fn connection_status(&self, server_id: &str) -> Result<McpConnectionStatus> {
-        self.route(server_id)?.client.connection_status(server_id).await
+        self.route(server_id)?
+            .client
+            .connection_status(server_id)
+            .await
     }
 
     async fn close(&self, server_id: &str) -> Result<()> {

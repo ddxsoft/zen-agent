@@ -194,8 +194,7 @@ fn native_fs_patch_parser_accepts_single_file_unified_diff() -> Result<()> {
     let parsed = parse_native_fs_patch(
         &workspace,
         NativeFsPatchInput {
-            patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n"
-                .to_owned(),
+            patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n".to_owned(),
             expected_files: vec!["src/lib.rs".to_owned()],
             apply_mode: "strict".to_owned(),
         },
@@ -307,8 +306,7 @@ fn native_fs_patch_parser_rejects_outside_workspace_paths() -> Result<()> {
     let error = parse_native_fs_patch(
         &workspace,
         NativeFsPatchInput {
-            patch: "--- a/../outside.rs\n+++ b/../outside.rs\n@@ -1 +1 @@\n-old\n+new\n"
-                .to_owned(),
+            patch: "--- a/../outside.rs\n+++ b/../outside.rs\n@@ -1 +1 @@\n-old\n+new\n".to_owned(),
             expected_files: vec!["../outside.rs".to_owned()],
             apply_mode: "strict".to_owned(),
         },
@@ -385,7 +383,11 @@ fn native_fs_patch_preview_reports_changed_files_and_before_hashes() -> Result<(
 
     let changed = &preview.preview.diff.changed_files[0];
     assert_eq!(changed.path, "src/lib.rs");
-    assert!(changed.before_hash.as_deref().unwrap().starts_with("sha256:"));
+    assert!(changed
+        .before_hash
+        .as_deref()
+        .unwrap()
+        .starts_with("sha256:"));
     assert_eq!(changed.after_hash, None);
     assert!(preview.preview.path_safety[0].canonical_path.is_some());
     Ok(())
@@ -402,8 +404,7 @@ fn native_fs_patch_apply_writes_after_approval_context() -> Result<()> {
         &workspace,
         NativeFsPatchApplyContext {
             input: NativeFsPatchInput {
-                patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"
-                    .to_owned(),
+                patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n".to_owned(),
                 expected_files: vec!["src/lib.rs".to_owned()],
                 apply_mode: "strict".to_owned(),
             },

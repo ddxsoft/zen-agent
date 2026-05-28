@@ -7,12 +7,11 @@ use zen_agent_domain::{
     InstallReviewDecision, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
     LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
     RemoteCatalogEntryManifestSnapshot, RemoteCatalogEntryState, RemoteRegistryInstallReviewRecord,
-    RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig,
-    RemoteRegistryStagedInstallProposal, RemoteRegistryTransport, SkillContextBlock,
-    SkillDescriptor, SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFormat,
-    SkillPackageMetadata, SkillPackageReadiness, SkillPackageRuntimeState, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
-    ToolPermissionLevel, ToolSource, WorkspaceId,
+    RemoteRegistryRefreshEvidence, RemoteRegistrySourceConfig, RemoteRegistryStagedInstallProposal,
+    RemoteRegistryTransport, SkillContextBlock, SkillDescriptor, SkillPackageConditionSummary,
+    SkillPackageDescriptor, SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
+    SkillPackageRuntimeState, SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource,
+    SkillPackageSourceKind, SkillPackageStateRecord, ToolPermissionLevel, ToolSource, WorkspaceId,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -181,8 +180,7 @@ async fn remote_registry_evidence_store_lists_latest_evidence() -> Result<()> {
 #[tokio::test]
 async fn remote_registry_review_store_tracks_decisions_and_staged_proposals() -> Result<()> {
     use zen_agent_ports::{
-        RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort,
-        RemoteRegistryStagedProposalQuery,
+        RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
     };
 
     let store = FakeRemoteRegistryReviewStore::default();

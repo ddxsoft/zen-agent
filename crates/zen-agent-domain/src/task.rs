@@ -63,9 +63,7 @@ impl TaskGraphPropagationPolicy {
         match value {
             "no_auto_cancel" => Ok(Self::NoAutoCancel),
             "cancel_children_on_parent_cancel" => Ok(Self::CancelChildrenOnParentCancel),
-            "block_parent_on_required_child_failure" => {
-                Ok(Self::BlockParentOnRequiredChildFailure)
-            }
+            "block_parent_on_required_child_failure" => Ok(Self::BlockParentOnRequiredChildFailure),
             "continue_parent_with_child_failure_evidence" => {
                 Ok(Self::ContinueParentWithChildFailureEvidence)
             }
@@ -125,7 +123,9 @@ impl DelegatedTaskPlanState {
             "drafted" => Ok(Self::Drafted),
             "approved" => Ok(Self::Approved),
             "rejected" => Ok(Self::Rejected),
-            other => Err(anyhow::anyhow!("unknown delegated task plan state: {other}")),
+            other => Err(anyhow::anyhow!(
+                "unknown delegated task plan state: {other}"
+            )),
         }
     }
 }
@@ -180,13 +180,19 @@ impl DelegatedTaskScope {
             ));
         }
         if self.approval_posture.trim().is_empty() {
-            return Err(anyhow::anyhow!("delegated task approval_posture is required"));
+            return Err(anyhow::anyhow!(
+                "delegated task approval_posture is required"
+            ));
         }
         if self.operator_reason.trim().is_empty() {
-            return Err(anyhow::anyhow!("delegated task operator_reason is required"));
+            return Err(anyhow::anyhow!(
+                "delegated task operator_reason is required"
+            ));
         }
         if self.redaction_marker.trim().is_empty() {
-            return Err(anyhow::anyhow!("delegated task redaction_marker is required"));
+            return Err(anyhow::anyhow!(
+                "delegated task redaction_marker is required"
+            ));
         }
         Ok(())
     }

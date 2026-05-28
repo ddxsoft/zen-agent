@@ -180,10 +180,7 @@ async fn mcp_operator_http_check_records_transport_error_category() -> Result<()
     let evidence = service.check_mcp_server_for_operator("docs_http").await?;
 
     assert_eq!(evidence.runtime_state, "degraded");
-    assert_eq!(
-        evidence.reason_code,
-        "mcp.operator.transport.unauthorized"
-    );
+    assert_eq!(evidence.reason_code, "mcp.operator.transport.unauthorized");
     assert_eq!(
         evidence.transport_error_category.as_deref(),
         Some("unauthorized")
@@ -330,49 +327,48 @@ async fn build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
     if let Some(policy) = trust_policy {
         store.upsert_trust_policy(policy).await?;
     }
-    Ok(build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
-        &database_url,
-        workspace_root,
-        StubChatModel,
+    Ok(
+        build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace_root,
+            StubChatModel,
+        )
+        .await?
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_external_source_trust_policy_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![McpOperatorConfigInput {
+                server_id: "docs_http".to_owned(),
+                display_name: "Docs HTTP".to_owned(),
+                enabled: true,
+                transport: "http".to_owned(),
+                command: None,
+                endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
+                args: vec![],
+                working_dir: None,
+                env_keys: vec![],
+                credential_ref: Some("credential.mcp.docs".to_owned()),
+                header_ref_names: vec!["Authorization".to_owned()],
+                timeout_secs: 8,
+                connect_timeout_secs: 2,
+                request_timeout_secs: 2,
+                max_response_bytes: 65536,
+                allow_localhost: false,
+                startup_policy: "manual".to_owned(),
+                allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
+                allowed_resource_uri_prefixes: vec![
+                    "https://mcp.example.test/resources/".to_owned()
+                ],
+                read_only: true,
+                trust_state: None,
+            }],
+            errors: vec![],
+        }),
     )
-    .await?
-    .with_mcp_client(mcp_client)
-    .with_mcp_operator_store(Arc::new(store.clone()))
-    .with_external_source_trust_policy_store(Arc::new(store.clone()))
-    .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
-        configs: vec![McpOperatorConfigInput {
-            server_id: "docs_http".to_owned(),
-            display_name: "Docs HTTP".to_owned(),
-            enabled: true,
-            transport: "http".to_owned(),
-            command: None,
-            endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
-            args: vec![],
-            working_dir: None,
-            env_keys: vec![],
-            credential_ref: Some("credential.mcp.docs".to_owned()),
-            header_ref_names: vec!["Authorization".to_owned()],
-            timeout_secs: 8,
-            connect_timeout_secs: 2,
-            request_timeout_secs: 2,
-            max_response_bytes: 65536,
-            allow_localhost: false,
-            startup_policy: "manual".to_owned(),
-            allowed_tool_name_prefixes: vec!["mcp.docs_http.".to_owned()],
-            allowed_resource_uri_prefixes: vec![
-                "https://mcp.example.test/resources/".to_owned(),
-            ],
-            read_only: true,
-            trust_state: None,
-        }],
-        errors: vec![],
-    }))
 }
 
-fn http_mcp_trust_policy(
-    policy_id: &str,
-    source_id: &str,
-) -> Result<ExternalSourceTrustPolicy> {
+fn http_mcp_trust_policy(policy_id: &str, source_id: &str) -> Result<ExternalSourceTrustPolicy> {
     ExternalSourceTrustPolicy::new(
         ExternalSourceTrustPolicyId::new_for_test(policy_id)?,
         ExternalSourceKind::Mcp,

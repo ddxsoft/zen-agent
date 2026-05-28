@@ -603,10 +603,7 @@ Executable body.
         })
         .expect("skill executable source");
     assert_eq!(source["state"], "disabled");
-    assert_eq!(
-        source["reason_code"],
-        "executable_source.config.disabled"
-    );
+    assert_eq!(source["reason_code"], "executable_source.config.disabled");
     Ok(())
 }
 

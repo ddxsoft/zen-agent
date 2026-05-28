@@ -425,7 +425,8 @@ impl ProviderProfile {
                     "anthropic-compatible provider profile must use provider anthropic"
                 ));
             }
-            if self.auth_source != ProviderAuthSource::CredentialRef || self.credential_ref.is_none()
+            if self.auth_source != ProviderAuthSource::CredentialRef
+                || self.credential_ref.is_none()
             {
                 return Err(anyhow!(
                     "credential_ref is required for anthropic-compatible provider profile"
@@ -509,7 +510,9 @@ fn require_non_empty(field: &str, value: &str) -> Result<()> {
 fn reject_secret_like_credential_ref(value: &str) -> Result<()> {
     let lower = value.to_ascii_lowercase();
     if lower.starts_with("sk-") || lower.contains("secret") {
-        return Err(anyhow!("credential_ref must be a redacted reference, not a secret value"));
+        return Err(anyhow!(
+            "credential_ref must be a redacted reference, not a secret value"
+        ));
     }
     Ok(())
 }

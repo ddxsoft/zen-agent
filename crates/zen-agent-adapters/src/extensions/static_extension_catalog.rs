@@ -63,9 +63,7 @@ impl StaticExtensionCatalog {
         }
     }
 
-    pub fn for_v0_7_2_m2_remote_registry_fixture(
-        index_url: impl Into<String>,
-    ) -> Result<Self> {
+    pub fn for_v0_7_2_m2_remote_registry_fixture(index_url: impl Into<String>) -> Result<Self> {
         Ok(Self {
             remote_registry_sources: vec![RemoteRegistrySourceConfig::new(
                 "registry.docs",

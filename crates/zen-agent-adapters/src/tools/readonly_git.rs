@@ -270,7 +270,9 @@ fn validate_single_pathspec(workspace_root: &Path, path: &str) -> Result<String>
 }
 
 fn max_output_bytes(value: Option<u64>) -> u64 {
-    value.unwrap_or(DEFAULT_MAX_OUTPUT_BYTES).clamp(1, DEFAULT_MAX_OUTPUT_BYTES)
+    value
+        .unwrap_or(DEFAULT_MAX_OUTPUT_BYTES)
+        .clamp(1, DEFAULT_MAX_OUTPUT_BYTES)
 }
 
 fn bool_true() -> bool {

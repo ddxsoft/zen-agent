@@ -17,6 +17,7 @@ use zen_agent_ports::{
     ToolCallStorePort, ToolExecutorPort, ToolRegistryPort,
 };
 
+use crate::session_runtime::SessionRuntimeAppService;
 use crate::stewardship::{
     api::{
         DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
@@ -27,7 +28,6 @@ use crate::stewardship::{
         ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationTickResult,
     },
 };
-use crate::session_runtime::SessionRuntimeAppService;
 
 pub use crate::stewardship::snapshot::ParsedScheduleIntent;
 
@@ -216,11 +216,20 @@ where
         else {
             continue;
         };
-        let Some(goal) = runtime.stewardship_store().get_goal(&trigger.goal_id).await? else {
+        let Some(goal) = runtime
+            .stewardship_store()
+            .get_goal(&trigger.goal_id)
+            .await?
+        else {
             continue;
         };
         let schedule_intent = match trigger.origin_schedule_intent_id.as_ref() {
-            Some(intent_id) => runtime.stewardship_store().get_schedule_intent(intent_id).await?,
+            Some(intent_id) => {
+                runtime
+                    .stewardship_store()
+                    .get_schedule_intent(intent_id)
+                    .await?
+            }
             None => None,
         };
         let missed_run_policy = schedule_intent

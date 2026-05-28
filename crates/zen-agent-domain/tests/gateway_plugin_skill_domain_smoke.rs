@@ -342,7 +342,10 @@ fn remote_registry_vocabulary_string_values_are_stable() {
     );
     assert!(RemoteRegistryTransport::parse("git").is_err());
 
-    assert_eq!(RemoteCatalogEntryKind::SkillPackage.as_str(), "skill_package");
+    assert_eq!(
+        RemoteCatalogEntryKind::SkillPackage.as_str(),
+        "skill_package"
+    );
     assert_eq!(RemoteCatalogEntryKind::McpServer.as_str(), "mcp_server");
     assert_eq!(
         RemoteCatalogEntryKind::PluginExecutable.as_str(),

@@ -12,12 +12,13 @@ fn task_lifecycle_allows_minimal_phase3_happy_path() {
 
 #[test]
 fn task_graph_vocabulary_string_values_are_stable() {
-    use zen_agent_domain::{
-        TaskGraphPropagationPolicy, TaskGraphReasonCode, TaskRelationshipKind,
-    };
+    use zen_agent_domain::{TaskGraphPropagationPolicy, TaskGraphReasonCode, TaskRelationshipKind};
 
     assert_eq!(TaskRelationshipKind::Root.as_str(), "root");
-    assert_eq!(TaskRelationshipKind::DelegatedSubtask.as_str(), "delegated_subtask");
+    assert_eq!(
+        TaskRelationshipKind::DelegatedSubtask.as_str(),
+        "delegated_subtask"
+    );
     assert_eq!(TaskRelationshipKind::FollowUp.as_str(), "follow_up");
     assert_eq!(TaskRelationshipKind::Recovery.as_str(), "recovery");
     assert_eq!(
@@ -26,7 +27,10 @@ fn task_graph_vocabulary_string_values_are_stable() {
     );
     assert!(TaskRelationshipKind::parse("free_subagent").is_err());
 
-    assert_eq!(TaskGraphPropagationPolicy::NoAutoCancel.as_str(), "no_auto_cancel");
+    assert_eq!(
+        TaskGraphPropagationPolicy::NoAutoCancel.as_str(),
+        "no_auto_cancel"
+    );
     assert_eq!(
         TaskGraphPropagationPolicy::CancelChildrenOnParentCancel.as_str(),
         "cancel_children_on_parent_cancel"
@@ -79,8 +83,8 @@ fn task_graph_edge_validates_parent_child_and_static_scope() -> anyhow::Result<(
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        DelegatedTaskScope, SessionId, TaskGraphEdge, TaskGraphEdgeId,
-        TaskGraphPropagationPolicy, TaskId, TaskRelationshipKind,
+        DelegatedTaskScope, SessionId, TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy,
+        TaskId, TaskRelationshipKind,
     };
 
     let parent_task_id = TaskId(Uuid::from_u128(1));
@@ -117,8 +121,14 @@ fn task_graph_edge_validates_parent_child_and_static_scope() -> anyhow::Result<(
 
     assert_eq!(edge.parent_task_id, parent_task_id);
     assert_eq!(edge.child_task_id, child_task_id);
-    assert_eq!(edge.relationship_kind, TaskRelationshipKind::DelegatedSubtask);
-    assert_eq!(edge.propagation_policy, TaskGraphPropagationPolicy::NoAutoCancel);
+    assert_eq!(
+        edge.relationship_kind,
+        TaskRelationshipKind::DelegatedSubtask
+    );
+    assert_eq!(
+        edge.propagation_policy,
+        TaskGraphPropagationPolicy::NoAutoCancel
+    );
     assert_eq!(edge.scope.workspace_id, "default");
     Ok(())
 }
@@ -128,8 +138,8 @@ fn task_graph_edge_rejects_invalid_static_scope() {
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        DelegatedTaskScope, SessionId, TaskGraphEdge, TaskGraphEdgeId,
-        TaskGraphPropagationPolicy, TaskId, TaskRelationshipKind,
+        DelegatedTaskScope, SessionId, TaskGraphEdge, TaskGraphEdgeId, TaskGraphPropagationPolicy,
+        TaskId, TaskRelationshipKind,
     };
 
     let task_id = TaskId(Uuid::from_u128(1));
@@ -163,7 +173,9 @@ fn task_graph_edge_rejects_invalid_static_scope() {
     )
     .unwrap_err();
 
-    assert!(err.to_string().contains("child task must differ from parent task"));
+    assert!(err
+        .to_string()
+        .contains("child task must differ from parent task"));
 }
 
 #[test]
@@ -188,8 +200,8 @@ fn delegated_task_plan_record_validates_required_review_fields() -> anyhow::Resu
     use time::OffsetDateTime;
     use uuid::Uuid;
     use zen_agent_domain::{
-        DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskPlanState,
-        DelegatedTaskScope, SessionId, TaskGraphPropagationPolicy, TaskId,
+        DelegatedTaskPlanId, DelegatedTaskPlanRecord, DelegatedTaskPlanState, DelegatedTaskScope,
+        SessionId, TaskGraphPropagationPolicy, TaskId,
     };
 
     let plan = DelegatedTaskPlanRecord::new_draft(

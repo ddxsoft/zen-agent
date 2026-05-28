@@ -206,8 +206,7 @@ impl HookRegistryPort for SqliteRuntimeStateStore {
 #[async_trait]
 impl HookAuditPort for SqliteRuntimeStateStore {
     async fn record_hook_audit_event(&self, event: HookAuditEvent) -> Result<()> {
-        let credential_ref_summaries_json =
-            serde_json::to_string(&event.credential_ref_summaries)?;
+        let credential_ref_summaries_json = serde_json::to_string(&event.credential_ref_summaries)?;
         let side_effects_json = serde_json::to_string(&event.side_effects)?;
 
         sqlx::query(
@@ -455,13 +454,11 @@ fn map_hook_audit_event_row(row: sqlx::sqlite::SqliteRow) -> Result<HookAuditEve
         trust_policy_ref: row.get("trust_policy_ref"),
         matched: row.get::<i64, _>("matched") == 1,
         blocked_reason: row.get("blocked_reason"),
-        credential_ref_summaries: serde_json::from_str::<Vec<String>>(row.get::<&str, _>(
-            "credential_ref_summaries_json",
-        ))?,
-        redaction_marker: row.get("redaction_marker"),
-        side_effects: serde_json::from_str::<Vec<String>>(
-            row.get::<&str, _>("side_effects_json"),
+        credential_ref_summaries: serde_json::from_str::<Vec<String>>(
+            row.get::<&str, _>("credential_ref_summaries_json"),
         )?,
+        redaction_marker: row.get("redaction_marker"),
+        side_effects: serde_json::from_str::<Vec<String>>(row.get::<&str, _>("side_effects_json"))?,
         evidence_bytes: row.get::<i64, _>("evidence_bytes") as u32,
         observed_at: parse_timestamp(row.get::<&str, _>("observed_at"))?,
     })

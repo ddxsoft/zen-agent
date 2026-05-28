@@ -150,7 +150,10 @@ fn remote_registry_manifest_normalization_accepts_valid_entry() -> Result<()> {
 
     assert_eq!(normalized.entries.len(), 1);
     assert_eq!(normalized.entries[0].entry_id, "skill.docs-search");
-    assert_eq!(normalized.entries[0].state, RemoteCatalogEntryState::ReviewRequired);
+    assert_eq!(
+        normalized.entries[0].state,
+        RemoteCatalogEntryState::ReviewRequired
+    );
     assert_eq!(
         normalized.entries[0].reason_code,
         "remote_registry.entry.review_required"

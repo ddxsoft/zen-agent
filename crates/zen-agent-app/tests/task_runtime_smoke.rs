@@ -386,7 +386,10 @@ async fn scheduled_graph_handoff_records_bounded_evidence_without_child_scope_wi
         .await?;
     let parent_session = service.start_session().await?;
     let parent = service
-        .submit_prompt(parent_session.session_id.clone(), "parent scheduled graph".to_owned())
+        .submit_prompt(
+            parent_session.session_id.clone(),
+            "parent scheduled graph".to_owned(),
+        )
         .await?;
     let plan = service
         .task()
@@ -789,10 +792,7 @@ async fn draft_task_diagnostics_include_followup_resume_evidence() -> Result<()>
     Ok(())
 }
 
-async fn force_recurring_trigger_due(
-    db_url: &str,
-    trigger_id: &str,
-) -> Result<OffsetDateTime> {
+async fn force_recurring_trigger_due(db_url: &str, trigger_id: &str) -> Result<OffsetDateTime> {
     let store = SqliteRuntimeStateStore::connect(db_url).await?;
     let mut trigger = store
         .get_watch_trigger(&zen_agent_domain::WatchTriggerId(uuid::Uuid::parse_str(

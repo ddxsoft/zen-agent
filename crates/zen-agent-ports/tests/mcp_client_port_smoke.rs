@@ -1,8 +1,8 @@
 use zen_agent_domain::McpConnectionState;
 use zen_agent_ports::{
     McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest, McpInvokeToolResult,
-    McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
-    McpReadResourceResult, McpResourceDescriptor, McpToolDescriptor,
+    McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest, McpReadResourceResult,
+    McpResourceDescriptor, McpToolDescriptor,
 };
 
 #[test]

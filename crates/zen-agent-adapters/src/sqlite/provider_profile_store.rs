@@ -4,8 +4,8 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderProfile,
-    ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    CredentialReference, ProviderApiFormat, ProviderAuthSource, ProviderProfile, ProviderProfileId,
+    ProviderProfileName, ProviderProfileReadinessState,
 };
 use zen_agent_ports::{
     ProviderProfileStorePort, SwitchActiveModelRequest, SwitchActiveProfileRequest,
@@ -222,7 +222,8 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         .await?;
         tx.commit().await?;
 
-        self.get_provider_profile_by_name(&request.profile_name).await
+        self.get_provider_profile_by_name(&request.profile_name)
+            .await
     }
 
     async fn switch_active_model(
@@ -260,7 +261,8 @@ impl ProviderProfileStorePort for SqliteRuntimeStateStore {
         .execute(&self.pool)
         .await?;
 
-        self.get_provider_profile_by_name(&profile.profile_name).await
+        self.get_provider_profile_by_name(&profile.profile_name)
+            .await
     }
 }
 

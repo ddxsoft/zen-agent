@@ -19,14 +19,8 @@ impl PolicyEvaluatorPort for StaticPersonalPolicyEvaluator {
             "native.echo" => {
                 PolicyDecision::allow(&request.tool_name, "native high-frequency tool")
             }
-            "native.fs.read"
-            | "native.fs.list"
-            | "native.fs.glob"
-            | "native.fs.grep"
-            | "native.git.status"
-            | "native.git.log"
-            | "native.git.diff"
-            | "native.git.show" => {
+            "native.fs.read" | "native.fs.list" | "native.fs.glob" | "native.fs.grep"
+            | "native.git.status" | "native.git.log" | "native.git.diff" | "native.git.show" => {
                 PolicyDecision::allow_with_sandbox(
                     &request.tool_name,
                     "workspace readonly context",

@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
-    McpServerId, ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema,
-    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    McpServerId, ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema, ToolPermissionLevel,
+    ToolScope, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{McpResourceDescriptor, McpToolDescriptor};
 
@@ -38,10 +38,7 @@ pub struct NormalizedMcpCatalog {
 pub fn normalize_mcp_catalog(input: McpCatalogInput) -> Result<NormalizedMcpCatalog> {
     let server_id = McpServerId::new(input.server_id.clone())?;
     let available = input.enabled
-        && matches!(
-            input.connection_state.as_str(),
-            "ready" | "catalog_visible"
-        )
+        && matches!(input.connection_state.as_str(), "ready" | "catalog_visible")
         && input
             .trust_state
             .as_deref()

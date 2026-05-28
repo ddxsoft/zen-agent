@@ -36,7 +36,11 @@ impl ExternalSourceTrustPolicyStorePort for InMemoryTrustPolicyStore {
         let policies = self.policies.lock().expect("trust policy lock");
         Ok(policies
             .iter()
-            .filter(|policy| query.source_kind.is_none_or(|kind| policy.source_kind == kind))
+            .filter(|policy| {
+                query
+                    .source_kind
+                    .is_none_or(|kind| policy.source_kind == kind)
+            })
             .cloned()
             .collect())
     }

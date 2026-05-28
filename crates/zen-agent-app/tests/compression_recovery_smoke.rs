@@ -124,7 +124,9 @@ impl ContextProjectionStorePort for RebuildOnlySqliteProjectionStore {
         &self,
         projection: SessionContextProjectionRecord,
     ) -> Result<SessionContextProjectionRecord> {
-        self.inner.upsert_latest_session_projection(projection).await
+        self.inner
+            .upsert_latest_session_projection(projection)
+            .await
     }
 
     async fn get_latest_session_projection(
@@ -159,7 +161,9 @@ impl ContextProjectionStorePort for RebuildOnlySqliteProjectionStore {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<CompactionCheckpointRecord>> {
-        self.inner.get_latest_compaction_checkpoint(session_id).await
+        self.inner
+            .get_latest_compaction_checkpoint(session_id)
+            .await
     }
 }
 
@@ -234,9 +238,7 @@ async fn replay_rebuild_persists_microcompact_checkpoint_evidence() -> Result<()
         service
             .submit_prompt(
                 started.session_id.clone(),
-                format!(
-                    "tool:native.echo {{\"text\":\"noise-{turn} noise-{turn} noise-{turn}\"}}"
-                ),
+                format!("tool:native.echo {{\"text\":\"noise-{turn} noise-{turn} noise-{turn}\"}}"),
             )
             .await?;
     }

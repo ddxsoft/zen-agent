@@ -24,7 +24,9 @@ fn prompt_assembly_renders_bounded_checkpoint_context_and_recovery_note() -> Res
         "projection=persisted checkpoint=microcompact source_range=2..8".to_owned(),
     )?;
 
-    assert!(messages[0].content.contains("COMPRESSION CHECKPOINT CONTEXT"));
+    assert!(messages[0]
+        .content
+        .contains("COMPRESSION CHECKPOINT CONTEXT"));
     assert!(messages[0].content.contains("MICROCOMPACT CHECKPOINT"));
     assert!(trace.recovery_note.contains("checkpoint=microcompact"));
     Ok(())

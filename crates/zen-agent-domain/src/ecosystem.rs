@@ -164,9 +164,7 @@ impl EcosystemReasonMapping {
             "mcp.credential.missing" | "mcp.transport.credential_ref_missing" => {
                 EcosystemReasonCode::SourceCredentialMissing
             }
-            "remote_registry.credential.missing" => {
-                EcosystemReasonCode::SourceCredentialMissing
-            }
+            "remote_registry.credential.missing" => EcosystemReasonCode::SourceCredentialMissing,
             "mcp.trust.transport_denied" | "mcp.trust.network_egress_denied" => {
                 EcosystemReasonCode::SourceTrustBlocked
             }

@@ -19,7 +19,9 @@ use zen_agent_ports::{
 
 #[tokio::test]
 async fn provider_check_records_redacted_success_evidence() -> Result<()> {
-    let store = Arc::new(InMemoryProviderStore::with_active_profile(anthropic_profile()?));
+    let store = Arc::new(InMemoryProviderStore::with_active_profile(
+        anthropic_profile()?,
+    ));
     let runner = Arc::new(FakeProviderCheckRunner::success());
 
     let snapshot = run_provider_check(
@@ -57,7 +59,9 @@ async fn provider_check_records_redacted_success_evidence() -> Result<()> {
 
 #[tokio::test]
 async fn provider_check_records_auth_rejected_without_secret() -> Result<()> {
-    let store = Arc::new(InMemoryProviderStore::with_active_profile(anthropic_profile()?));
+    let store = Arc::new(InMemoryProviderStore::with_active_profile(
+        anthropic_profile()?,
+    ));
     let runner = Arc::new(FakeProviderCheckRunner::auth_rejected());
 
     let snapshot = run_provider_check(

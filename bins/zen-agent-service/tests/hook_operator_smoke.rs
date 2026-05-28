@@ -4,8 +4,8 @@ use tokio::sync::oneshot;
 use tokio::time::{sleep, Duration};
 use uuid::Uuid;
 use zen_agent_proto::control::{
-    diagnostics_control_client::DiagnosticsControlClient, health_control_client::HealthControlClient,
-    GetReadinessRequest, HealthCheckRequest,
+    diagnostics_control_client::DiagnosticsControlClient,
+    health_control_client::HealthControlClient, GetReadinessRequest, HealthCheckRequest,
 };
 
 #[tokio::test]

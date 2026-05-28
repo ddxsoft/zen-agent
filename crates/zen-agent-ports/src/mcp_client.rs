@@ -84,7 +84,8 @@ pub trait McpClientPort: Send + Sync {
         request: McpListResourcesRequest,
     ) -> Result<Vec<McpResourceDescriptor>>;
 
-    async fn read_resource(&self, request: McpReadResourceRequest) -> Result<McpReadResourceResult>;
+    async fn read_resource(&self, request: McpReadResourceRequest)
+        -> Result<McpReadResourceResult>;
 
     async fn invoke_tool(&self, request: McpInvokeToolRequest) -> Result<McpInvokeToolResult>;
 

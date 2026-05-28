@@ -123,9 +123,9 @@ impl TaskDelegationPlanStorePort for NoopTaskStore {
         &self,
         plan_id: &DelegatedTaskPlanId,
     ) -> Result<Option<DelegatedTaskPlanRecord>> {
-        Ok(Some(make_delegated_task_plan(
-            TaskId(Uuid::from_u128(plan_id.0.as_u128() + 1)),
-        )?))
+        Ok(Some(make_delegated_task_plan(TaskId(Uuid::from_u128(
+            plan_id.0.as_u128() + 1,
+        )))?))
     }
 
     async fn list_delegated_task_plans_for_parent(
@@ -174,7 +174,10 @@ async fn task_ports_smoke() -> Result<()> {
     assert_eq!(events.len(), 1);
     assert_eq!(delta_events.len(), 1);
     assert_eq!(events[0].event_kind, TaskEventKind::TaskCreated);
-    assert_eq!(graph_edge.relationship_kind, TaskRelationshipKind::DelegatedSubtask);
+    assert_eq!(
+        graph_edge.relationship_kind,
+        TaskRelationshipKind::DelegatedSubtask
+    );
     assert_eq!(incoming_edge.child_task_id, graph_edge.child_task_id);
     assert_eq!(child_edges.len(), 1);
     Ok(())

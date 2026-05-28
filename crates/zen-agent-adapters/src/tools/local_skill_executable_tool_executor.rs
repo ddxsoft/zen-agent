@@ -103,7 +103,11 @@ fn local_executable_output_json(
     .to_string()
 }
 
-fn bounded_streams(stdout: &[u8], stderr: &[u8], max_result_bytes: usize) -> (String, String, bool) {
+fn bounded_streams(
+    stdout: &[u8],
+    stderr: &[u8],
+    max_result_bytes: usize,
+) -> (String, String, bool) {
     let original_bytes = stdout.len() + stderr.len();
     let stdout_limit = stdout.len().min(max_result_bytes);
     let stderr_budget = max_result_bytes.saturating_sub(stdout_limit);
@@ -148,8 +152,10 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
             ));
         }
 
-        let command_path =
-            resolve_command_path(&request.context.workspace_root, &manifest.entrypoint.command)?;
+        let command_path = resolve_command_path(
+            &request.context.workspace_root,
+            &manifest.entrypoint.command,
+        )?;
         let max_result_bytes = manifest.max_result_bytes.unwrap_or(8192);
         let timeout = std::time::Duration::from_millis(manifest.timeout_ms);
         let mut command = tokio::process::Command::new(command_path);

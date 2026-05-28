@@ -567,7 +567,8 @@ fn v0_6_1_m4_docs_freeze_readiness_operator_limits_rollback_and_matrix() {
 
     assert!(matrix.contains("| `v0.6.1` | readiness snapshot foundation | `V0.6.1-M1`"));
     assert!(matrix.contains("| `v0.6.1` | provider prompt tool skill policy sandbox budget readiness checks | `V0.6.1-M2`"));
-    assert!(matrix.contains("| `v0.6.1` | shell/path hardening and readiness JSON surface | `V0.6.1-M3`"));
+    assert!(matrix
+        .contains("| `v0.6.1` | shell/path hardening and readiness JSON surface | `V0.6.1-M3`"));
     assert!(matrix.contains("| `v0.6.1` | release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.1-M4`"));
 
     assert!(closure.contains("## Verification Status"));
@@ -591,23 +592,23 @@ fn v0_6_1_5_m4_docs_freeze_compression_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1.5-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-21-zen-agent-v0.6.1.5-known-limitations.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1.5-known-limitations.md");
     let rollback =
         read_workspace_file("docs/operations/2026-05-21-zen-agent-v0.6.1.5-rollback-boundary.md");
     let hermes =
         read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
 
-    assert!(
-        milestones.contains("### V0.6.1.5-M4：Release closure, operator docs, and rollback boundary")
-    );
+    assert!(milestones
+        .contains("### V0.6.1.5-M4：Release closure, operator docs, and rollback boundary"));
     assert!(milestones.contains(
         "2026-05-21-zen-agent-v0.6.1.5-m4-release-closure-operator-docs-rollback-implementation-plan.md"
     ));
 
     assert!(matrix.contains("| `v0.6.1.5` | compression layer contract and checkpoint evidence foundation | `V0.6.1.5-M1`"));
-    assert!(matrix.contains("| `v0.6.1.5` | microcompact and session memory checkpoint workflow | `V0.6.1.5-M2`"));
+    assert!(matrix.contains(
+        "| `v0.6.1.5` | microcompact and session memory checkpoint workflow | `V0.6.1.5-M2`"
+    ));
     assert!(matrix.contains("| `v0.6.1.5` | reactive prompt-too-long retry and operator evidence surface | `V0.6.1.5-M3`"));
     assert!(matrix.contains("| `v0.6.1.5` | release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.1.5-M4`"));
 
@@ -645,8 +646,11 @@ fn v0_6_2_m4_docs_freeze_mcp_pilot_operator_limits_rollback_and_matrix() {
         "2026-05-21-zen-agent-v0.6.2-m4-release-closure-operator-docs-rollback-implementation-plan.md"
     ));
 
-    assert!(matrix.contains("| `v0.6.2` | MCP stdio config and static readiness foundation | `V0.6.2-M1`"));
-    assert!(matrix.contains("| `v0.6.2` | MCP stdio catalog normalization and composite registry source | `V0.6.2-M2`"));
+    assert!(matrix
+        .contains("| `v0.6.2` | MCP stdio config and static readiness foundation | `V0.6.2-M1`"));
+    assert!(matrix.contains(
+        "| `v0.6.2` | MCP stdio catalog normalization and composite registry source | `V0.6.2-M2`"
+    ));
     assert!(matrix.contains("| `v0.6.2` | MCP resource read, tool invoke audit, and operator diagnostics surface | `V0.6.2-M3`"));
     assert!(matrix.contains("| `v0.6.2` | release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.2-M4`"));
 
@@ -669,12 +673,8 @@ fn v0_6_3_m4_docs_freeze_credential_profile_trust_operator_limits_rollback_and_m
     let hermes =
         read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
 
-    assert!(milestones.contains(
-        "### V0.6.3-M4：External source trust policy and release closure"
-    ));
-    assert!(milestones.contains(
-        "**Status (2026-05-22):** 已完成 / focused regression passed"
-    ));
+    assert!(milestones.contains("### V0.6.3-M4：External source trust policy and release closure"));
+    assert!(milestones.contains("**Status (2026-05-22):** 已完成 / focused regression passed"));
     assert!(matrix.contains("| `v0.6.3` | credential pool, provider profiles, external source trust policy, release closure, operator docs, known limitations, rollback boundary, and serialized regression | `V0.6.3-M4`"));
     assert!(matrix.contains("covered | M4 release closure frozen on 2026-05-22"));
     assert!(hermes.contains("credential/profile/trust baseline"));
@@ -693,12 +693,10 @@ fn v0_6_4_m4_docs_freeze_hook_governance_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.4-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-22-zen-agent-v0.6.4-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-22-zen-agent-v0.6.4-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.4-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-22-zen-agent-v0.6.4-rollback-boundary.md");
     let hermes =
         read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
 
@@ -728,12 +726,10 @@ fn v0_6_5_m4_docs_freeze_mcp_skills_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-23-zen-agent-v0.6.5-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-23-zen-agent-v0.6.5-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-23-zen-agent-v0.6.5-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-23-zen-agent-v0.6.5-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-23-zen-agent-v0.6.5-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-23-zen-agent-v0.6.5-m4-release-validation-notes.md",
     );
@@ -770,12 +766,10 @@ fn v0_6_6_m4_docs_freeze_executable_pilot_operator_limits_rollback_and_matrix() 
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-24-zen-agent-v0.6.6-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-24-zen-agent-v0.6.6-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-24-zen-agent-v0.6.6-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-24-zen-agent-v0.6.6-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-24-zen-agent-v0.6.6-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-24-zen-agent-v0.6.6-m4-release-validation-notes.md",
     );
@@ -813,12 +807,10 @@ fn v0_6_7_m4_docs_freeze_coder_mutation_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.6.7-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.6.7-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.6.7-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.6.7-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.6.7-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-25-zen-agent-v0.6.7-m4-release-validation-notes.md",
     );
@@ -857,12 +849,10 @@ fn v0_7_0_m4_docs_freeze_ecosystem_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.0-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.7.0-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.7.0-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.0-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-25-zen-agent-v0.7.0-m4-release-validation-notes.md",
     );
@@ -878,8 +868,12 @@ fn v0_7_0_m4_docs_freeze_ecosystem_operator_limits_rollback_and_matrix() {
     assert!(hermes.contains("local tools ecosystem productization"));
     assert!(hermes.contains("no Hermes/OpenHarness parity"));
     assert!(closure.contains("## Verification Status"));
-    assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m1-local-ecosystem-snapshot-notes.md"));
-    assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m2-skill-authoring-readiness-notes.md"));
+    assert!(closure.contains(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-m1-local-ecosystem-snapshot-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-25-zen-agent-v0.7.0-m2-skill-authoring-readiness-notes.md"
+    ));
     assert!(closure.contains("docs/operations/2026-05-25-zen-agent-v0.7.0-m3-mcp-operator-workflow-and-executable-lifecycle-notes.md"));
     assert!(operator.contains("## Inspect Local Ecosystem"));
     assert!(limitations.contains("no MCP HTTP/SSE"));
@@ -909,12 +903,10 @@ fn v0_7_1_m4_docs_freeze_transport_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.1-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.7.1-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-25-zen-agent-v0.7.1-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-25-zen-agent-v0.7.1-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-25-zen-agent-v0.7.1-m4-release-validation-notes.md",
     );
@@ -968,12 +960,10 @@ fn v0_7_2_m4_docs_freeze_remote_registry_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.2-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-26-zen-agent-v0.7.2-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-26-zen-agent-v0.7.2-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.2-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-26-zen-agent-v0.7.2-m4-release-validation-notes.md",
     );
@@ -1010,12 +1000,10 @@ fn v0_7_3_m4_docs_freeze_task_graph_operator_limits_rollback_and_matrix() {
     );
     let operator =
         read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.3-operator-guide.md");
-    let limitations = read_workspace_file(
-        "docs/operations/2026-05-26-zen-agent-v0.7.3-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-05-26-zen-agent-v0.7.3-rollback-boundary.md",
-    );
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.3-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-26-zen-agent-v0.7.3-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-05-26-zen-agent-v0.7.3-m4-release-validation-notes.md",
     );
@@ -1082,6 +1070,53 @@ fn v0_7_4_m4_docs_freeze_scheduler_operator_limits_rollback_and_matrix() {
     assert!(limitations.contains("no arbitrary cron shell"));
     assert!(limitations.contains("no scheduled subagent executor"));
     assert!(limitations.contains("no provider/channel expansion"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+}
+
+#[test]
+fn v0_7_5_m4_docs_freeze_anthropic_provider_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.5/2026-05-27-zen-agent-v0.7.5-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.5/2026-05-28-zen-agent-v0.7.5-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.5-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.5-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.5-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-28-zen-agent-v0.7.5-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("M4 | Release Closure"));
+    assert!(milestones.contains(
+        "2026-05-28-zen-agent-v0.7.5-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(matrix.contains("| `v0.7.5` |"));
+    assert!(matrix.contains("`V0.7.5-M1`"));
+    assert!(matrix.contains("`V0.7.5-M2`"));
+    assert!(matrix.contains("`V0.7.5-M3`"));
+    assert!(matrix.contains("`V0.7.5-M4`"));
+    assert!(hermes.contains("Anthropic provider family pilot"));
+    assert!(hermes.contains("service-owned provider profile truth"));
+    assert!(hermes.contains("no Hermes/OpenHarness parity"));
+    assert!(hermes.contains("no channel expansion"));
+    assert!(hermes.contains("no multi-provider expansion"));
+    assert!(hermes.contains("no OAuth"));
+    assert!(hermes.contains("no streaming runtime"));
+    assert!(hermes.contains("no vision/image/audio/computer use"));
+    assert!(closure.contains("## Verification Status"));
+    assert!(operator.contains("## Run Explicit Provider Check"));
+    assert!(limitations.contains("no channel expansion"));
+    assert!(limitations.contains("no streaming runtime"));
+    assert!(limitations.contains("no CLI/TUI local provider calls"));
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
