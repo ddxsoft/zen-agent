@@ -265,10 +265,11 @@ async fn sqlite_channel_store_returns_latest_feishu_check_evidence() -> Result<(
     let old = FeishuChannelCheckEvidence {
         evidence_id: Uuid::new_v4().to_string(),
         adapter_id: "feishu.production".to_owned(),
+        transport: "http".to_owned(),
         state: FeishuChannelReadinessState::Blocked,
         reason_code: FeishuChannelReasonCode::CredentialMissing,
         endpoint_host_summary: "open.feishu.cn".to_owned(),
-        credential_ref_summary: vec!["app_secret_ref:missing".to_owned()],
+        credential_ref_summary: vec!["app secret ref:missing".to_owned()],
         trust_posture: "allowed".to_owned(),
         network_egress_posture: "allowed".to_owned(),
         redaction_marker: "secret_redacted".to_owned(),
