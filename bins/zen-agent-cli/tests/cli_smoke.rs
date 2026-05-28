@@ -331,6 +331,50 @@ fn cli_formats_mcp_check_evidence() {
 }
 
 #[test]
+fn cli_feishu_check_renders_service_snapshot() {
+    let snapshot = zen_agent_cli::client::FeishuCheckSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "channel.feishu.delivery.config_missing".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_host_summary: "not_configured".to_owned(),
+        credential_ref_summary: vec!["app secret ref:present".to_owned()],
+        trust_posture: "unknown".to_owned(),
+        network_egress_posture: "unknown".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("config missing".to_owned()),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_feishu_check(&snapshot);
+
+    assert!(rendered.contains("adapter_id: feishu.default"));
+    assert!(rendered.contains("reason_code: channel.feishu.delivery.config_missing"));
+    assert!(rendered.contains("endpoint_host_summary: not_configured"));
+    assert!(rendered.contains("credential_refs: app secret ref:present"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("fixture-app-secret"));
+}
+
+#[tokio::test]
+async fn cli_feishu_check_command_uses_service_snapshot() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+
+    let output =
+        zen_agent_cli::run_feishu_check_command(endpoint.clone(), "feishu.default".to_owned())
+            .await?;
+
+    assert!(output.contains("adapter_id: feishu.default"));
+    assert!(output.contains("redaction_marker: redacted:feishu-transport-check:v1"));
+    assert!(!output.contains("tenant_access_token"));
+    assert!(!output.contains("fixture-app-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[test]
 fn cli_remote_registry_review_renders_governance_without_secret_values() {
     let output = zen_agent_cli::format_remote_registry_install_review(
         &zen_agent_cli::client::RemoteRegistryInstallReviewSnapshot {

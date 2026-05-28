@@ -19,12 +19,13 @@ use crate::client::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
-    FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
-    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot,
+    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
+    ScheduledAutomationTickResult, SessionDiagnosticsSnapshot, SessionSnapshot,
+    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2309,9 +2310,16 @@ pub fn render_external_source_trust_for_test(
 }
 
 pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
+    render_channel_status_with_feishu_check_for_test(channels, None)
+}
+
+pub fn render_channel_status_with_feishu_check_for_test(
+    channels: &[ChannelSnapshot],
+    latest_feishu_check: Option<&FeishuCheckSnapshot>,
+) -> String {
     let backend = TestBackend::new(120, 12);
     let mut terminal = Terminal::new(backend).expect("test backend");
-    let body = channels
+    let mut lines = channels
         .iter()
         .map(|channel| {
             format!(
@@ -2323,8 +2331,20 @@ pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
                 channel.capabilities.join(",")
             )
         })
-        .collect::<Vec<_>>()
-        .join("\n");
+        .collect::<Vec<_>>();
+    if let Some(check) = latest_feishu_check {
+        lines.push(format!(
+            "feishu.check {} | readiness={} | latest_reason={} | transport={} | trust={} | network={} | redaction={}",
+            check.adapter_id,
+            check.state,
+            check.reason_code,
+            check.transport,
+            check.trust_posture,
+            check.network_egress_posture,
+            check.redaction_marker,
+        ));
+    }
+    let body = lines.join("\n");
 
     terminal
         .draw(|frame| {
@@ -2335,6 +2355,50 @@ pub fn render_channel_status_for_test(channels: &[ChannelSnapshot]) -> String {
             )
         })
         .expect("draw channel status");
+
+    let buffer = terminal.backend().buffer().clone();
+    buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+pub fn render_feishu_check_for_test(snapshot: &FeishuCheckSnapshot) -> String {
+    let backend = TestBackend::new(160, 14);
+    let mut terminal = Terminal::new(backend).expect("test backend");
+    let message = snapshot.message.clone().unwrap_or_default();
+    let body = format!(
+        concat!(
+            "adapter={} | state={} | reason={} | transport={} | endpoint={} | ",
+            "credentials={} | trust={} | network={} | redaction={} | checked_at={} | message={}"
+        ),
+        snapshot.adapter_id,
+        snapshot.state,
+        snapshot.reason_code,
+        snapshot.transport,
+        snapshot.endpoint_host_summary,
+        snapshot.credential_ref_summary.join(","),
+        snapshot.trust_posture,
+        snapshot.network_egress_posture,
+        snapshot.redaction_marker,
+        snapshot.checked_at,
+        message,
+    );
+
+    terminal
+        .draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(body).block(
+                    Block::default()
+                        .title("Feishu transport check")
+                        .borders(Borders::ALL),
+                ),
+                frame.area(),
+            )
+        })
+        .expect("draw feishu transport check");
 
     let buffer = terminal.backend().buffer().clone();
     buffer

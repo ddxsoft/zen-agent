@@ -98,7 +98,7 @@ use zen_agent_proto::control::{
     RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest, RevokeDelegationScopeRequest,
     RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
-    RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
+    RunFeishuTransportCheckRequest, RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelRequest,
@@ -1308,6 +1308,21 @@ pub struct ChannelTransportPollSnapshot {
     pub review_needed: u32,
     pub duplicate_messages: u32,
     pub degraded_reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeishuCheckSnapshot {
+    pub adapter_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub transport: String,
+    pub endpoint_host_summary: String,
+    pub credential_ref_summary: Vec<String>,
+    pub trust_posture: String,
+    pub network_egress_posture: String,
+    pub redaction_marker: String,
+    pub message: Option<String>,
+    pub checked_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2787,6 +2802,36 @@ pub async fn tick_channel_transport_delivery(
         .await?
         .into_inner();
     Ok(map_channel_transport_delivery_tick_snapshot(reply))
+}
+
+pub async fn run_feishu_transport_check(
+    endpoint: String,
+    adapter_id: String,
+) -> Result<FeishuCheckSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .run_feishu_transport_check(RunFeishuTransportCheckRequest {
+            adapter_id,
+            operator_id: "operator:cli".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let check = reply
+        .check
+        .ok_or_else(|| anyhow::anyhow!("feishu check snapshot missing"))?;
+    Ok(FeishuCheckSnapshot {
+        adapter_id: check.adapter_id,
+        state: check.state,
+        reason_code: check.reason_code,
+        transport: check.transport,
+        endpoint_host_summary: check.endpoint_host_summary,
+        credential_ref_summary: check.credential_ref_summary,
+        trust_posture: check.trust_posture,
+        network_egress_posture: check.network_egress_posture,
+        redaction_marker: check.redaction_marker,
+        message: check.message,
+        checked_at: check.checked_at,
+    })
 }
 
 pub async fn create_stewardship_goal(

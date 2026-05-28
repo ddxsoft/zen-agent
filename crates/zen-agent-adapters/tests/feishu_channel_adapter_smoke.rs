@@ -1,12 +1,17 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_adapters::{FeishuCallbackVerifier, StaticFeishuCallbackSecretResolver};
+use zen_agent_adapters::{
+    FeishuCallbackVerifier, FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundTransport,
+    ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
+    StaticFeishuOutboundSecretResolver,
+};
 use zen_agent_domain::{
     FeishuCallbackEventMode, FeishuCallbackHandlerDisposition, FeishuChannelConfig,
     FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode,
 };
 use zen_agent_ports::{
     FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerifierPort,
+    FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuTransportCheckRequest,
 };
 
 const VERIFICATION_TOKEN: &str = "fixture-token";
@@ -234,5 +239,247 @@ fn signed_headers(raw_body: &[u8]) -> FeishuCallbackHeaders {
                 raw_body,
             ),
         ),
+    }
+}
+
+#[tokio::test]
+async fn outbound_feishu_text_builds_send_message_request() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_sent"}}"#,
+            )),
+    );
+
+    adapter.send_text(send_request()).await?;
+    let calls = adapter.http_calls();
+
+    assert_eq!(calls[1].method, "POST");
+    assert_eq!(
+        calls[1].path,
+        "/open-apis/im/v1/messages?receive_id_type=chat_id"
+    );
+    assert_eq!(
+        calls[1].authorization.as_deref(),
+        Some("Bearer t-fixture-token")
+    );
+    assert_eq!(calls[1].json_body["receive_id"], "oc_fixture_chat");
+    assert_eq!(calls[1].json_body["msg_type"], "text");
+    assert_eq!(
+        calls[1].json_body["content"],
+        serde_json::json!("{\"text\":\"hello from zen\"}")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_resolves_tenant_token_inside_adapter_boundary() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_sent"}}"#,
+            )),
+    );
+
+    adapter.send_text(send_request()).await?;
+    let calls = adapter.http_calls();
+
+    assert_eq!(
+        calls[0].path,
+        "/open-apis/auth/v3/tenant_access_token/internal"
+    );
+    assert_eq!(calls[0].json_body["app_id"], "cli_a***prod");
+    assert_eq!(calls[0].json_body["app_secret"], "fixture-app-secret");
+    assert!(calls[0].authorization.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_success_returns_message_id_summary_and_payload_hash() -> anyhow::Result<()>
+{
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_sent"}}"#,
+            )),
+    );
+
+    let result = adapter.send_text(send_request()).await?;
+
+    assert_eq!(result.reason_code, FeishuChannelReasonCode::DeliveryReady);
+    assert_eq!(
+        result.provider_message_id_summary.as_deref(),
+        Some("om:***sent")
+    );
+    assert!(result.adapter_payload_hash.starts_with("sha256:"));
+    assert_eq!(result.retryable, false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_auth_rejected_is_redacted() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(ScriptedFeishuHttpClient::new().push_response(
+        FeishuHttpResponse::json(
+            401,
+            r#"{"code":99991663,"msg":"bad app_secret fixture-app-secret"}"#,
+        ),
+    ));
+
+    let result = adapter.send_text(send_request()).await?;
+
+    assert_eq!(
+        result.reason_code,
+        FeishuChannelReasonCode::DeliveryAuthRejected
+    );
+    assert!(!serde_json::to_string(&result)?.contains("fixture-app-secret"));
+    assert_eq!(result.retryable, false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_permission_missing_is_redacted() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                403,
+                r#"{"code":99991403,"msg":"permission denied for im:message"}"#,
+            )),
+    );
+
+    let result = adapter.send_text(send_request()).await?;
+
+    assert_eq!(
+        result.reason_code,
+        FeishuChannelReasonCode::DeliveryPermissionMissing
+    );
+    assert_eq!(result.retryable, false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_rate_limited_is_retryable() -> anyhow::Result<()> {
+    let result = outbound_adapter()
+        .with_http(
+            ScriptedFeishuHttpClient::new()
+                .push_response(FeishuHttpResponse::json(200, r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#))
+                .push_response(FeishuHttpResponse::json(429, r#"{"code":99991429,"msg":"too many requests"}"#)),
+        )
+        .send_text(send_request())
+        .await?;
+
+    assert_eq!(
+        result.reason_code,
+        FeishuChannelReasonCode::DeliveryRateLimited
+    );
+    assert!(result.retryable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_timeout_is_retryable() -> anyhow::Result<()> {
+    let result = outbound_adapter()
+        .with_http(ScriptedFeishuHttpClient::new().push_failure(FeishuHttpFailure::Timeout))
+        .send_text(send_request())
+        .await?;
+
+    assert_eq!(result.reason_code, FeishuChannelReasonCode::DeliveryTimeout);
+    assert!(result.retryable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_schema_mismatch_is_degraded() -> anyhow::Result<()> {
+    let result = outbound_adapter()
+        .with_http(
+            ScriptedFeishuHttpClient::new()
+                .push_response(FeishuHttpResponse::json(200, r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#))
+                .push_response(FeishuHttpResponse::json(200, r#"{"code":0,"msg":"success","data":{}}"#)),
+        )
+        .send_text(send_request())
+        .await?;
+
+    assert_eq!(
+        result.reason_code,
+        FeishuChannelReasonCode::DeliverySchemaMismatch
+    );
+    assert!(!result.retryable);
+    Ok(())
+}
+
+#[tokio::test]
+async fn outbound_feishu_does_not_return_raw_token_or_secret() -> anyhow::Result<()> {
+    let adapter = outbound_adapter().with_http(
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"ok","tenant_access_token":"t-fixture-token","expire":7200}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"msg":"success","data":{"message_id":"om_fixture_sent"}}"#,
+            )),
+    );
+
+    let check = adapter.check_transport(check_request()).await?;
+    let sent = adapter.send_text(send_request()).await?;
+    let serialized = format!(
+        "{}{}",
+        serde_json::to_string(&check)?,
+        serde_json::to_string(&sent)?
+    );
+
+    assert!(!serialized.contains("t-fixture-token"));
+    assert!(!serialized.contains("fixture-app-secret"));
+    assert!(!serialized.contains("tenant_access_token"));
+    Ok(())
+}
+
+fn outbound_adapter(
+) -> FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient> {
+    FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new().with_app_secret(
+            "credential://channel/feishu/app-secret",
+            "fixture-app-secret",
+        ),
+        ScriptedFeishuHttpClient::new(),
+    )
+}
+
+fn check_request() -> FeishuTransportCheckRequest {
+    FeishuTransportCheckRequest {
+        adapter_id: "feishu.production".to_owned(),
+        config: config(false, OffsetDateTime::now_utc()),
+        checked_at: OffsetDateTime::now_utc(),
+        timeout_ms: 1_000,
+    }
+}
+
+fn send_request() -> FeishuSendTextRequest {
+    FeishuSendTextRequest {
+        adapter_id: "feishu.production".to_owned(),
+        config: config(false, OffsetDateTime::now_utc()),
+        receive_id_type: "chat_id".to_owned(),
+        receive_id: "oc_fixture_chat".to_owned(),
+        text: "hello from zen".to_owned(),
+        timeout_ms: 1_000,
     }
 }

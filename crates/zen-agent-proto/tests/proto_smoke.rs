@@ -314,6 +314,59 @@ fn proto_exposes_mcp_operator_workflow_contract() {
 }
 
 #[test]
+fn proto_v076_m3_feishu_transport_check_rpc_is_additive() {
+    let _client = std::any::type_name::<ChannelControlClient<tonic::transport::Channel>>();
+    let request = zen_agent_proto::control::RunFeishuTransportCheckRequest {
+        adapter_id: "feishu.default".to_owned(),
+        operator_id: "operator:test".to_owned(),
+    };
+    let snapshot = zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        state: "blocked".to_owned(),
+        reason_code: "channel.feishu.delivery.config_missing".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_host_summary: "not_configured".to_owned(),
+        credential_ref_summary: vec![],
+        trust_posture: "unknown".to_owned(),
+        network_egress_posture: "unknown".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("config missing".to_owned()),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+    };
+    let reply = zen_agent_proto::control::RunFeishuTransportCheckReply {
+        check: Some(snapshot),
+    };
+
+    assert_eq!(request.adapter_id, "feishu.default");
+    assert_eq!(
+        reply.check.as_ref().expect("check").reason_code,
+        "channel.feishu.delivery.config_missing"
+    );
+}
+
+#[test]
+fn proto_v076_m3_feishu_check_snapshot_has_redacted_fields() {
+    let snapshot = zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        state: "ready".to_owned(),
+        reason_code: "channel.feishu.delivery.ready".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec!["app secret ref:present".to_owned()],
+        trust_posture: "trusted".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("transport ready".to_owned()),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+    };
+    let rendered = format!("{snapshot:?}");
+
+    assert!(rendered.contains("credential_ref_summary"));
+    assert!(!rendered.contains("fixture-app-secret"));
+    assert!(!rendered.contains("tenant_access_token"));
+}
+
+#[test]
 fn provider_check_proto_surface_carries_redacted_latest_evidence() {
     let evidence = ProviderCheckEvidenceSnapshot {
         provider: "anthropic".to_owned(),

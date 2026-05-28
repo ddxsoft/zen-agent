@@ -13,8 +13,10 @@ use zen_agent_domain::{
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
     FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
-    FeishuCallbackVerifierPort, NormalizedChannelInbound, OutboundChannelMessage,
-    TransportPollBatch, TransportSendOutcome, TransportTestResult,
+    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, FeishuSendTextRequest,
+    FeishuSendTextResult, FeishuTransportCheckRequest, FeishuTransportCheckResult,
+    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
+    TransportTestResult,
 };
 
 #[tokio::test]
@@ -637,6 +639,7 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
         adapter_id: config.adapter_id.clone(),
         state: FeishuChannelReadinessState::Ready,
         reason_code: FeishuChannelReasonCode::ConfigReady,
+        transport: "http".to_owned(),
         endpoint_host_summary: "open.feishu.cn".to_owned(),
         credential_ref_summary: vec![
             "app_secret_ref:present".to_owned(),
@@ -763,5 +766,116 @@ async fn feishu_callback_verifier_port_exposes_redaction_safe_contracts() -> any
         .payload_hash_summary
         .contains("event_callback"));
     assert!(result.receipt.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_port_exposes_transport_check_and_text_send_contracts() -> anyhow::Result<()>
+{
+    #[derive(Clone, Default)]
+    struct PlaceholderFeishuOutbound;
+
+    #[async_trait]
+    impl FeishuOutboundTransportPort for PlaceholderFeishuOutbound {
+        async fn check_transport(
+            &self,
+            request: FeishuTransportCheckRequest,
+        ) -> anyhow::Result<FeishuTransportCheckResult> {
+            assert_eq!(request.adapter_id, "feishu.production");
+            assert_eq!(
+                request.config.app_secret_ref,
+                "credential://channel/feishu/app-secret"
+            );
+            Ok(FeishuTransportCheckResult {
+                adapter_id: request.adapter_id,
+                state: FeishuChannelReadinessState::Ready,
+                reason_code: FeishuChannelReasonCode::DeliveryReady,
+                endpoint_host_summary: "open.feishu.cn".to_owned(),
+                credential_ref_summary: vec!["app secret ref:present".to_owned()],
+                trust_posture: "allowed".to_owned(),
+                network_egress_posture: "allowed".to_owned(),
+                redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+                message: Some("transport check ready".to_owned()),
+                checked_at: request.checked_at,
+            })
+        }
+
+        async fn send_text(
+            &self,
+            request: FeishuSendTextRequest,
+        ) -> anyhow::Result<FeishuSendTextResult> {
+            assert_eq!(request.receive_id_type, "chat_id");
+            assert_eq!(request.receive_id, "oc_fixture_chat");
+            assert_eq!(request.text, "hello from zen");
+            Ok(FeishuSendTextResult {
+                adapter_id: request.adapter_id,
+                state: FeishuChannelReadinessState::Ready,
+                reason_code: FeishuChannelReasonCode::DeliveryReady,
+                retryable: false,
+                provider_message_id_summary: Some("om:***sent".to_owned()),
+                adapter_payload_hash:
+                    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        .to_owned(),
+                redaction_marker: "redacted:feishu-send-text:v1".to_owned(),
+                message: Some("message accepted".to_owned()),
+            })
+        }
+    }
+
+    fn assert_port<T: FeishuOutboundTransportPort>() {}
+    assert_port::<PlaceholderFeishuOutbound>();
+
+    let now = OffsetDateTime::now_utc();
+    let transport = PlaceholderFeishuOutbound;
+    let config = FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: "feishu.production".to_owned(),
+        tenant_key_summary: "tenant:***prod".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: None,
+        encrypted_callback_enabled: false,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust://egress/feishu".to_owned()),
+        trust_policy_ref: Some("trust://source/feishu".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let check = transport
+        .check_transport(FeishuTransportCheckRequest {
+            adapter_id: "feishu.production".to_owned(),
+            config: config.clone(),
+            checked_at: now,
+            timeout_ms: 1_000,
+        })
+        .await?;
+    assert_eq!(check.reason_code.as_str(), "channel.feishu.delivery.ready");
+    assert!(!serde_json::to_string(&check)?.contains("plain-secret"));
+
+    let sent = transport
+        .send_text(FeishuSendTextRequest {
+            adapter_id: "feishu.production".to_owned(),
+            config,
+            receive_id_type: "chat_id".to_owned(),
+            receive_id: "oc_fixture_chat".to_owned(),
+            text: "hello from zen".to_owned(),
+            timeout_ms: 1_000,
+        })
+        .await?;
+    assert!(sent.adapter_payload_hash.starts_with("sha256:"));
+    assert_eq!(
+        sent.provider_message_id_summary.as_deref(),
+        Some("om:***sent")
+    );
     Ok(())
 }

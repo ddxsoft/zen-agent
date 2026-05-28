@@ -6,9 +6,9 @@ use zen_agent_domain::{
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
     DeliveryAttempt, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
     FeishuCallbackEventMode, FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent,
-    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventKind,
-    SessionId,
+    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
+    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
+    FeishuChannelReasonCode, IngressEvent, IngressEventKind, SessionId,
 };
 
 #[test]
@@ -328,6 +328,115 @@ fn feishu_channel_reason_codes_are_stable() {
     for (code, expected) in pairs {
         assert_eq!(code.as_str(), expected);
     }
+}
+
+#[test]
+fn feishu_m3_reason_codes_are_stable() {
+    let pairs = [
+        (
+            FeishuChannelReasonCode::DeliveryReady,
+            "channel.feishu.delivery.ready",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryAuthRejected,
+            "channel.feishu.delivery.auth_rejected",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryPermissionMissing,
+            "channel.feishu.delivery.permission_missing",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryRateLimited,
+            "channel.feishu.delivery.rate_limited",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryTimeout,
+            "channel.feishu.delivery.timeout",
+        ),
+        (
+            FeishuChannelReasonCode::DeliverySchemaMismatch,
+            "channel.feishu.delivery.schema_mismatch",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryHttpFailed,
+            "channel.feishu.delivery.http_failed",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryNetworkEgressDenied,
+            "channel.feishu.delivery.network_egress_denied",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryBindingUnapproved,
+            "channel.feishu.delivery.binding_unapproved",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryConfigMissing,
+            "channel.feishu.delivery.config_missing",
+        ),
+    ];
+
+    for (code, expected) in pairs {
+        assert_eq!(code.as_str(), expected);
+    }
+}
+
+#[test]
+fn feishu_transport_check_evidence_is_redaction_safe() {
+    let now = OffsetDateTime::now_utc();
+    let evidence = FeishuChannelCheckEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        adapter_id: "feishu.production".to_owned(),
+        state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::DeliveryReady,
+        transport: "http".to_owned(),
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec![
+            "app secret ref:present".to_owned(),
+            "tenant token ref:***".to_owned(),
+        ],
+        trust_posture: "allowed".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("transport check succeeded".to_owned()),
+        checked_at: now,
+    };
+
+    assert!(evidence.validate().is_ok());
+
+    let mut unsafe_message = evidence.clone();
+    unsafe_message.message = Some("tenant_access_token=plain-secret".to_owned());
+    assert!(unsafe_message.validate().is_err());
+
+    let mut unsafe_ref = evidence;
+    unsafe_ref.credential_ref_summary = vec!["app_secret=plain-secret".to_owned()];
+    assert!(unsafe_ref.validate().is_err());
+}
+
+#[test]
+fn feishu_delivery_terminal_reasons_use_stable_codes() {
+    let now = OffsetDateTime::now_utc();
+    for code in [
+        FeishuChannelReasonCode::DeliveryAuthRejected,
+        FeishuChannelReasonCode::DeliveryPermissionMissing,
+        FeishuChannelReasonCode::DeliverySchemaMismatch,
+        FeishuChannelReasonCode::DeliveryBindingUnapproved,
+        FeishuChannelReasonCode::DeliveryConfigMissing,
+    ] {
+        let attempt = DeliveryAttempt::queued(Uuid::new_v4(), EgressEventId(Uuid::new_v4()), now)
+            .degraded(code.as_str(), now);
+        assert!(attempt.validate().is_ok());
+        assert_eq!(attempt.terminal_reason.as_deref(), Some(code.as_str()));
+    }
+}
+
+#[test]
+fn feishu_delivery_sent_attempt_requires_payload_hash() {
+    let now = OffsetDateTime::now_utc();
+    let mut attempt = DeliveryAttempt::queued(Uuid::new_v4(), EgressEventId(Uuid::new_v4()), now);
+    attempt.state = DeliveryAttemptState::Sent;
+
+    assert!(attempt.validate().is_err());
+    assert!(attempt.sent("sha256:abc", now).validate().is_ok());
 }
 
 #[test]

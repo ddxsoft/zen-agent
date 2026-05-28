@@ -7,5 +7,6 @@ pub mod workflow {
     pub mod binding;
     pub mod delivery;
     pub mod feishu_callback;
+    pub mod feishu_transport_check;
     pub mod ingress;
 }

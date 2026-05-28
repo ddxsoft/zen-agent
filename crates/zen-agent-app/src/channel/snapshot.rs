@@ -35,6 +35,21 @@ pub struct ChannelTransportPollSnapshot {
     pub degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FeishuTransportCheckSnapshot {
+    pub adapter_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub transport: String,
+    pub endpoint_host_summary: String,
+    pub credential_ref_summary: Vec<String>,
+    pub trust_posture: String,
+    pub network_egress_posture: String,
+    pub redaction_marker: String,
+    pub message: Option<String>,
+    pub checked_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelSnapshot {
     pub adapter_id: String,

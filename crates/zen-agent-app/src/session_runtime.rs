@@ -25,7 +25,7 @@ use zen_agent_domain::{
     DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
     HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
     LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
@@ -60,16 +60,16 @@ use zen_agent_ports::{
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
     ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
-    HookLifecycleReadinessQuery, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
-    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
-    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
-    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
-    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
+    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
+    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
+    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -103,15 +103,17 @@ use crate::{
     build_bootstrap_workspace,
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-        FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+        FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
+        ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuTransportCheckSnapshot,
+        QueuedChannelDeliverySnapshot,
     },
     channel::workflow::feishu_callback as feishu_callback_workflow,
+    channel::workflow::feishu_transport_check as feishu_transport_check_workflow,
     ecosystem::{
         build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
         EcosystemToolProjectionInput, LocalEcosystemBuildInput,
@@ -4801,6 +4803,22 @@ where
         }
     }
 
+    pub async fn run_feishu_transport_check<F>(
+        &self,
+        request: FeishuTransportCheckRequest,
+        transport: &F,
+    ) -> Result<FeishuTransportCheckSnapshot>
+    where
+        F: FeishuOutboundTransportPort,
+    {
+        feishu_transport_check_workflow::run_feishu_transport_check(
+            &self.gateway_binding_store,
+            request,
+            transport,
+        )
+        .await
+    }
+
     pub async fn list_channel_identity_bindings(
         &self,
         adapter_id: Option<&str>,
@@ -5480,6 +5498,167 @@ where
                     )
                     .await?;
                 }
+            }
+        }
+
+        Ok(result)
+    }
+
+    pub async fn tick_feishu_delivery<F>(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+        transport: &F,
+    ) -> Result<ChannelDeliveryTickResult>
+    where
+        F: FeishuOutboundTransportPort,
+    {
+        let now = OffsetDateTime::now_utc();
+        let attempts = self
+            .gateway_binding_store
+            .list_due_delivery_attempts(now, limit)
+            .await?;
+        let mut result = ChannelDeliveryTickResult {
+            processed_attempts: 0,
+            sent: 0,
+            retry_scheduled: 0,
+            degraded: 0,
+            failed: 0,
+        };
+
+        for attempt in attempts {
+            let Some(egress) = self
+                .gateway_binding_store
+                .get_egress_event(&attempt.egress_event_id)
+                .await?
+            else {
+                continue;
+            };
+            let Some(channel) = self
+                .gateway_binding_store
+                .get_channel(&egress.channel_id)
+                .await?
+            else {
+                continue;
+            };
+            if channel.adapter_id != adapter_id || channel.kind != ChannelKind::Feishu {
+                continue;
+            }
+
+            result.processed_attempts += 1;
+            let in_progress = self
+                .gateway_binding_store
+                .update_delivery_attempt(attempt.in_progress(now))
+                .await?;
+
+            if channel.state != ChannelState::Enabled {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    FeishuChannelReasonCode::DeliveryConfigMissing,
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+
+            let Some(config) = self
+                .gateway_binding_store
+                .get_feishu_channel_config_by_adapter_id(adapter_id)
+                .await?
+            else {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    FeishuChannelReasonCode::DeliveryConfigMissing,
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            };
+
+            if config
+                .network_egress_policy_ref
+                .as_deref()
+                .is_none_or(str::is_empty)
+            {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    FeishuChannelReasonCode::DeliveryNetworkEgressDenied,
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+
+            let Some(thread) = self
+                .gateway_binding_store
+                .list_thread_bindings(Some(&channel.channel_id))
+                .await?
+                .into_iter()
+                .find(|binding| binding.thread_binding_id == egress.thread_binding_id)
+            else {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    FeishuChannelReasonCode::DeliveryBindingUnapproved,
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            };
+            if thread.state != ChannelThreadBindingState::Active {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    FeishuChannelReasonCode::DeliveryBindingUnapproved,
+                    now,
+                    &mut result,
+                )
+                .await?;
+                continue;
+            }
+
+            let send = transport
+                .send_text(zen_agent_ports::FeishuSendTextRequest {
+                    adapter_id: adapter_id.to_owned(),
+                    config,
+                    receive_id_type: "chat_id".to_owned(),
+                    receive_id: thread.external_thread_id,
+                    text: egress.body_text,
+                    timeout_ms: 1_000,
+                })
+                .await?;
+            if send.reason_code == FeishuChannelReasonCode::DeliveryReady {
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(in_progress.sent(send.adapter_payload_hash, now))
+                    .await?;
+                result.sent += 1;
+            } else if send.retryable && in_progress.retry_count + 1 < in_progress.max_attempts {
+                let _ = self
+                    .gateway_binding_store
+                    .update_delivery_attempt(in_progress.retry_scheduled(
+                        send.reason_code.as_str(),
+                        now,
+                        now,
+                    ))
+                    .await?;
+                result.retry_scheduled += 1;
+            } else {
+                mark_feishu_degraded(
+                    &self.gateway_binding_store,
+                    in_progress,
+                    send.reason_code,
+                    now,
+                    &mut result,
+                )
+                .await?;
             }
         }
 
@@ -12696,6 +12875,20 @@ async fn apply_delivery_failure<G: ChannelStorePort>(
             .await?;
         result.degraded += 1;
     }
+    Ok(())
+}
+
+async fn mark_feishu_degraded<G: ChannelStorePort>(
+    gateway_binding_store: &G,
+    in_progress: DeliveryAttempt,
+    reason_code: FeishuChannelReasonCode,
+    now: OffsetDateTime,
+    result: &mut ChannelDeliveryTickResult,
+) -> Result<()> {
+    let _ = gateway_binding_store
+        .update_delivery_attempt(in_progress.degraded(reason_code.as_str(), now))
+        .await?;
+    result.degraded += 1;
     Ok(())
 }
 

@@ -1119,6 +1119,7 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
             adapter_id TEXT NOT NULL,
             state TEXT NOT NULL,
             reason_code TEXT NOT NULL,
+            transport TEXT NOT NULL DEFAULT 'http',
             endpoint_host_summary TEXT NOT NULL DEFAULT '',
             credential_ref_summary_json TEXT NOT NULL,
             trust_posture TEXT NOT NULL DEFAULT '',

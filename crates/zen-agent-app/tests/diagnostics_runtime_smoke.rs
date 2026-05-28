@@ -7,8 +7,9 @@ use std::sync::{
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{
-    CredentialDefinition, FilesystemSkillCatalog, LocalCredentialPool, SqliteRuntimeStateStore,
-    StubChatModel,
+    CredentialDefinition, FeishuHttpResponse, FeishuOutboundTransport, FilesystemSkillCatalog,
+    LocalCredentialPool, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
+    StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
@@ -4904,8 +4905,9 @@ fn feishu_readiness_input(
             adapter_id: "feishu.production".to_owned(),
             state: FeishuChannelReadinessState::Ready,
             reason_code: FeishuChannelReasonCode::ConfigReady,
+            transport: "http".to_owned(),
             endpoint_host_summary: "open.feishu.cn".to_owned(),
-            credential_ref_summary: vec!["app_secret_ref:present".to_owned()],
+            credential_ref_summary: vec!["app secret ref:present".to_owned()],
             trust_posture: "trusted".to_owned(),
             network_egress_posture: "allowed".to_owned(),
             redaction_marker: "secret_redacted".to_owned(),
@@ -4993,6 +4995,186 @@ fn feishu_readiness_evidence_is_redacted() {
     assert!(!check.evidence_json.contains("sk-live-secret"));
     assert!(!check.evidence_json.contains("verification_token="));
     assert!(!check.evidence_json.contains("encrypt_key="));
+}
+
+#[tokio::test]
+async fn feishu_transport_check_readiness_does_not_run_transport_check() -> Result<()> {
+    let db_url = temp_db_url("feishu-transport-check-readiness-no-side-effect");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+        .await?;
+    let http = ScriptedFeishuHttpClient::new().push_response(FeishuHttpResponse::json(
+        200,
+        r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+    ));
+    let adapter = feishu_transport_adapter(http.clone());
+
+    service
+        .get_readiness(zen_agent_app::ReadinessRequest::default())
+        .await?;
+
+    assert!(adapter.http_calls().is_empty());
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    assert!(store
+        .get_latest_feishu_channel_check_evidence("feishu.production")
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_transport_check_records_redacted_ready_evidence() -> Result<()> {
+    let db_url = temp_db_url("feishu-transport-check-ready");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+        .await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
+        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
+    ));
+
+    let snapshot = service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert_eq!(snapshot.reason_code, "channel.feishu.delivery.ready");
+    assert_eq!(snapshot.endpoint_host_summary, "open.feishu.cn");
+    assert_eq!(snapshot.transport, "http");
+    let serialized = serde_json::to_string(&snapshot)?;
+    assert!(!serialized.contains("t-fixture-token"));
+    assert!(!serialized.contains("fixture-app-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_transport_check_missing_config_records_config_missing() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
+
+    let snapshot = service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert_eq!(
+        snapshot.reason_code,
+        "channel.feishu.delivery.config_missing"
+    );
+    assert!(adapter.http_calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_transport_check_missing_credentials_records_credential_missing() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+        .await?;
+    let adapter = FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new(),
+        ScriptedFeishuHttpClient::new(),
+    );
+
+    let snapshot = service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert_eq!(snapshot.reason_code, "channel.feishu.credential.missing");
+    assert!(adapter.http_calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_transport_check_network_blocked_does_not_call_adapter() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    let mut config = feishu_readiness_config("feishu.production");
+    config.network_egress_policy_ref = None;
+    service.upsert_feishu_channel_config(config).await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new());
+
+    let snapshot = service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert_eq!(
+        snapshot.reason_code,
+        "channel.feishu.delivery.network_egress_denied"
+    );
+    assert!(adapter.http_calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_transport_check_does_not_create_ingress_or_delivery_attempt() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .upsert_feishu_channel_config(feishu_readiness_config("feishu.production"))
+        .await?;
+    let adapter = feishu_transport_adapter(ScriptedFeishuHttpClient::new().push_response(
+        FeishuHttpResponse::json(200, r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#),
+    ));
+
+    service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    assert!(service
+        .list_channel_ingress_diagnostics(Some("feishu.production"), 10)
+        .await?
+        .is_empty());
+    Ok(())
+}
+
+fn feishu_transport_adapter(
+    http: ScriptedFeishuHttpClient,
+) -> FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient> {
+    FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        http,
+    )
 }
 
 struct DiagnosticsSkillPackageFixture {

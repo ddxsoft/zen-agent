@@ -825,17 +825,18 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         sqlx::query(
             r#"
             INSERT INTO feishu_channel_check_evidence (
-                evidence_id, adapter_id, state, reason_code, endpoint_host_summary,
+                evidence_id, adapter_id, state, reason_code, transport, endpoint_host_summary,
                 credential_ref_summary_json, trust_posture, network_egress_posture,
                 redaction_marker, message, checked_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
         )
         .bind(evidence.evidence_id.clone())
         .bind(evidence.adapter_id.clone())
         .bind(evidence.state.as_str())
         .bind(evidence.reason_code.as_str())
+        .bind(evidence.transport.clone())
         .bind(evidence.endpoint_host_summary.clone())
         .bind(serde_json::to_string(&evidence.credential_ref_summary)?)
         .bind(evidence.trust_posture.clone())
@@ -854,7 +855,7 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
     ) -> Result<Option<FeishuChannelCheckEvidence>> {
         let row = sqlx::query(
             r#"
-            SELECT evidence_id, adapter_id, state, reason_code, endpoint_host_summary,
+            SELECT evidence_id, adapter_id, state, reason_code, transport, endpoint_host_summary,
                    credential_ref_summary_json, trust_posture, network_egress_posture,
                    redaction_marker, message, checked_at
             FROM feishu_channel_check_evidence
@@ -1161,6 +1162,7 @@ fn map_feishu_channel_check_evidence_row(
         adapter_id: row.get("adapter_id"),
         state: parse_feishu_readiness_state(row.get::<&str, _>("state"))?,
         reason_code: parse_feishu_reason_code(row.get::<&str, _>("reason_code"))?,
+        transport: row.get("transport"),
         endpoint_host_summary: row.get("endpoint_host_summary"),
         credential_ref_summary: serde_json::from_str(
             row.get::<&str, _>("credential_ref_summary_json"),
@@ -1346,9 +1348,22 @@ fn parse_feishu_reason_code(value: &str) -> Result<FeishuChannelReasonCode> {
         "channel.feishu.delivery.auth_rejected" => {
             Ok(FeishuChannelReasonCode::DeliveryAuthRejected)
         }
+        "channel.feishu.delivery.permission_missing" => {
+            Ok(FeishuChannelReasonCode::DeliveryPermissionMissing)
+        }
         "channel.feishu.delivery.timeout" => Ok(FeishuChannelReasonCode::DeliveryTimeout),
         "channel.feishu.delivery.schema_mismatch" => {
             Ok(FeishuChannelReasonCode::DeliverySchemaMismatch)
+        }
+        "channel.feishu.delivery.http_failed" => Ok(FeishuChannelReasonCode::DeliveryHttpFailed),
+        "channel.feishu.delivery.network_egress_denied" => {
+            Ok(FeishuChannelReasonCode::DeliveryNetworkEgressDenied)
+        }
+        "channel.feishu.delivery.binding_unapproved" => {
+            Ok(FeishuChannelReasonCode::DeliveryBindingUnapproved)
+        }
+        "channel.feishu.delivery.config_missing" => {
+            Ok(FeishuChannelReasonCode::DeliveryConfigMissing)
         }
         _ => Err(anyhow!("unknown feishu reason code: {value}")),
     }

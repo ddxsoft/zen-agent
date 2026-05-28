@@ -1,11 +1,19 @@
 use time::{Duration, OffsetDateTime};
-use zen_agent_adapters::SqliteRuntimeStateStore;
+use uuid::Uuid;
+use zen_agent_adapters::{
+    FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundTransport, ScriptedFeishuHttpClient,
+    SqliteRuntimeStateStore, StaticFeishuOutboundSecretResolver,
+};
 use zen_agent_app::{
     build_sqlite_backed_app_service, build_sqlite_backed_app_service_with_database_url,
     ActivateScheduleIntentRequest, ChannelBindingReviewRequest, ChannelIngressRequest,
     CreateFollowUpRequest, CreateScheduleIntentRequest, CreateStewardshipGoalRequest,
     CreateWatchTriggerRequest, DraftFollowUpResumeRequest, ExecuteScheduledAutomationRunsRequest,
     GrantDelegationScopeRequest,
+};
+use zen_agent_domain::{
+    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode,
 };
 use zen_agent_ports::StewardshipStorePort;
 
@@ -358,6 +366,235 @@ async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyh
 }
 
 #[tokio::test]
+async fn feishu_transport_check_does_not_create_delivery_attempt() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .upsert_feishu_channel_config(feishu_delivery_config("feishu.production"))
+        .await?;
+    let adapter = FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        ScriptedFeishuHttpClient::new().push_response(FeishuHttpResponse::json(
+            200,
+            r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+        )),
+    );
+
+    let snapshot = service
+        .channel()
+        .run_feishu_transport_check(
+            zen_agent_app::FeishuTransportCheckRequest {
+                adapter_id: "feishu.production".to_owned(),
+                operator_id: "operator:test".to_owned(),
+            },
+            &adapter,
+        )
+        .await?;
+
+    assert_eq!(snapshot.reason_code, "channel.feishu.delivery.ready");
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_tick_sends_queued_text_for_enabled_channel_and_approved_thread(
+) -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let adapter = setup_feishu_queued_delivery(&service, "oc_fixture_chat").await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.sent, 1);
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state, "SENT");
+    assert!(attempts[0].adapter_payload_hash.starts_with("sha256:"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_tick_blocks_disabled_channel_without_adapter_call() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let adapter = setup_feishu_queued_delivery(&service, "oc_disabled_chat").await?;
+    service
+        .disable_channel_by_adapter_id("feishu.default")
+        .await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.degraded, 1);
+    assert!(adapter.http_calls().is_empty());
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(
+        attempts[0].terminal_reason,
+        "channel.feishu.delivery.config_missing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_tick_blocks_missing_config() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_missing_config".to_owned(),
+            external_thread_id: "oc_missing_config".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve missing config fixture".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let accepted = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "feishu-missing-config-msg".to_owned(),
+            external_thread_id: "oc_missing_config".to_owned(),
+            external_user_id: "ou_missing_config".to_owned(),
+            text: "please reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    service
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .await?;
+    let adapter = feishu_send_adapter(ScriptedFeishuHttpClient::new());
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.degraded, 1);
+    assert!(adapter.http_calls().is_empty());
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(
+        attempts[0].terminal_reason,
+        "channel.feishu.delivery.config_missing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_tick_blocks_network_egress_denied() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let mut config = feishu_delivery_config("feishu.default");
+    config.network_egress_policy_ref = None;
+    let adapter = setup_feishu_queued_delivery_with_config(&service, config, "oc_blocked").await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.degraded, 1);
+    assert!(adapter.http_calls().is_empty());
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(
+        attempts[0].terminal_reason,
+        "channel.feishu.delivery.network_egress_denied"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_rate_limit_schedules_retry() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let adapter = setup_feishu_queued_delivery_with_http(
+        &service,
+        "oc_rate_limited",
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                429,
+                r#"{"code":99991429,"msg":"too many requests"}"#,
+            )),
+    )
+    .await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.retry_scheduled, 1);
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].state, "RETRY_SCHEDULED");
+    assert_eq!(
+        attempts[0].last_error,
+        "channel.feishu.delivery.rate_limited"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_timeout_schedules_retry() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let adapter = setup_feishu_queued_delivery_with_http(
+        &service,
+        "oc_timeout",
+        ScriptedFeishuHttpClient::new().push_failure(FeishuHttpFailure::Timeout),
+    )
+    .await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.retry_scheduled, 1);
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(attempts[0].last_error, "channel.feishu.delivery.timeout");
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_delivery_schema_mismatch_marks_degraded() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    let adapter = setup_feishu_queued_delivery_with_http(
+        &service,
+        "oc_schema",
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(200, r#"{"code":0,"data":{}}"#)),
+    )
+    .await?;
+
+    let tick = service
+        .channel()
+        .tick_feishu_delivery("feishu.default", 10, &adapter)
+        .await?;
+
+    assert_eq!(tick.degraded, 1);
+    let attempts = service.list_channel_delivery_attempts(10).await?;
+    assert_eq!(
+        attempts[0].terminal_reason,
+        "channel.feishu.delivery.schema_mismatch"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service
@@ -623,4 +860,121 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn feishu_delivery_config(adapter_id: &str) -> FeishuChannelConfig {
+    let now = OffsetDateTime::now_utc();
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
+        verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+        encrypt_key_ref: Some("credential.channel.feishu.encrypt_key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
+        trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+async fn setup_feishu_queued_delivery(
+    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    external_thread_id: &str,
+) -> anyhow::Result<
+    FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient>,
+> {
+    setup_feishu_queued_delivery_with_http(
+        service,
+        external_thread_id,
+        ScriptedFeishuHttpClient::new()
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"tenant_access_token":"t-fixture-token"}"#,
+            ))
+            .push_response(FeishuHttpResponse::json(
+                200,
+                r#"{"code":0,"data":{"message_id":"om_fixture_sent"}}"#,
+            )),
+    )
+    .await
+}
+
+async fn setup_feishu_queued_delivery_with_http(
+    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    external_thread_id: &str,
+    http: ScriptedFeishuHttpClient,
+) -> anyhow::Result<
+    FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient>,
+> {
+    setup_feishu_queued_delivery_with_config(
+        service,
+        feishu_delivery_config("feishu.default"),
+        external_thread_id,
+    )
+    .await?;
+    Ok(feishu_send_adapter(http))
+}
+
+async fn setup_feishu_queued_delivery_with_config(
+    service: &zen_agent_app::SqliteSessionRuntimeAppService,
+    config: FeishuChannelConfig,
+    external_thread_id: &str,
+) -> anyhow::Result<
+    FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient>,
+> {
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service.upsert_feishu_channel_config(config).await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_fixture_sender".to_owned(),
+            external_thread_id: external_thread_id.to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve feishu delivery path".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let accepted = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: format!("msg-{external_thread_id}"),
+            external_thread_id: external_thread_id.to_owned(),
+            external_user_id: "ou_fixture_sender".to_owned(),
+            text: "please reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    service
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .await?;
+    Ok(feishu_send_adapter(ScriptedFeishuHttpClient::new()))
+}
+
+fn feishu_send_adapter(
+    http: ScriptedFeishuHttpClient,
+) -> FeishuOutboundTransport<StaticFeishuOutboundSecretResolver, ScriptedFeishuHttpClient> {
+    FeishuOutboundTransport::new(
+        StaticFeishuOutboundSecretResolver::new()
+            .with_app_secret("credential.channel.feishu.app_secret", "fixture-app-secret"),
+        http,
+    )
 }

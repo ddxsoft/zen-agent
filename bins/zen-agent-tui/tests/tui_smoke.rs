@@ -1234,6 +1234,99 @@ fn tui_renders_channel_status_panel() {
 }
 
 #[test]
+fn tui_maps_feishu_check_snapshot_from_proto() {
+    let snapshot = zen_agent_tui::client::map_feishu_check_snapshot_for_test(
+        zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
+            adapter_id: "feishu.default".to_owned(),
+            state: "blocked".to_owned(),
+            reason_code: "channel.feishu.delivery.network_egress_denied".to_owned(),
+            transport: "http".to_owned(),
+            endpoint_host_summary: "open.feishu.cn".to_owned(),
+            credential_ref_summary: vec!["app_id ref:present".to_owned()],
+            trust_posture: "trusted".to_owned(),
+            network_egress_posture: "blocked".to_owned(),
+            redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+            message: Some("network policy blocked".to_owned()),
+            checked_at: "2026-05-28T00:00:00Z".to_owned(),
+        },
+    );
+
+    assert_eq!(snapshot.adapter_id, "feishu.default");
+    assert_eq!(
+        snapshot.reason_code,
+        "channel.feishu.delivery.network_egress_denied"
+    );
+    assert_eq!(snapshot.transport, "http");
+    assert_eq!(snapshot.network_egress_posture, "blocked");
+    assert_eq!(
+        snapshot.redaction_marker,
+        "redacted:feishu-transport-check:v1"
+    );
+}
+
+#[test]
+fn tui_renders_feishu_readiness_and_latest_check() {
+    let channels = vec![zen_agent_tui::client::ChannelSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        kind: "FEISHU".to_owned(),
+        state: "READY".to_owned(),
+        risk_class: "ASYNC_WORKSPACE".to_owned(),
+        capabilities: vec!["OUTBOUND_TEXT".to_owned()],
+    }];
+    let check = feishu_check_fixture();
+
+    let rendered = zen_agent_tui::ui::render_channel_status_with_feishu_check_for_test(
+        &channels,
+        Some(&check),
+    );
+
+    assert!(rendered.contains("feishu.default"));
+    assert!(rendered.contains("FEISHU"));
+    assert!(rendered.contains("readiness=ready"));
+    assert!(rendered.contains("latest_reason=channel.feishu.delivery.ready"));
+    assert!(rendered.contains("trust=trusted"));
+    assert!(rendered.contains("network=allowed"));
+}
+
+#[test]
+fn tui_renders_feishu_delivery_attempt_reason_and_payload_hash() {
+    let attempts = vec![zen_agent_tui::client::ChannelDeliveryAttemptSnapshot {
+        delivery_attempt_id: "attempt-feishu-1".to_owned(),
+        egress_event_id: "egress-1".to_owned(),
+        state: "DEGRADED".to_owned(),
+        details: "feishu delivery degraded".to_owned(),
+        retry_count: 2,
+        max_attempts: 3,
+        next_attempt_at: String::new(),
+        last_error: "channel.feishu.delivery.schema_mismatch".to_owned(),
+        terminal_reason: "channel.feishu.delivery.schema_mismatch".to_owned(),
+        adapter_payload_hash: "sha256:abc123".to_owned(),
+    }];
+
+    let rendered = zen_agent_tui::ui::render_channel_delivery_attempts_for_test(&attempts);
+
+    assert!(rendered.contains("DEGRADED"));
+    assert!(rendered.contains("2/3"));
+    assert!(rendered.contains("channel.feishu.delivery.schema_mismatch"));
+    assert!(rendered.contains("sha256:abc123"));
+}
+
+#[test]
+fn tui_feishu_rendering_does_not_show_secret_values() {
+    let mut check = feishu_check_fixture();
+    check.credential_ref_summary = vec!["app_secret_ref:FEISHU_APP_SECRET".to_owned()];
+    check.message = Some("tenant token resolved inside adapter".to_owned());
+
+    let rendered = zen_agent_tui::ui::render_feishu_check_for_test(&check);
+
+    assert!(rendered.contains("FEISHU_APP_SECRET"));
+    assert!(rendered.contains("redacted:feishu-transport-check:v1"));
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("fixture-app-secret"));
+    assert!(!rendered.contains("Bearer "));
+}
+
+#[test]
 fn tui_renders_channel_review_diagnostics_panel() {
     let diagnostics = vec![zen_agent_tui::client::ChannelIngressDiagnosticSnapshot {
         ingress_diagnostic_id: "diag-1".to_owned(),
@@ -1274,6 +1367,22 @@ fn tui_renders_channel_delivery_retry_diagnostics_panel() {
     assert!(rendered.contains("RETRY_SCHEDULED"));
     assert!(rendered.contains("1/3"));
     assert!(rendered.contains("render failed"));
+}
+
+fn feishu_check_fixture() -> zen_agent_tui::client::FeishuCheckSnapshot {
+    zen_agent_tui::client::FeishuCheckSnapshot {
+        adapter_id: "feishu.default".to_owned(),
+        state: "ready".to_owned(),
+        reason_code: "channel.feishu.delivery.ready".to_owned(),
+        transport: "http".to_owned(),
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec!["app_id ref:present".to_owned()],
+        trust_posture: "trusted".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        redaction_marker: "redacted:feishu-transport-check:v1".to_owned(),
+        message: Some("check ready".to_owned()),
+        checked_at: "2026-05-28T00:00:00Z".to_owned(),
+    }
 }
 
 #[test]

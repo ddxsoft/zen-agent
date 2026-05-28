@@ -582,6 +582,29 @@ message TestChannelTransportReply {
   string checked_at = 4;
 }
 
+message FeishuChannelCheckEvidenceSnapshot {
+  string adapter_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string transport = 4;
+  string endpoint_host_summary = 5;
+  repeated string credential_ref_summary = 6;
+  string trust_posture = 7;
+  string network_egress_posture = 8;
+  string redaction_marker = 9;
+  optional string message = 10;
+  string checked_at = 11;
+}
+
+message RunFeishuTransportCheckRequest {
+  string adapter_id = 1;
+  string operator_id = 2;
+}
+
+message RunFeishuTransportCheckReply {
+  optional FeishuChannelCheckEvidenceSnapshot check = 1;
+}
+
 message SubmitChannelIngressRequest {
   string adapter_id = 1;
   string external_message_id = 2;
@@ -2654,6 +2677,7 @@ service ChannelControl {
   rpc TickChannelDelivery(TickChannelDeliveryRequest) returns (TickChannelDeliveryReply);
   rpc PollChannelTransport(PollChannelTransportRequest) returns (PollChannelTransportReply);
   rpc TickChannelTransportDelivery(TickChannelTransportDeliveryRequest) returns (TickChannelTransportDeliveryReply);
+  rpc RunFeishuTransportCheck(RunFeishuTransportCheckRequest) returns (RunFeishuTransportCheckReply);
 }
 
 service CompatibilityControl {

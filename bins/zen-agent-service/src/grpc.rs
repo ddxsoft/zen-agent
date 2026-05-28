@@ -17,10 +17,11 @@ use tokio_stream::{
 use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
-    FileRemoteRegistryCatalog, FilesystemSkillCatalog, LocalCredentialPool, McpClientRouter,
-    McpHttpClient, McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
-    McpStdioServerConfig, OpenAiCompatibleChatModel, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StubChatModel,
+    FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
+    LocalCredentialPool, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
+    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
@@ -1611,6 +1612,37 @@ impl ChannelControl for ControlPlaneGrpc {
             degraded: result.degraded as u32,
             failed: result.failed as u32,
         }))
+    }
+
+    async fn run_feishu_transport_check(
+        &self,
+        request: tonic::Request<zen_agent_proto::control::RunFeishuTransportCheckRequest>,
+    ) -> Result<
+        tonic::Response<zen_agent_proto::control::RunFeishuTransportCheckReply>,
+        tonic::Status,
+    > {
+        let request = request.into_inner();
+        let transport = FeishuOutboundTransport::new(
+            StaticFeishuOutboundSecretResolver::new(),
+            ScriptedFeishuHttpClient::new(),
+        );
+        let snapshot = self
+            .session_runtime
+            .channel()
+            .run_feishu_transport_check(
+                zen_agent_app::FeishuTransportCheckRequest {
+                    adapter_id: request.adapter_id,
+                    operator_id: request.operator_id,
+                },
+                &transport,
+            )
+            .await
+            .map_err(map_session_runtime_error)?;
+        Ok(tonic::Response::new(
+            zen_agent_proto::control::RunFeishuTransportCheckReply {
+                check: Some(map_feishu_check_snapshot(snapshot)),
+            },
+        ))
     }
 }
 
@@ -5620,6 +5652,24 @@ fn map_remote_registry_refresh_snapshot(
         degraded_entry_count: snapshot.degraded_entry_count as u64,
         redaction_marker: snapshot.redaction_marker,
         refreshed_at: snapshot.refreshed_at,
+    }
+}
+
+fn map_feishu_check_snapshot(
+    snapshot: zen_agent_app::FeishuTransportCheckSnapshot,
+) -> zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
+    zen_agent_proto::control::FeishuChannelCheckEvidenceSnapshot {
+        adapter_id: snapshot.adapter_id,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        transport: snapshot.transport,
+        endpoint_host_summary: snapshot.endpoint_host_summary,
+        credential_ref_summary: snapshot.credential_ref_summary,
+        trust_posture: snapshot.trust_posture,
+        network_egress_posture: snapshot.network_egress_posture,
+        redaction_marker: snapshot.redaction_marker,
+        message: snapshot.message,
+        checked_at: snapshot.checked_at,
     }
 }
 

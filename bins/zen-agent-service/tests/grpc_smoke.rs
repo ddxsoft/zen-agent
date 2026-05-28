@@ -714,6 +714,33 @@ async fn grpc_channel_control_lists_binds_and_tests_channels() -> Result<()> {
 }
 
 #[tokio::test]
+async fn grpc_channel_feishu_transport_check_records_latest_evidence() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_test_server_without_background_scheduler().await?;
+    let mut client = ChannelControlClient::connect(endpoint).await?;
+
+    let reply = client
+        .run_feishu_transport_check(zen_agent_proto::control::RunFeishuTransportCheckRequest {
+            adapter_id: "feishu.default".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?
+        .into_inner();
+    let check = reply.check.expect("check snapshot");
+
+    assert_eq!(check.adapter_id, "feishu.default");
+    assert_eq!(check.reason_code, "channel.feishu.delivery.config_missing");
+    assert_eq!(check.redaction_marker, "redacted:feishu-transport-check:v1");
+    let rendered = format!("{check:?}");
+    assert!(!rendered.contains("tenant_access_token"));
+    assert!(!rendered.contains("fixture-app-secret"));
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_channel_binding_review_blocks_then_approves_ingress() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut client = ChannelControlClient::connect(endpoint.clone()).await?;

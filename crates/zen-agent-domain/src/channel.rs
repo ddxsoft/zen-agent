@@ -138,8 +138,13 @@ pub enum FeishuChannelReasonCode {
     DeliveryReady,
     DeliveryRateLimited,
     DeliveryAuthRejected,
+    DeliveryPermissionMissing,
     DeliveryTimeout,
     DeliverySchemaMismatch,
+    DeliveryHttpFailed,
+    DeliveryNetworkEgressDenied,
+    DeliveryBindingUnapproved,
+    DeliveryConfigMissing,
 }
 
 impl FeishuChannelReasonCode {
@@ -156,8 +161,13 @@ impl FeishuChannelReasonCode {
             Self::DeliveryReady => "channel.feishu.delivery.ready",
             Self::DeliveryRateLimited => "channel.feishu.delivery.rate_limited",
             Self::DeliveryAuthRejected => "channel.feishu.delivery.auth_rejected",
+            Self::DeliveryPermissionMissing => "channel.feishu.delivery.permission_missing",
             Self::DeliveryTimeout => "channel.feishu.delivery.timeout",
             Self::DeliverySchemaMismatch => "channel.feishu.delivery.schema_mismatch",
+            Self::DeliveryHttpFailed => "channel.feishu.delivery.http_failed",
+            Self::DeliveryNetworkEgressDenied => "channel.feishu.delivery.network_egress_denied",
+            Self::DeliveryBindingUnapproved => "channel.feishu.delivery.binding_unapproved",
+            Self::DeliveryConfigMissing => "channel.feishu.delivery.config_missing",
         }
     }
 }
@@ -371,6 +381,7 @@ pub struct FeishuChannelCheckEvidence {
     pub adapter_id: String,
     pub state: FeishuChannelReadinessState,
     pub reason_code: FeishuChannelReasonCode,
+    pub transport: String,
     pub endpoint_host_summary: String,
     pub credential_ref_summary: Vec<String>,
     pub trust_posture: String,
@@ -384,10 +395,22 @@ impl FeishuChannelCheckEvidence {
     pub fn validate(&self) -> Result<()> {
         ensure_non_empty("feishu check evidence id", &self.evidence_id)?;
         ensure_non_empty("feishu check adapter id", &self.adapter_id)?;
+        ensure_non_empty("feishu check transport", &self.transport)?;
         ensure_non_empty("feishu check redaction marker", &self.redaction_marker)?;
+        ensure_redaction_safe_summary(
+            "feishu check endpoint host summary",
+            &self.endpoint_host_summary,
+        )?;
+        ensure_redaction_safe_summary("feishu check trust posture", &self.trust_posture)?;
+        ensure_redaction_safe_summary(
+            "feishu check network egress posture",
+            &self.network_egress_posture,
+        )?;
         for summary in &self.credential_ref_summary {
             ensure!(
-                !looks_like_raw_secret(summary),
+                !looks_like_raw_secret(summary)
+                    && !contains_query_secret(summary)
+                    && !contains_protocol_secret_marker(summary),
                 "feishu credential ref summary must be redacted"
             );
         }

@@ -1104,6 +1104,35 @@ pub fn format_channel_transport_test_result(
     )
 }
 
+pub fn format_feishu_check(snapshot: &client::FeishuCheckSnapshot) -> String {
+    format!(
+        concat!(
+            "adapter_id: {adapter_id}\n",
+            "state: {state}\n",
+            "reason_code: {reason_code}\n",
+            "transport: {transport}\n",
+            "endpoint_host_summary: {endpoint_host_summary}\n",
+            "credential_refs: {credential_refs}\n",
+            "trust_posture: {trust_posture}\n",
+            "network_egress_posture: {network_egress_posture}\n",
+            "message: {message}\n",
+            "checked_at: {checked_at}\n",
+            "redaction_marker: {redaction_marker}\n"
+        ),
+        adapter_id = snapshot.adapter_id,
+        state = snapshot.state,
+        reason_code = snapshot.reason_code,
+        transport = snapshot.transport,
+        endpoint_host_summary = snapshot.endpoint_host_summary,
+        credential_refs = snapshot.credential_ref_summary.join(","),
+        trust_posture = snapshot.trust_posture,
+        network_egress_posture = snapshot.network_egress_posture,
+        message = snapshot.message.clone().unwrap_or_default(),
+        checked_at = snapshot.checked_at,
+        redaction_marker = snapshot.redaction_marker,
+    )
+}
+
 pub fn format_channel_transport_poll_result(
     snapshot: &client::ChannelTransportPollSnapshot,
 ) -> String {
@@ -2848,6 +2877,11 @@ pub async fn run_channel_transport_delivery_tick_command(
 ) -> Result<String> {
     let snapshot = client::tick_channel_transport_delivery(endpoint, adapter_id, limit).await?;
     Ok(format_channel_delivery_tick_result(&snapshot))
+}
+
+pub async fn run_feishu_check_command(endpoint: String, adapter_id: String) -> Result<String> {
+    let snapshot = client::run_feishu_transport_check(endpoint, adapter_id).await?;
+    Ok(format_feishu_check(&snapshot))
 }
 
 pub async fn run_stewardship_goal_create_command(

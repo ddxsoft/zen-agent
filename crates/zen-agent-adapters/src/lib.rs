@@ -21,7 +21,9 @@ mod sqlite;
 pub struct InMemoryWorkspacePort;
 pub use channels::{
     EmailChannelAdapter, FeishuCallbackSecretResolverPort, FeishuCallbackVerifier,
-    FeishuChannelAdapter, StaticFeishuCallbackSecretResolver,
+    FeishuChannelAdapter, FeishuHttpFailure, FeishuHttpResponse, FeishuOutboundSecretResolverPort,
+    FeishuOutboundTransport, ScriptedFeishuHttpClient, StaticFeishuCallbackSecretResolver,
+    StaticFeishuOutboundSecretResolver,
 };
 pub use compatibility::StaticCompatibilityCatalog;
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};

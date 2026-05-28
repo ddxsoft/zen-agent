@@ -62,3 +62,9 @@ pub struct FeishuCallbackIngressResult {
     pub ingress_diagnostic_id: Option<String>,
     pub binding_state: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeishuTransportCheckRequest {
+    pub adapter_id: String,
+    pub operator_id: String,
+}

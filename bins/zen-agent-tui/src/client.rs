@@ -31,6 +31,7 @@ use zen_agent_proto::control::{
     EcosystemSourceSnapshot as ProtoEcosystemSourceSnapshot,
     EcosystemToolSnapshot as ProtoEcosystemToolSnapshot,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
+    FeishuChannelCheckEvidenceSnapshot as ProtoFeishuChannelCheckEvidenceSnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsRequest,
     GetAutonomyLevelRequest, GetProviderStatusRequest, GetSessionDiagnosticsRequest,
     GetSessionRequest, GetSessionShellRequest, GetSessionTranscriptRequest,
@@ -64,7 +65,7 @@ use zen_agent_proto::control::{
     RemoteRegistryStagedProposalSnapshot as ProtoRemoteRegistryStagedProposalSnapshot,
     RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
     RetireSkillRegistryEntryRequest, ReviewLearningIntentRequest, ReviewSkillCandidateRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest, RunFeishuTransportCheckRequest,
     RuntimeEventSnapshot as ProtoRuntimeEventSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     SkillCandidateSnapshot as ProtoSkillCandidateSnapshot,
@@ -911,6 +912,21 @@ pub struct ChannelSnapshot {
     pub state: String,
     pub risk_class: String,
     pub capabilities: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeishuCheckSnapshot {
+    pub adapter_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub transport: String,
+    pub endpoint_host_summary: String,
+    pub credential_ref_summary: Vec<String>,
+    pub trust_posture: String,
+    pub network_egress_posture: String,
+    pub redaction_marker: String,
+    pub message: Option<String>,
+    pub checked_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1822,6 +1838,23 @@ pub async fn fetch_channel_delivery_attempts(
         .into_iter()
         .map(map_channel_delivery_attempt_snapshot)
         .collect())
+}
+
+pub async fn fetch_feishu_transport_check(
+    endpoint: String,
+    adapter_id: String,
+) -> Result<FeishuCheckSnapshot> {
+    let mut channels = ChannelControlClient::connect(endpoint).await?;
+    let reply = channels
+        .run_feishu_transport_check(RunFeishuTransportCheckRequest {
+            adapter_id,
+            operator_id: "tui".to_owned(),
+        })
+        .await?
+        .into_inner();
+    Ok(map_feishu_check_snapshot(
+        reply.check.expect("feishu check snapshot should exist"),
+    ))
 }
 
 pub async fn fetch_autonomy_level(
@@ -2773,6 +2806,30 @@ fn map_channel_snapshot(channel: ProtoChannelSnapshot) -> ChannelSnapshot {
         state: channel.state,
         risk_class: channel.risk_class,
         capabilities: channel.capabilities,
+    }
+}
+
+pub fn map_feishu_check_snapshot_for_test(
+    snapshot: ProtoFeishuChannelCheckEvidenceSnapshot,
+) -> FeishuCheckSnapshot {
+    map_feishu_check_snapshot(snapshot)
+}
+
+fn map_feishu_check_snapshot(
+    snapshot: ProtoFeishuChannelCheckEvidenceSnapshot,
+) -> FeishuCheckSnapshot {
+    FeishuCheckSnapshot {
+        adapter_id: snapshot.adapter_id,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        transport: snapshot.transport,
+        endpoint_host_summary: snapshot.endpoint_host_summary,
+        credential_ref_summary: snapshot.credential_ref_summary,
+        trust_posture: snapshot.trust_posture,
+        network_egress_posture: snapshot.network_egress_posture,
+        redaction_marker: snapshot.redaction_marker,
+        message: snapshot.message,
+        checked_at: snapshot.checked_at,
     }
 }
 

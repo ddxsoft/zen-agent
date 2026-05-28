@@ -13,13 +13,13 @@ use zen_agent_ports::{
 use crate::{
     channel::api::{
         ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-        FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+        FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
     },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
         ChannelThreadBindingSnapshot, ChannelTransportPollSnapshot, ChannelTransportTestSnapshot,
-        QueuedChannelDeliverySnapshot,
+        FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
     },
     session_runtime::SessionRuntimeAppService,
 };
@@ -192,6 +192,19 @@ where
             .await
     }
 
+    pub async fn run_feishu_transport_check<F>(
+        &self,
+        request: FeishuTransportCheckRequest,
+        transport: &F,
+    ) -> Result<FeishuTransportCheckSnapshot>
+    where
+        F: zen_agent_ports::FeishuOutboundTransportPort,
+    {
+        self.runtime
+            .run_feishu_transport_check(request, transport)
+            .await
+    }
+
     pub async fn list_channel_identity_bindings(
         &self,
         adapter_id: Option<&str>,
@@ -305,6 +318,20 @@ where
     ) -> Result<ChannelDeliveryTickResult> {
         self.runtime
             .tick_channel_transport_delivery(adapter_id, limit)
+            .await
+    }
+
+    pub async fn tick_feishu_delivery<F>(
+        &self,
+        adapter_id: &str,
+        limit: usize,
+        transport: &F,
+    ) -> Result<ChannelDeliveryTickResult>
+    where
+        F: zen_agent_ports::FeishuOutboundTransportPort,
+    {
+        self.runtime
+            .tick_feishu_delivery(adapter_id, limit, transport)
             .await
     }
 }

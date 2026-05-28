@@ -440,6 +440,9 @@ pub(crate) enum ChannelCommand {
     TransportTest {
         adapter_id: String,
     },
+    FeishuCheck {
+        adapter_id: String,
+    },
     TransportPoll {
         adapter_id: String,
         #[arg(long)]
@@ -2184,6 +2187,12 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 print!(
                     "{}",
                     zen_agent_cli::run_channel_transport_test_command(endpoint, adapter_id).await?
+                );
+            }
+            ChannelCommand::FeishuCheck { adapter_id } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_feishu_check_command(endpoint, adapter_id).await?
                 );
             }
             ChannelCommand::TransportPoll {

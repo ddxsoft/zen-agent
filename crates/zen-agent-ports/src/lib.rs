@@ -14,6 +14,7 @@ mod executable_lifecycle_store;
 mod extension_catalog;
 mod external_source_trust_store;
 mod feishu_callback;
+mod feishu_delivery;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
@@ -75,6 +76,10 @@ pub use external_source_trust_store::{
 pub use feishu_callback::{
     FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
     FeishuCallbackVerifierPort,
+};
+pub use feishu_delivery::{
+    FeishuOutboundTransportPort, FeishuSendTextRequest, FeishuSendTextResult,
+    FeishuTransportCheckRequest, FeishuTransportCheckResult,
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use hook_registry::{

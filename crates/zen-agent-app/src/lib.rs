@@ -69,14 +69,15 @@ pub use autonomy::snapshot::{
 };
 pub use channel::api::{
     ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-    FeishuCallbackIngressRequest, FeishuCallbackIngressResult, GatewaySubmitPromptResult,
+    FeishuCallbackIngressRequest, FeishuCallbackIngressResult, FeishuTransportCheckRequest,
+    GatewaySubmitPromptResult,
 };
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
     ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
     ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot,
-    QueuedChannelDeliverySnapshot,
+    FeishuTransportCheckSnapshot, QueuedChannelDeliverySnapshot,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
