@@ -7,13 +7,14 @@ use zen_agent_domain::{
     ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
     EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuCallbackReceipt, FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
-    NormalizedChannelInbound, OutboundChannelMessage, TransportPollBatch, TransportSendOutcome,
-    TransportTestResult,
+    FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
+    FeishuCallbackVerifierPort, NormalizedChannelInbound, OutboundChannelMessage,
+    TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
 
 #[tokio::test]
@@ -331,6 +332,26 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         ) -> anyhow::Result<Option<FeishuCallbackEvidence>> {
             Ok(None)
         }
+        async fn record_feishu_callback_receipt(
+            &self,
+            receipt: FeishuCallbackReceipt,
+        ) -> anyhow::Result<FeishuCallbackReceipt> {
+            Ok(receipt)
+        }
+        async fn get_feishu_callback_receipt_by_event_dedupe_key(
+            &self,
+            _adapter_id: &str,
+            _event_id_dedupe_key: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackReceipt>> {
+            Ok(None)
+        }
+        async fn get_feishu_callback_receipt_by_message_dedupe_key(
+            &self,
+            _adapter_id: &str,
+            _message_id_dedupe_key: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackReceipt>> {
+            Ok(None)
+        }
     }
     assert_store_port::<PlaceholderStore>();
 
@@ -562,6 +583,26 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
         ) -> anyhow::Result<Option<FeishuCallbackEvidence>> {
             Ok(None)
         }
+        async fn record_feishu_callback_receipt(
+            &self,
+            receipt: FeishuCallbackReceipt,
+        ) -> anyhow::Result<FeishuCallbackReceipt> {
+            Ok(receipt)
+        }
+        async fn get_feishu_callback_receipt_by_event_dedupe_key(
+            &self,
+            _adapter_id: &str,
+            _event_id_dedupe_key: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackReceipt>> {
+            Ok(None)
+        }
+        async fn get_feishu_callback_receipt_by_message_dedupe_key(
+            &self,
+            _adapter_id: &str,
+            _message_id_dedupe_key: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackReceipt>> {
+            Ok(None)
+        }
     }
 
     assert_store_port::<PlaceholderStore>();
@@ -641,5 +682,86 @@ async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> an
         "channel.feishu.callback.invalid"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_verifier_port_exposes_redaction_safe_contracts() -> anyhow::Result<()> {
+    #[derive(Clone, Default)]
+    struct PlaceholderVerifier;
+
+    #[async_trait]
+    impl FeishuCallbackVerifierPort for PlaceholderVerifier {
+        async fn verify_and_normalize(
+            &self,
+            request: FeishuCallbackVerificationRequest,
+        ) -> anyhow::Result<FeishuCallbackVerificationResult> {
+            assert_eq!(request.adapter_id, "feishu.production");
+            assert!(!request.raw_body.is_empty());
+            assert!(request.headers.signature.is_none());
+            Ok(FeishuCallbackVerificationResult {
+                disposition: zen_agent_domain::FeishuCallbackHandlerDisposition::Rejected {
+                    reason_code: FeishuChannelReasonCode::CallbackInvalid,
+                    message: "invalid callback".to_owned(),
+                },
+                evidence: FeishuCallbackEvidence {
+                    evidence_id: Uuid::new_v4().to_string(),
+                    adapter_id: "feishu.production".to_owned(),
+                    state: FeishuChannelReadinessState::Blocked,
+                    reason_code: FeishuChannelReasonCode::CallbackInvalid,
+                    event_id_summary: "evt:***missing".to_owned(),
+                    payload_hash_summary:
+                        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                            .to_owned(),
+                    redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+                    message: Some("invalid callback".to_owned()),
+                    observed_at: request.received_at,
+                },
+                receipt: None,
+            })
+        }
+    }
+
+    let now = OffsetDateTime::now_utc();
+    let config = FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: "feishu.production".to_owned(),
+        tenant_key_summary: "tenant:***prod".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: None,
+        encrypted_callback_enabled: false,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: false,
+        network_egress_policy_ref: None,
+        trust_policy_ref: None,
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let result = PlaceholderVerifier
+        .verify_and_normalize(FeishuCallbackVerificationRequest {
+            adapter_id: "feishu.production".to_owned(),
+            config,
+            raw_body: br#"{"type":"event_callback"}"#.to_vec(),
+            headers: FeishuCallbackHeaders::default(),
+            received_at: now,
+        })
+        .await?;
+
+    assert!(result.evidence.validate().is_ok());
+    assert!(!result
+        .evidence
+        .payload_hash_summary
+        .contains("event_callback"));
+    assert!(result.receipt.is_none());
     Ok(())
 }

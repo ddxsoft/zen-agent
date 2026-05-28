@@ -32,6 +32,9 @@ pub struct ChannelIngressDiagnosticId(pub Uuid);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FeishuChannelConfigId(pub Uuid);
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FeishuCallbackReceiptId(pub Uuid);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelKind {
     Feishu,
@@ -155,6 +158,134 @@ impl FeishuChannelReasonCode {
             Self::DeliveryAuthRejected => "channel.feishu.delivery.auth_rejected",
             Self::DeliveryTimeout => "channel.feishu.delivery.timeout",
             Self::DeliverySchemaMismatch => "channel.feishu.delivery.schema_mismatch",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuCallbackReceipt {
+    pub receipt_id: FeishuCallbackReceiptId,
+    pub adapter_id: String,
+    pub event_id_dedupe_key: String,
+    pub message_id_dedupe_key: String,
+    pub event_id_summary: String,
+    pub message_id_summary: String,
+    pub payload_hash_summary: String,
+    pub reason_code: FeishuChannelReasonCode,
+    pub redaction_marker: String,
+    pub observed_at: OffsetDateTime,
+}
+
+impl FeishuCallbackReceipt {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty("feishu callback receipt adapter id", &self.adapter_id)?;
+        ensure_sha256_key(
+            "feishu callback event id dedupe key",
+            &self.event_id_dedupe_key,
+        )?;
+        ensure_sha256_key(
+            "feishu callback message id dedupe key",
+            &self.message_id_dedupe_key,
+        )?;
+        ensure_non_empty(
+            "feishu callback receipt redaction marker",
+            &self.redaction_marker,
+        )?;
+        for summary in [
+            self.event_id_summary.as_str(),
+            self.message_id_summary.as_str(),
+            self.payload_hash_summary.as_str(),
+        ] {
+            ensure_redaction_safe_summary("feishu callback receipt summary", summary)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuCallbackNormalizedTextEvent {
+    pub event_id_summary: String,
+    pub message_id: String,
+    pub chat_id: String,
+    pub sender_id: String,
+    pub tenant_key_summary: String,
+    pub text: String,
+    pub event_timestamp: OffsetDateTime,
+    pub payload_hash_summary: String,
+}
+
+impl FeishuCallbackNormalizedTextEvent {
+    pub fn validate(&self) -> Result<()> {
+        ensure_redaction_safe_summary("feishu callback event id summary", &self.event_id_summary)?;
+        ensure_non_empty("feishu callback message id", &self.message_id)?;
+        ensure_non_empty("feishu callback chat id", &self.chat_id)?;
+        ensure_non_empty("feishu callback sender id", &self.sender_id)?;
+        ensure_redaction_safe_summary(
+            "feishu callback tenant key summary",
+            &self.tenant_key_summary,
+        )?;
+        ensure_redaction_safe_summary(
+            "feishu callback payload hash summary",
+            &self.payload_hash_summary,
+        )?;
+        ensure_non_empty("feishu callback text", &self.text)?;
+        ensure!(
+            !contains_protocol_secret_marker(&self.text),
+            "feishu callback text must not contain protocol secret fields"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeishuCallbackHandlerDisposition {
+    Challenge {
+        challenge: String,
+    },
+    AcceptedText(FeishuCallbackNormalizedTextEvent),
+    Duplicate {
+        event_id_summary: String,
+        message_id_summary: String,
+    },
+    Skipped {
+        reason_code: FeishuChannelReasonCode,
+        message: String,
+    },
+    Rejected {
+        reason_code: FeishuChannelReasonCode,
+        message: String,
+    },
+}
+
+impl FeishuCallbackHandlerDisposition {
+    pub fn reason_code(&self) -> FeishuChannelReasonCode {
+        match self {
+            Self::Challenge { .. } | Self::AcceptedText(_) => FeishuChannelReasonCode::ConfigReady,
+            Self::Duplicate { .. } => FeishuChannelReasonCode::EventDuplicate,
+            Self::Skipped { reason_code, .. } | Self::Rejected { reason_code, .. } => *reason_code,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Challenge { challenge } => ensure_non_empty("feishu challenge", challenge),
+            Self::AcceptedText(event) => event.validate(),
+            Self::Duplicate {
+                event_id_summary,
+                message_id_summary,
+            } => {
+                ensure_redaction_safe_summary(
+                    "feishu duplicate event id summary",
+                    event_id_summary,
+                )?;
+                ensure_redaction_safe_summary(
+                    "feishu duplicate message id summary",
+                    message_id_summary,
+                )
+            }
+            Self::Skipped { message, .. } | Self::Rejected { message, .. } => {
+                ensure_redaction_safe_message("feishu callback disposition message", message)
+            }
         }
     }
 }
@@ -982,6 +1113,30 @@ fn ensure_non_empty(label: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+fn ensure_sha256_key(label: &str, value: &str) -> Result<()> {
+    ensure_non_empty(label, value)?;
+    ensure!(is_sha256_key(value), "{label} must use sha256:<hex>");
+    Ok(())
+}
+
+fn ensure_redaction_safe_summary(label: &str, value: &str) -> Result<()> {
+    ensure_non_empty(label, value)?;
+    ensure!(
+        !looks_like_raw_secret(value)
+            && !contains_query_secret(value)
+            && !looks_like_raw_callback_json(value)
+            && !contains_protocol_secret_marker(value),
+        "{label} must be redaction safe"
+    );
+    Ok(())
+}
+
+fn ensure_redaction_safe_message(label: &str, value: &str) -> Result<()> {
+    ensure_redaction_safe_summary(label, value)?;
+    ensure!(value.len() <= 160, "{label} must be short");
+    Ok(())
+}
+
 fn contains_query_secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     lower.contains("?token=")
@@ -992,9 +1147,37 @@ fn contains_query_secret(value: &str) -> bool {
         || lower.contains("&key=")
 }
 
+fn contains_protocol_secret_marker(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("app_secret")
+        || lower.contains("verification_token")
+        || lower.contains("encrypt_key")
+        || lower.contains("tenant_access_token")
+        || lower.contains("\"token\"")
+}
+
+fn looks_like_raw_callback_json(value: &str) -> bool {
+    let trimmed = value.trim();
+    (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+        || trimmed.contains("\"schema\"")
+        || trimmed.contains("\"header\"")
+        || trimmed.contains("\"event\"")
+}
+
+fn is_sha256_key(value: &str) -> bool {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
 fn looks_like_raw_secret(value: &str) -> bool {
     let trimmed = value.trim();
     let lower = trimmed.to_ascii_lowercase();
+    if is_sha256_key(trimmed) {
+        return false;
+    }
     lower.contains("sk-live")
         || lower.contains("app_secret=")
         || lower.contains("verification_token=")

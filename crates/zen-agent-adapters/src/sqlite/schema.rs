@@ -1149,6 +1149,27 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS feishu_callback_receipts (
+          receipt_id TEXT PRIMARY KEY,
+          adapter_id TEXT NOT NULL,
+          event_id_dedupe_key TEXT NOT NULL,
+          message_id_dedupe_key TEXT NOT NULL,
+          event_id_summary TEXT NOT NULL,
+          message_id_summary TEXT NOT NULL,
+          payload_hash_summary TEXT NOT NULL,
+          reason_code TEXT NOT NULL,
+          redaction_marker TEXT NOT NULL,
+          observed_at TEXT NOT NULL,
+          UNIQUE(adapter_id, event_id_dedupe_key),
+          UNIQUE(adapter_id, message_id_dedupe_key)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
     ensure_column(
         pool,
         "channel_delivery_attempts",
@@ -1932,6 +1953,15 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_feishu_callback_evidence_adapter_observed_at
         ON feishu_callback_evidence(adapter_id, observed_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_feishu_callback_receipts_adapter_observed_at
+        ON feishu_callback_receipts(adapter_id, observed_at DESC);
         "#,
     )
     .execute(pool)

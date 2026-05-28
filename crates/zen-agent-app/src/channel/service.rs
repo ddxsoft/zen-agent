@@ -1,4 +1,5 @@
 use anyhow::Result;
+use zen_agent_domain::FeishuChannelConfig;
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, ExperienceRecordStorePort,
@@ -10,7 +11,10 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
+    channel::api::{
+        ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
+        FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+    },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot, ChannelSnapshot,
@@ -166,6 +170,26 @@ where
         request: ChannelIngressRequest,
     ) -> Result<ChannelIngressResult> {
         self.runtime.submit_channel_ingress(request).await
+    }
+
+    pub async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> Result<FeishuChannelConfig> {
+        self.runtime.upsert_feishu_channel_config(config).await
+    }
+
+    pub async fn submit_feishu_callback_ingress<V>(
+        &self,
+        request: FeishuCallbackIngressRequest,
+        verifier: &V,
+    ) -> Result<FeishuCallbackIngressResult>
+    where
+        V: zen_agent_ports::FeishuCallbackVerifierPort,
+    {
+        self.runtime
+            .submit_feishu_callback_ingress(request, verifier)
+            .await
     }
 
     pub async fn list_channel_identity_bindings(

@@ -1,5 +1,6 @@
 pub mod config;
 pub mod grpc;
+pub mod http;
 
 use anyhow::Result;
 use std::future::pending;

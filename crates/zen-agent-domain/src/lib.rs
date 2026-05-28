@@ -53,9 +53,10 @@ pub use channel::{
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
     EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
-    IngressEventKind,
+    FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt,
+    FeishuCallbackReceiptId, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent,
+    IngressEventId, IngressEventKind,
 };
 pub use coder_tools::{
     CoderBudgetDecision, CoderChangedFileSummary, CoderDiffPreview, CoderMutationOutcome,

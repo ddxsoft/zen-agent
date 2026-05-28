@@ -10,9 +10,9 @@ use zen_agent_domain::{
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
     EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
-    IngressEventKind, SessionId,
+    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelCheckEvidence,
+    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
+    FeishuChannelReasonCode, IngressEvent, IngressEventId, IngressEventKind, SessionId,
 };
 use zen_agent_ports::ChannelStorePort;
 
@@ -916,6 +916,80 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         .await?;
         row.map(map_feishu_callback_evidence_row).transpose()
     }
+
+    async fn record_feishu_callback_receipt(
+        &self,
+        receipt: FeishuCallbackReceipt,
+    ) -> Result<FeishuCallbackReceipt> {
+        receipt.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO feishu_callback_receipts (
+                receipt_id, adapter_id, event_id_dedupe_key, message_id_dedupe_key,
+                event_id_summary, message_id_summary, payload_hash_summary, reason_code,
+                redaction_marker, observed_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "#,
+        )
+        .bind(receipt.receipt_id.0.to_string())
+        .bind(receipt.adapter_id.clone())
+        .bind(receipt.event_id_dedupe_key.clone())
+        .bind(receipt.message_id_dedupe_key.clone())
+        .bind(receipt.event_id_summary.clone())
+        .bind(receipt.message_id_summary.clone())
+        .bind(receipt.payload_hash_summary.clone())
+        .bind(receipt.reason_code.as_str())
+        .bind(receipt.redaction_marker.clone())
+        .bind(format_timestamp(receipt.observed_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(receipt)
+    }
+
+    async fn get_feishu_callback_receipt_by_event_dedupe_key(
+        &self,
+        adapter_id: &str,
+        event_id_dedupe_key: &str,
+    ) -> Result<Option<FeishuCallbackReceipt>> {
+        let row = sqlx::query(
+            r#"
+            SELECT receipt_id, adapter_id, event_id_dedupe_key, message_id_dedupe_key,
+                   event_id_summary, message_id_summary, payload_hash_summary, reason_code,
+                   redaction_marker, observed_at
+            FROM feishu_callback_receipts
+            WHERE adapter_id = ?1 AND event_id_dedupe_key = ?2
+            LIMIT 1
+            "#,
+        )
+        .bind(adapter_id)
+        .bind(event_id_dedupe_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_feishu_callback_receipt_row).transpose()
+    }
+
+    async fn get_feishu_callback_receipt_by_message_dedupe_key(
+        &self,
+        adapter_id: &str,
+        message_id_dedupe_key: &str,
+    ) -> Result<Option<FeishuCallbackReceipt>> {
+        let row = sqlx::query(
+            r#"
+            SELECT receipt_id, adapter_id, event_id_dedupe_key, message_id_dedupe_key,
+                   event_id_summary, message_id_summary, payload_hash_summary, reason_code,
+                   redaction_marker, observed_at
+            FROM feishu_callback_receipts
+            WHERE adapter_id = ?1 AND message_id_dedupe_key = ?2
+            LIMIT 1
+            "#,
+        )
+        .bind(adapter_id)
+        .bind(message_id_dedupe_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_feishu_callback_receipt_row).transpose()
+    }
 }
 
 fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
@@ -1111,6 +1185,21 @@ fn map_feishu_callback_evidence_row(
         payload_hash_summary: row.get("payload_hash_summary"),
         redaction_marker: row.get("redaction_marker"),
         message: row.get("message"),
+        observed_at: parse_timestamp(row.get::<&str, _>("observed_at"))?,
+    })
+}
+
+fn map_feishu_callback_receipt_row(row: sqlx::sqlite::SqliteRow) -> Result<FeishuCallbackReceipt> {
+    Ok(FeishuCallbackReceipt {
+        receipt_id: FeishuCallbackReceiptId(Uuid::parse_str(row.get::<&str, _>("receipt_id"))?),
+        adapter_id: row.get("adapter_id"),
+        event_id_dedupe_key: row.get("event_id_dedupe_key"),
+        message_id_dedupe_key: row.get("message_id_dedupe_key"),
+        event_id_summary: row.get("event_id_summary"),
+        message_id_summary: row.get("message_id_summary"),
+        payload_hash_summary: row.get("payload_hash_summary"),
+        reason_code: parse_feishu_reason_code(row.get::<&str, _>("reason_code"))?,
+        redaction_marker: row.get("redaction_marker"),
         observed_at: parse_timestamp(row.get::<&str, _>("observed_at"))?,
     })
 }

@@ -69,7 +69,7 @@ pub use autonomy::snapshot::{
 };
 pub use channel::api::{
     ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
-    GatewaySubmitPromptResult,
+    FeishuCallbackIngressRequest, FeishuCallbackIngressResult, GatewaySubmitPromptResult,
 };
 pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,

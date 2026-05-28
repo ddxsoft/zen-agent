@@ -15,18 +15,19 @@ use zen_agent_domain::{
     CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
     ExternalSourceTrustReadinessState, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
-    FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind, HookDefinition,
-    HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind, HookState,
-    HookTrustState, ModelMessage, SecretInjectionMode, SessionId, SessionLifecycleState,
+    FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind,
+    HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind,
+    HookState, HookTrustState, ModelMessage, SecretInjectionMode, SessionId, SessionLifecycleState,
     SessionRecord, SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy,
     TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
-    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
-    ExternalSourceTrustPolicyStorePort, HookAuditEventQuery, HookEligibilityRequest,
-    HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
-    HookRegistryPort, SessionStorePort, StewardshipStorePort,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
+    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerificationRequest,
+    FeishuCallbackVerificationResult, FeishuCallbackVerifierPort, HookAuditEventQuery,
+    HookEligibilityRequest, HookLifecycleObservationRequest, HookLifecycleObservationSnapshot,
+    HookLifecycleObserverPort, HookRegistryPort, SessionStorePort, StewardshipStorePort,
 };
 
 use zen_agent_app::{
@@ -4398,6 +4399,85 @@ fn temp_db_url(name: &str) -> String {
         uuid::Uuid::new_v4()
     ));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+#[tokio::test]
+async fn feishu_callback_invalid_signature_records_redacted_callback_evidence() -> Result<()> {
+    let database_url = temp_db_url("feishu-callback-invalid-signature");
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url(&database_url).await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .upsert_feishu_channel_config(feishu_readiness_config("feishu.default"))
+        .await?;
+
+    let result = service
+        .submit_feishu_callback_ingress(
+            zen_agent_app::FeishuCallbackIngressRequest {
+                adapter_id: "feishu.default".to_owned(),
+                raw_body: br#"{"encrypt":"redacted"}"#.to_vec(),
+                headers: Default::default(),
+                received_at: OffsetDateTime::now_utc(),
+            },
+            &InvalidSignatureVerifier,
+        )
+        .await?;
+
+    assert_eq!(result.http_status_hint, 400);
+    assert_eq!(
+        result.reason_code.as_deref(),
+        Some("channel.feishu.callback.signature_rejected")
+    );
+
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    let evidence = store
+        .get_latest_feishu_callback_evidence("feishu.default")
+        .await?
+        .expect("callback evidence");
+    assert_eq!(
+        evidence.reason_code,
+        FeishuChannelReasonCode::CallbackSignatureRejected
+    );
+    let serialized = serde_json::to_string(&evidence)?;
+    assert!(!serialized.contains("redacted\"}"));
+    assert!(!serialized.contains("verification_token"));
+    assert!(!serialized.contains("encrypt_key"));
+    Ok(())
+}
+
+#[derive(Clone)]
+struct InvalidSignatureVerifier;
+
+#[async_trait]
+impl FeishuCallbackVerifierPort for InvalidSignatureVerifier {
+    async fn verify_and_normalize(
+        &self,
+        request: FeishuCallbackVerificationRequest,
+    ) -> Result<FeishuCallbackVerificationResult> {
+        Ok(FeishuCallbackVerificationResult {
+            disposition: FeishuCallbackHandlerDisposition::Rejected {
+                reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+                message: "signature rejected".to_owned(),
+            },
+            evidence: FeishuCallbackEvidence {
+                evidence_id: Uuid::new_v4().to_string(),
+                adapter_id: request.adapter_id,
+                state: FeishuChannelReadinessState::Blocked,
+                reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+                event_id_summary: "evt:***invalid".to_owned(),
+                payload_hash_summary:
+                    "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                        .to_owned(),
+                redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+                message: Some("signature rejected".to_owned()),
+                observed_at: request.received_at,
+            },
+            receipt: None,
+        })
+    }
 }
 
 fn write_remote_registry_fixture_index() -> Result<std::path::PathBuf> {

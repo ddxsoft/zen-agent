@@ -5,7 +5,8 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
     DeliveryAttempt, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuCallbackEventMode, FeishuCallbackHandlerDisposition, FeishuCallbackNormalizedTextEvent,
+    FeishuCallbackReceipt, FeishuCallbackReceiptId, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventKind,
     SessionId,
 };
@@ -342,4 +343,78 @@ fn existing_feishu_channel_kind_rows_remain_valid() {
 
     assert!(channel.validate().is_ok());
     assert_eq!(channel.kind.as_str(), "FEISHU");
+}
+
+#[test]
+fn feishu_callback_receipt_rejects_raw_payload_and_secret_like_summaries() {
+    let now = OffsetDateTime::now_utc();
+    let receipt = FeishuCallbackReceipt {
+        receipt_id: FeishuCallbackReceiptId(Uuid::new_v4()),
+        adapter_id: "feishu.production".to_owned(),
+        event_id_dedupe_key: "evt_raw_12345678901234567890123456789012".to_owned(),
+        message_id_dedupe_key:
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+        event_id_summary: "{\"schema\":\"2.0\",\"header\":{\"token\":\"secret\"}}".to_owned(),
+        message_id_summary: "verification_token=plain-secret".to_owned(),
+        payload_hash_summary:
+            "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned(),
+        reason_code: FeishuChannelReasonCode::CallbackInvalid,
+        redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+        observed_at: now,
+    };
+
+    assert!(receipt.validate().is_err());
+}
+
+#[test]
+fn feishu_callback_outcome_reason_codes_are_stable() {
+    assert_eq!(
+        FeishuCallbackHandlerDisposition::Skipped {
+            reason_code: FeishuChannelReasonCode::CallbackInvalid,
+            message: "unsupported callback event".to_owned(),
+        }
+        .reason_code()
+        .as_str(),
+        "channel.feishu.callback.invalid"
+    );
+    assert_eq!(
+        FeishuCallbackHandlerDisposition::Duplicate {
+            event_id_summary: "evt:***a1b2".to_owned(),
+            message_id_summary: "om:***c3d4".to_owned(),
+        }
+        .reason_code()
+        .as_str(),
+        "channel.feishu.event.duplicate"
+    );
+    assert_eq!(
+        FeishuCallbackHandlerDisposition::Rejected {
+            reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+            message: "signature rejected".to_owned(),
+        }
+        .reason_code()
+        .as_str(),
+        "channel.feishu.callback.signature_rejected"
+    );
+}
+
+#[test]
+fn feishu_callback_text_event_summary_is_redaction_safe() {
+    let now = OffsetDateTime::now_utc();
+    let event = FeishuCallbackNormalizedTextEvent {
+        event_id_summary: "evt:***a1b2".to_owned(),
+        message_id: "om_fixture_message".to_owned(),
+        chat_id: "oc_fixture_chat".to_owned(),
+        sender_id: "ou_fixture_sender".to_owned(),
+        tenant_key_summary: "tenant:***prod".to_owned(),
+        text: "please summarize the deployment notes".to_owned(),
+        event_timestamp: now,
+        payload_hash_summary:
+            "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_owned(),
+    };
+
+    assert!(event.validate().is_ok());
+
+    let mut unsafe_event = event;
+    unsafe_event.tenant_key_summary = "tenant_access_token=secret".to_owned();
+    assert!(unsafe_event.validate().is_err());
 }

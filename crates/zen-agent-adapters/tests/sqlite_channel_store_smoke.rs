@@ -7,7 +7,8 @@ use zen_agent_domain::{
     ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
     DeliveryAttempt, DeliveryAttemptState, EgressEvent, FeishuCallbackEventMode,
-    FeishuCallbackEvidence, FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuCallbackEvidence, FeishuCallbackReceipt, FeishuCallbackReceiptId,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
     FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
     SessionLifecycleState, SessionRecord,
 };
@@ -162,6 +163,24 @@ fn feishu_config(adapter_id: &str, now: OffsetDateTime) -> FeishuChannelConfig {
     }
 }
 
+fn feishu_callback_receipt(adapter_id: &str, now: OffsetDateTime) -> FeishuCallbackReceipt {
+    FeishuCallbackReceipt {
+        receipt_id: FeishuCallbackReceiptId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        event_id_dedupe_key:
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        message_id_dedupe_key:
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+        event_id_summary: "evt:***11111111".to_owned(),
+        message_id_summary: "msg:***22222222".to_owned(),
+        payload_hash_summary:
+            "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc".to_owned(),
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+        observed_at: now,
+    }
+}
+
 #[tokio::test]
 async fn sqlite_channel_store_persists_feishu_channel_config() -> Result<()> {
     let db_url = temp_sqlite_database_url("feishu-config");
@@ -313,6 +332,86 @@ async fn sqlite_channel_store_returns_latest_feishu_callback_evidence() -> Resul
         .expect("latest feishu callback evidence");
     assert_eq!(loaded.evidence_id, latest.evidence_id);
     assert_eq!(loaded.payload_hash_summary, "sha256:new");
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_receipt_persists_and_loads_by_event_dedupe_key() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-callback-receipt-event");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let receipt = store
+        .record_feishu_callback_receipt(feishu_callback_receipt("feishu.production", now))
+        .await?;
+
+    let loaded = store
+        .get_feishu_callback_receipt_by_event_dedupe_key(
+            "feishu.production",
+            &receipt.event_id_dedupe_key,
+        )
+        .await?
+        .expect("receipt by event dedupe key");
+
+    assert_eq!(loaded.receipt_id, receipt.receipt_id);
+    assert_eq!(loaded.event_id_summary, "evt:***11111111");
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_receipt_persists_and_loads_by_message_dedupe_key() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-callback-receipt-message");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let receipt = store
+        .record_feishu_callback_receipt(feishu_callback_receipt("feishu.production", now))
+        .await?;
+
+    let loaded = store
+        .get_feishu_callback_receipt_by_message_dedupe_key(
+            "feishu.production",
+            &receipt.message_id_dedupe_key,
+        )
+        .await?
+        .expect("receipt by message dedupe key");
+
+    assert_eq!(loaded.receipt_id, receipt.receipt_id);
+    assert_eq!(loaded.message_id_summary, "msg:***22222222");
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_receipt_unique_index_suppresses_duplicate_event() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-callback-receipt-duplicate");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let first = feishu_callback_receipt("feishu.production", now);
+    let mut duplicate = first.clone();
+    duplicate.receipt_id = FeishuCallbackReceiptId(Uuid::new_v4());
+    duplicate.message_id_dedupe_key =
+        "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_owned();
+
+    store.record_feishu_callback_receipt(first).await?;
+    assert!(store
+        .record_feishu_callback_receipt(duplicate)
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_receipt_stores_hashes_and_summaries_only() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-callback-receipt-redacted");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let receipt = store
+        .record_feishu_callback_receipt(feishu_callback_receipt("feishu.production", now))
+        .await?;
+
+    let serialized = serde_json::to_string(&receipt)?;
+    assert!(!serialized.contains("evt_fixture"));
+    assert!(!serialized.contains("om_fixture"));
+    assert!(!serialized.contains("verification_token"));
+    assert!(serialized.contains("sha256:"));
     Ok(())
 }
 

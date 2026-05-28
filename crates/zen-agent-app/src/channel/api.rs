@@ -43,3 +43,22 @@ pub struct ChannelBindingReviewRequest {
     pub reason: String,
     pub operator_id: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeishuCallbackIngressRequest {
+    pub adapter_id: String,
+    pub raw_body: Vec<u8>,
+    pub headers: zen_agent_ports::FeishuCallbackHeaders,
+    pub received_at: time::OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeishuCallbackIngressResult {
+    pub http_status_hint: u16,
+    pub response_json: String,
+    pub accepted: bool,
+    pub duplicate: bool,
+    pub reason_code: Option<String>,
+    pub ingress_diagnostic_id: Option<String>,
+    pub binding_state: Option<String>,
+}

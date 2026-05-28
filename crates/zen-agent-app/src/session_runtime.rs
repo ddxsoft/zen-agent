@@ -24,12 +24,13 @@ use zen_agent_domain::{
     ChatCompletionRequest, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
     DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind, FollowUpTask,
-    FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
-    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
+    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
+    LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
+    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
@@ -38,31 +39,31 @@ use zen_agent_domain::{
     RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
-    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
-    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
+    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
     ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
     ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort,
-    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
-    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
+    GatewayBindingStorePort, HookLifecycleObservationRequest, HookLifecycleObserverPort,
+    HookLifecycleReadinessQuery, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
@@ -100,13 +101,17 @@ use crate::{
         AutonomyLevelSnapshot, DelegationScopeSnapshot,
     },
     build_bootstrap_workspace,
-    channel::api::{ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult},
+    channel::api::{
+        ChannelBindingReviewRequest, ChannelIngressRequest, ChannelIngressResult,
+        FeishuCallbackIngressRequest, FeishuCallbackIngressResult,
+    },
     channel::snapshot::{
         ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
         ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
         ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
         ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
     },
+    channel::workflow::feishu_callback as feishu_callback_workflow,
     ecosystem::{
         build_local_ecosystem_snapshot, EcosystemSourceProjectionInput,
         EcosystemToolProjectionInput, LocalEcosystemBuildInput,
@@ -4762,6 +4767,38 @@ where
             ingress_diagnostic_id: Some(diagnostic.ingress_diagnostic_id.0.to_string()),
             duplicate_reason: None,
         })
+    }
+
+    pub async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> Result<FeishuChannelConfig> {
+        self.gateway_binding_store
+            .upsert_feishu_channel_config(config)
+            .await
+    }
+
+    pub async fn submit_feishu_callback_ingress<V>(
+        &self,
+        request: FeishuCallbackIngressRequest,
+        verifier: &V,
+    ) -> Result<FeishuCallbackIngressResult>
+    where
+        V: FeishuCallbackVerifierPort,
+    {
+        match feishu_callback_workflow::prepare_callback_ingress(
+            &self.gateway_binding_store,
+            request,
+            verifier,
+        )
+        .await?
+        {
+            feishu_callback_workflow::FeishuCallbackWorkflowStep::Complete(result) => Ok(result),
+            feishu_callback_workflow::FeishuCallbackWorkflowStep::SubmitIngress(request) => {
+                let ingress = self.submit_channel_ingress(request).await?;
+                Ok(feishu_callback_workflow::accepted_from_ingress(ingress))
+            }
+        }
     }
 
     pub async fn list_channel_identity_bindings(

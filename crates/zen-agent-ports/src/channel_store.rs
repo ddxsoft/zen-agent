@@ -5,7 +5,7 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEvidence,
+    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEvidence, FeishuCallbackReceipt,
     FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, SessionId,
 };
 
@@ -136,4 +136,18 @@ pub trait ChannelStorePort: Send + Sync {
         &self,
         adapter_id: &str,
     ) -> Result<Option<FeishuCallbackEvidence>>;
+    async fn record_feishu_callback_receipt(
+        &self,
+        receipt: FeishuCallbackReceipt,
+    ) -> Result<FeishuCallbackReceipt>;
+    async fn get_feishu_callback_receipt_by_event_dedupe_key(
+        &self,
+        adapter_id: &str,
+        event_id_dedupe_key: &str,
+    ) -> Result<Option<FeishuCallbackReceipt>>;
+    async fn get_feishu_callback_receipt_by_message_dedupe_key(
+        &self,
+        adapter_id: &str,
+        message_id_dedupe_key: &str,
+    ) -> Result<Option<FeishuCallbackReceipt>>;
 }

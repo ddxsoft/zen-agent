@@ -1,5 +1,18 @@
+use async_trait::async_trait;
+use time::OffsetDateTime;
+use uuid::Uuid;
 use zen_agent_app::{
     build_sqlite_backed_app_service, ChannelBindingReviewRequest, ChannelIngressRequest,
+    FeishuCallbackIngressRequest,
+};
+use zen_agent_domain::{
+    FeishuCallbackEventMode, FeishuCallbackEvidence, FeishuCallbackHandlerDisposition,
+    FeishuCallbackNormalizedTextEvent, FeishuCallbackReceipt, FeishuCallbackReceiptId,
+    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
+    FeishuChannelReasonCode,
+};
+use zen_agent_ports::{
+    FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult, FeishuCallbackVerifierPort,
 };
 
 #[tokio::test]
@@ -353,5 +366,289 @@ fn test_email_ingress(external_message_id: &str, text: &str) -> ChannelIngressRe
         cursor: None,
         received_at: None,
         skill_names: vec![],
+    }
+}
+
+#[tokio::test]
+async fn feishu_callback_challenge_does_not_create_ingress_or_prompt() -> anyhow::Result<()> {
+    let service = feishu_callback_ready_service().await?;
+    let result = service
+        .submit_feishu_callback_ingress(
+            feishu_callback_request(),
+            &FixtureFeishuVerifier::challenge("challenge-fixture"),
+        )
+        .await?;
+
+    assert_eq!(result.http_status_hint, 200);
+    assert_eq!(result.response_json, r#"{"challenge":"challenge-fixture"}"#);
+    assert!(!result.accepted);
+    assert!(service
+        .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+        .await?
+        .is_empty());
+    assert!(service.list_tasks().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_text_event_with_unknown_binding_enters_review_needed() -> anyhow::Result<()>
+{
+    let service = feishu_callback_ready_service().await?;
+    let result = service
+        .submit_feishu_callback_ingress(
+            feishu_callback_request(),
+            &FixtureFeishuVerifier::accepted_text("om_cb_review", "oc_cb_review", "ou_cb_review"),
+        )
+        .await?;
+
+    assert!(result.accepted);
+    assert_eq!(result.binding_state.as_deref(), Some("REVIEW_NEEDED"));
+    assert!(result.ingress_diagnostic_id.is_some());
+    assert_eq!(
+        service
+            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .await?[0]
+            .binding_state,
+        "REVIEW_NEEDED"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_text_event_with_approved_binding_hands_off_to_ingress(
+) -> anyhow::Result<()> {
+    let service = feishu_callback_ready_service().await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "ou_cb_active".to_owned(),
+            external_thread_id: "oc_cb_active".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approved callback binding".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+
+    let result = service
+        .submit_feishu_callback_ingress(
+            feishu_callback_request(),
+            &FixtureFeishuVerifier::accepted_text("om_cb_active", "oc_cb_active", "ou_cb_active"),
+        )
+        .await?;
+
+    assert!(result.accepted);
+    assert_eq!(result.binding_state.as_deref(), Some("ACTIVE"));
+    assert!(!result
+        .ingress_diagnostic_id
+        .as_deref()
+        .unwrap_or("")
+        .is_empty());
+    assert!(!service.list_tasks().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_duplicate_event_records_diagnostic_without_second_ingress(
+) -> anyhow::Result<()> {
+    let service = feishu_callback_ready_service().await?;
+    let verifier = FixtureFeishuVerifier::accepted_text("om_cb_dup", "oc_cb_dup", "ou_cb_dup");
+
+    let first = service
+        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .await?;
+    let second = service
+        .submit_feishu_callback_ingress(feishu_callback_request(), &verifier)
+        .await?;
+
+    assert!(first.accepted);
+    assert!(second.duplicate);
+    assert_eq!(
+        second.reason_code.as_deref(),
+        Some("channel.feishu.event.duplicate")
+    );
+    assert_eq!(
+        service
+            .list_channel_ingress_diagnostics(Some("feishu.default"), 10)
+            .await?
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_unsupported_message_records_skipped_diagnostic() -> anyhow::Result<()> {
+    let service = feishu_callback_ready_service().await?;
+    let result = service
+        .submit_feishu_callback_ingress(
+            feishu_callback_request(),
+            &FixtureFeishuVerifier::skipped("unsupported message type"),
+        )
+        .await?;
+
+    assert!(!result.accepted);
+    assert_eq!(
+        result.reason_code.as_deref(),
+        Some("channel.feishu.callback.invalid")
+    );
+    assert!(result.ingress_diagnostic_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_callback_workflow_does_not_queue_or_send_delivery() -> anyhow::Result<()> {
+    let service = feishu_callback_ready_service().await?;
+    service
+        .submit_feishu_callback_ingress(
+            feishu_callback_request(),
+            &FixtureFeishuVerifier::accepted_text(
+                "om_cb_delivery",
+                "oc_cb_delivery",
+                "ou_cb_delivery",
+            ),
+        )
+        .await?;
+
+    assert!(service.list_channel_delivery_attempts(10).await?.is_empty());
+    Ok(())
+}
+
+async fn feishu_callback_ready_service(
+) -> anyhow::Result<zen_agent_app::SqliteSessionRuntimeAppService> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .upsert_feishu_channel_config(feishu_config("feishu.default"))
+        .await?;
+    Ok(service)
+}
+
+fn feishu_callback_request() -> FeishuCallbackIngressRequest {
+    FeishuCallbackIngressRequest {
+        adapter_id: "feishu.default".to_owned(),
+        raw_body: br#"{"redacted":"fixture"}"#.to_vec(),
+        headers: Default::default(),
+        received_at: OffsetDateTime::now_utc(),
+    }
+}
+
+fn feishu_config(adapter_id: &str) -> FeishuChannelConfig {
+    let now = OffsetDateTime::now_utc();
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:***prod".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: None,
+        encrypted_callback_enabled: false,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: false,
+        network_egress_policy_ref: None,
+        trust_policy_ref: None,
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+#[derive(Clone)]
+struct FixtureFeishuVerifier {
+    disposition: FeishuCallbackHandlerDisposition,
+    receipt: Option<FeishuCallbackReceipt>,
+}
+
+impl FixtureFeishuVerifier {
+    fn challenge(challenge: &str) -> Self {
+        Self {
+            disposition: FeishuCallbackHandlerDisposition::Challenge {
+                challenge: challenge.to_owned(),
+            },
+            receipt: None,
+        }
+    }
+
+    fn accepted_text(message_id: &str, chat_id: &str, sender_id: &str) -> Self {
+        let receipt = FeishuCallbackReceipt {
+            receipt_id: FeishuCallbackReceiptId(Uuid::new_v4()),
+            adapter_id: "feishu.default".to_owned(),
+            event_id_dedupe_key:
+                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            message_id_dedupe_key: format!(
+                "sha256:{:0>64}",
+                message_id
+                    .bytes()
+                    .fold(0_u64, |acc, byte| acc + byte as u64)
+            ),
+            event_id_summary: "evt:***fixture".to_owned(),
+            message_id_summary: "msg:***fixture".to_owned(),
+            payload_hash_summary:
+                "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+            reason_code: FeishuChannelReasonCode::ConfigReady,
+            redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+            observed_at: OffsetDateTime::now_utc(),
+        };
+        Self {
+            disposition: FeishuCallbackHandlerDisposition::AcceptedText(
+                FeishuCallbackNormalizedTextEvent {
+                    event_id_summary: receipt.event_id_summary.clone(),
+                    message_id: message_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    sender_id: sender_id.to_owned(),
+                    tenant_key_summary: "tenant:***fixture".to_owned(),
+                    text: "hello from callback".to_owned(),
+                    event_timestamp: OffsetDateTime::now_utc(),
+                    payload_hash_summary: receipt.payload_hash_summary.clone(),
+                },
+            ),
+            receipt: Some(receipt),
+        }
+    }
+
+    fn skipped(message: &str) -> Self {
+        Self {
+            disposition: FeishuCallbackHandlerDisposition::Skipped {
+                reason_code: FeishuChannelReasonCode::CallbackInvalid,
+                message: message.to_owned(),
+            },
+            receipt: None,
+        }
+    }
+}
+
+#[async_trait]
+impl FeishuCallbackVerifierPort for FixtureFeishuVerifier {
+    async fn verify_and_normalize(
+        &self,
+        request: FeishuCallbackVerificationRequest,
+    ) -> anyhow::Result<FeishuCallbackVerificationResult> {
+        Ok(FeishuCallbackVerificationResult {
+            disposition: self.disposition.clone(),
+            evidence: FeishuCallbackEvidence {
+                evidence_id: Uuid::new_v4().to_string(),
+                adapter_id: request.adapter_id,
+                state: FeishuChannelReadinessState::Ready,
+                reason_code: self.disposition.reason_code(),
+                event_id_summary: "evt:***fixture".to_owned(),
+                payload_hash_summary:
+                    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                        .to_owned(),
+                redaction_marker: "redacted:feishu-callback:v1".to_owned(),
+                message: Some("fixture callback".to_owned()),
+                observed_at: request.received_at,
+            },
+            receipt: self.receipt.clone(),
+        })
     }
 }

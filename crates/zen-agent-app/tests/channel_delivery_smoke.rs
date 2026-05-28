@@ -9,6 +9,36 @@ use zen_agent_app::{
 };
 use zen_agent_ports::StewardshipStorePort;
 
+#[test]
+fn feishu_callback_m2_does_not_enable_transport_send() {
+    let callback_adapter = include_str!("../../zen-agent-adapters/src/channels/feishu_callback.rs");
+    assert!(!callback_adapter.contains("/open-apis/im/v1/messages"));
+    assert!(!callback_adapter.contains("send_message"));
+}
+
+#[test]
+fn feishu_callback_m2_does_not_exchange_tenant_access_token() {
+    let callback_adapter = include_str!("../../zen-agent-adapters/src/channels/feishu_callback.rs");
+    let service_http = include_str!("../../../bins/zen-agent-service/src/http.rs");
+    assert!(!callback_adapter.contains("tenant_access_token"));
+    assert!(!service_http.contains("tenant_access_token"));
+}
+
+#[test]
+fn feishu_callback_m2_does_not_enqueue_delivery_attempt() {
+    let workflow = include_str!("../src/channel/workflow/feishu_callback.rs");
+    assert!(!workflow.contains("enqueue_delivery_attempt"));
+    assert!(!workflow.contains("create_delivery_attempt"));
+}
+
+#[test]
+fn feishu_callback_m2_does_not_mutate_scheduler_state() {
+    let workflow = include_str!("../src/channel/workflow/feishu_callback.rs");
+    assert!(!workflow.contains("upsert_watch_trigger"));
+    assert!(!workflow.contains("upsert_schedule"));
+    assert!(!workflow.contains("execute_scheduled"));
+}
+
 #[tokio::test]
 async fn channel_delivery_outbox_records_queued_attempt_without_changing_task_truth(
 ) -> anyhow::Result<()> {

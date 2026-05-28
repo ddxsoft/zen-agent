@@ -13,6 +13,7 @@ mod ecosystem;
 mod executable_lifecycle_store;
 mod extension_catalog;
 mod external_source_trust_store;
+mod feishu_callback;
 mod gateway_binding_store;
 mod hook_registry;
 mod learning_store;
@@ -70,6 +71,10 @@ pub use extension_catalog::{
 };
 pub use external_source_trust_store::{
     ExternalSourceTrustPolicyQuery, ExternalSourceTrustPolicyStorePort,
+};
+pub use feishu_callback::{
+    FeishuCallbackHeaders, FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
+    FeishuCallbackVerifierPort,
 };
 pub use gateway_binding_store::GatewayBindingStorePort;
 pub use hook_registry::{

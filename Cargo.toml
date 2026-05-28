@@ -20,6 +20,9 @@ version = "0.1.0"
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
 prost = "0.13"

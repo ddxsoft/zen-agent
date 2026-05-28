@@ -19,7 +19,10 @@ use zen_agent_ports::WorkspacePort;
 mod sqlite;
 
 pub struct InMemoryWorkspacePort;
-pub use channels::{EmailChannelAdapter, FeishuChannelAdapter};
+pub use channels::{
+    EmailChannelAdapter, FeishuCallbackSecretResolverPort, FeishuCallbackVerifier,
+    FeishuChannelAdapter, StaticFeishuCallbackSecretResolver,
+};
 pub use compatibility::StaticCompatibilityCatalog;
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
 pub use extensions::{
