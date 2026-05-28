@@ -2317,7 +2317,7 @@ pub fn render_channel_status_with_feishu_check_for_test(
     channels: &[ChannelSnapshot],
     latest_feishu_check: Option<&FeishuCheckSnapshot>,
 ) -> String {
-    let backend = TestBackend::new(120, 12);
+    let backend = TestBackend::new(240, 12);
     let mut terminal = Terminal::new(backend).expect("test backend");
     let mut lines = channels
         .iter()
@@ -2366,7 +2366,7 @@ pub fn render_channel_status_with_feishu_check_for_test(
 }
 
 pub fn render_feishu_check_for_test(snapshot: &FeishuCheckSnapshot) -> String {
-    let backend = TestBackend::new(160, 14);
+    let backend = TestBackend::new(400, 14);
     let mut terminal = Terminal::new(backend).expect("test backend");
     let message = snapshot.message.clone().unwrap_or_default();
     let body = format!(
