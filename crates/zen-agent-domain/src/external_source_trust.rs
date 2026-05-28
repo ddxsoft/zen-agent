@@ -287,7 +287,8 @@ impl ExternalSourceTrustPolicy {
                 "registry trust policy must not allow local process execution"
             ));
         }
-        if registry_source && self.diagnostics_visibility == SourceDiagnosticsVisibility::FullMetadata
+        if registry_source
+            && self.diagnostics_visibility == SourceDiagnosticsVisibility::FullMetadata
         {
             return Err(anyhow!(
                 "registry trust policy must use hidden or redacted diagnostics"
@@ -300,10 +301,55 @@ impl ExternalSourceTrustPolicy {
                 "registry trust policy must use explicit approval posture"
             ));
         }
+        let channel_http_transport = self.source_kind == ExternalSourceKind::Channel
+            && self.allowed_transports.contains(&SourceTransport::Http);
+        if channel_http_transport && !self.allow_network_egress {
+            return Err(anyhow!(
+                "channel HTTP trust policy requires explicit network egress"
+            ));
+        }
+        if channel_http_transport
+            && !self
+                .allowed_credential_scopes
+                .iter()
+                .any(|scope| *scope == CredentialScope::Channel)
+        {
+            return Err(anyhow!(
+                "channel HTTP trust policy requires channel credential scope"
+            ));
+        }
+        if self.source_kind == ExternalSourceKind::Channel
+            && self.diagnostics_visibility == SourceDiagnosticsVisibility::FullMetadata
+        {
+            return Err(anyhow!(
+                "channel trust policy must use hidden or redacted diagnostics"
+            ));
+        }
+        if self.source_kind == ExternalSourceKind::Channel
+            && self
+                .redaction_policy_ref
+                .as_deref()
+                .is_some_and(looks_like_raw_secret_summary)
+        {
+            return Err(anyhow!(
+                "channel trust policy redaction summary must not contain raw secret material"
+            ));
+        }
         Ok(())
     }
 
     pub fn allows_credential_scope(&self, scope: CredentialScope) -> bool {
         self.allowed_credential_scopes.contains(&scope)
     }
+}
+
+fn looks_like_raw_secret_summary(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("sk-live")
+        || lower.contains("app_secret")
+        || lower.contains("verification_token")
+        || lower.contains("encrypt_key")
+        || lower.contains("token=")
+        || lower.contains("secret=")
+        || lower.contains("key=")
 }

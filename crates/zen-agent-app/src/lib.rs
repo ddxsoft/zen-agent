@@ -75,7 +75,8 @@ pub use channel::snapshot::{
     ChannelBindingDecisionSnapshot, ChannelDeliveryAttemptSnapshot, ChannelDeliveryTickResult,
     ChannelIdentityBindingSnapshot, ChannelIngressDiagnosticSnapshot,
     ChannelPromptEvidenceSnapshot, ChannelSnapshot, ChannelThreadBindingSnapshot,
-    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, QueuedChannelDeliverySnapshot,
+    ChannelTransportPollSnapshot, ChannelTransportTestSnapshot, FeishuProductionConfigSnapshot,
+    QueuedChannelDeliverySnapshot,
 };
 pub use compatibility::{
     CompatibilityAppService, CompatibilityEntrySnapshot, CompatibilityMatrixSnapshot,
@@ -124,6 +125,7 @@ pub use readiness::workflow::{
     build_coder_mutation_tools_readiness_check as build_coder_mutation_tools_readiness_check_for_test,
     build_credential_readiness_check as build_credential_readiness_check_for_test,
     build_external_source_trust_readiness_check as build_external_source_trust_readiness_check_for_test,
+    build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
     build_invalid_mcp_server_static_readiness_input as build_invalid_mcp_server_static_readiness_input_for_test,
     build_local_executable_sources_readiness_check as build_local_executable_sources_readiness_check_for_test,
@@ -145,7 +147,7 @@ pub use readiness::workflow::{
     readiness_check as readiness_check_for_test, BasicReadinessInput,
     CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
-    ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
+    ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
     LocalExecutableSourceReadinessInput, LocalExecutableSourcesReadinessInput,
     McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
     McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,

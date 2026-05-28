@@ -44,6 +44,26 @@ pub struct ChannelSnapshot {
     pub capabilities: Vec<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeishuProductionConfigSnapshot {
+    pub adapter_id: String,
+    pub config_present: bool,
+    pub event_mode: Option<String>,
+    pub enabled_event_types: Vec<String>,
+    pub allowed_chat_types: Vec<String>,
+    pub callback_public_url_summary: Option<String>,
+    pub base_url_host_summary: Option<String>,
+    pub credential_refs_present: bool,
+    pub encrypted_callback_enabled: bool,
+    pub network_egress_policy_ref: Option<String>,
+    pub trust_policy_ref: Option<String>,
+    pub outbound_text_enabled: bool,
+    pub latest_channel_check_reason_code: Option<String>,
+    pub latest_callback_reason_code: Option<String>,
+    pub readiness_state: String,
+    pub reason_codes: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelThreadBindingSnapshot {
     pub thread_binding_id: String,

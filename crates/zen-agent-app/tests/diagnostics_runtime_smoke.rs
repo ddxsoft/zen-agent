@@ -14,11 +14,13 @@ use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
     CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, HookActionKind, HookDefinition, HookDryRunMode, HookId,
-    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ModelMessage,
-    SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
-    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
-    ToolPermissionLevel, TrustApprovalRequirement,
+    ExternalSourceTrustReadinessState, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind, HookDefinition,
+    HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind, HookState,
+    HookTrustState, ModelMessage, SecretInjectionMode, SessionId, SessionLifecycleState,
+    SessionRecord, SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy,
+    TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
@@ -4776,6 +4778,141 @@ fn provider_profile_anthropic_readiness_metadata_renders_without_side_effects() 
         .contains("\"endpoint_posture\":\"default_host\""));
     assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
     assert!(!check.evidence_json.contains("sk-ant-live-secret"));
+}
+
+fn feishu_readiness_config(adapter_id: &str) -> FeishuChannelConfig {
+    let now = OffsetDateTime::now_utc();
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential.channel.feishu.app_secret".to_owned(),
+        verification_token_ref: "credential.channel.feishu.verification_token".to_owned(),
+        encrypt_key_ref: Some("credential.channel.feishu.encrypt_key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust.channel.feishu.egress".to_owned()),
+        trust_policy_ref: Some("trust.channel.feishu.source".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+fn feishu_readiness_input(
+    config: Option<FeishuChannelConfig>,
+) -> zen_agent_app::FeishuChannelReadinessInput {
+    zen_agent_app::FeishuChannelReadinessInput {
+        channel_kind: "FEISHU".to_owned(),
+        adapter_id: "feishu.production".to_owned(),
+        config,
+        credential_refs_present: true,
+        callback_url_valid: true,
+        encryption_posture_valid: true,
+        network_egress_allowed: true,
+        trust_policy_state: Some("trusted".to_owned()),
+        latest_channel_check_evidence: Some(FeishuChannelCheckEvidence {
+            evidence_id: Uuid::new_v4().to_string(),
+            adapter_id: "feishu.production".to_owned(),
+            state: FeishuChannelReadinessState::Ready,
+            reason_code: FeishuChannelReasonCode::ConfigReady,
+            endpoint_host_summary: "open.feishu.cn".to_owned(),
+            credential_ref_summary: vec!["app_secret_ref:present".to_owned()],
+            trust_posture: "trusted".to_owned(),
+            network_egress_posture: "allowed".to_owned(),
+            redaction_marker: "secret_redacted".to_owned(),
+            message: Some("refs present".to_owned()),
+            checked_at: OffsetDateTime::now_utc(),
+        }),
+        latest_callback_evidence: Some(FeishuCallbackEvidence {
+            evidence_id: Uuid::new_v4().to_string(),
+            adapter_id: "feishu.production".to_owned(),
+            state: FeishuChannelReadinessState::Ready,
+            reason_code: FeishuChannelReasonCode::ConfigReady,
+            event_id_summary: "evt_***".to_owned(),
+            payload_hash_summary: "sha256:abc".to_owned(),
+            redaction_marker: "secret_redacted".to_owned(),
+            message: Some("callback posture ready".to_owned()),
+            observed_at: OffsetDateTime::now_utc(),
+        }),
+    }
+}
+
+#[test]
+fn feishu_readiness_blocks_missing_config() {
+    let check =
+        zen_agent_app::build_feishu_channel_readiness_check_for_test(feishu_readiness_input(None));
+
+    assert_eq!(check.check_id, "channel.feishu.production_config");
+    assert_eq!(check.category, "channel");
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "channel.feishu.config.missing");
+    assert!(check.evidence_json.contains("\"config_present\":false"));
+}
+
+#[test]
+fn feishu_readiness_blocks_missing_credential_refs() {
+    let mut config = feishu_readiness_config("feishu.production");
+    config.app_secret_ref.clear();
+    let mut input = feishu_readiness_input(Some(config));
+    input.credential_refs_present = false;
+
+    let check = zen_agent_app::build_feishu_channel_readiness_check_for_test(input);
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "channel.feishu.credential.missing");
+}
+
+#[test]
+fn feishu_readiness_blocks_invalid_callback_summary() {
+    let mut config = feishu_readiness_config("feishu.production");
+    config.callback_public_url_summary =
+        "https://agent.example.com/feishu/callback?token=sk-live-secret".to_owned();
+    let mut input = feishu_readiness_input(Some(config));
+    input.callback_url_valid = false;
+
+    let check = zen_agent_app::build_feishu_channel_readiness_check_for_test(input);
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "channel.feishu.callback.invalid");
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+    assert!(!check.evidence_json.contains("token="));
+}
+
+#[test]
+fn feishu_readiness_marks_config_ready_when_required_posture_is_present() {
+    let check = zen_agent_app::build_feishu_channel_readiness_check_for_test(
+        feishu_readiness_input(Some(feishu_readiness_config("feishu.production"))),
+    );
+
+    assert_eq!(check.state, "ready");
+    assert_eq!(check.reason_code, "channel.feishu.config.ready");
+    assert!(check
+        .evidence_json
+        .contains("\"outbound_text_enabled\":true"));
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+}
+
+#[test]
+fn feishu_readiness_evidence_is_redacted() {
+    let mut config = feishu_readiness_config("feishu.production");
+    config.app_secret_ref = "credential.channel.feishu.app_secret".to_owned();
+    let check = zen_agent_app::build_feishu_channel_readiness_check_for_test(
+        feishu_readiness_input(Some(config)),
+    );
+
+    assert!(check.evidence_json.contains("credential_refs_present"));
+    assert!(!check.evidence_json.contains("sk-live-secret"));
+    assert!(!check.evidence_json.contains("verification_token="));
+    assert!(!check.evidence_json.contains("encrypt_key="));
 }
 
 struct DiagnosticsSkillPackageFixture {

@@ -6,7 +6,9 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
     ChannelIdentityBinding, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    DeliveryAttempt, DeliveryAttemptState, EgressEvent, IngressEvent, SessionId,
+    DeliveryAttempt, DeliveryAttemptState, EgressEvent, FeishuCallbackEventMode,
+    FeishuCallbackEvidence, FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
     SessionLifecycleState, SessionRecord,
 };
 use zen_agent_ports::{ChannelStorePort, SessionStorePort};
@@ -132,6 +134,186 @@ fn temp_sqlite_database_url(name: &str) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("zen-agent-{name}-{}.sqlite3", uuid::Uuid::new_v4()));
     format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+}
+
+fn feishu_config(adapter_id: &str, now: OffsetDateTime) -> FeishuChannelConfig {
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: adapter_id.to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: Some("credential://channel/feishu/encrypt-key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust://egress/feishu".to_owned()),
+        trust_policy_ref: Some("trust://source/feishu".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_persists_feishu_channel_config() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-config");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let saved = store
+        .upsert_feishu_channel_config(feishu_config("feishu.production", now))
+        .await?;
+    let loaded = store
+        .get_feishu_channel_config_by_adapter_id("feishu.production")
+        .await?
+        .expect("feishu config should be persisted");
+
+    assert_eq!(saved.config_id, loaded.config_id);
+    assert_eq!(loaded.adapter_id, "feishu.production");
+    assert_eq!(loaded.enabled_event_types, vec!["im.message.receive_v1"]);
+    assert_eq!(loaded.allowed_chat_types, vec!["group"]);
+    assert_eq!(loaded.reason_code.as_str(), "channel.feishu.config.ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_updates_feishu_channel_config_by_adapter_id() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-config-update");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    store
+        .upsert_feishu_channel_config(feishu_config("feishu.production", now))
+        .await?;
+    let mut updated = feishu_config("feishu.production", now + time::Duration::seconds(1));
+    updated.config_id = FeishuChannelConfigId(Uuid::new_v4());
+    updated.outbound_text_enabled = false;
+    updated.allowed_chat_types = vec!["p2p".to_owned()];
+    store.upsert_feishu_channel_config(updated.clone()).await?;
+
+    let loaded = store
+        .get_feishu_channel_config_by_adapter_id("feishu.production")
+        .await?
+        .expect("updated feishu config");
+    assert_eq!(loaded.config_id, updated.config_id);
+    assert!(!loaded.outbound_text_enabled);
+    assert_eq!(loaded.allowed_chat_types, vec!["p2p"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_preserves_existing_feishu_channels_without_config() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-channel-without-config");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let channel = store
+        .upsert_channel(Channel::new(
+            ChannelId(Uuid::new_v4()),
+            ChannelKind::Feishu,
+            "feishu.legacy",
+            ChannelRiskClass::TeamCollaboration,
+            vec![ChannelCapability::InboundText],
+            now,
+        ))
+        .await?;
+
+    assert!(store
+        .get_channel_by_adapter_id("feishu.legacy")
+        .await?
+        .is_some());
+    assert!(store
+        .get_feishu_channel_config_by_adapter_id(&channel.adapter_id)
+        .await?
+        .is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_returns_latest_feishu_check_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-check-evidence");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let old = FeishuChannelCheckEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        adapter_id: "feishu.production".to_owned(),
+        state: FeishuChannelReadinessState::Blocked,
+        reason_code: FeishuChannelReasonCode::CredentialMissing,
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec!["app_secret_ref:missing".to_owned()],
+        trust_posture: "allowed".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        message: Some("missing credential ref".to_owned()),
+        checked_at: now,
+    };
+    let latest = FeishuChannelCheckEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        checked_at: now + time::Duration::seconds(1),
+        state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        message: Some("ready".to_owned()),
+        ..old.clone()
+    };
+    store.record_feishu_channel_check_evidence(old).await?;
+    store
+        .record_feishu_channel_check_evidence(latest.clone())
+        .await?;
+
+    let loaded = store
+        .get_latest_feishu_channel_check_evidence("feishu.production")
+        .await?
+        .expect("latest feishu check evidence");
+    assert_eq!(loaded.evidence_id, latest.evidence_id);
+    assert_eq!(loaded.reason_code, FeishuChannelReasonCode::ConfigReady);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_channel_store_returns_latest_feishu_callback_evidence() -> Result<()> {
+    let db_url = temp_sqlite_database_url("feishu-callback-evidence");
+    let now = OffsetDateTime::now_utc();
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+
+    let old = FeishuCallbackEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        adapter_id: "feishu.production".to_owned(),
+        state: FeishuChannelReadinessState::Blocked,
+        reason_code: FeishuChannelReasonCode::CallbackInvalid,
+        event_id_summary: "evt_***old".to_owned(),
+        payload_hash_summary: "sha256:old".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        message: Some("invalid callback".to_owned()),
+        observed_at: now,
+    };
+    let latest = FeishuCallbackEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        observed_at: now + time::Duration::seconds(1),
+        reason_code: FeishuChannelReasonCode::CallbackSignatureRejected,
+        payload_hash_summary: "sha256:new".to_owned(),
+        ..old.clone()
+    };
+    store.record_feishu_callback_evidence(old).await?;
+    store
+        .record_feishu_callback_evidence(latest.clone())
+        .await?;
+
+    let loaded = store
+        .get_latest_feishu_callback_evidence("feishu.production")
+        .await?
+        .expect("latest feishu callback evidence");
+    assert_eq!(loaded.evidence_id, latest.evidence_id);
+    assert_eq!(loaded.payload_hash_summary, "sha256:new");
+    Ok(())
 }
 
 #[tokio::test]

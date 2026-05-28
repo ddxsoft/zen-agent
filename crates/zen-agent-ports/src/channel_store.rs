@@ -5,7 +5,8 @@ use zen_agent_domain::{
     Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelId, ChannelIdentityBinding,
     ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
     ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt,
-    DeliveryAttemptId, EgressEvent, EgressEventId, IngressEvent, SessionId,
+    DeliveryAttemptId, EgressEvent, EgressEventId, FeishuCallbackEvidence,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, IngressEvent, SessionId,
 };
 
 #[async_trait]
@@ -111,4 +112,28 @@ pub trait ChannelStorePort: Send + Sync {
         channel_id: Option<&ChannelId>,
         limit: usize,
     ) -> Result<Vec<ChannelBindingDecision>>;
+    async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> Result<FeishuChannelConfig>;
+    async fn get_feishu_channel_config_by_adapter_id(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuChannelConfig>>;
+    async fn record_feishu_channel_check_evidence(
+        &self,
+        evidence: FeishuChannelCheckEvidence,
+    ) -> Result<FeishuChannelCheckEvidence>;
+    async fn get_latest_feishu_channel_check_evidence(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuChannelCheckEvidence>>;
+    async fn record_feishu_callback_evidence(
+        &self,
+        evidence: FeishuCallbackEvidence,
+    ) -> Result<FeishuCallbackEvidence>;
+    async fn get_latest_feishu_callback_evidence(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuCallbackEvidence>>;
 }

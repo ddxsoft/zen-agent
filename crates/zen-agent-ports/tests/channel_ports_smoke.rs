@@ -6,7 +6,9 @@ use zen_agent_domain::{
     ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
     ChannelIngressDiagnostic, ChannelKind, ChannelRiskClass, ChannelThreadBinding,
     ChannelThreadBindingId, ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId,
-    EgressEvent, EgressEventId, IngressEvent, SessionId,
+    EgressEvent, EgressEventId, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, SessionId,
 };
 use zen_agent_ports::{
     ChannelAdapterPort, ChannelAdapterTestResult, ChannelStorePort, ChannelTransportPort,
@@ -293,6 +295,42 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         ) -> anyhow::Result<Vec<ChannelIngressDiagnostic>> {
             Ok(vec![])
         }
+        async fn upsert_feishu_channel_config(
+            &self,
+            config: FeishuChannelConfig,
+        ) -> anyhow::Result<FeishuChannelConfig> {
+            Ok(config)
+        }
+        async fn get_feishu_channel_config_by_adapter_id(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuChannelConfig>> {
+            Ok(None)
+        }
+        async fn record_feishu_channel_check_evidence(
+            &self,
+            evidence: FeishuChannelCheckEvidence,
+        ) -> anyhow::Result<FeishuChannelCheckEvidence> {
+            Ok(evidence)
+        }
+        async fn get_latest_feishu_channel_check_evidence(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuChannelCheckEvidence>> {
+            Ok(None)
+        }
+        async fn record_feishu_callback_evidence(
+            &self,
+            evidence: FeishuCallbackEvidence,
+        ) -> anyhow::Result<FeishuCallbackEvidence> {
+            Ok(evidence)
+        }
+        async fn get_latest_feishu_callback_evidence(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackEvidence>> {
+            Ok(None)
+        }
     }
     assert_store_port::<PlaceholderStore>();
 
@@ -305,5 +343,303 @@ async fn channel_ports_define_store_and_adapter_contracts() -> anyhow::Result<()
         OffsetDateTime::now_utc(),
     );
     assert_eq!(channel.kind.as_str(), "EMAIL");
+    Ok(())
+}
+
+#[tokio::test]
+async fn feishu_channel_store_port_exposes_config_and_evidence_contracts() -> anyhow::Result<()> {
+    fn assert_store_port<T: ChannelStorePort>() {}
+
+    #[derive(Clone, Default)]
+    struct PlaceholderStore;
+
+    #[async_trait]
+    impl ChannelStorePort for PlaceholderStore {
+        async fn upsert_channel(&self, channel: Channel) -> anyhow::Result<Channel> {
+            Ok(channel)
+        }
+        async fn get_channel(&self, _channel_id: &ChannelId) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
+        async fn get_channel_by_adapter_id(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
+        async fn list_channels(&self) -> anyhow::Result<Vec<Channel>> {
+            Ok(vec![])
+        }
+        async fn set_channel_enabled(
+            &self,
+            _channel_id: &ChannelId,
+            _enabled: bool,
+        ) -> anyhow::Result<Option<Channel>> {
+            Ok(None)
+        }
+        async fn upsert_identity_binding(
+            &self,
+            binding: ChannelIdentityBinding,
+        ) -> anyhow::Result<ChannelIdentityBinding> {
+            Ok(binding)
+        }
+        async fn reset_identity_binding(
+            &self,
+            _binding_id: &ChannelIdentityBindingId,
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
+            Ok(None)
+        }
+        async fn get_identity_binding(
+            &self,
+            _channel_id: &ChannelId,
+            _external_user_id: &str,
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
+            Ok(None)
+        }
+        async fn update_identity_binding_state(
+            &self,
+            _binding_id: &ChannelIdentityBindingId,
+            _state: ChannelIdentityBindingState,
+        ) -> anyhow::Result<Option<ChannelIdentityBinding>> {
+            Ok(None)
+        }
+        async fn upsert_thread_binding(
+            &self,
+            binding: ChannelThreadBinding,
+        ) -> anyhow::Result<ChannelThreadBinding> {
+            Ok(binding)
+        }
+        async fn get_thread_binding(
+            &self,
+            _channel_id: &ChannelId,
+            _external_thread_id: &str,
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
+            Ok(None)
+        }
+        async fn list_thread_bindings(
+            &self,
+            _channel_id: Option<&ChannelId>,
+        ) -> anyhow::Result<Vec<ChannelThreadBinding>> {
+            Ok(vec![])
+        }
+        async fn update_thread_binding_state(
+            &self,
+            _binding_id: &ChannelThreadBindingId,
+            _state: ChannelThreadBindingState,
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
+            Ok(None)
+        }
+        async fn rebind_thread(
+            &self,
+            _binding_id: &ChannelThreadBindingId,
+            _session_id: SessionId,
+            _workspace_id: String,
+        ) -> anyhow::Result<Option<ChannelThreadBinding>> {
+            Ok(None)
+        }
+        async fn record_ingress_event(&self, event: IngressEvent) -> anyhow::Result<IngressEvent> {
+            Ok(event)
+        }
+        async fn get_ingress_event_by_external_message_id(
+            &self,
+            _channel_id: &ChannelId,
+            _external_message_id: &str,
+        ) -> anyhow::Result<Option<IngressEvent>> {
+            Ok(None)
+        }
+        async fn record_ingress_diagnostic(
+            &self,
+            diagnostic: ChannelIngressDiagnostic,
+        ) -> anyhow::Result<ChannelIngressDiagnostic> {
+            Ok(diagnostic)
+        }
+        async fn get_latest_ingress_diagnostic(
+            &self,
+            _channel_id: &ChannelId,
+            _external_message_id: &str,
+        ) -> anyhow::Result<Option<ChannelIngressDiagnostic>> {
+            Ok(None)
+        }
+        async fn list_ingress_diagnostics(
+            &self,
+            _channel_id: Option<&ChannelId>,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<ChannelIngressDiagnostic>> {
+            Ok(vec![])
+        }
+        async fn record_egress_event(&self, event: EgressEvent) -> anyhow::Result<EgressEvent> {
+            Ok(event)
+        }
+        async fn get_egress_event(
+            &self,
+            _egress_event_id: &EgressEventId,
+        ) -> anyhow::Result<Option<EgressEvent>> {
+            Ok(None)
+        }
+        async fn enqueue_delivery_attempt(
+            &self,
+            attempt: DeliveryAttempt,
+        ) -> anyhow::Result<DeliveryAttempt> {
+            Ok(attempt)
+        }
+        async fn get_delivery_attempt(
+            &self,
+            _attempt_id: &DeliveryAttemptId,
+        ) -> anyhow::Result<Option<DeliveryAttempt>> {
+            Ok(None)
+        }
+        async fn update_delivery_attempt(
+            &self,
+            attempt: DeliveryAttempt,
+        ) -> anyhow::Result<DeliveryAttempt> {
+            Ok(attempt)
+        }
+        async fn list_delivery_attempts(
+            &self,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<DeliveryAttempt>> {
+            Ok(vec![])
+        }
+        async fn list_due_delivery_attempts(
+            &self,
+            _now: OffsetDateTime,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<DeliveryAttempt>> {
+            Ok(vec![])
+        }
+        async fn record_binding_decision(
+            &self,
+            decision: ChannelBindingDecision,
+        ) -> anyhow::Result<ChannelBindingDecision> {
+            Ok(decision)
+        }
+        async fn get_binding_decision(
+            &self,
+            _decision_id: &ChannelBindingDecisionId,
+        ) -> anyhow::Result<Option<ChannelBindingDecision>> {
+            Ok(None)
+        }
+        async fn list_binding_decisions(
+            &self,
+            _channel_id: Option<&ChannelId>,
+            _limit: usize,
+        ) -> anyhow::Result<Vec<ChannelBindingDecision>> {
+            Ok(vec![])
+        }
+        async fn upsert_feishu_channel_config(
+            &self,
+            config: FeishuChannelConfig,
+        ) -> anyhow::Result<FeishuChannelConfig> {
+            Ok(config)
+        }
+        async fn get_feishu_channel_config_by_adapter_id(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuChannelConfig>> {
+            Ok(None)
+        }
+        async fn record_feishu_channel_check_evidence(
+            &self,
+            evidence: FeishuChannelCheckEvidence,
+        ) -> anyhow::Result<FeishuChannelCheckEvidence> {
+            Ok(evidence)
+        }
+        async fn get_latest_feishu_channel_check_evidence(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuChannelCheckEvidence>> {
+            Ok(None)
+        }
+        async fn record_feishu_callback_evidence(
+            &self,
+            evidence: FeishuCallbackEvidence,
+        ) -> anyhow::Result<FeishuCallbackEvidence> {
+            Ok(evidence)
+        }
+        async fn get_latest_feishu_callback_evidence(
+            &self,
+            _adapter_id: &str,
+        ) -> anyhow::Result<Option<FeishuCallbackEvidence>> {
+            Ok(None)
+        }
+    }
+
+    assert_store_port::<PlaceholderStore>();
+
+    let now = OffsetDateTime::now_utc();
+    let config = FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: "feishu.production".to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: Some("credential://channel/feishu/encrypt-key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust://egress/feishu".to_owned()),
+        trust_policy_ref: Some("trust://source/feishu".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let check = FeishuChannelCheckEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        adapter_id: config.adapter_id.clone(),
+        state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        endpoint_host_summary: "open.feishu.cn".to_owned(),
+        credential_ref_summary: vec![
+            "app_secret_ref:present".to_owned(),
+            "verification_token_ref:present".to_owned(),
+        ],
+        trust_posture: "allowed".to_owned(),
+        network_egress_posture: "allowed".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        message: Some("production config refs present".to_owned()),
+        checked_at: now,
+    };
+    let callback = FeishuCallbackEvidence {
+        evidence_id: Uuid::new_v4().to_string(),
+        adapter_id: config.adapter_id.clone(),
+        state: FeishuChannelReadinessState::Blocked,
+        reason_code: FeishuChannelReasonCode::CallbackInvalid,
+        event_id_summary: "evt_***".to_owned(),
+        payload_hash_summary: "sha256:abc".to_owned(),
+        redaction_marker: "secret_redacted".to_owned(),
+        message: Some("callback url missing https".to_owned()),
+        observed_at: now,
+    };
+
+    let store = PlaceholderStore;
+    assert_eq!(
+        store.upsert_feishu_channel_config(config).await?.adapter_id,
+        "feishu.production"
+    );
+    assert_eq!(
+        store
+            .record_feishu_channel_check_evidence(check)
+            .await?
+            .reason_code
+            .as_str(),
+        "channel.feishu.config.ready"
+    );
+    assert_eq!(
+        store
+            .record_feishu_callback_evidence(callback)
+            .await?
+            .reason_code
+            .as_str(),
+        "channel.feishu.callback.invalid"
+    );
+
     Ok(())
 }

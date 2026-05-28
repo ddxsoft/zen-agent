@@ -282,6 +282,52 @@ async fn email_transport_send_tick_uses_delivery_outbox_lifecycle() -> anyhow::R
 }
 
 #[tokio::test]
+async fn feishu_transport_send_tick_remains_disabled_for_m1_foundation() -> anyhow::Result<()> {
+    let service = build_sqlite_backed_app_service().await?;
+    service.ensure_builtin_channel_seeds().await?;
+    service
+        .enable_channel_by_adapter_id("feishu.default")
+        .await?;
+    service
+        .approve_channel_binding(ChannelBindingReviewRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_user_id: "feishu-user-1".to_owned(),
+            external_thread_id: "thread-m1-boundary".to_owned(),
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            reason: "approve fixture user".to_owned(),
+            operator_id: "operator:test".to_owned(),
+        })
+        .await?;
+    let accepted = service
+        .submit_channel_ingress(ChannelIngressRequest {
+            adapter_id: "feishu.default".to_owned(),
+            external_message_id: "feishu-m1-boundary-msg".to_owned(),
+            external_thread_id: "thread-m1-boundary".to_owned(),
+            external_user_id: "feishu-user-1".to_owned(),
+            text: "please reply".to_owned(),
+            attachments_json: "[]".to_owned(),
+            cursor: None,
+            received_at: None,
+            skill_names: vec![],
+        })
+        .await?;
+    service
+        .queue_channel_assistant_response(&accepted.session_id, "fixture reply".to_owned())
+        .await?;
+
+    let err = service
+        .tick_channel_transport_delivery("feishu.default", 10)
+        .await
+        .expect_err("Feishu production transport must stay disabled in M1");
+
+    assert!(err
+        .to_string()
+        .contains("transport pilot not enabled for channel: feishu.default"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn draft_resume_does_not_enqueue_channel_delivery() -> anyhow::Result<()> {
     let service = build_sqlite_backed_app_service().await?;
     service

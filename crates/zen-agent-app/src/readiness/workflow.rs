@@ -2,11 +2,14 @@ use anyhow::Result;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    LocalEcosystemSnapshot, LocalExecutableSourceSnapshot, McpReadinessReasonCode,
-    McpServerReadinessState, ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
+    FeishuCallbackEvidence, FeishuChannelCheckEvidence, FeishuChannelConfig,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, LocalEcosystemSnapshot,
+    LocalExecutableSourceSnapshot, McpReadinessReasonCode, McpServerReadinessState,
+    ReadinessCheckCategory, ReadinessSideEffectMode, ReadinessState,
 };
 
 use super::snapshot::{ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot};
+use crate::channel::snapshot::FeishuProductionConfigSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BasicReadinessInput {
@@ -86,6 +89,20 @@ pub struct ExternalSourceTrustReadinessInput {
     pub missing_policy_count: usize,
     pub reason_codes: Vec<String>,
     pub sources: Vec<ExternalSourceTrustReadinessSourceInput>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeishuChannelReadinessInput {
+    pub channel_kind: String,
+    pub adapter_id: String,
+    pub config: Option<FeishuChannelConfig>,
+    pub credential_refs_present: bool,
+    pub callback_url_valid: bool,
+    pub encryption_posture_valid: bool,
+    pub network_egress_allowed: bool,
+    pub trust_policy_state: Option<String>,
+    pub latest_channel_check_evidence: Option<FeishuChannelCheckEvidence>,
+    pub latest_callback_evidence: Option<FeishuCallbackEvidence>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -552,15 +569,18 @@ pub fn build_registry_static_readiness_check(
         .sources
         .iter()
         .filter_map(|source| {
-            source.latest_refresh_reason_code.as_ref().map(|reason_code| {
-                serde_json::json!({
-                    "registry_id": source.registry_id,
-                    "reason_code": reason_code,
-                    "entry_count": source.latest_refresh_entry_count,
-                    "blocked_entry_count": source.latest_refresh_blocked_entry_count,
-                    "degraded_entry_count": source.latest_refresh_degraded_entry_count,
+            source
+                .latest_refresh_reason_code
+                .as_ref()
+                .map(|reason_code| {
+                    serde_json::json!({
+                        "registry_id": source.registry_id,
+                        "reason_code": reason_code,
+                        "entry_count": source.latest_refresh_entry_count,
+                        "blocked_entry_count": source.latest_refresh_blocked_entry_count,
+                        "degraded_entry_count": source.latest_refresh_degraded_entry_count,
+                    })
                 })
-            })
         })
         .collect::<Vec<_>>();
 
@@ -846,6 +866,191 @@ pub fn build_external_source_trust_readiness_check(
         }),
         next_action,
     )
+}
+
+pub fn build_feishu_channel_readiness_check(
+    input: FeishuChannelReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let latest_channel_check_reason_code = input
+        .latest_channel_check_evidence
+        .as_ref()
+        .map(|evidence| evidence.reason_code.as_str().to_owned());
+    let latest_callback_reason_code = input
+        .latest_callback_evidence
+        .as_ref()
+        .map(|evidence| evidence.reason_code.as_str().to_owned());
+
+    let Some(config) = input.config else {
+        let snapshot = FeishuProductionConfigSnapshot {
+            adapter_id: input.adapter_id,
+            config_present: false,
+            readiness_state: FeishuChannelReadinessState::Blocked.as_str().to_owned(),
+            reason_codes: vec![FeishuChannelReasonCode::ConfigMissing.as_str().to_owned()],
+            latest_channel_check_reason_code,
+            latest_callback_reason_code,
+            ..FeishuProductionConfigSnapshot::default()
+        };
+        return feishu_readiness_check(
+            ReadinessState::Blocked,
+            FeishuChannelReasonCode::ConfigMissing,
+            "Feishu production config is missing",
+            snapshot,
+            Some(
+                "Create a Feishu production channel config before enabling pilot traffic."
+                    .to_owned(),
+            ),
+            input.trust_policy_state,
+            input.network_egress_allowed,
+        );
+    };
+
+    let credential_refs_present = input.credential_refs_present
+        && !config.app_secret_ref.trim().is_empty()
+        && !config.verification_token_ref.trim().is_empty()
+        && (!config.encrypted_callback_enabled
+            || config
+                .encrypt_key_ref
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()));
+    let sanitized_callback_summary =
+        sanitize_callback_summary(config.callback_public_url_summary.as_str());
+    let callback_valid = input.callback_url_valid
+        && !sanitized_callback_summary.trim().is_empty()
+        && sanitized_callback_summary == config.callback_public_url_summary
+        && !callback_summary_has_query_secret(config.callback_public_url_summary.as_str());
+    let trust_blocked = input.trust_policy_state.as_deref() == Some("blocked");
+    let egress_blocked = config.outbound_text_enabled && !input.network_egress_allowed;
+
+    let (state, reason_code, message, next_action) = if !credential_refs_present {
+        (
+            ReadinessState::Blocked,
+            FeishuChannelReasonCode::CredentialMissing,
+            "Feishu production credential references are missing",
+            Some(
+                "Configure app secret, verification token, and required encrypt key refs."
+                    .to_owned(),
+            ),
+        )
+    } else if !callback_valid || !input.encryption_posture_valid {
+        (
+            ReadinessState::Blocked,
+            FeishuChannelReasonCode::CallbackInvalid,
+            "Feishu callback posture is invalid",
+            Some("Review callback public URL summary and encrypted callback refs.".to_owned()),
+        )
+    } else if trust_blocked {
+        (
+            ReadinessState::Blocked,
+            FeishuChannelReasonCode::ConfigReady,
+            "Feishu channel config is present but trust policy is blocked",
+            Some("Review Feishu channel trust policy before pilot traffic.".to_owned()),
+        )
+    } else if egress_blocked {
+        (
+            ReadinessState::Blocked,
+            FeishuChannelReasonCode::DeliveryReady,
+            "Feishu outbound text is enabled but network egress is denied",
+            Some("Allow Feishu network egress or disable outbound text.".to_owned()),
+        )
+    } else {
+        (
+            ReadinessState::Ready,
+            FeishuChannelReasonCode::ConfigReady,
+            "Feishu production config posture is ready",
+            None,
+        )
+    };
+
+    let snapshot = FeishuProductionConfigSnapshot {
+        adapter_id: config.adapter_id.clone(),
+        config_present: true,
+        event_mode: Some(config.event_mode.as_str().to_owned()),
+        enabled_event_types: config.enabled_event_types.clone(),
+        allowed_chat_types: config.allowed_chat_types.clone(),
+        callback_public_url_summary: Some(sanitized_callback_summary),
+        base_url_host_summary: Some(config.base_url_host_summary.clone()),
+        credential_refs_present,
+        encrypted_callback_enabled: config.encrypted_callback_enabled,
+        network_egress_policy_ref: config.network_egress_policy_ref.clone(),
+        trust_policy_ref: config.trust_policy_ref.clone(),
+        outbound_text_enabled: config.outbound_text_enabled,
+        latest_channel_check_reason_code,
+        latest_callback_reason_code,
+        readiness_state: state.as_str().to_owned(),
+        reason_codes: vec![reason_code.as_str().to_owned()],
+    };
+
+    feishu_readiness_check(
+        state,
+        reason_code,
+        message,
+        snapshot,
+        next_action,
+        input.trust_policy_state,
+        input.network_egress_allowed,
+    )
+}
+
+fn feishu_readiness_check(
+    state: ReadinessState,
+    reason_code: FeishuChannelReasonCode,
+    message: impl Into<String>,
+    snapshot: FeishuProductionConfigSnapshot,
+    next_action: Option<String>,
+    trust_policy_state: Option<String>,
+    network_egress_allowed: bool,
+) -> ReadinessCheckSnapshot {
+    readiness_check(
+        "channel.feishu.production_config",
+        ReadinessCheckCategory::Channel,
+        state,
+        reason_code.as_str(),
+        message,
+        serde_json::json!({
+            "adapter_id": snapshot.adapter_id,
+            "config_present": snapshot.config_present,
+            "event_mode": snapshot.event_mode,
+            "enabled_event_types": snapshot.enabled_event_types,
+            "allowed_chat_types": snapshot.allowed_chat_types,
+            "callback_public_url_summary": snapshot.callback_public_url_summary,
+            "base_url_host_summary": snapshot.base_url_host_summary,
+            "credential_refs_present": snapshot.credential_refs_present,
+            "encrypted_callback_enabled": snapshot.encrypted_callback_enabled,
+            "network_egress_policy_ref": snapshot.network_egress_policy_ref,
+            "trust_policy_ref": snapshot.trust_policy_ref,
+            "trust_policy_state": trust_policy_state,
+            "network_egress_allowed": network_egress_allowed,
+            "outbound_text_enabled": snapshot.outbound_text_enabled,
+            "latest_channel_check_reason_code": snapshot.latest_channel_check_reason_code,
+            "latest_callback_reason_code": snapshot.latest_callback_reason_code,
+            "readiness_state": snapshot.readiness_state,
+            "reason_codes": snapshot.reason_codes,
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        next_action,
+    )
+}
+
+fn callback_summary_has_query_secret(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("?token=")
+        || lower.contains("&token=")
+        || lower.contains("?secret=")
+        || lower.contains("&secret=")
+        || lower.contains("?key=")
+        || lower.contains("&key=")
+}
+
+fn sanitize_callback_summary(value: &str) -> String {
+    if callback_summary_has_query_secret(value) {
+        value
+            .split(['?', '&'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        value.to_owned()
+    }
 }
 
 pub fn build_credential_readiness_check(input: CredentialReadinessInput) -> ReadinessCheckSnapshot {

@@ -9,8 +9,10 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
-    EgressEvent, EgressEventId, EgressEventKind, IngressEvent, IngressEventId, IngressEventKind,
-    SessionId,
+    EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
+    IngressEventKind, SessionId,
 };
 use zen_agent_ports::ChannelStorePort;
 
@@ -728,6 +730,192 @@ impl ChannelStorePort for SqliteRuntimeStateStore {
         };
         rows.into_iter().map(map_binding_decision_row).collect()
     }
+
+    async fn upsert_feishu_channel_config(
+        &self,
+        config: FeishuChannelConfig,
+    ) -> Result<FeishuChannelConfig> {
+        config.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO feishu_channel_configs (
+                config_id, adapter_id, tenant_key_summary, app_id_summary, app_secret_ref,
+                verification_token_ref, encrypt_key_ref, encrypted_callback_enabled,
+                bot_user_id_summary, base_url_host_summary, callback_public_url_summary,
+                event_mode, enabled_event_types_json, allowed_chat_types_json,
+                outbound_text_enabled, network_egress_policy_ref, trust_policy_ref,
+                readiness_state, reason_code, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+            ON CONFLICT(adapter_id) DO UPDATE SET
+                config_id = excluded.config_id,
+                tenant_key_summary = excluded.tenant_key_summary,
+                app_id_summary = excluded.app_id_summary,
+                app_secret_ref = excluded.app_secret_ref,
+                verification_token_ref = excluded.verification_token_ref,
+                encrypt_key_ref = excluded.encrypt_key_ref,
+                encrypted_callback_enabled = excluded.encrypted_callback_enabled,
+                bot_user_id_summary = excluded.bot_user_id_summary,
+                base_url_host_summary = excluded.base_url_host_summary,
+                callback_public_url_summary = excluded.callback_public_url_summary,
+                event_mode = excluded.event_mode,
+                enabled_event_types_json = excluded.enabled_event_types_json,
+                allowed_chat_types_json = excluded.allowed_chat_types_json,
+                outbound_text_enabled = excluded.outbound_text_enabled,
+                network_egress_policy_ref = excluded.network_egress_policy_ref,
+                trust_policy_ref = excluded.trust_policy_ref,
+                readiness_state = excluded.readiness_state,
+                reason_code = excluded.reason_code,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(config.config_id.0.to_string())
+        .bind(config.adapter_id.clone())
+        .bind(config.tenant_key_summary.clone())
+        .bind(config.app_id_summary.clone())
+        .bind(config.app_secret_ref.clone())
+        .bind(config.verification_token_ref.clone())
+        .bind(config.encrypt_key_ref.clone())
+        .bind(config.encrypted_callback_enabled)
+        .bind(config.bot_user_id_summary.clone())
+        .bind(config.base_url_host_summary.clone())
+        .bind(config.callback_public_url_summary.clone())
+        .bind(config.event_mode.as_str())
+        .bind(serde_json::to_string(&config.enabled_event_types)?)
+        .bind(serde_json::to_string(&config.allowed_chat_types)?)
+        .bind(config.outbound_text_enabled)
+        .bind(config.network_egress_policy_ref.clone())
+        .bind(config.trust_policy_ref.clone())
+        .bind(config.readiness_state.as_str())
+        .bind(config.reason_code.as_str())
+        .bind(format_timestamp(config.created_at)?)
+        .bind(format_timestamp(config.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(config)
+    }
+
+    async fn get_feishu_channel_config_by_adapter_id(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuChannelConfig>> {
+        let row = sqlx::query(
+            r#"
+            SELECT config_id, adapter_id, tenant_key_summary, app_id_summary, app_secret_ref,
+                   verification_token_ref, encrypt_key_ref, encrypted_callback_enabled,
+                   bot_user_id_summary, base_url_host_summary, callback_public_url_summary,
+                   event_mode, enabled_event_types_json, allowed_chat_types_json,
+                   outbound_text_enabled, network_egress_policy_ref, trust_policy_ref,
+                   readiness_state, reason_code, created_at, updated_at
+            FROM feishu_channel_configs
+            WHERE adapter_id = ?1
+            "#,
+        )
+        .bind(adapter_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_feishu_channel_config_row).transpose()
+    }
+
+    async fn record_feishu_channel_check_evidence(
+        &self,
+        evidence: FeishuChannelCheckEvidence,
+    ) -> Result<FeishuChannelCheckEvidence> {
+        evidence.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO feishu_channel_check_evidence (
+                evidence_id, adapter_id, state, reason_code, endpoint_host_summary,
+                credential_ref_summary_json, trust_posture, network_egress_posture,
+                redaction_marker, message, checked_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "#,
+        )
+        .bind(evidence.evidence_id.clone())
+        .bind(evidence.adapter_id.clone())
+        .bind(evidence.state.as_str())
+        .bind(evidence.reason_code.as_str())
+        .bind(evidence.endpoint_host_summary.clone())
+        .bind(serde_json::to_string(&evidence.credential_ref_summary)?)
+        .bind(evidence.trust_posture.clone())
+        .bind(evidence.network_egress_posture.clone())
+        .bind(evidence.redaction_marker.clone())
+        .bind(evidence.message.clone())
+        .bind(format_timestamp(evidence.checked_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(evidence)
+    }
+
+    async fn get_latest_feishu_channel_check_evidence(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuChannelCheckEvidence>> {
+        let row = sqlx::query(
+            r#"
+            SELECT evidence_id, adapter_id, state, reason_code, endpoint_host_summary,
+                   credential_ref_summary_json, trust_posture, network_egress_posture,
+                   redaction_marker, message, checked_at
+            FROM feishu_channel_check_evidence
+            WHERE adapter_id = ?1
+            ORDER BY checked_at DESC, evidence_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(adapter_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_feishu_channel_check_evidence_row).transpose()
+    }
+
+    async fn record_feishu_callback_evidence(
+        &self,
+        evidence: FeishuCallbackEvidence,
+    ) -> Result<FeishuCallbackEvidence> {
+        evidence.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO feishu_callback_evidence (
+                evidence_id, adapter_id, state, reason_code, event_id_summary,
+                payload_hash_summary, redaction_marker, message, observed_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "#,
+        )
+        .bind(evidence.evidence_id.clone())
+        .bind(evidence.adapter_id.clone())
+        .bind(evidence.state.as_str())
+        .bind(evidence.reason_code.as_str())
+        .bind(evidence.event_id_summary.clone())
+        .bind(evidence.payload_hash_summary.clone())
+        .bind(evidence.redaction_marker.clone())
+        .bind(evidence.message.clone())
+        .bind(format_timestamp(evidence.observed_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(evidence)
+    }
+
+    async fn get_latest_feishu_callback_evidence(
+        &self,
+        adapter_id: &str,
+    ) -> Result<Option<FeishuCallbackEvidence>> {
+        let row = sqlx::query(
+            r#"
+            SELECT evidence_id, adapter_id, state, reason_code, event_id_summary,
+                   payload_hash_summary, redaction_marker, message, observed_at
+            FROM feishu_callback_evidence
+            WHERE adapter_id = ?1
+            ORDER BY observed_at DESC, evidence_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(adapter_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_feishu_callback_evidence_row).transpose()
+    }
 }
 
 fn map_channel_row(row: sqlx::sqlite::SqliteRow) -> Result<Channel> {
@@ -865,6 +1053,68 @@ fn map_egress_event_row(row: sqlx::sqlite::SqliteRow) -> Result<EgressEvent> {
     })
 }
 
+fn map_feishu_channel_config_row(row: sqlx::sqlite::SqliteRow) -> Result<FeishuChannelConfig> {
+    Ok(FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::parse_str(row.get::<&str, _>("config_id"))?),
+        adapter_id: row.get("adapter_id"),
+        tenant_key_summary: row.get("tenant_key_summary"),
+        app_id_summary: row.get("app_id_summary"),
+        app_secret_ref: row.get("app_secret_ref"),
+        verification_token_ref: row.get("verification_token_ref"),
+        encrypt_key_ref: row.get("encrypt_key_ref"),
+        encrypted_callback_enabled: row.get("encrypted_callback_enabled"),
+        bot_user_id_summary: row.get("bot_user_id_summary"),
+        base_url_host_summary: row.get("base_url_host_summary"),
+        callback_public_url_summary: row.get("callback_public_url_summary"),
+        event_mode: parse_feishu_event_mode(row.get::<&str, _>("event_mode"))?,
+        enabled_event_types: serde_json::from_str(row.get::<&str, _>("enabled_event_types_json"))?,
+        allowed_chat_types: serde_json::from_str(row.get::<&str, _>("allowed_chat_types_json"))?,
+        outbound_text_enabled: row.get("outbound_text_enabled"),
+        network_egress_policy_ref: row.get("network_egress_policy_ref"),
+        trust_policy_ref: row.get("trust_policy_ref"),
+        readiness_state: parse_feishu_readiness_state(row.get::<&str, _>("readiness_state"))?,
+        reason_code: parse_feishu_reason_code(row.get::<&str, _>("reason_code"))?,
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    })
+}
+
+fn map_feishu_channel_check_evidence_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<FeishuChannelCheckEvidence> {
+    Ok(FeishuChannelCheckEvidence {
+        evidence_id: row.get("evidence_id"),
+        adapter_id: row.get("adapter_id"),
+        state: parse_feishu_readiness_state(row.get::<&str, _>("state"))?,
+        reason_code: parse_feishu_reason_code(row.get::<&str, _>("reason_code"))?,
+        endpoint_host_summary: row.get("endpoint_host_summary"),
+        credential_ref_summary: serde_json::from_str(
+            row.get::<&str, _>("credential_ref_summary_json"),
+        )?,
+        trust_posture: row.get("trust_posture"),
+        network_egress_posture: row.get("network_egress_posture"),
+        redaction_marker: row.get("redaction_marker"),
+        message: row.get("message"),
+        checked_at: parse_timestamp(row.get::<&str, _>("checked_at"))?,
+    })
+}
+
+fn map_feishu_callback_evidence_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<FeishuCallbackEvidence> {
+    Ok(FeishuCallbackEvidence {
+        evidence_id: row.get("evidence_id"),
+        adapter_id: row.get("adapter_id"),
+        state: parse_feishu_readiness_state(row.get::<&str, _>("state"))?,
+        reason_code: parse_feishu_reason_code(row.get::<&str, _>("reason_code"))?,
+        event_id_summary: row.get("event_id_summary"),
+        payload_hash_summary: row.get("payload_hash_summary"),
+        redaction_marker: row.get("redaction_marker"),
+        message: row.get("message"),
+        observed_at: parse_timestamp(row.get::<&str, _>("observed_at"))?,
+    })
+}
+
 fn capabilities_to_json(capabilities: &[ChannelCapability]) -> Result<String> {
     let values: Vec<&str> = capabilities.iter().map(ChannelCapability::as_str).collect();
     Ok(serde_json::to_string(&values)?)
@@ -969,6 +1219,49 @@ fn parse_delivery_state(value: &str) -> Result<DeliveryAttemptState> {
         "FAILED" => Ok(DeliveryAttemptState::Failed),
         "CANCELED" => Ok(DeliveryAttemptState::Canceled),
         _ => Err(anyhow!("unknown channel delivery attempt state: {value}")),
+    }
+}
+
+fn parse_feishu_event_mode(value: &str) -> Result<FeishuCallbackEventMode> {
+    match value {
+        "callback_http" => Ok(FeishuCallbackEventMode::CallbackHttp),
+        _ => Err(anyhow!("unknown feishu event mode: {value}")),
+    }
+}
+
+fn parse_feishu_readiness_state(value: &str) -> Result<FeishuChannelReadinessState> {
+    match value {
+        "ready" => Ok(FeishuChannelReadinessState::Ready),
+        "warning" => Ok(FeishuChannelReadinessState::Warning),
+        "blocked" => Ok(FeishuChannelReadinessState::Blocked),
+        _ => Err(anyhow!("unknown feishu readiness state: {value}")),
+    }
+}
+
+fn parse_feishu_reason_code(value: &str) -> Result<FeishuChannelReasonCode> {
+    match value {
+        "channel.feishu.config.ready" => Ok(FeishuChannelReasonCode::ConfigReady),
+        "channel.feishu.config.missing" => Ok(FeishuChannelReasonCode::ConfigMissing),
+        "channel.feishu.credential.missing" => Ok(FeishuChannelReasonCode::CredentialMissing),
+        "channel.feishu.callback.invalid" => Ok(FeishuChannelReasonCode::CallbackInvalid),
+        "channel.feishu.callback.signature_rejected" => {
+            Ok(FeishuChannelReasonCode::CallbackSignatureRejected)
+        }
+        "channel.feishu.callback.decrypt_failed" => {
+            Ok(FeishuChannelReasonCode::CallbackDecryptFailed)
+        }
+        "channel.feishu.event.duplicate" => Ok(FeishuChannelReasonCode::EventDuplicate),
+        "channel.feishu.binding.review_needed" => Ok(FeishuChannelReasonCode::BindingReviewNeeded),
+        "channel.feishu.delivery.ready" => Ok(FeishuChannelReasonCode::DeliveryReady),
+        "channel.feishu.delivery.rate_limited" => Ok(FeishuChannelReasonCode::DeliveryRateLimited),
+        "channel.feishu.delivery.auth_rejected" => {
+            Ok(FeishuChannelReasonCode::DeliveryAuthRejected)
+        }
+        "channel.feishu.delivery.timeout" => Ok(FeishuChannelReasonCode::DeliveryTimeout),
+        "channel.feishu.delivery.schema_mismatch" => {
+            Ok(FeishuChannelReasonCode::DeliverySchemaMismatch)
+        }
+        _ => Err(anyhow!("unknown feishu reason code: {value}")),
     }
 }
 

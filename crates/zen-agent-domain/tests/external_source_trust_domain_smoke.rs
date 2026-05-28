@@ -174,10 +174,7 @@ fn mcp_http_or_sse_trust_policy_requires_network_egress() -> Result<()> {
     );
 
     assert!(invalid.is_err());
-    assert!(invalid
-        .unwrap_err()
-        .to_string()
-        .contains("network egress"));
+    assert!(invalid.unwrap_err().to_string().contains("network egress"));
     Ok(())
 }
 
@@ -265,5 +262,57 @@ fn provider_http_trust_policy_requires_explicit_network_egress() -> Result<()> {
     );
 
     assert!(invalid.unwrap_err().to_string().contains("network egress"));
+    Ok(())
+}
+
+#[test]
+fn channel_external_source_kind_string_is_stable() {
+    assert_eq!(ExternalSourceKind::Channel.as_str(), "channel");
+}
+
+#[test]
+fn channel_http_trust_policy_records_egress_posture() -> Result<()> {
+    let policy = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000761")?,
+        ExternalSourceKind::Channel,
+        ExternalSourceId::new("channel.feishu.production")?,
+        vec![CredentialScope::Channel],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("channel-redaction".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    )?;
+
+    assert!(policy.allows_credential_scope(CredentialScope::Channel));
+    assert!(policy.allowed_transports.contains(&SourceTransport::Http));
+    assert!(policy.allow_network_egress);
+    assert!(!policy.allow_local_process);
+    Ok(())
+}
+
+#[test]
+fn channel_trust_evidence_rejects_raw_secret_summaries() -> Result<()> {
+    let invalid = ExternalSourceTrustPolicy::new(
+        ExternalSourceTrustPolicyId::new_for_test("00000000-0000-0000-0000-000000000762")?,
+        ExternalSourceKind::Channel,
+        ExternalSourceId::new("channel.feishu.production")?,
+        vec![CredentialScope::Channel],
+        vec![ToolPermissionLevel::Read],
+        vec![SourceTransport::Http],
+        true,
+        false,
+        SecretInjectionMode::EnvReferenceOnly,
+        SourceDiagnosticsVisibility::RedactedSummary,
+        Some(TrustApprovalRequirement::Default),
+        Some("sk-live-secret".to_owned()),
+        ExternalSourceTrustReadinessState::NeedsReview,
+    );
+
+    assert!(invalid.unwrap_err().to_string().contains("raw secret"));
     Ok(())
 }

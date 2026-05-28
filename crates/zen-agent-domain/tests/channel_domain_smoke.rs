@@ -5,7 +5,9 @@ use zen_agent_domain::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingState,
     DeliveryAttempt, DeliveryAttemptState, EgressEvent, EgressEventId, EgressEventKind,
-    IngressEvent, IngressEventKind, SessionId,
+    FeishuCallbackEventMode, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventKind,
+    SessionId,
 };
 
 #[test]
@@ -207,4 +209,137 @@ fn channel_prompt_evidence_payload_round_trips_source_metadata() {
         decoded.attachment_skipped_reason.as_deref(),
         Some("unsupported attachment content_type")
     );
+}
+
+fn production_safe_feishu_config(now: OffsetDateTime) -> FeishuChannelConfig {
+    FeishuChannelConfig {
+        config_id: FeishuChannelConfigId(Uuid::new_v4()),
+        adapter_id: "feishu.production".to_owned(),
+        tenant_key_summary: "tenant:default".to_owned(),
+        app_id_summary: "cli_a***prod".to_owned(),
+        app_secret_ref: "credential://channel/feishu/app-secret".to_owned(),
+        verification_token_ref: "credential://channel/feishu/verification-token".to_owned(),
+        encrypt_key_ref: Some("credential://channel/feishu/encrypt-key".to_owned()),
+        encrypted_callback_enabled: true,
+        bot_user_id_summary: "ou_***bot".to_owned(),
+        base_url_host_summary: "open.feishu.cn".to_owned(),
+        callback_public_url_summary: "https://agent.example.com/feishu/callback".to_owned(),
+        event_mode: FeishuCallbackEventMode::CallbackHttp,
+        enabled_event_types: vec!["im.message.receive_v1".to_owned()],
+        allowed_chat_types: vec!["group".to_owned(), "p2p".to_owned()],
+        outbound_text_enabled: true,
+        network_egress_policy_ref: Some("trust://egress/feishu".to_owned()),
+        trust_policy_ref: Some("trust://source/feishu".to_owned()),
+        readiness_state: FeishuChannelReadinessState::Ready,
+        reason_code: FeishuChannelReasonCode::ConfigReady,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+#[test]
+fn feishu_channel_config_accepts_production_safe_refs_and_summaries() {
+    let config = production_safe_feishu_config(OffsetDateTime::now_utc());
+
+    assert!(config.validate().is_ok());
+    assert_eq!(config.event_mode.as_str(), "callback_http");
+    assert_eq!(config.readiness_state.as_str(), "ready");
+    assert_eq!(config.reason_code.as_str(), "channel.feishu.config.ready");
+}
+
+#[test]
+fn feishu_channel_config_rejects_missing_credential_refs() {
+    let now = OffsetDateTime::now_utc();
+    let mut missing_secret = production_safe_feishu_config(now);
+    missing_secret.app_secret_ref = " ".to_owned();
+    assert!(missing_secret.validate().is_err());
+
+    let mut missing_token = production_safe_feishu_config(now);
+    missing_token.verification_token_ref = String::new();
+    assert!(missing_token.validate().is_err());
+}
+
+#[test]
+fn feishu_channel_config_requires_encrypt_key_when_encrypted_callback_enabled() {
+    let mut config = production_safe_feishu_config(OffsetDateTime::now_utc());
+    config.encrypt_key_ref = None;
+
+    assert!(config.validate().is_err());
+}
+
+#[test]
+fn feishu_channel_reason_codes_are_stable() {
+    let pairs = [
+        (
+            FeishuChannelReasonCode::ConfigReady,
+            "channel.feishu.config.ready",
+        ),
+        (
+            FeishuChannelReasonCode::ConfigMissing,
+            "channel.feishu.config.missing",
+        ),
+        (
+            FeishuChannelReasonCode::CredentialMissing,
+            "channel.feishu.credential.missing",
+        ),
+        (
+            FeishuChannelReasonCode::CallbackInvalid,
+            "channel.feishu.callback.invalid",
+        ),
+        (
+            FeishuChannelReasonCode::CallbackSignatureRejected,
+            "channel.feishu.callback.signature_rejected",
+        ),
+        (
+            FeishuChannelReasonCode::CallbackDecryptFailed,
+            "channel.feishu.callback.decrypt_failed",
+        ),
+        (
+            FeishuChannelReasonCode::EventDuplicate,
+            "channel.feishu.event.duplicate",
+        ),
+        (
+            FeishuChannelReasonCode::BindingReviewNeeded,
+            "channel.feishu.binding.review_needed",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryReady,
+            "channel.feishu.delivery.ready",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryRateLimited,
+            "channel.feishu.delivery.rate_limited",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryAuthRejected,
+            "channel.feishu.delivery.auth_rejected",
+        ),
+        (
+            FeishuChannelReasonCode::DeliveryTimeout,
+            "channel.feishu.delivery.timeout",
+        ),
+        (
+            FeishuChannelReasonCode::DeliverySchemaMismatch,
+            "channel.feishu.delivery.schema_mismatch",
+        ),
+    ];
+
+    for (code, expected) in pairs {
+        assert_eq!(code.as_str(), expected);
+    }
+}
+
+#[test]
+fn existing_feishu_channel_kind_rows_remain_valid() {
+    let channel = Channel::new(
+        ChannelId(Uuid::new_v4()),
+        ChannelKind::Feishu,
+        "feishu.legacy",
+        ChannelRiskClass::TeamCollaboration,
+        vec![ChannelCapability::InboundText],
+        OffsetDateTime::now_utc(),
+    );
+
+    assert!(channel.validate().is_ok());
+    assert_eq!(channel.kind.as_str(), "FEISHU");
 }

@@ -1081,6 +1081,74 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )
     .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS feishu_channel_configs (
+            config_id TEXT PRIMARY KEY,
+            adapter_id TEXT NOT NULL UNIQUE,
+            tenant_key_summary TEXT NOT NULL DEFAULT '',
+            app_id_summary TEXT NOT NULL DEFAULT '',
+            app_secret_ref TEXT NOT NULL,
+            verification_token_ref TEXT NOT NULL,
+            encrypt_key_ref TEXT,
+            encrypted_callback_enabled INTEGER NOT NULL DEFAULT 0,
+            bot_user_id_summary TEXT NOT NULL DEFAULT '',
+            base_url_host_summary TEXT NOT NULL,
+            callback_public_url_summary TEXT NOT NULL,
+            event_mode TEXT NOT NULL DEFAULT 'callback_http',
+            enabled_event_types_json TEXT NOT NULL,
+            allowed_chat_types_json TEXT NOT NULL,
+            outbound_text_enabled INTEGER NOT NULL DEFAULT 0,
+            network_egress_policy_ref TEXT,
+            trust_policy_ref TEXT,
+            readiness_state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS feishu_channel_check_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            adapter_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            endpoint_host_summary TEXT NOT NULL DEFAULT '',
+            credential_ref_summary_json TEXT NOT NULL,
+            trust_posture TEXT NOT NULL DEFAULT '',
+            network_egress_posture TEXT NOT NULL DEFAULT '',
+            redaction_marker TEXT NOT NULL,
+            message TEXT,
+            checked_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS feishu_callback_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            adapter_id TEXT NOT NULL,
+            state TEXT NOT NULL,
+            reason_code TEXT NOT NULL,
+            event_id_summary TEXT NOT NULL DEFAULT '',
+            payload_hash_summary TEXT NOT NULL DEFAULT '',
+            redaction_marker TEXT NOT NULL,
+            message TEXT,
+            observed_at TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
     ensure_column(
         pool,
         "channel_delivery_attempts",
@@ -1846,6 +1914,24 @@ pub async fn apply_schema(pool: &SqlitePool) -> Result<()> {
         r#"
         CREATE INDEX IF NOT EXISTS idx_channel_ingress_diagnostics_channel_created
         ON channel_ingress_diagnostics(channel_id, created_at DESC, ingress_diagnostic_id DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_feishu_channel_check_evidence_adapter_checked_at
+        ON feishu_channel_check_evidence(adapter_id, checked_at DESC);
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        r#"
+        CREATE INDEX IF NOT EXISTS idx_feishu_callback_evidence_adapter_observed_at
+        ON feishu_callback_evidence(adapter_id, observed_at DESC);
         "#,
     )
     .execute(pool)

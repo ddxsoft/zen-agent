@@ -52,7 +52,10 @@ pub use channel::{
     ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, DeliveryAttempt, DeliveryAttemptId, DeliveryAttemptState,
-    EgressEvent, EgressEventId, EgressEventKind, IngressEvent, IngressEventId, IngressEventKind,
+    EgressEvent, EgressEventId, EgressEventKind, FeishuCallbackEventMode, FeishuCallbackEvidence,
+    FeishuChannelCheckEvidence, FeishuChannelConfig, FeishuChannelConfigId,
+    FeishuChannelReadinessState, FeishuChannelReasonCode, IngressEvent, IngressEventId,
+    IngressEventKind,
 };
 pub use coder_tools::{
     CoderBudgetDecision, CoderChangedFileSummary, CoderDiffPreview, CoderMutationOutcome,
@@ -88,9 +91,10 @@ pub use extensions::{
     SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnosticStatus, SkillAuthoringDiagnostics,
     SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageConditionSummary, SkillPackageDescriptor,
-    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness,
-    SkillPackageReadinessReasonCode, SkillPackageRuntimeState, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, SkillPackageStateRecord,
+    SkillPackageFileViewDescriptor, SkillPackageFormat, SkillPackageMetadata,
+    SkillPackageReadiness, SkillPackageReadinessReasonCode, SkillPackageRuntimeState,
+    SkillPackageScanReport, SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind,
+    SkillPackageStateRecord,
 };
 pub use external_source_trust::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
@@ -114,10 +118,9 @@ pub use llm::{
     ModelMessageRole, ModelToolCall,
 };
 pub use mcp::{
-    McpConnectionState, McpOperatorAction, McpOperatorReasonCode,
-    McpOperatorServerRuntimeState, McpReadOnlyMode, McpReadinessReasonCode,
-    McpServerCheckEvidence, McpServerEnabledOverride, McpServerId, McpServerOperatorSnapshot,
-    McpServerReadinessState, McpTransport,
+    McpConnectionState, McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
+    McpReadOnlyMode, McpReadinessReasonCode, McpServerCheckEvidence, McpServerEnabledOverride,
+    McpServerId, McpServerOperatorSnapshot, McpServerReadinessState, McpTransport,
 };
 pub use memory::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
@@ -172,8 +175,8 @@ pub use stewardship::{
     FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkId,
     GoalMemoryLinkKind, ScheduleAuthorizationSnapshot, ScheduleIntent, ScheduleIntentId,
     ScheduleIntentRecurrence, ScheduleIntentReviewState, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy,
-    ScheduleRunPreview, ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduleRetryPolicy, ScheduleRunPreview,
+    ScheduleRunReasonCode, ScheduledAutomationRun, ScheduledAutomationRunId,
     ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
     SchedulerGateReason, StewardshipGoal, StewardshipGoalId, StewardshipGoalState, WatchTrigger,
     WatchTriggerId, WatchTriggerKind, WatchTriggerState,

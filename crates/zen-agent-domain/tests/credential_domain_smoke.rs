@@ -40,6 +40,11 @@ fn registry_credential_scope_string_is_stable() {
 }
 
 #[test]
+fn credential_scope_channel_string_is_stable() {
+    assert_eq!(CredentialScope::Channel.as_str(), "channel");
+}
+
+#[test]
 fn credential_reference_rejects_empty_or_unsafe_values() -> Result<()> {
     let reference = CredentialReference::new("provider.openai.default")?;
     assert_eq!(reference.as_str(), "provider.openai.default");

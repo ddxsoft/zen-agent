@@ -29,6 +29,9 @@ pub struct ChannelBindingDecisionId(pub Uuid);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChannelIngressDiagnosticId(pub Uuid);
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FeishuChannelConfigId(pub Uuid);
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelKind {
     Feishu,
@@ -86,6 +89,221 @@ impl ChannelRiskClass {
             Self::TeamCollaboration => "TEAM_COLLABORATION",
             Self::AsyncPersonal => "ASYNC_PERSONAL",
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeishuCallbackEventMode {
+    CallbackHttp,
+}
+
+impl FeishuCallbackEventMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CallbackHttp => "callback_http",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeishuChannelReadinessState {
+    Ready,
+    Warning,
+    Blocked,
+}
+
+impl FeishuChannelReadinessState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Warning => "warning",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeishuChannelReasonCode {
+    ConfigReady,
+    ConfigMissing,
+    CredentialMissing,
+    CallbackInvalid,
+    CallbackSignatureRejected,
+    CallbackDecryptFailed,
+    EventDuplicate,
+    BindingReviewNeeded,
+    DeliveryReady,
+    DeliveryRateLimited,
+    DeliveryAuthRejected,
+    DeliveryTimeout,
+    DeliverySchemaMismatch,
+}
+
+impl FeishuChannelReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ConfigReady => "channel.feishu.config.ready",
+            Self::ConfigMissing => "channel.feishu.config.missing",
+            Self::CredentialMissing => "channel.feishu.credential.missing",
+            Self::CallbackInvalid => "channel.feishu.callback.invalid",
+            Self::CallbackSignatureRejected => "channel.feishu.callback.signature_rejected",
+            Self::CallbackDecryptFailed => "channel.feishu.callback.decrypt_failed",
+            Self::EventDuplicate => "channel.feishu.event.duplicate",
+            Self::BindingReviewNeeded => "channel.feishu.binding.review_needed",
+            Self::DeliveryReady => "channel.feishu.delivery.ready",
+            Self::DeliveryRateLimited => "channel.feishu.delivery.rate_limited",
+            Self::DeliveryAuthRejected => "channel.feishu.delivery.auth_rejected",
+            Self::DeliveryTimeout => "channel.feishu.delivery.timeout",
+            Self::DeliverySchemaMismatch => "channel.feishu.delivery.schema_mismatch",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuChannelConfig {
+    pub config_id: FeishuChannelConfigId,
+    pub adapter_id: String,
+    pub tenant_key_summary: String,
+    pub app_id_summary: String,
+    pub app_secret_ref: String,
+    pub verification_token_ref: String,
+    pub encrypt_key_ref: Option<String>,
+    pub encrypted_callback_enabled: bool,
+    pub bot_user_id_summary: String,
+    pub base_url_host_summary: String,
+    pub callback_public_url_summary: String,
+    pub event_mode: FeishuCallbackEventMode,
+    pub enabled_event_types: Vec<String>,
+    pub allowed_chat_types: Vec<String>,
+    pub outbound_text_enabled: bool,
+    pub network_egress_policy_ref: Option<String>,
+    pub trust_policy_ref: Option<String>,
+    pub readiness_state: FeishuChannelReadinessState,
+    pub reason_code: FeishuChannelReasonCode,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl FeishuChannelConfig {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty("feishu adapter id", &self.adapter_id)?;
+        ensure_non_empty("feishu app secret ref", &self.app_secret_ref)?;
+        ensure_non_empty(
+            "feishu verification token ref",
+            &self.verification_token_ref,
+        )?;
+        if self.encrypted_callback_enabled {
+            ensure!(
+                self.encrypt_key_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|value| !value.is_empty()),
+                "feishu encrypt key ref is required when encrypted callback is enabled"
+            );
+        }
+        ensure_non_empty("feishu base url host summary", &self.base_url_host_summary)?;
+        ensure_non_empty(
+            "feishu callback public url summary",
+            &self.callback_public_url_summary,
+        )?;
+        ensure!(
+            !contains_query_secret(&self.callback_public_url_summary),
+            "feishu callback public url summary must not include query credentials"
+        );
+        ensure!(
+            !self.enabled_event_types.is_empty(),
+            "feishu enabled event types are required"
+        );
+        ensure!(
+            !self.allowed_chat_types.is_empty(),
+            "feishu allowed chat types are required"
+        );
+        for value in [
+            self.tenant_key_summary.as_str(),
+            self.app_id_summary.as_str(),
+            self.bot_user_id_summary.as_str(),
+            self.base_url_host_summary.as_str(),
+            self.callback_public_url_summary.as_str(),
+        ] {
+            ensure!(
+                !looks_like_raw_secret(value),
+                "feishu config summaries must not contain raw secret values"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuChannelCheckEvidence {
+    pub evidence_id: String,
+    pub adapter_id: String,
+    pub state: FeishuChannelReadinessState,
+    pub reason_code: FeishuChannelReasonCode,
+    pub endpoint_host_summary: String,
+    pub credential_ref_summary: Vec<String>,
+    pub trust_posture: String,
+    pub network_egress_posture: String,
+    pub redaction_marker: String,
+    pub message: Option<String>,
+    pub checked_at: OffsetDateTime,
+}
+
+impl FeishuChannelCheckEvidence {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty("feishu check evidence id", &self.evidence_id)?;
+        ensure_non_empty("feishu check adapter id", &self.adapter_id)?;
+        ensure_non_empty("feishu check redaction marker", &self.redaction_marker)?;
+        for summary in &self.credential_ref_summary {
+            ensure!(
+                !looks_like_raw_secret(summary),
+                "feishu credential ref summary must be redacted"
+            );
+        }
+        if let Some(message) = self.message.as_deref() {
+            ensure!(
+                !looks_like_raw_secret(message) && !contains_query_secret(message),
+                "feishu check diagnostic message must be redacted"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeishuCallbackEvidence {
+    pub evidence_id: String,
+    pub adapter_id: String,
+    pub state: FeishuChannelReadinessState,
+    pub reason_code: FeishuChannelReasonCode,
+    pub event_id_summary: String,
+    pub payload_hash_summary: String,
+    pub redaction_marker: String,
+    pub message: Option<String>,
+    pub observed_at: OffsetDateTime,
+}
+
+impl FeishuCallbackEvidence {
+    pub fn validate(&self) -> Result<()> {
+        ensure_non_empty("feishu callback evidence id", &self.evidence_id)?;
+        ensure_non_empty("feishu callback adapter id", &self.adapter_id)?;
+        ensure_non_empty("feishu callback redaction marker", &self.redaction_marker)?;
+        for summary in [
+            self.event_id_summary.as_str(),
+            self.payload_hash_summary.as_str(),
+        ] {
+            ensure!(
+                !looks_like_raw_secret(summary),
+                "feishu callback evidence summaries must be redacted"
+            );
+        }
+        if let Some(message) = self.message.as_deref() {
+            ensure!(
+                !looks_like_raw_secret(message) && !contains_query_secret(message),
+                "feishu callback diagnostic message must be redacted"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -757,4 +975,29 @@ impl DeliveryAttempt {
         }
         Ok(())
     }
+}
+
+fn ensure_non_empty(label: &str, value: &str) -> Result<()> {
+    ensure!(!value.trim().is_empty(), "{label} is required");
+    Ok(())
+}
+
+fn contains_query_secret(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("?token=")
+        || lower.contains("&token=")
+        || lower.contains("?secret=")
+        || lower.contains("&secret=")
+        || lower.contains("?key=")
+        || lower.contains("&key=")
+}
+
+fn looks_like_raw_secret(value: &str) -> bool {
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("sk-live")
+        || lower.contains("app_secret=")
+        || lower.contains("verification_token=")
+        || lower.contains("encrypt_key=")
+        || (trimmed.len() >= 32 && !trimmed.contains("://") && !trimmed.contains("***"))
 }

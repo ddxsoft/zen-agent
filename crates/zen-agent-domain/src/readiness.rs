@@ -21,6 +21,7 @@ impl ReadinessState {
 pub enum ReadinessCheckCategory {
     Profile,
     Provider,
+    Channel,
     Credential,
     Hook,
     Prompt,
@@ -39,6 +40,7 @@ impl ReadinessCheckCategory {
         match self {
             Self::Profile => "profile",
             Self::Provider => "provider",
+            Self::Channel => "channel",
             Self::Credential => "credential",
             Self::Hook => "hook",
             Self::Prompt => "prompt",
