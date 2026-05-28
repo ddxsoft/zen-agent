@@ -1968,6 +1968,70 @@ fn v0_7_5_release_closure_links_anthropic_provider_operator_limits_and_rollback(
     assert!(design.contains("Anthropic provider family pilot"));
 }
 
+#[test]
+fn v0_7_6_release_closure_links_feishu_channel_operator_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.7/v0.7.6/2026-05-28-zen-agent-v0.7.6-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.6/2026-05-28-zen-agent-v0.7.6-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.6/2026-05-28-zen-agent-v0.7.6-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-05-28-zen-agent-v0.7.6-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-05-28-zen-agent-v0.7.6-m4-release-validation-notes.md",
+    );
+
+    assert!(milestones.contains(
+        "2026-05-28-zen-agent-v0.7.6-m4-release-closure-operator-docs-rollback-implementation-plan.md"
+    ));
+    assert!(closure.contains("Feishu Channel Production Pilot"));
+    assert!(closure.contains("credential references only"));
+    assert!(closure.contains("readiness remains side-effect-free"));
+    assert!(closure.contains("explicit transport check"));
+    assert!(closure.contains("callback verification"));
+    assert!(closure.contains("outbound text delivery"));
+    assert!(closure.contains("service-owned channel snapshots"));
+    assert!(closure.contains("cargo test -q -j 1"));
+    assert!(closure.contains(
+        "docs/operations/2026-05-28-zen-agent-v0.7.6-m1-feishu-config-credential-trust-readiness-foundation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-28-zen-agent-v0.7.6-m2-feishu-inbound-callback-and-binding-review-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-05-28-zen-agent-v0.7.6-m3-feishu-outbound-delivery-and-operator-surfaces-notes.md"
+    ));
+    assert!(operator.contains("## Configure Feishu Channel Profile"));
+    assert!(operator.contains("## Configure Credential References"));
+    assert!(operator.contains("## Configure Callback Posture"));
+    assert!(operator.contains("## Inspect Feishu Readiness"));
+    assert!(operator.contains("## Run Explicit Feishu Transport Check"));
+    assert!(operator.contains("## Review Binding Queue"));
+    assert!(operator.contains("## Queue And Tick Outbound Delivery"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(limitations.contains("no DingTalk"));
+    assert!(limitations.contains("no WeCom"));
+    assert!(limitations.contains("no OAuth"));
+    assert!(limitations.contains("no rich text"));
+    assert!(limitations.contains("no long-connection receiver"));
+    assert!(limitations.contains("no provider streaming runtime"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("channel config"));
+    assert!(rollback.contains("credential refs"));
+    assert!(rollback.contains("callback evidence"));
+    assert!(rollback.contains("binding decisions"));
+    assert!(rollback.contains("delivery attempts"));
+    assert!(validation.contains("## Serialized Workspace Validation"));
+    assert!(design.contains("Feishu channel production pilot"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
