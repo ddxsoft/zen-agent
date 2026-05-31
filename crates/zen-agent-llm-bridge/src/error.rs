@@ -9,8 +9,20 @@ pub fn llm_error_to_normalized(error: LlmError) -> NormalizedProviderError {
             kind,
             status,
             body_excerpt,
+            source,
             ..
-        } => provider_error_to_normalized(kind, status, body_excerpt),
+        } => {
+            let timeout_hint = source
+                .as_deref()
+                .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                .is_some_and(reqwest::Error::is_timeout);
+            provider_error_to_normalized(
+                kind,
+                status,
+                body_excerpt.or_else(|| source.as_ref().map(ToString::to_string)),
+                timeout_hint,
+            )
+        }
         LlmError::Unsupported { message } => {
             NormalizedProviderError::unsupported_capability(bound_and_redact(&message))
         }
@@ -24,6 +36,7 @@ fn provider_error_to_normalized(
     kind: LlmFailureKind,
     status: Option<u16>,
     body_excerpt: Option<String>,
+    timeout_hint: bool,
 ) -> NormalizedProviderError {
     let diagnostic = body_excerpt.unwrap_or_else(|| format!("llm provider failure: {kind:?}"));
     let diagnostic = bound_and_redact(&diagnostic);
@@ -40,7 +53,17 @@ fn provider_error_to_normalized(
         }
         LlmFailureKind::ContextOverflow => NormalizedProviderError::prompt_too_long(diagnostic),
         LlmFailureKind::InvalidRequest | LlmFailureKind::NonRetryable
+            if NormalizedProviderError::is_prompt_too_long_message(&diagnostic) =>
+        {
+            NormalizedProviderError::prompt_too_long(diagnostic)
+        }
+        LlmFailureKind::InvalidRequest | LlmFailureKind::NonRetryable
             if looks_like_schema_mismatch(&diagnostic) =>
+        {
+            NormalizedProviderError::schema_mismatch(diagnostic)
+        }
+        LlmFailureKind::NonRetryable
+            if status.is_some_and(|status| (200..300).contains(&status)) =>
         {
             NormalizedProviderError::schema_mismatch(diagnostic)
         }
@@ -48,7 +71,7 @@ fn provider_error_to_normalized(
             NormalizedProviderError::unsupported_capability(diagnostic)
         }
         LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded
-            if looks_like_timeout(&diagnostic) =>
+            if timeout_hint || looks_like_timeout(&diagnostic) =>
         {
             NormalizedProviderError::timeout(diagnostic)
         }

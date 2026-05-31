@@ -69,7 +69,8 @@ fn projects_chat_request_messages_tools_and_metadata() {
             "properties": {
                 "path": { "type": "string" }
             },
-            "required": ["path"]
+            "required": ["path"],
+            "additionalProperties": false
         })
     );
     assert_eq!(projected.metadata.request_id.as_deref(), Some("req_1"));

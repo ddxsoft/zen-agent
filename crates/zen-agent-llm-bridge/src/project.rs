@@ -144,7 +144,7 @@ fn input_schema_to_json_schema(input_schema: ToolInputSchema) -> serde_json::Val
         .map(|field| {
             (
                 field.name.clone(),
-                serde_json::json!({ "type": field.value_type }),
+                serde_json::json!({ "type": json_schema_type(&field.value_type) }),
             )
         })
         .collect::<serde_json::Map<_, _>>();
@@ -158,11 +158,19 @@ fn input_schema_to_json_schema(input_schema: ToolInputSchema) -> serde_json::Val
         "type": "object",
         "properties": properties,
         "required": required,
+        "additionalProperties": false,
     })
 }
 
 fn text_block(content: String) -> LlmContentBlock {
     LlmContentBlock::Text(content)
+}
+
+fn json_schema_type(value_type: &str) -> &str {
+    match value_type {
+        "string" | "number" | "integer" | "boolean" | "object" | "array" => value_type,
+        _ => "string",
+    }
 }
 
 fn response_text(content: Vec<LlmContentBlock>) -> anyhow::Result<String> {
