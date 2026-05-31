@@ -73,7 +73,10 @@ fn projects_chat_request_messages_tools_and_metadata() {
         })
     );
     assert_eq!(projected.metadata.request_id.as_deref(), Some("req_1"));
-    assert_eq!(projected.metadata.tags.get("host").map(String::as_str), Some("zen-agent"));
+    assert_eq!(
+        projected.metadata.tags.get("host").map(String::as_str),
+        Some("zen-agent")
+    );
     assert_eq!(
         projected
             .metadata

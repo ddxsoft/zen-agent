@@ -29,8 +29,12 @@ fn provider_error_to_normalized(
     let diagnostic = bound_and_redact(&diagnostic);
 
     match kind {
-        LlmFailureKind::AuthMissing => NormalizedProviderError::auth_missing("configured credential"),
-        LlmFailureKind::AuthRejected => NormalizedProviderError::auth_rejected(status.unwrap_or(401)),
+        LlmFailureKind::AuthMissing => {
+            NormalizedProviderError::auth_missing("configured credential")
+        }
+        LlmFailureKind::AuthRejected => {
+            NormalizedProviderError::auth_rejected(status.unwrap_or(401))
+        }
         LlmFailureKind::RateLimited { .. } => {
             NormalizedProviderError::rate_limited(status.unwrap_or(429))
         }
@@ -43,7 +47,9 @@ fn provider_error_to_normalized(
         LlmFailureKind::UnsupportedFeature => {
             NormalizedProviderError::unsupported_capability(diagnostic)
         }
-        LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded if looks_like_timeout(&diagnostic) => {
+        LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded
+            if looks_like_timeout(&diagnostic) =>
+        {
             NormalizedProviderError::timeout(diagnostic)
         }
         LlmFailureKind::Transient | LlmFailureKind::ProviderOverloaded => {
@@ -70,7 +76,10 @@ fn looks_like_schema_mismatch(value: &str) -> bool {
 
 fn bound_and_redact(value: &str) -> String {
     let redacted = redact_secret_like_tokens(value);
-    let mut bounded = redacted.chars().take(MAX_DIAGNOSTIC_CHARS).collect::<String>();
+    let mut bounded = redacted
+        .chars()
+        .take(MAX_DIAGNOSTIC_CHARS)
+        .collect::<String>();
     if redacted.chars().count() > MAX_DIAGNOSTIC_CHARS {
         bounded.push_str("...");
     }

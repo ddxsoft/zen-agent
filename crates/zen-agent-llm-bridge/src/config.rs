@@ -101,7 +101,9 @@ fn credential_config(status: &ZenAgentProviderStatusInput) -> LlmProviderCredent
     }
 }
 
-pub fn provider_kind_for_api_format(api_format: ProviderApiFormat) -> anyhow::Result<LlmProviderKind> {
+pub fn provider_kind_for_api_format(
+    api_format: ProviderApiFormat,
+) -> anyhow::Result<LlmProviderKind> {
     match api_format {
         ProviderApiFormat::OpenAiCompatible
         | ProviderApiFormat::AnthropicCompatible
@@ -111,9 +113,11 @@ pub fn provider_kind_for_api_format(api_format: ProviderApiFormat) -> anyhow::Re
 
 pub fn require_supported_provider_kind(kind: &LlmProviderKind) -> anyhow::Result<()> {
     match kind {
-        LlmProviderKind::OpenAiCompatible | LlmProviderKind::Anthropic | LlmProviderKind::Static => {
-            Ok(())
-        }
-        LlmProviderKind::Ollama => Err(anyhow!("provider kind ollama is not supported by zen-agent bridge")),
+        LlmProviderKind::OpenAiCompatible
+        | LlmProviderKind::Anthropic
+        | LlmProviderKind::Static => Ok(()),
+        LlmProviderKind::Ollama => Err(anyhow!(
+            "provider kind ollama is not supported by zen-agent bridge"
+        )),
     }
 }

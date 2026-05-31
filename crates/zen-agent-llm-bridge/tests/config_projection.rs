@@ -15,7 +15,10 @@ fn projects_ready_openai_provider_status_to_runtime_config() {
 
     assert_eq!(projection.active_profile_id, "profile-openai");
     assert_eq!(projection.config.providers.len(), 1);
-    assert_eq!(projection.config.providers[0].kind, LlmProviderKind::OpenAiCompatible);
+    assert_eq!(
+        projection.config.providers[0].kind,
+        LlmProviderKind::OpenAiCompatible
+    );
     assert_eq!(
         projection.config.providers[0].credential,
         LlmProviderCredentialConfig::Env {
@@ -24,7 +27,10 @@ fn projects_ready_openai_provider_status_to_runtime_config() {
     );
     assert!(projection.config.providers[0].capabilities.tool_calling);
     assert!(projection.config.providers[0].capabilities.streaming);
-    assert_eq!(projection.config.profiles[0].routes[0].model.as_deref(), Some("gpt-test"));
+    assert_eq!(
+        projection.config.profiles[0].routes[0].model.as_deref(),
+        Some("gpt-test")
+    );
 }
 
 #[test]
@@ -35,14 +41,14 @@ fn projects_anthropic_and_stub_provider_kinds() {
         ProviderApiFormat::AnthropicCompatible,
     ))
     .expect("anthropic provider should project");
-    assert_eq!(anthropic.config.providers[0].kind, LlmProviderKind::Anthropic);
+    assert_eq!(
+        anthropic.config.providers[0].kind,
+        LlmProviderKind::Anthropic
+    );
 
-    let stub = provider_status_to_runtime_config(&status(
-        "profile-stub",
-        "stub",
-        ProviderApiFormat::Stub,
-    ))
-    .expect("stub provider should project");
+    let stub =
+        provider_status_to_runtime_config(&status("profile-stub", "stub", ProviderApiFormat::Stub))
+            .expect("stub provider should project");
     assert_eq!(stub.config.providers[0].kind, LlmProviderKind::Static);
 }
 
@@ -65,7 +71,8 @@ fn blocked_readiness_or_trust_prevents_runtime_config() {
     );
     trust_blocked.trust_state = "blocked".to_owned();
 
-    let error = provider_status_to_runtime_config(&trust_blocked).expect_err("blocked trust rejects");
+    let error =
+        provider_status_to_runtime_config(&trust_blocked).expect_err("blocked trust rejects");
     assert!(error.to_string().contains("trust"));
 }
 

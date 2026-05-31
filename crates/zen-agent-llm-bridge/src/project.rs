@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Context};
 use taiyi_llm_core::{
-    LlmContentBlock, LlmMessage, LlmRequest, LlmRequestMetadata, LlmResponse, LlmTool,
-    LlmToolCall, LlmToolParameterSchema,
+    LlmContentBlock, LlmMessage, LlmRequest, LlmRequestMetadata, LlmResponse, LlmTool, LlmToolCall,
+    LlmToolParameterSchema,
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
@@ -45,7 +45,11 @@ pub fn chat_request_to_llm_request(
 
     Ok(LlmRequest {
         messages,
-        system: if system.is_empty() { None } else { Some(system) },
+        system: if system.is_empty() {
+            None
+        } else {
+            Some(system)
+        },
         tools: request.tools.into_iter().map(project_tool_spec).collect(),
         response_format: None,
         temperature: None,
