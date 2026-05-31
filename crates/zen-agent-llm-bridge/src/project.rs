@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use anyhow::{anyhow, Context};
 use taiyi_llm_core::{
-    LlmContentBlock, LlmMessage, LlmRequest, LlmRequestMetadata, LlmTool, LlmToolCall,
-    LlmToolParameterSchema,
+    LlmContentBlock, LlmMessage, LlmRequest, LlmRequestMetadata, LlmResponse, LlmTool,
+    LlmToolCall, LlmToolParameterSchema,
 };
 use zen_agent_domain::{
-    ChatCompletionRequest, ModelMessage, ModelMessageRole, ModelToolCall, ToolInputSchema,
-    ToolSpec,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
+    ModelMessageRole, ModelToolCall, NormalizedProviderError, ToolInputSchema, ToolSpec,
 };
 
 pub struct RequestProjectionContext {
@@ -56,6 +56,43 @@ pub fn chat_request_to_llm_request(
             timeout_override_ms: None,
             cancellation: None,
             tags,
+        },
+    })
+}
+
+pub fn llm_response_to_chat_result(response: LlmResponse) -> anyhow::Result<ChatCompletionResult> {
+    if !response.message.tool_calls.is_empty() {
+        let tool_calls = response
+            .message
+            .tool_calls
+            .into_iter()
+            .map(|tool_call| {
+                serde_json::to_string(&tool_call.arguments_json)
+                    .map(|arguments_json| ModelToolCall {
+                        tool_call_id: tool_call.id,
+                        tool_name: tool_call.name,
+                        arguments_json,
+                    })
+                    .map_err(anyhow::Error::from)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+
+        return Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+        });
+    }
+
+    let content = response_text(response.message.content)?;
+    if content.is_empty() {
+        return Err(NormalizedProviderError::schema_mismatch(
+            "provider response had no assistant content or tool calls",
+        )
+        .into());
+    }
+
+    Ok(ChatCompletionResult {
+        outcome: ChatCompletionOutcome::FinalAssistantMessage {
+            assistant_message: ModelMessage::assistant(content),
         },
     })
 }
@@ -122,4 +159,20 @@ fn input_schema_to_json_schema(input_schema: ToolInputSchema) -> serde_json::Val
 
 fn text_block(content: String) -> LlmContentBlock {
     LlmContentBlock::Text(content)
+}
+
+fn response_text(content: Vec<LlmContentBlock>) -> anyhow::Result<String> {
+    let mut text = String::new();
+    for block in content {
+        match block {
+            LlmContentBlock::Text(value) => text.push_str(&value),
+            LlmContentBlock::Thinking(_) | LlmContentBlock::Image { .. } => {
+                return Err(NormalizedProviderError::schema_mismatch(
+                    "provider response contained unsupported non-text assistant content",
+                )
+                .into());
+            }
+        }
+    }
+    Ok(text)
 }
