@@ -4120,7 +4120,7 @@ fn build_chat_model_from_provider_status(
 
 fn should_use_taiyi_provider_impl() -> Result<bool> {
     match std::env::var("ZEN_AGENT_LLM_PROVIDER_IMPL")
-        .unwrap_or_else(|_| "legacy".to_owned())
+        .unwrap_or_else(|_| "taiyi".to_owned())
         .to_ascii_lowercase()
         .as_str()
     {
@@ -4136,6 +4136,14 @@ fn build_taiyi_chat_model_from_provider_status(
     status: &ResolvedProviderStatus,
 ) -> Result<ConfiguredChatModel> {
     let api_format = parse_provider_api_format(&status.api_format)?;
+    let credential_env_names = status.api_key_env.clone().into_iter().collect::<Vec<_>>();
+    for api_key_env in &credential_env_names {
+        let _ = std::env::var(api_key_env)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| NormalizedProviderError::auth_missing(api_key_env))?;
+    }
     let projection = provider_status_to_runtime_config(&ZenAgentProviderStatusInput {
         profile_id: status.provider.clone(),
         provider_id: status.provider.clone(),
@@ -4143,7 +4151,7 @@ fn build_taiyi_chat_model_from_provider_status(
         base_url: status.base_url.clone(),
         api_version: status.api_version.clone(),
         credential_ref: status.api_key_env.clone(),
-        credential_env_names: status.api_key_env.clone().into_iter().collect(),
+        credential_env_names,
         active_model: status.active_model.clone(),
         supports_tools: status.tool_calls,
         supports_streaming: status.streaming,
@@ -6193,9 +6201,9 @@ mod taiyi_bridge_wiring_tests {
         std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
         assert_eq!(
             build_chat_model_from_provider_status(&status)
-                .expect("unset defaults legacy for Task 10")
+                .expect("unset defaults taiyi for Task 11")
                 .implementation_label(),
-            "openai_compatible"
+            "taiyi"
         );
 
         std::env::remove_var("ZEN_AGENT_TEST_OPENAI_API_KEY");
