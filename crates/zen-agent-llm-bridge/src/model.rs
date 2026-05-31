@@ -1,2 +1,142 @@
-#[derive(Debug, Clone, Default)]
-pub struct TaiyiChatModel;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use taiyi_llm_core::LlmDriver;
+use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
+
+use crate::error::llm_error_to_normalized;
+use crate::project::{
+    chat_request_to_llm_request, llm_response_to_chat_result, RequestProjectionContext,
+};
+
+#[derive(Clone)]
+pub struct TaiyiChatModel {
+    driver: Arc<dyn LlmDriver>,
+    metadata: TaiyiChatModelMetadata,
+}
+
+impl std::fmt::Debug for TaiyiChatModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaiyiChatModel")
+            .field("metadata", &self.metadata)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TaiyiChatModel {
+    pub fn from_driver(driver: Arc<dyn LlmDriver>, metadata: TaiyiChatModelMetadata) -> Self {
+        Self { driver, metadata }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaiyiChatModelMetadata {
+    pub provider: String,
+    pub model: String,
+    pub supports_tools: bool,
+    pub tool_calls_unsupported_reason: Option<String>,
+    pub supports_streaming: bool,
+    pub streaming_unsupported_reason: Option<String>,
+    pub max_context_units: Option<u32>,
+    pub provider_profile: Option<String>,
+}
+
+impl TaiyiChatModelMetadata {
+    pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+            supports_tools: true,
+            tool_calls_unsupported_reason: None,
+            supports_streaming: false,
+            streaming_unsupported_reason: Some("streaming_bridge_not_validated".to_owned()),
+            max_context_units: None,
+            provider_profile: None,
+        }
+    }
+
+    pub fn with_tools(mut self, supports_tools: bool, reason: Option<String>) -> Self {
+        self.supports_tools = supports_tools;
+        self.tool_calls_unsupported_reason = reason;
+        self
+    }
+
+    pub fn with_streaming(mut self, supports_streaming: bool, reason: Option<String>) -> Self {
+        self.supports_streaming = supports_streaming;
+        self.streaming_unsupported_reason = reason;
+        self
+    }
+
+    pub fn with_max_context_units(mut self, max_context_units: Option<u32>) -> Self {
+        self.max_context_units = max_context_units;
+        self
+    }
+
+    pub fn with_provider_profile(mut self, provider_profile: Option<String>) -> Self {
+        self.provider_profile = provider_profile;
+        self
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for TaiyiChatModel {
+    async fn complete(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        let request = chat_request_to_llm_request(
+            request,
+            RequestProjectionContext {
+                request_id: None,
+                provider_profile: self.metadata.provider_profile.clone(),
+            },
+        )?;
+        let response = self
+            .driver
+            .complete(request)
+            .await
+            .map_err(|error| anyhow::Error::new(llm_error_to_normalized(error)))?;
+        llm_response_to_chat_result(response)
+    }
+
+    fn provider_label(&self) -> String {
+        self.metadata.provider.clone()
+    }
+
+    fn model_label(&self) -> String {
+        self.metadata.model.clone()
+    }
+
+    fn supports_tools(&self) -> bool {
+        self.metadata.supports_tools
+    }
+
+    fn supports_streaming(&self) -> bool {
+        self.metadata.supports_streaming
+    }
+
+    fn max_context_units(&self) -> Option<u32> {
+        self.metadata.max_context_units
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: self.provider_label(),
+            model: self.model_label(),
+            streaming_state: if self.supports_streaming() {
+                "supported".to_owned()
+            } else {
+                "unsupported".to_owned()
+            },
+            streaming_unsupported_reason: self.metadata.streaming_unsupported_reason.clone(),
+            tool_calls_state: if self.supports_tools() {
+                "supported".to_owned()
+            } else {
+                "unsupported".to_owned()
+            },
+            tool_calls_unsupported_reason: self.metadata.tool_calls_unsupported_reason.clone(),
+            max_context_units: self.max_context_units(),
+        }
+    }
+}
