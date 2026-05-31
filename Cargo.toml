@@ -8,6 +8,7 @@ members = [
   "crates/zen-agent-core",
   "crates/zen-agent-ports",
   "crates/zen-agent-adapters",
+  "crates/zen-agent-llm-bridge",
   "crates/zen-agent-app",
   "crates/zen-agent-proto",
 ]
