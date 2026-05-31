@@ -2,10 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use taiyi_llm_core::LlmDriver;
+use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 
+use crate::config::ZenAgentRuntimeProjection;
 use crate::error::llm_error_to_normalized;
+use crate::factory::ZenAgentTaiyiDriverFactory;
 use crate::project::{
     chat_request_to_llm_request, llm_response_to_chat_result, RequestProjectionContext,
 };
@@ -27,6 +30,47 @@ impl std::fmt::Debug for TaiyiChatModel {
 impl TaiyiChatModel {
     pub fn from_driver(driver: Arc<dyn LlmDriver>, metadata: TaiyiChatModelMetadata) -> Self {
         Self { driver, metadata }
+    }
+
+    pub fn from_runtime_projection(
+        projection: ZenAgentRuntimeProjection,
+        metadata: TaiyiChatModelMetadata,
+    ) -> anyhow::Result<Self> {
+        let profile = projection
+            .config
+            .profiles
+            .iter()
+            .find(|profile| profile.id == projection.active_profile_id)
+            .ok_or_else(|| anyhow::anyhow!("active taiyi profile not found"))?;
+        let route_config = profile
+            .routes
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("active taiyi profile has no routes"))?;
+        let provider = projection
+            .config
+            .providers
+            .iter()
+            .find(|provider| provider.id == route_config.provider_id)
+            .ok_or_else(|| anyhow::anyhow!("taiyi route provider not found"))?;
+        let default_model = provider
+            .default_model
+            .as_deref()
+            .unwrap_or(metadata.model.as_str());
+        let mut route = route_config.to_route(default_model)?;
+        route = route.with_credential_pool(provider.credential.to_credential_pool()?);
+
+        let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
+            .with_anthropic_versions(projection.provider_api_versions);
+        let reliable = ReliableLlmDriverBuilder::new(factory)
+            .routes(vec![LlmRoute {
+                route_id: route.route_id,
+                provider_id: route.provider_id,
+                model: route.model,
+                credential_pool: route.credential_pool,
+            }])
+            .build()?;
+
+        Ok(Self::from_driver(Arc::new(reliable), metadata))
     }
 }
 

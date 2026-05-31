@@ -40,6 +40,10 @@ use zen_agent_domain::{
     ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
     SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
+use zen_agent_llm_bridge::{
+    config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
+    model::{TaiyiChatModel, TaiyiChatModelMetadata},
+};
 use zen_agent_ports::{
     ChatModelCapabilityMetadata, ChatModelPort, ExternalSourceTrustPolicyQuery,
     ExternalSourceTrustPolicyStorePort, ProviderCheckStorePort, ProviderProfileStorePort,
@@ -197,6 +201,7 @@ pub enum ConfiguredChatModel {
     Stub(StubChatModel),
     OpenAiCompatible(OpenAiCompatibleChatModel),
     AnthropicCompatible(AnthropicCompatibleChatModel),
+    Taiyi(TaiyiChatModel),
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +220,18 @@ impl ChatModelPort for ConfiguredChatModel {
             Self::Stub(model) => model.complete(request).await,
             Self::OpenAiCompatible(model) => model.complete(request).await,
             Self::AnthropicCompatible(model) => model.complete(request).await,
+            Self::Taiyi(model) => model.complete(request).await,
+        }
+    }
+}
+
+impl ConfiguredChatModel {
+    pub fn implementation_label(&self) -> &'static str {
+        match self {
+            Self::Stub(_) => "stub",
+            Self::OpenAiCompatible(_) => "openai_compatible",
+            Self::AnthropicCompatible(_) => "anthropic_compatible",
+            Self::Taiyi(_) => "taiyi",
         }
     }
 }
@@ -4004,6 +4021,11 @@ where
 }
 
 fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatModel> {
+    let status = config.provider_status();
+    if should_use_taiyi_provider_impl()? && status.api_format.as_str() != "stub" {
+        return build_taiyi_chat_model_from_provider_status(&status);
+    }
+
     match config {
         ResolvedChatModelConfig::Stub { .. } => Ok(ConfiguredChatModel::Stub(StubChatModel)),
         ResolvedChatModelConfig::OpenAiCompatible {
@@ -4033,6 +4055,10 @@ fn build_chat_model(config: &ResolvedChatModelConfig) -> Result<ConfiguredChatMo
 fn build_chat_model_from_provider_status(
     status: &ResolvedProviderStatus,
 ) -> Result<ConfiguredChatModel> {
+    if should_use_taiyi_provider_impl()? && status.api_format.as_str() != "stub" {
+        return build_taiyi_chat_model_from_provider_status(status);
+    }
+
     match status.api_format.as_str() {
         "stub" => Ok(ConfiguredChatModel::Stub(StubChatModel)),
         "openai_compatible" => {
@@ -4090,6 +4116,57 @@ fn build_chat_model_from_provider_status(
             "unsupported provider api format in runtime status `{provider}`"
         )),
     }
+}
+
+fn should_use_taiyi_provider_impl() -> Result<bool> {
+    match std::env::var("ZEN_AGENT_LLM_PROVIDER_IMPL")
+        .unwrap_or_else(|_| "legacy".to_owned())
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "taiyi" => Ok(true),
+        "legacy" | "" => Ok(false),
+        other => Err(anyhow::anyhow!(
+            "unsupported ZEN_AGENT_LLM_PROVIDER_IMPL `{other}`"
+        )),
+    }
+}
+
+fn build_taiyi_chat_model_from_provider_status(
+    status: &ResolvedProviderStatus,
+) -> Result<ConfiguredChatModel> {
+    let api_format = parse_provider_api_format(&status.api_format)?;
+    let projection = provider_status_to_runtime_config(&ZenAgentProviderStatusInput {
+        profile_id: status.provider.clone(),
+        provider_id: status.provider.clone(),
+        api_format,
+        base_url: status.base_url.clone(),
+        api_version: status.api_version.clone(),
+        credential_ref: status.api_key_env.clone(),
+        credential_env_names: status.api_key_env.clone().into_iter().collect(),
+        active_model: status.active_model.clone(),
+        supports_tools: status.tool_calls,
+        supports_streaming: status.streaming,
+        max_context_units: status.max_context_units,
+        readiness_state: "ready".to_owned(),
+        trust_state: "trusted".to_owned(),
+    })?;
+    let metadata =
+        TaiyiChatModelMetadata::new(status.provider.clone(), status.active_model.clone())
+            .with_tools(
+                status.tool_calls,
+                status.tool_calls_unsupported_reason.clone(),
+            )
+            .with_streaming(
+                status.streaming,
+                status.streaming_unsupported_reason.clone(),
+            )
+            .with_max_context_units(status.max_context_units)
+            .with_provider_profile(Some(status.provider.clone()));
+
+    Ok(ConfiguredChatModel::Taiyi(
+        TaiyiChatModel::from_runtime_projection(projection, metadata)?,
+    ))
 }
 
 async fn seed_default_provider_profile(
@@ -6050,5 +6127,77 @@ fn map_task_control_error(error: anyhow::Error) -> tonic::Status {
             tonic::Status::failed_precondition(message)
         }
         _ => internal_error(anyhow::anyhow!(message)),
+    }
+}
+
+#[cfg(test)]
+mod taiyi_bridge_wiring_tests {
+    use super::*;
+    use std::sync::{LazyLock, Mutex};
+
+    static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    #[test]
+    fn taiyi_flag_builds_taiyi_model_and_legacy_flag_keeps_existing_adapter() {
+        let _guard = ENV_LOCK.lock().expect("env lock poisoned");
+        std::env::set_var("ZEN_AGENT_TEST_OPENAI_API_KEY", "sk-test-service");
+
+        let status = ResolvedProviderStatus {
+            provider: "openai-compatible".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            provider_family: Some("openai".to_owned()),
+            api_version: None,
+            active_model: "gpt-test".to_owned(),
+            base_url: Some("https://api.example.test/v1".to_owned()),
+            api_key_env: Some("ZEN_AGENT_TEST_OPENAI_API_KEY".to_owned()),
+            timeout_secs: 30,
+            streaming: false,
+            tool_calls: true,
+            streaming_state: "unsupported".to_owned(),
+            streaming_unsupported_reason: Some("provider_runtime.streaming_not_enabled".to_owned()),
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(128_000),
+            unsupported_feature_reason: None,
+            models: vec![ResolvedModelEntry {
+                model: "gpt-test".to_owned(),
+                display_name: "GPT Test".to_owned(),
+                max_context_units: Some(128_000),
+                supports_tools: true,
+                supports_streaming: false,
+                tool_calls_state: "supported".to_owned(),
+                tool_calls_unsupported_reason: None,
+                streaming_state: "unsupported".to_owned(),
+                streaming_unsupported_reason: Some(
+                    "provider_runtime.streaming_not_enabled".to_owned(),
+                ),
+            }],
+        };
+
+        std::env::set_var("ZEN_AGENT_LLM_PROVIDER_IMPL", "taiyi");
+        assert_eq!(
+            build_chat_model_from_provider_status(&status)
+                .expect("taiyi model")
+                .implementation_label(),
+            "taiyi"
+        );
+
+        std::env::set_var("ZEN_AGENT_LLM_PROVIDER_IMPL", "legacy");
+        assert_eq!(
+            build_chat_model_from_provider_status(&status)
+                .expect("legacy model")
+                .implementation_label(),
+            "openai_compatible"
+        );
+
+        std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
+        assert_eq!(
+            build_chat_model_from_provider_status(&status)
+                .expect("unset defaults legacy for Task 10")
+                .implementation_label(),
+            "openai_compatible"
+        );
+
+        std::env::remove_var("ZEN_AGENT_TEST_OPENAI_API_KEY");
     }
 }

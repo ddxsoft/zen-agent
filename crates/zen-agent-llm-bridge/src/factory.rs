@@ -23,6 +23,7 @@ pub struct ZenAgentTaiyiDriverFactory {
     timeout_ms: u64,
     response_excerpt_chars: usize,
     static_text_fixtures: BTreeMap<String, String>,
+    anthropic_versions: BTreeMap<String, String>,
 }
 
 impl ZenAgentTaiyiDriverFactory {
@@ -36,6 +37,7 @@ impl ZenAgentTaiyiDriverFactory {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             response_excerpt_chars: DEFAULT_RESPONSE_EXCERPT_CHARS,
             static_text_fixtures: BTreeMap::new(),
+            anthropic_versions: BTreeMap::new(),
         }
     }
 
@@ -61,6 +63,11 @@ impl ZenAgentTaiyiDriverFactory {
     ) -> Self {
         self.static_text_fixtures
             .insert(provider_id.into(), text.into());
+        self
+    }
+
+    pub fn with_anthropic_versions(mut self, versions: BTreeMap<String, String>) -> Self {
+        self.anthropic_versions = versions;
         self
     }
 }
@@ -95,7 +102,11 @@ impl LlmDriverFactory for ZenAgentTaiyiDriverFactory {
                         .unwrap_or_else(|| "https://api.anthropic.com".to_owned()),
                     model: route.model.clone(),
                     api_key: self.resolve_api_key(route, provider)?,
-                    anthropic_version: "2023-06-01".to_owned(),
+                    anthropic_version: self
+                        .anthropic_versions
+                        .get(&provider.id)
+                        .cloned()
+                        .unwrap_or_else(|| "2023-06-01".to_owned()),
                     timeout_ms: self.timeout_ms,
                     response_excerpt_chars: self.response_excerpt_chars,
                 })))

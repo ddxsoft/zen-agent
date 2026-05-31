@@ -19,6 +19,7 @@ zen-agent-adapters = { path = "../../crates/zen-agent-adapters" }
 zen-agent-app = { path = "../../crates/zen-agent-app" }
 zen-agent-core = { path = "../../crates/zen-agent-core" }
 zen-agent-domain = { path = "../../crates/zen-agent-domain" }
+zen-agent-llm-bridge = { path = "../../crates/zen-agent-llm-bridge" }
 zen-agent-ports = { path = "../../crates/zen-agent-ports" }
 zen-agent-proto = { path = "../../crates/zen-agent-proto" }
 

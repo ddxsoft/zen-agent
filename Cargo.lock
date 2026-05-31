@@ -3752,6 +3752,7 @@ dependencies = [
  "zen-agent-cli",
  "zen-agent-core",
  "zen-agent-domain",
+ "zen-agent-llm-bridge",
  "zen-agent-ports",
  "zen-agent-proto",
  "zen-agent-tui",

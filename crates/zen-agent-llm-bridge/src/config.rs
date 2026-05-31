@@ -1,4 +1,5 @@
 use anyhow::{anyhow, ensure};
+use std::collections::BTreeMap;
 use taiyi_llm_config::{
     LlmCapabilities, LlmFallbackPolicyConfig, LlmProfileConfig, LlmProfileRouteConfig,
     LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind, LlmRuntimeConfig,
@@ -26,6 +27,7 @@ pub struct ZenAgentProviderStatusInput {
 pub struct ZenAgentRuntimeProjection {
     pub config: LlmRuntimeConfig,
     pub active_profile_id: String,
+    pub provider_api_versions: BTreeMap<String, String>,
 }
 
 pub fn provider_status_to_runtime_config(
@@ -74,12 +76,18 @@ pub fn provider_status_to_runtime_config(
         required_capabilities: provider.capabilities.clone(),
     };
 
+    let mut provider_api_versions = BTreeMap::new();
+    if let Some(api_version) = status.api_version.clone() {
+        provider_api_versions.insert(status.provider_id.clone(), api_version);
+    }
+
     Ok(ZenAgentRuntimeProjection {
         config: LlmRuntimeConfig {
             providers: vec![provider],
             profiles: vec![profile],
         },
         active_profile_id: status.profile_id.clone(),
+        provider_api_versions,
     })
 }
 
