@@ -19,6 +19,7 @@ pub fn fallback_event_to_payload(event: LlmFallbackEvent) -> serde_json::Value {
         "status": event.status,
         "retry_after_ms": event.retry_after_ms,
         "diagnostic_code": event.diagnostic_code,
+        "stream_phase": event.stream_phase,
     })
 }
 
@@ -57,3 +58,5 @@ fn failure_kind_label(kind: &LlmFailureKind) -> &'static str {
         LlmFailureKind::NonRetryable => "non_retryable",
     }
 }
+
+

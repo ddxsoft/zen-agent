@@ -17,6 +17,7 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
         true,
     )
     .with_provider_metadata(Some(429), Some(1000), Some("rate_limit_exceeded: sk-live-secret"));
+    let event = event.with_stream_phase("before_first_visible_event");
 
     let payload = fallback_event_to_payload(event);
 
@@ -31,6 +32,7 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
     assert_eq!(payload["status"], 429);
     assert_eq!(payload["retry_after_ms"], 1000);
     assert_eq!(payload["diagnostic_code"], "rate_limit_exceeded");
+    assert_eq!(payload["stream_phase"], "before_first_visible_event");
     assert!(!payload.to_string().contains("sk-live-secret"));
 }
 
@@ -81,3 +83,4 @@ async fn sink_records_projected_payloads_via_callback() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0]["failure_kind"], "auth_missing");
 }
+

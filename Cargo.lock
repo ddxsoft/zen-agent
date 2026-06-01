@@ -2558,9 +2558,11 @@ dependencies = [
 [[package]]
 name = "taiyi-llm-adapters"
 version = "0.1.0"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.2.1#e7a968bdeda5ee729b3689ea69e826cb88bac847"
 dependencies = [
  "async-trait",
+ "bytes",
+ "futures-core",
+ "futures-util",
  "httpdate",
  "reqwest",
  "serde",
@@ -2571,7 +2573,6 @@ dependencies = [
 [[package]]
 name = "taiyi-llm-config"
 version = "0.1.0"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.2.1#e7a968bdeda5ee729b3689ea69e826cb88bac847"
 dependencies = [
  "serde",
  "serde_json",
@@ -2583,7 +2584,6 @@ dependencies = [
 [[package]]
 name = "taiyi-llm-core"
 version = "0.1.0"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.2.1#e7a968bdeda5ee729b3689ea69e826cb88bac847"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2597,9 +2597,9 @@ dependencies = [
 [[package]]
 name = "taiyi-llm-reliable"
 version = "0.1.0"
-source = "git+https://github.com/ddxsoft/taiyi-llm.git?tag=v0.2.1#e7a968bdeda5ee729b3689ea69e826cb88bac847"
 dependencies = [
  "async-trait",
+ "futures-util",
  "serde",
  "taiyi-llm-core",
  "thiserror 1.0.69",
