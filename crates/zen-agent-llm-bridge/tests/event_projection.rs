@@ -15,7 +15,8 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
         }),
         Some(2),
         true,
-    );
+    )
+    .with_provider_metadata(Some(429), Some(1000), Some("rate_limit_exceeded: sk-live-secret"));
 
     let payload = fallback_event_to_payload(event);
 
@@ -27,6 +28,10 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
     assert_eq!(payload["attempt"], 2);
     assert_eq!(payload["failure_kind"], "rate_limited");
     assert_eq!(payload["credential_rotated"], true);
+    assert_eq!(payload["status"], 429);
+    assert_eq!(payload["retry_after_ms"], 1000);
+    assert_eq!(payload["diagnostic_code"], "rate_limit_exceeded");
+    assert!(!payload.to_string().contains("sk-live-secret"));
 }
 
 #[test]
@@ -49,6 +54,9 @@ fn projects_fallback_selected_event_to_reactive_retry_payload_shape_without_secr
     assert_eq!(payload["model"], "claude-test");
     assert_eq!(payload["credential_rotated"], false);
     assert!(!payload.to_string().contains("sk-"));
+    assert!(payload["status"].is_null());
+    assert!(payload["retry_after_ms"].is_null());
+    assert!(payload["diagnostic_code"].is_null());
 }
 
 #[tokio::test]

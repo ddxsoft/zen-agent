@@ -51,7 +51,11 @@ fn provider_error_to_normalized(
         LlmFailureKind::RateLimited { .. } => {
             NormalizedProviderError::rate_limited(status.unwrap_or(429))
         }
+        LlmFailureKind::QuotaExceeded => {
+            NormalizedProviderError::rate_limited(status.unwrap_or(429))
+        }
         LlmFailureKind::ContextOverflow => NormalizedProviderError::prompt_too_long(diagnostic),
+        LlmFailureKind::SchemaMismatch => NormalizedProviderError::schema_mismatch(diagnostic),
         LlmFailureKind::InvalidRequest | LlmFailureKind::NonRetryable
             if NormalizedProviderError::is_prompt_too_long_message(&diagnostic) =>
         {

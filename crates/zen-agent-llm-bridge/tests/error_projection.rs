@@ -25,10 +25,22 @@ fn maps_provider_failure_kinds_to_zen_agent_categories() {
             "rate_limited",
         ),
         (
+            LlmFailureKind::QuotaExceeded,
+            Some(429),
+            Some("quota exceeded"),
+            "rate_limited",
+        ),
+        (
             LlmFailureKind::ContextOverflow,
             Some(400),
             Some("maximum context length exceeded"),
             "prompt_too_long",
+        ),
+        (
+            LlmFailureKind::SchemaMismatch,
+            Some(422),
+            Some("tool response does not match schema"),
+            "schema_mismatch",
         ),
         (
             LlmFailureKind::InvalidRequest,

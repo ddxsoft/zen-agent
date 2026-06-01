@@ -16,6 +16,9 @@ pub fn fallback_event_to_payload(event: LlmFallbackEvent) -> serde_json::Value {
         "attempt": event.attempt,
         "failure_kind": event.failure_kind.as_ref().map(failure_kind_label),
         "credential_rotated": event.credential_rotated,
+        "status": event.status,
+        "retry_after_ms": event.retry_after_ms,
+        "diagnostic_code": event.diagnostic_code,
     })
 }
 
@@ -44,9 +47,11 @@ fn failure_kind_label(kind: &LlmFailureKind) -> &'static str {
         LlmFailureKind::AuthMissing => "auth_missing",
         LlmFailureKind::AuthRejected => "auth_rejected",
         LlmFailureKind::RateLimited { .. } => "rate_limited",
+        LlmFailureKind::QuotaExceeded => "quota_exceeded",
         LlmFailureKind::ContextOverflow => "context_overflow",
         LlmFailureKind::Transient => "transient",
         LlmFailureKind::ProviderOverloaded => "provider_overloaded",
+        LlmFailureKind::SchemaMismatch => "schema_mismatch",
         LlmFailureKind::InvalidRequest => "invalid_request",
         LlmFailureKind::UnsupportedFeature => "unsupported_feature",
         LlmFailureKind::NonRetryable => "non_retryable",

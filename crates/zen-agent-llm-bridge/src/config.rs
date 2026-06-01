@@ -2,7 +2,8 @@ use anyhow::{anyhow, ensure};
 use std::collections::BTreeMap;
 use taiyi_llm_config::{
     LlmCapabilities, LlmFallbackPolicyConfig, LlmProfileConfig, LlmProfileRouteConfig,
-    LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind, LlmRuntimeConfig,
+    LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind,
+    LlmProviderRequestDefaults, LlmRuntimeConfig,
 };
 use zen_agent_domain::ProviderApiFormat;
 
@@ -62,6 +63,7 @@ pub fn provider_status_to_runtime_config(
             streaming: status.supports_streaming,
             vision: false,
         },
+        defaults: LlmProviderRequestDefaults::default(),
     };
 
     let profile = LlmProfileConfig {

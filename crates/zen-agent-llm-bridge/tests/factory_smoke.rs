@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use taiyi_llm_config::{
-    LlmCapabilities, LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind,
+    LlmCapabilities, LlmProviderConfig, LlmProviderCredentialConfig,
+    LlmProviderKind, LlmProviderRequestDefaults,
 };
 use taiyi_llm_core::{LlmError, LlmRequest, LlmRequestMetadata};
 use taiyi_llm_reliable::{LlmDriverFactory, LlmRoute};
@@ -77,6 +78,7 @@ fn provider(id: &str, kind: LlmProviderKind) -> LlmProviderConfig {
             streaming: false,
             vision: false,
         },
+        defaults: LlmProviderRequestDefaults::default(),
     }
 }
 

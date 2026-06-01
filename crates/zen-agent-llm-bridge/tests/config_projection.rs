@@ -27,6 +27,12 @@ fn projects_ready_openai_provider_status_to_runtime_config() {
     );
     assert!(projection.config.providers[0].capabilities.tool_calling);
     assert!(projection.config.providers[0].capabilities.streaming);
+    assert_eq!(projection.config.providers[0].defaults.timeout_ms, None);
+    assert_eq!(projection.config.providers[0].defaults.max_retries, None);
+    assert_eq!(
+        projection.config.providers[0].defaults.response_format_json_object,
+        None
+    );
     assert_eq!(
         projection.config.profiles[0].routes[0].model.as_deref(),
         Some("gpt-test")
@@ -50,6 +56,7 @@ fn projects_anthropic_and_stub_provider_kinds() {
         provider_status_to_runtime_config(&status("profile-stub", "stub", ProviderApiFormat::Stub))
             .expect("stub provider should project");
     assert_eq!(stub.config.providers[0].kind, LlmProviderKind::Static);
+    assert_eq!(stub.config.providers[0].defaults.max_retries, None);
 }
 
 #[test]
