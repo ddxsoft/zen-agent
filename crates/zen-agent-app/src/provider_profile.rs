@@ -23,6 +23,10 @@ pub struct ProviderProfileSnapshot {
     pub auto_compact_threshold: u32,
     pub readiness_state: String,
     pub trust_policy_ref: Option<String>,
+    pub runtime_implementation: String,
+    pub active_route_summary: String,
+    pub fallback_route_count: u32,
+    pub catalog_validation_state: String,
 }
 
 pub fn build_provider_profile_snapshot(profile: &ProviderProfile) -> ProviderProfileSnapshot {
@@ -51,5 +55,9 @@ pub fn build_provider_profile_snapshot(profile: &ProviderProfile) -> ProviderPro
         auto_compact_threshold: profile.auto_compact_threshold,
         readiness_state: profile.readiness_state.as_str().to_owned(),
         trust_policy_ref: profile.trust_policy_ref.clone(),
+        runtime_implementation: "taiyi".to_owned(),
+        active_route_summary: format!("{}/{}", profile.provider, profile.active_model),
+        fallback_route_count: 0,
+        catalog_validation_state: "not_enforced".to_owned(),
     }
 }

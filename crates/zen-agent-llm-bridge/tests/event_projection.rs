@@ -16,7 +16,11 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
         Some(2),
         true,
     )
-    .with_provider_metadata(Some(429), Some(1000), Some("rate_limit_exceeded: sk-live-secret"));
+    .with_provider_metadata(
+        Some(429),
+        Some(1000),
+        Some("rate_limit_exceeded: sk-live-secret"),
+    );
     let event = event.with_stream_phase("before_first_visible_event");
 
     let payload = fallback_event_to_payload(event);
@@ -37,7 +41,7 @@ fn projects_route_failed_event_to_provider_error_payload_shape() {
 }
 
 #[test]
-fn projects_fallback_selected_event_to_reactive_retry_payload_shape_without_secrets() {
+fn projects_fallback_selected_event_to_provider_fallback_payload_shape_without_secrets() {
     let event = LlmFallbackEvent::new(
         LlmFallbackEventKind::FallbackSelected,
         Some("req_2".to_owned()),
@@ -49,11 +53,13 @@ fn projects_fallback_selected_event_to_reactive_retry_payload_shape_without_secr
 
     let payload = fallback_event_to_payload(event);
 
-    assert_eq!(payload["kind"], "reactive_retry_attempt_recorded");
+    assert_eq!(payload["kind"], "provider_fallback_selected");
     assert_eq!(payload["request_id"], "req_2");
     assert_eq!(payload["route_id"], "route_2");
     assert_eq!(payload["provider_id"], "anthropic");
     assert_eq!(payload["model"], "claude-test");
+    assert_eq!(payload["attempt"], serde_json::Value::Null);
+    assert_eq!(payload["failure_kind"], serde_json::Value::Null);
     assert_eq!(payload["credential_rotated"], false);
     assert!(!payload.to_string().contains("sk-"));
     assert!(payload["status"].is_null());
@@ -83,4 +89,3 @@ async fn sink_records_projected_payloads_via_callback() {
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0]["failure_kind"], "auth_missing");
 }
-

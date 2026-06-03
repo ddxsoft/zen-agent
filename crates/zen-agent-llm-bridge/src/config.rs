@@ -2,8 +2,8 @@ use anyhow::{anyhow, ensure};
 use std::collections::BTreeMap;
 use taiyi_llm_config::{
     LlmCapabilities, LlmFallbackPolicyConfig, LlmProfileConfig, LlmProfileRouteConfig,
-    LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind,
-    LlmProviderRequestDefaults, LlmRuntimeConfig,
+    LlmProviderConfig, LlmProviderCredentialConfig, LlmProviderKind, LlmProviderRequestDefaults,
+    LlmRuntimeConfig,
 };
 use zen_agent_domain::ProviderApiFormat;
 
@@ -22,6 +22,20 @@ pub struct ZenAgentProviderStatusInput {
     pub max_context_units: Option<u32>,
     pub readiness_state: String,
     pub trust_state: String,
+    pub fallback_routes: Vec<ZenAgentFallbackRouteInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZenAgentFallbackRouteInput {
+    pub profile_id: String,
+    pub provider_id: String,
+    pub api_format: ProviderApiFormat,
+    pub base_url: Option<String>,
+    pub api_version: Option<String>,
+    pub credential_env_names: Vec<String>,
+    pub model: String,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,12 +64,56 @@ pub fn provider_status_to_runtime_config(
         "active model must not be empty"
     );
 
-    let provider = LlmProviderConfig {
+    let mut providers = vec![provider_config_from_status(status)];
+    let mut profiles = vec![profile_config_from_status(status)];
+    let mut fallback_profile_ids = Vec::new();
+
+    let mut provider_api_versions = BTreeMap::new();
+    if let Some(api_version) = status.api_version.clone() {
+        provider_api_versions.insert(status.provider_id.clone(), api_version);
+    }
+
+    for fallback in &status.fallback_routes {
+        ensure!(
+            !fallback.profile_id.trim().is_empty(),
+            "fallback profile_id must not be empty"
+        );
+        ensure!(
+            !fallback.provider_id.trim().is_empty(),
+            "fallback provider_id must not be empty"
+        );
+        ensure!(
+            !fallback.model.trim().is_empty(),
+            "fallback model must not be empty"
+        );
+
+        providers.push(provider_config_from_fallback(fallback));
+        profiles.push(profile_config_from_fallback(fallback));
+        fallback_profile_ids.push(fallback.profile_id.clone());
+        if let Some(api_version) = fallback.api_version.clone() {
+            provider_api_versions.insert(fallback.provider_id.clone(), api_version);
+        }
+    }
+
+    profiles[0].fallback_profile_ids = fallback_profile_ids;
+
+    Ok(ZenAgentRuntimeProjection {
+        config: LlmRuntimeConfig {
+            providers,
+            profiles,
+        },
+        active_profile_id: status.profile_id.clone(),
+        provider_api_versions,
+    })
+}
+
+fn provider_config_from_status(status: &ZenAgentProviderStatusInput) -> LlmProviderConfig {
+    LlmProviderConfig {
         id: status.provider_id.clone(),
         kind: api_format_to_provider_kind(status.api_format),
         endpoint: status.base_url.clone(),
         default_model: Some(status.active_model.clone()),
-        credential: credential_config(status),
+        credential: credential_config(&status.credential_env_names),
         capabilities: LlmCapabilities {
             text: true,
             tool_calling: status.supports_tools,
@@ -64,9 +122,11 @@ pub fn provider_status_to_runtime_config(
             vision: false,
         },
         defaults: LlmProviderRequestDefaults::default(),
-    };
+    }
+}
 
-    let profile = LlmProfileConfig {
+fn profile_config_from_status(status: &ZenAgentProviderStatusInput) -> LlmProfileConfig {
+    LlmProfileConfig {
         id: status.profile_id.clone(),
         routes: vec![LlmProfileRouteConfig {
             route_id: format!("{}:{}", status.profile_id, status.provider_id),
@@ -75,22 +135,52 @@ pub fn provider_status_to_runtime_config(
         }],
         fallback_profile_ids: Vec::new(),
         fallback_policy: LlmFallbackPolicyConfig::default(),
-        required_capabilities: provider.capabilities.clone(),
-    };
-
-    let mut provider_api_versions = BTreeMap::new();
-    if let Some(api_version) = status.api_version.clone() {
-        provider_api_versions.insert(status.provider_id.clone(), api_version);
-    }
-
-    Ok(ZenAgentRuntimeProjection {
-        config: LlmRuntimeConfig {
-            providers: vec![provider],
-            profiles: vec![profile],
+        required_capabilities: LlmCapabilities {
+            text: true,
+            tool_calling: status.supports_tools,
+            json_object: false,
+            streaming: status.supports_streaming,
+            vision: false,
         },
-        active_profile_id: status.profile_id.clone(),
-        provider_api_versions,
-    })
+    }
+}
+
+fn provider_config_from_fallback(route: &ZenAgentFallbackRouteInput) -> LlmProviderConfig {
+    LlmProviderConfig {
+        id: route.provider_id.clone(),
+        kind: api_format_to_provider_kind(route.api_format),
+        endpoint: route.base_url.clone(),
+        default_model: Some(route.model.clone()),
+        credential: credential_config(&route.credential_env_names),
+        capabilities: LlmCapabilities {
+            text: true,
+            tool_calling: route.supports_tools,
+            json_object: false,
+            streaming: route.supports_streaming,
+            vision: false,
+        },
+        defaults: LlmProviderRequestDefaults::default(),
+    }
+}
+
+fn profile_config_from_fallback(route: &ZenAgentFallbackRouteInput) -> LlmProfileConfig {
+    LlmProfileConfig {
+        id: route.profile_id.clone(),
+        routes: vec![LlmProfileRouteConfig {
+            route_id: format!("{}:{}", route.profile_id, route.provider_id),
+            provider_id: route.provider_id.clone(),
+            model: Some(route.model.clone()),
+        }],
+        fallback_profile_ids: Vec::new(),
+        fallback_policy: LlmFallbackPolicyConfig::default(),
+        required_capabilities: LlmCapabilities {
+            text: true,
+            tool_calling: route.supports_tools,
+            json_object: false,
+            streaming: route.supports_streaming,
+            vision: false,
+        },
+    }
 }
 
 fn api_format_to_provider_kind(api_format: ProviderApiFormat) -> LlmProviderKind {
@@ -101,12 +191,12 @@ fn api_format_to_provider_kind(api_format: ProviderApiFormat) -> LlmProviderKind
     }
 }
 
-fn credential_config(status: &ZenAgentProviderStatusInput) -> LlmProviderCredentialConfig {
-    if status.credential_env_names.is_empty() {
+fn credential_config(env_names: &[String]) -> LlmProviderCredentialConfig {
+    if env_names.is_empty() {
         LlmProviderCredentialConfig::None
     } else {
         LlmProviderCredentialConfig::Env {
-            names: status.credential_env_names.clone(),
+            names: env_names.to_vec(),
         }
     }
 }

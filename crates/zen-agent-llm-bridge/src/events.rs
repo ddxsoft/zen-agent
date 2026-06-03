@@ -7,7 +7,7 @@ pub fn fallback_event_to_payload(event: LlmFallbackEvent) -> serde_json::Value {
     serde_json::json!({
         "kind": match event.kind {
             LlmFallbackEventKind::RouteFailed => "provider_error_classified",
-            LlmFallbackEventKind::FallbackSelected => "reactive_retry_attempt_recorded",
+            LlmFallbackEventKind::FallbackSelected => "provider_fallback_selected",
         },
         "request_id": event.request_id,
         "route_id": event.route_id,
@@ -58,5 +58,3 @@ fn failure_kind_label(kind: &LlmFailureKind) -> &'static str {
         LlmFailureKind::NonRetryable => "non_retryable",
     }
 }
-
-

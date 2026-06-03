@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalog};
+use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
@@ -43,32 +44,31 @@ impl TaiyiChatModel {
             .iter()
             .find(|profile| profile.id == projection.active_profile_id)
             .ok_or_else(|| anyhow::anyhow!("active taiyi profile not found"))?;
-        let route_config = profile
-            .routes
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("active taiyi profile has no routes"))?;
-        let provider = projection
-            .config
-            .providers
-            .iter()
-            .find(|provider| provider.id == route_config.provider_id)
-            .ok_or_else(|| anyhow::anyhow!("taiyi route provider not found"))?;
-        let default_model = provider
-            .default_model
-            .as_deref()
-            .unwrap_or(metadata.model.as_str());
-        let mut route = route_config.to_route(default_model)?;
-        route = route.with_credential_pool(provider.credential.to_credential_pool()?);
+        let mut route_configs = Vec::new();
+        route_configs.extend(profile.routes.iter());
+        for fallback_profile_id in &profile.fallback_profile_ids {
+            let fallback_profile = projection
+                .config
+                .profiles
+                .iter()
+                .find(|profile| profile.id == *fallback_profile_id)
+                .ok_or_else(|| anyhow::anyhow!("fallback taiyi profile not found"))?;
+            route_configs.extend(fallback_profile.routes.iter());
+        }
+        let routes = route_configs
+            .into_iter()
+            .map(|route_config| {
+                route_from_config(&projection, route_config, metadata.model.as_str())
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        if routes.is_empty() {
+            return Err(anyhow::anyhow!("active taiyi profile has no routes"));
+        }
 
         let factory = ZenAgentTaiyiDriverFactory::new(projection.config.providers)
             .with_anthropic_versions(projection.provider_api_versions);
         let reliable = ReliableLlmDriverBuilder::new(factory)
-            .routes(vec![LlmRoute {
-                route_id: route.route_id,
-                provider_id: route.provider_id,
-                model: route.model,
-                credential_pool: route.credential_pool,
-            }])
+            .routes(routes)
             .build()?;
 
         Ok(Self::from_driver(Arc::new(reliable), metadata))
@@ -82,6 +82,29 @@ impl TaiyiChatModel {
         validate_runtime_projection_against_catalog(&projection, &metadata, catalog)?;
         Self::from_runtime_projection(projection, metadata)
     }
+}
+
+fn route_from_config(
+    projection: &ZenAgentRuntimeProjection,
+    route_config: &LlmProfileRouteConfig,
+    metadata_model: &str,
+) -> anyhow::Result<LlmRoute> {
+    let provider = projection
+        .config
+        .providers
+        .iter()
+        .find(|provider| provider.id == route_config.provider_id)
+        .ok_or_else(|| anyhow::anyhow!("taiyi route provider not found"))?;
+    let default_model = provider.default_model.as_deref().unwrap_or(metadata_model);
+    let route = route_config
+        .to_route(default_model)?
+        .with_credential_pool(provider.credential.to_credential_pool()?);
+    Ok(LlmRoute {
+        route_id: route.route_id,
+        provider_id: route.provider_id,
+        model: route.model,
+        credential_pool: route.credential_pool,
+    })
 }
 
 fn validate_runtime_projection_against_catalog(

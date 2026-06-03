@@ -4158,6 +4158,7 @@ fn build_taiyi_chat_model_from_provider_status(
         max_context_units: status.max_context_units,
         readiness_state: "ready".to_owned(),
         trust_state: "trusted".to_owned(),
+        fallback_routes: Vec::new(),
     })?;
     let metadata =
         TaiyiChatModelMetadata::new(status.provider.clone(), status.active_model.clone())

@@ -5,7 +5,7 @@ use taiyi_llm_catalog::{
 use taiyi_llm_config::{LlmProviderCredentialConfig, LlmProviderKind};
 use zen_agent_domain::ProviderApiFormat;
 use zen_agent_llm_bridge::config::{
-    provider_status_to_runtime_config, ZenAgentProviderStatusInput,
+    provider_status_to_runtime_config, ZenAgentFallbackRouteInput, ZenAgentProviderStatusInput,
 };
 use zen_agent_llm_bridge::model::{TaiyiChatModel, TaiyiChatModelMetadata};
 
@@ -35,7 +35,9 @@ fn projects_ready_openai_provider_status_to_runtime_config() {
     assert_eq!(projection.config.providers[0].defaults.timeout_ms, None);
     assert_eq!(projection.config.providers[0].defaults.max_retries, None);
     assert_eq!(
-        projection.config.providers[0].defaults.response_format_json_object,
+        projection.config.providers[0]
+            .defaults
+            .response_format_json_object,
         None
     );
     assert_eq!(
@@ -141,6 +143,84 @@ fn catalog_validation_constructor_rejects_unsupported_capabilities() {
     assert!(error.to_string().contains("catalog capability"));
 }
 
+#[test]
+fn projects_provider_status_with_fallback_routes_to_runtime_config() {
+    let mut input = status(
+        "profile-openai",
+        "openai",
+        ProviderApiFormat::OpenAiCompatible,
+    );
+    input.fallback_routes = vec![
+        ZenAgentFallbackRouteInput {
+            profile_id: "profile-anthropic".to_owned(),
+            provider_id: "anthropic".to_owned(),
+            api_format: ProviderApiFormat::AnthropicCompatible,
+            base_url: Some("https://api.anthropic.com".to_owned()),
+            api_version: Some("2023-06-01".to_owned()),
+            credential_env_names: vec!["ANTHROPIC_API_KEY".to_owned()],
+            model: "claude-test".to_owned(),
+            supports_tools: true,
+            supports_streaming: true,
+        },
+        ZenAgentFallbackRouteInput {
+            profile_id: "profile-static".to_owned(),
+            provider_id: "static".to_owned(),
+            api_format: ProviderApiFormat::Stub,
+            base_url: None,
+            api_version: None,
+            credential_env_names: Vec::new(),
+            model: "static-test".to_owned(),
+            supports_tools: false,
+            supports_streaming: false,
+        },
+    ];
+
+    let projection = provider_status_to_runtime_config(&input)
+        .expect("ready provider with fallbacks should project");
+
+    assert_eq!(projection.config.providers.len(), 3);
+    assert_eq!(projection.config.profiles.len(), 3);
+    assert_eq!(
+        projection.config.profiles[0].fallback_profile_ids,
+        vec!["profile-anthropic".to_owned(), "profile-static".to_owned()]
+    );
+    assert_eq!(projection.config.profiles[1].id, "profile-anthropic");
+    assert_eq!(
+        projection.config.profiles[1].routes[0].provider_id,
+        "anthropic"
+    );
+    assert_eq!(
+        projection.config.profiles[1].routes[0].model.as_deref(),
+        Some("claude-test")
+    );
+    assert_eq!(projection.provider_api_versions["anthropic"], "2023-06-01");
+}
+
+#[test]
+fn rejects_fallback_route_with_empty_model_or_provider() {
+    let mut input = status(
+        "profile-openai",
+        "openai",
+        ProviderApiFormat::OpenAiCompatible,
+    );
+    input.fallback_routes = vec![ZenAgentFallbackRouteInput {
+        profile_id: "profile-bad".to_owned(),
+        provider_id: String::new(),
+        api_format: ProviderApiFormat::OpenAiCompatible,
+        base_url: Some("https://api.example.test/v1".to_owned()),
+        api_version: None,
+        credential_env_names: vec!["OPENAI_API_KEY".to_owned()],
+        model: "gpt-fallback".to_owned(),
+        supports_tools: true,
+        supports_streaming: true,
+    }];
+
+    let error = provider_status_to_runtime_config(&input)
+        .expect_err("empty fallback provider should reject");
+
+    assert!(error.to_string().contains("fallback provider_id"));
+}
+
 fn status(
     profile_id: &str,
     provider: &str,
@@ -160,5 +240,6 @@ fn status(
         max_context_units: Some(128_000),
         readiness_state: "ready".to_owned(),
         trust_state: "trusted".to_owned(),
+        fallback_routes: Vec::new(),
     }
 }

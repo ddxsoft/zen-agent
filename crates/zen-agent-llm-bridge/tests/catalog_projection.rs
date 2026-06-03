@@ -1,8 +1,8 @@
-use zen_agent_domain::ProviderApiFormat;
 use taiyi_llm_catalog::{
     CapabilityValidation, ModelCapabilities, ModelCatalog, ModelCatalogEntry, ModelModality,
     ProviderCatalogEntry, ProviderKind,
 };
+use zen_agent_domain::ProviderApiFormat;
 use zen_agent_llm_bridge::catalog::{
     capability_requirement_from_provider_status, catalog_provider_kind_for_api_format,
     catalog_route_candidates_from_runtime_projection,
@@ -26,6 +26,7 @@ fn ready_status() -> ZenAgentProviderStatusInput {
         max_context_units: Some(200_000),
         readiness_state: "ready".to_owned(),
         trust_state: "trusted".to_owned(),
+        fallback_routes: Vec::new(),
     }
 }
 
