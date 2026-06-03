@@ -115,8 +115,8 @@ pub use learning::{
     LearningIntentSourceKind, LearningIntentSourceLink, LearningSignal, LearningSignalKind,
 };
 pub use llm::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    ModelMessage, ModelMessageRole, ModelToolCall,
 };
 pub use mcp::{
     McpConnectionState, McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,

@@ -1,8 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use tokio_stream::StreamExt;
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ModelMessage,
-    ModelMessageRole, ModelToolCall, ToolInputSchema, ToolSpec,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    ModelMessage, ModelMessageRole, ModelToolCall, ToolInputSchema, ToolSpec,
 };
 use zen_agent_ports::ChatModelPort;
 
@@ -128,5 +129,65 @@ async fn chat_model_port_exposes_normalized_capability_metadata() -> Result<()> 
     assert_eq!(capabilities.streaming_state, "unknown");
     assert_eq!(capabilities.tool_calls_state, "supported");
     assert!(capabilities.max_context_units.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_model_port_default_stream_wraps_final_complete_result() -> Result<()> {
+    let model = NoopChatModel;
+    let events = model
+        .stream(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello stream")],
+            tools: Vec::new(),
+        })
+        .await?
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+
+    assert_eq!(
+        events,
+        vec![
+            ChatModelStreamEvent::MessageStarted,
+            ChatModelStreamEvent::AssistantTextDelta {
+                delta: "noop: hello stream".to_owned(),
+            },
+            ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("complete_fallback".to_owned()),
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_model_port_default_stream_wraps_tool_call_complete_result() -> Result<()> {
+    let model = NoopChatModel;
+    let events = model
+        .stream(ChatCompletionRequest {
+            messages: vec![ModelMessage::user("please use tool")],
+            tools: vec![ToolSpec::native(
+                "native.echo",
+                "Echoes text",
+                ToolInputSchema::object(vec![("text".to_owned(), "string".to_owned())]),
+            )],
+        })
+        .await?
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+
+    match events.as_slice() {
+        [ChatModelStreamEvent::MessageStarted, ChatModelStreamEvent::ToolCallsReady { tool_calls }, ChatModelStreamEvent::MessageEnded { finish_reason }] =>
+        {
+            assert_eq!(tool_calls.len(), 1);
+            assert_eq!(tool_calls[0].tool_call_id, "noop-tool-call");
+            assert_eq!(tool_calls[0].tool_name, "native.echo");
+            assert_eq!(finish_reason.as_deref(), Some("complete_fallback"));
+        }
+        other => panic!("unexpected stream events: {other:?}"),
+    }
     Ok(())
 }

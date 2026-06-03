@@ -3738,6 +3738,7 @@ dependencies = [
  "serde_json",
  "time",
  "tokio",
+ "tokio-stream",
  "uuid",
  "zen-agent-domain",
 ]

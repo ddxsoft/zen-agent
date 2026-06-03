@@ -98,3 +98,36 @@ pub enum ChatCompletionOutcome {
 pub struct ChatCompletionResult {
     pub outcome: ChatCompletionOutcome,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatModelStreamEvent {
+    MessageStarted,
+    AssistantTextDelta {
+        delta: String,
+    },
+    ThinkingDelta {
+        delta: String,
+    },
+    ToolCallStarted {
+        id: String,
+        name: String,
+    },
+    ToolCallArgumentsDelta {
+        id: String,
+        delta: String,
+    },
+    ToolCallEnded {
+        id: String,
+    },
+    ToolCallsReady {
+        tool_calls: Vec<ModelToolCall>,
+    },
+    Usage {
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    },
+    MessageEnded {
+        finish_reason: Option<String>,
+    },
+}
