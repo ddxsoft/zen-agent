@@ -13,8 +13,8 @@ serde_json.workspace = true
 tokio.workspace = true
 zen-agent-domain = { path = "../zen-agent-domain" }
 zen-agent-ports = { path = "../zen-agent-ports" }
-taiyi-llm-core = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.3.0" }
-taiyi-llm-config = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.3.0" }
-taiyi-llm-reliable = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.3.0" }
-taiyi-llm-adapters = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.3.0" }
+taiyi-llm-core = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
+taiyi-llm-config = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
+taiyi-llm-reliable = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
+taiyi-llm-adapters = { git = "https://github.com/ddxsoft/taiyi-llm.git", tag = "v0.4.0" }
 
