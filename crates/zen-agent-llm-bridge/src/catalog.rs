@@ -1,6 +1,7 @@
 use taiyi_llm_catalog::{
-    CapabilityRequirement, CapabilityValidation, CatalogCostEstimationError, CatalogError,
-    CostEstimate, ModelCatalog, ProviderKind,
+    select_catalog_routes, CapabilityRequirement, CapabilityValidation, CatalogCostEstimationError,
+    CatalogError, CostEstimate, ModelCatalog, ProviderKind, RouteSelection, RouteSelectionError,
+    RouteSelectionRequest,
 };
 use taiyi_llm_core::LlmUsage;
 use taiyi_llm_reliable::LlmRoute;
@@ -72,4 +73,11 @@ pub fn estimate_status_usage_cost(
     usage: &LlmUsage,
 ) -> Result<CostEstimate, CatalogCostEstimationError> {
     catalog.estimate_model_cost(provider_id, model_id, Some(usage))
+}
+
+pub fn select_catalog_routes_for_host(
+    catalog: &ModelCatalog,
+    request: RouteSelectionRequest,
+) -> Result<RouteSelection, RouteSelectionError> {
+    select_catalog_routes(catalog, request)
 }
