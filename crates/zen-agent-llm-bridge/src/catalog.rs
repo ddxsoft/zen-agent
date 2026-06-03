@@ -1,4 +1,6 @@
-use taiyi_llm_catalog::{CapabilityRequirement, ProviderKind};
+use taiyi_llm_catalog::{
+    CapabilityRequirement, CapabilityValidation, CatalogError, ModelCatalog, ProviderKind,
+};
 use taiyi_llm_reliable::LlmRoute;
 use zen_agent_domain::ProviderApiFormat;
 
@@ -48,4 +50,15 @@ pub fn catalog_route_candidates_from_runtime_projection(
     }
 
     Ok(routes)
+}
+
+pub fn validate_status_against_catalog(
+    status: &ZenAgentProviderStatusInput,
+    catalog: &ModelCatalog,
+) -> Result<CapabilityValidation, CatalogError> {
+    catalog.validate_model_capabilities(
+        &status.provider_id,
+        &status.active_model,
+        &capability_requirement_from_provider_status(status),
+    )
 }

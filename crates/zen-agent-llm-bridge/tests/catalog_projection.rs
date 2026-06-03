@@ -1,4 +1,8 @@
 use zen_agent_domain::ProviderApiFormat;
+use taiyi_llm_catalog::{
+    CapabilityValidation, ModelCapabilities, ModelCatalog, ModelCatalogEntry, ModelModality,
+    ProviderCatalogEntry, ProviderKind,
+};
 use zen_agent_llm_bridge::catalog::{
     capability_requirement_from_provider_status, catalog_provider_kind_for_api_format,
     catalog_route_candidates_from_runtime_projection,
@@ -49,4 +53,59 @@ fn builds_catalog_route_candidates_from_runtime_projection() {
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].provider_id, "anthropic");
     assert_eq!(candidates[0].model, "claude-3-5-sonnet-latest");
+}
+
+fn catalog_with_anthropic_model(supports_tools: bool, supports_streaming: bool) -> ModelCatalog {
+    ModelCatalog {
+        providers: vec![ProviderCatalogEntry {
+            provider_id: "anthropic".to_owned(),
+            display_name: "Anthropic".to_owned(),
+            provider_kind: ProviderKind::Anthropic,
+            source: None,
+            models: vec![ModelCatalogEntry {
+                provider_id: "anthropic".to_owned(),
+                model_id: "claude-3-5-sonnet-latest".to_owned(),
+                display_name: "Claude 3.5 Sonnet".to_owned(),
+                context_window_tokens: Some(200_000),
+                max_output_tokens: Some(8_192),
+                input_modalities: vec![ModelModality::Text],
+                output_modalities: vec![ModelModality::Text],
+                capabilities: ModelCapabilities {
+                    supports_tools,
+                    supports_streaming,
+                    supports_json_mode: false,
+                    supports_vision: false,
+                    supports_image_input: false,
+                    supports_audio_input: false,
+                    supports_file_input: false,
+                    supports_system_prompt: true,
+                },
+                cost: None,
+                source: None,
+                metadata: Default::default(),
+            }],
+            metadata: Default::default(),
+        }],
+    }
+}
+
+#[test]
+fn validates_supported_catalog_capabilities() {
+    let status = ready_status();
+    let catalog = catalog_with_anthropic_model(true, true);
+
+    let result = zen_agent_llm_bridge::catalog::validate_status_against_catalog(&status, &catalog);
+
+    assert_eq!(result.unwrap(), CapabilityValidation::Supported);
+}
+
+#[test]
+fn rejects_catalog_model_missing_required_tool_calling() {
+    let status = ready_status();
+    let catalog = catalog_with_anthropic_model(false, true);
+
+    let result =
+        zen_agent_llm_bridge::catalog::validate_status_against_catalog(&status, &catalog).unwrap();
+
+    assert!(matches!(result, CapabilityValidation::Unsupported { .. }));
 }
