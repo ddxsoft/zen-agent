@@ -1,8 +1,13 @@
+use taiyi_llm_catalog::{
+    ModelCapabilities, ModelCatalog, ModelCatalogEntry, ModelModality, ProviderCatalogEntry,
+    ProviderKind,
+};
 use taiyi_llm_config::{LlmProviderCredentialConfig, LlmProviderKind};
 use zen_agent_domain::ProviderApiFormat;
 use zen_agent_llm_bridge::config::{
     provider_status_to_runtime_config, ZenAgentProviderStatusInput,
 };
+use zen_agent_llm_bridge::model::{TaiyiChatModel, TaiyiChatModelMetadata};
 
 #[test]
 fn projects_ready_openai_provider_status_to_runtime_config() {
@@ -81,6 +86,59 @@ fn blocked_readiness_or_trust_prevents_runtime_config() {
     let error =
         provider_status_to_runtime_config(&trust_blocked).expect_err("blocked trust rejects");
     assert!(error.to_string().contains("trust"));
+}
+
+#[test]
+fn catalog_validation_constructor_rejects_unsupported_capabilities() {
+    let input = status(
+        "profile-openai",
+        "openai",
+        ProviderApiFormat::OpenAiCompatible,
+    );
+    let projection = provider_status_to_runtime_config(&input).expect("ready provider projects");
+    let catalog = ModelCatalog {
+        providers: vec![ProviderCatalogEntry {
+            provider_id: "openai".to_owned(),
+            display_name: "OpenAI".to_owned(),
+            provider_kind: ProviderKind::OpenAiCompatible,
+            source: None,
+            models: vec![ModelCatalogEntry {
+                provider_id: "openai".to_owned(),
+                model_id: "gpt-test".to_owned(),
+                display_name: "GPT test".to_owned(),
+                context_window_tokens: Some(128_000),
+                max_output_tokens: Some(16_384),
+                input_modalities: vec![ModelModality::Text],
+                output_modalities: vec![ModelModality::Text],
+                capabilities: ModelCapabilities {
+                    supports_tools: false,
+                    supports_streaming: true,
+                    supports_json_mode: false,
+                    supports_vision: false,
+                    supports_image_input: false,
+                    supports_audio_input: false,
+                    supports_file_input: false,
+                    supports_system_prompt: true,
+                },
+                cost: None,
+                source: None,
+                metadata: Default::default(),
+            }],
+            metadata: Default::default(),
+        }],
+    };
+
+    let error = TaiyiChatModel::from_runtime_projection_with_catalog_validation(
+        projection,
+        TaiyiChatModelMetadata::new("openai", "gpt-test")
+            .with_tools(true, None)
+            .with_streaming(true, None)
+            .with_max_context_units(Some(128_000)),
+        &catalog,
+    )
+    .expect_err("unsupported catalog capabilities should reject");
+
+    assert!(error.to_string().contains("catalog capability"));
 }
 
 fn status(

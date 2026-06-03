@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalog};
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
 use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
@@ -71,6 +72,59 @@ impl TaiyiChatModel {
             .build()?;
 
         Ok(Self::from_driver(Arc::new(reliable), metadata))
+    }
+
+    pub fn from_runtime_projection_with_catalog_validation(
+        projection: ZenAgentRuntimeProjection,
+        metadata: TaiyiChatModelMetadata,
+        catalog: &ModelCatalog,
+    ) -> anyhow::Result<Self> {
+        validate_runtime_projection_against_catalog(&projection, &metadata, catalog)?;
+        Self::from_runtime_projection(projection, metadata)
+    }
+}
+
+fn validate_runtime_projection_against_catalog(
+    projection: &ZenAgentRuntimeProjection,
+    metadata: &TaiyiChatModelMetadata,
+    catalog: &ModelCatalog,
+) -> anyhow::Result<()> {
+    let profile = projection
+        .config
+        .profiles
+        .iter()
+        .find(|profile| profile.id == projection.active_profile_id)
+        .ok_or_else(|| anyhow::anyhow!("active taiyi profile not found"))?;
+    let route_config = profile
+        .routes
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("active taiyi profile has no routes"))?;
+    let provider = projection
+        .config
+        .providers
+        .iter()
+        .find(|provider| provider.id == route_config.provider_id)
+        .ok_or_else(|| anyhow::anyhow!("taiyi route provider not found"))?;
+    let default_model = provider
+        .default_model
+        .as_deref()
+        .unwrap_or(metadata.model.as_str());
+    let route = route_config.to_route(default_model)?;
+    let requirement = CapabilityRequirement {
+        needs_tools: provider.capabilities.tool_calling,
+        needs_streaming: provider.capabilities.streaming,
+        needs_json_mode: provider.capabilities.json_object,
+        estimated_context_tokens: metadata.max_context_units,
+        required_input_modalities: Vec::new(),
+        required_output_modalities: Vec::new(),
+        needs_system_prompt: false,
+    };
+
+    match catalog.validate_model_capabilities(&route.provider_id, &route.model, &requirement)? {
+        CapabilityValidation::Supported => Ok(()),
+        unsupported @ CapabilityValidation::Unsupported { .. } => Err(anyhow::anyhow!(
+            "catalog capability validation failed: {unsupported:?}"
+        )),
     }
 }
 
