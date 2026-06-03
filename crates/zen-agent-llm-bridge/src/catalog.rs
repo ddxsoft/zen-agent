@@ -1,6 +1,8 @@
 use taiyi_llm_catalog::{
-    CapabilityRequirement, CapabilityValidation, CatalogError, ModelCatalog, ProviderKind,
+    CapabilityRequirement, CapabilityValidation, CatalogCostEstimationError, CatalogError,
+    CostEstimate, ModelCatalog, ProviderKind,
 };
+use taiyi_llm_core::LlmUsage;
 use taiyi_llm_reliable::LlmRoute;
 use zen_agent_domain::ProviderApiFormat;
 
@@ -61,4 +63,13 @@ pub fn validate_status_against_catalog(
         &status.active_model,
         &capability_requirement_from_provider_status(status),
     )
+}
+
+pub fn estimate_status_usage_cost(
+    catalog: &ModelCatalog,
+    provider_id: &str,
+    model_id: &str,
+    usage: &LlmUsage,
+) -> Result<CostEstimate, CatalogCostEstimationError> {
+    catalog.estimate_model_cost(provider_id, model_id, Some(usage))
 }
