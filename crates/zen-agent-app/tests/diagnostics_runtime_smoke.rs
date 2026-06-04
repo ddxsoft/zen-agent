@@ -5289,6 +5289,75 @@ fn feishu_transport_adapter(
     )
 }
 
+#[test]
+fn runtime_readiness_check_reports_ready_runtime_without_side_effects() -> anyhow::Result<()> {
+    let snapshot =
+        zen_agent_app::build_readiness_snapshot_for_test(zen_agent_app::ReadinessBuildInput {
+            workspace_id: "default".to_owned(),
+            session_id: None,
+            checks: vec![zen_agent_app::build_managed_runtime_readiness_check_for_test(
+                zen_agent_app::ManagedRuntimeReadinessInput {
+                    runtime_count: 2,
+                    ready_count: 1,
+                    setup_needed_count: 1,
+                    blocked_count: 0,
+                    reason_codes: vec![
+                        "runtime.ready".to_owned(),
+                        "runtime.download_disabled".to_owned(),
+                    ],
+                    evidence_json: serde_json::json!({
+                        "runtimes": [
+                            {"runtime_kind":"node","state":"ready","source":"system_path","path_label":"system:node"},
+                            {"runtime_kind":"python","state":"download_disabled","source":"unresolved","path_label":null}
+                        ],
+                        "side_effects":"none"
+                    })
+                    .to_string(),
+                },
+            )],
+        })?;
+
+    let check = &snapshot.checks[0];
+    assert_eq!(check.check_id, "runtime.managed");
+    assert_eq!(check.category, "diagnostics");
+    assert_eq!(check.state, "warning");
+    assert_eq!(check.reason_code, "readiness.runtime.setup_needed");
+    assert_eq!(snapshot.side_effects, "none");
+    assert!(check.evidence_json.contains("\"side_effects\":\"none\""));
+    Ok(())
+}
+
+#[test]
+fn runtime_readiness_check_blocks_invalid_manual_path_without_echoing_path() -> anyhow::Result<()> {
+    let check = zen_agent_app::build_managed_runtime_readiness_check_for_test(
+        zen_agent_app::ManagedRuntimeReadinessInput {
+            runtime_count: 1,
+            ready_count: 0,
+            setup_needed_count: 0,
+            blocked_count: 1,
+            reason_codes: vec!["runtime.manual_path_invalid".to_owned()],
+            evidence_json: serde_json::json!({
+                "runtimes": [
+                    {
+                        "runtime_kind":"python",
+                        "state":"path_invalid",
+                        "source":"unresolved",
+                        "path_label":"<redacted:absolute-path>"
+                    }
+                ],
+                "side_effects":"none"
+            })
+            .to_string(),
+        },
+    );
+
+    assert_eq!(check.state, "blocked");
+    assert_eq!(check.reason_code, "readiness.runtime.blocked");
+    assert!(!check.evidence_json.contains("C:\\Users"));
+    assert!(!check.evidence_json.contains("/home/"));
+    Ok(())
+}
+
 struct DiagnosticsSkillPackageFixture {
     root: std::path::PathBuf,
     profile_skills_dir: std::path::PathBuf,

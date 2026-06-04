@@ -211,6 +211,16 @@ pub struct SkillPackageReadinessCheckInput {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ManagedRuntimeReadinessInput {
+    pub runtime_count: u32,
+    pub ready_count: u32,
+    pub setup_needed_count: u32,
+    pub blocked_count: u32,
+    pub reason_codes: Vec<String>,
+    pub evidence_json: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SkillLifecycleReadinessCheckInput {
     pub active_version_count: u32,
     pub rollback_capable_entry_count: u32,
@@ -1430,6 +1440,54 @@ pub fn build_skill_package_catalog_readiness_check(
             "side_effects": "none",
         }),
         next_action,
+    )
+}
+
+pub fn build_managed_runtime_readiness_check(
+    input: ManagedRuntimeReadinessInput,
+) -> ReadinessCheckSnapshot {
+    let state = if input.blocked_count > 0 {
+        ReadinessState::Blocked
+    } else if input.setup_needed_count > 0 {
+        ReadinessState::Warning
+    } else {
+        ReadinessState::Ready
+    };
+
+    let reason_code = if input.runtime_count == 0 {
+        "readiness.runtime.none_configured"
+    } else if input.blocked_count > 0 {
+        "readiness.runtime.blocked"
+    } else if input.setup_needed_count > 0 {
+        "readiness.runtime.setup_needed"
+    } else {
+        "readiness.runtime.ready"
+    };
+
+    readiness_check(
+        "runtime.managed",
+        ReadinessCheckCategory::Diagnostics,
+        state,
+        reason_code,
+        "managed runtime resolver evidence is readable without side effects",
+        serde_json::json!({
+            "runtime_count": input.runtime_count,
+            "ready_count": input.ready_count,
+            "setup_needed_count": input.setup_needed_count,
+            "blocked_count": input.blocked_count,
+            "reason_codes": input.reason_codes,
+            "evidence": serde_json::from_str::<serde_json::Value>(&input.evidence_json)
+                .unwrap_or_else(|_| serde_json::json!({"parse_state":"invalid"})),
+            "side_effects": ReadinessSideEffectMode::None.as_str(),
+        }),
+        if input.blocked_count > 0 || input.setup_needed_count > 0 {
+            Some(
+                "Configure a valid runtime path or run explicit managed runtime bootstrap."
+                    .to_owned(),
+            )
+        } else {
+            None
+        },
     )
 }
 
