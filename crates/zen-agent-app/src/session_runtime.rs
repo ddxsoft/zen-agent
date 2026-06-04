@@ -36,24 +36,25 @@ use zen_agent_domain::{
     ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
     ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
-    ProviderUsageRecordedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId,
-    ScheduleIntentState, ScheduleIntentTargetAction, ScheduleMissedRunPolicy,
-    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
-    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
-    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
+    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
+    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
+    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -582,6 +583,40 @@ impl std::fmt::Debug for OptionalRemoteRegistryReviewStore {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCostEstimateRequest {
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCostEstimate {
+    pub currency: String,
+    pub input_microunits: Option<u64>,
+    pub output_microunits: Option<u64>,
+    pub total_microunits: Option<u64>,
+    pub state: String,
+    pub reason: String,
+}
+
+type ProviderCostEstimator =
+    Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
+
+#[derive(Clone, Default)]
+struct OptionalProviderCostEstimator(Option<ProviderCostEstimator>);
+
+impl std::fmt::Debug for OptionalProviderCostEstimator {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("OptionalProviderCostEstimator")
+            .field(&self.0.as_ref().map(|_| "configured"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
@@ -647,6 +682,7 @@ pub struct SessionRuntimeAppService<
     remote_registry_catalog: OptionalRemoteRegistryCatalog,
     remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
     remote_registry_review_store: OptionalRemoteRegistryReviewStore,
+    provider_cost_estimator: OptionalProviderCostEstimator,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -727,6 +763,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             remote_registry_catalog: OptionalRemoteRegistryCatalog::default(),
             remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore::default(),
             remote_registry_review_store: OptionalRemoteRegistryReviewStore::default(),
+            provider_cost_estimator: OptionalProviderCostEstimator::default(),
         }
     }
 
@@ -805,6 +842,14 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         store: Arc<dyn RemoteRegistryReviewStorePort>,
     ) -> Self {
         self.remote_registry_review_store = OptionalRemoteRegistryReviewStore(Some(store));
+        self
+    }
+
+    pub fn with_provider_cost_estimator(
+        mut self,
+        estimator: impl Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync + 'static,
+    ) -> Self {
+        self.provider_cost_estimator = OptionalProviderCostEstimator(Some(Arc::new(estimator)));
         self
     }
 
@@ -6975,18 +7020,14 @@ where
                     output_tokens,
                     total_tokens,
                 } => {
-                    self.append_runtime_event(
+                    self.record_provider_usage_and_cost(
                         session_id,
+                        task_id,
                         next_sequence_no,
-                        RuntimeEventKind::ProviderUsageRecorded,
-                        serde_json::to_string(&ProviderUsageRecordedPayload {
-                            task_id: task_id.to_owned(),
-                            provider: metadata.provider.clone(),
-                            model: metadata.model.clone(),
-                            input_tokens,
-                            output_tokens,
-                            total_tokens,
-                        })?,
+                        metadata,
+                        input_tokens,
+                        output_tokens,
+                        total_tokens,
                     )
                     .await?;
                 }
@@ -7005,6 +7046,74 @@ where
                 assistant_message: ModelMessage::assistant(assistant_text),
             },
         })
+    }
+
+    async fn record_provider_usage_and_cost(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> Result<()> {
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderUsageRecorded,
+            serde_json::to_string(&ProviderUsageRecordedPayload {
+                task_id: task_id.to_owned(),
+                provider: metadata.provider.clone(),
+                model: metadata.model.clone(),
+                input_tokens,
+                output_tokens,
+                total_tokens,
+            })?,
+        )
+        .await?;
+
+        let cost = self
+            .provider_cost_estimator
+            .0
+            .as_ref()
+            .map(|estimator| {
+                estimator(ProviderCostEstimateRequest {
+                    provider: metadata.provider.clone(),
+                    model: metadata.model.clone(),
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                })
+            })
+            .unwrap_or_else(|| ProviderCostEstimate {
+                currency: String::new(),
+                input_microunits: None,
+                output_microunits: None,
+                total_microunits: None,
+                state: "cost_unknown".to_owned(),
+                reason: "provider_cost_catalog_unavailable".to_owned(),
+            });
+
+        self.append_runtime_event(
+            session_id,
+            next_sequence_no,
+            RuntimeEventKind::ProviderCostEstimated,
+            serde_json::to_string(&ProviderCostEstimatedPayload {
+                task_id: task_id.to_owned(),
+                provider: metadata.provider.clone(),
+                model: metadata.model.clone(),
+                currency: cost.currency,
+                input_microunits: cost.input_microunits,
+                output_microunits: cost.output_microunits,
+                total_microunits: cost.total_microunits,
+                state: cost.state,
+                reason: cost.reason,
+            })?,
+        )
+        .await?;
+
+        Ok(())
     }
 
     async fn persist_assistant_turn_and_complete_task(

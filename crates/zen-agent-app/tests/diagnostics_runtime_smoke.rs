@@ -12,23 +12,25 @@ use zen_agent_adapters::{
     StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, CompactionCheckpointRecord,
-    CompressionLayer, CredentialKind, CredentialReference, CredentialScope, ExternalSourceId,
-    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, FeishuCallbackEventMode, FeishuCallbackEvidence,
-    FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence, FeishuChannelConfig,
-    FeishuChannelConfigId, FeishuChannelReadinessState, FeishuChannelReasonCode, HookActionKind,
-    HookDefinition, HookDryRunMode, HookId, HookLifecycleEvent, HookName, HookSourceKind,
-    HookState, HookTrustState, ModelMessage, SecretInjectionMode, SessionId, SessionLifecycleState,
-    SessionRecord, SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy,
-    TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    CompactionCheckpointRecord, CompressionLayer, CredentialKind, CredentialReference,
+    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
+    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, FeishuCallbackEventMode,
+    FeishuCallbackEvidence, FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence,
+    FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
+    FeishuChannelReasonCode, HookActionKind, HookDefinition, HookDryRunMode, HookId,
+    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ModelMessage,
+    SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
+    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
+    ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
-    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort,
-    ExternalSourceTrustPolicyStorePort, FeishuCallbackVerificationRequest,
-    FeishuCallbackVerificationResult, FeishuCallbackVerifierPort, HookAuditEventQuery,
-    HookEligibilityRequest, HookLifecycleObservationRequest, HookLifecycleObservationSnapshot,
-    HookLifecycleObserverPort, HookRegistryPort, SessionStorePort, StewardshipStorePort,
+    ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
+    ContextProjectionStorePort, ExternalSourceTrustPolicyStorePort,
+    FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
+    FeishuCallbackVerifierPort, HookAuditEventQuery, HookEligibilityRequest,
+    HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
+    HookRegistryPort, SessionStorePort, StewardshipStorePort,
 };
 
 use zen_agent_app::{
@@ -2045,6 +2047,41 @@ async fn readiness_blocks_tool_prompt_when_model_tool_calls_are_unsupported() ->
 }
 
 #[tokio::test]
+async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() -> Result<()> {
+    let db_url = temp_db_url("provider-cost-unknown");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        ProviderUsageStreamingModel,
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(started.session_id.clone(), "stream usage".to_owned())
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+
+    assert_eq!(reply.assistant_text, "provider-cost-ok");
+    let cost = events
+        .iter()
+        .find(|event| event.event_kind == "ProviderCostEstimated")
+        .expect("provider cost event");
+    assert!(cost.payload_json.contains("\"state\":\"cost_unknown\""));
+    assert!(cost
+        .payload_json
+        .contains("\"reason\":\"provider_cost_catalog_unavailable\""));
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "ProviderUsageRecorded"));
+    assert!(!events
+        .iter()
+        .any(|event| event.event_kind == "BudgetCharged"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
@@ -3392,6 +3429,9 @@ struct MetadataTestModel {
 }
 
 #[derive(Debug, Clone)]
+struct ProviderUsageStreamingModel;
+
+#[derive(Debug, Clone)]
 enum FailureMode {
     NormalizedTimeout,
     Unknown,
@@ -3524,6 +3564,53 @@ impl ChatModelPort for MetadataTestModel {
 
     fn max_context_units(&self) -> Option<u32> {
         self.max_context_units
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for ProviderUsageStreamingModel {
+    async fn complete(
+        &self,
+        _request: ChatCompletionRequest,
+    ) -> anyhow::Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> anyhow::Result<ChatModelStream> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "provider-cost-ok".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::Usage {
+                input_tokens: Some(11),
+                output_tokens: Some(7),
+                total_tokens: Some(18),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "cost-test".to_owned(),
+            model: "stream-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: Some(4096),
+        }
     }
 }
 

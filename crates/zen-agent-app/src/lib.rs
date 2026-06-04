@@ -182,7 +182,9 @@ pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, render_channel_prompt_evidence,
     CompressionPromptContext,
 };
-pub use session_runtime::SessionRuntimeAppService;
+pub use session_runtime::{
+    ProviderCostEstimate, ProviderCostEstimateRequest, SessionRuntimeAppService,
+};
 pub use stewardship::api::{
     ActivateScheduleIntentRequest, ActivateScheduleIntentResult, AggregatedDiagnosticsRequest,
     CancelRecurringTriggerRequest, CreateFollowUpRequest, CreateScheduleIntentRequest,

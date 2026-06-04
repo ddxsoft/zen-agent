@@ -75,6 +75,30 @@ pub fn estimate_status_usage_cost(
     catalog.estimate_model_cost(provider_id, model_id, Some(usage))
 }
 
+pub fn stream_usage_to_llm_usage(
+    input_tokens: Option<u32>,
+    output_tokens: Option<u32>,
+    total_tokens: Option<u32>,
+) -> LlmUsage {
+    LlmUsage {
+        input_tokens,
+        output_tokens,
+        total_tokens,
+    }
+}
+
+pub fn estimate_stream_usage_cost(
+    catalog: &ModelCatalog,
+    provider_id: &str,
+    model_id: &str,
+    input_tokens: Option<u32>,
+    output_tokens: Option<u32>,
+    total_tokens: Option<u32>,
+) -> Result<CostEstimate, CatalogCostEstimationError> {
+    let usage = stream_usage_to_llm_usage(input_tokens, output_tokens, total_tokens);
+    estimate_status_usage_cost(catalog, provider_id, model_id, &usage)
+}
+
 pub fn select_catalog_routes_for_host(
     catalog: &ModelCatalog,
     request: RouteSelectionRequest,
