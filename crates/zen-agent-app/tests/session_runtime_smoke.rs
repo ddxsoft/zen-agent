@@ -150,6 +150,31 @@ async fn session_runtime_bounded_replay_clamps_limit_and_keeps_after_cursor_excl
 }
 
 #[tokio::test]
+async fn session_runtime_streaming_filter_smoke_records_assistant_delta_events() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello streaming smoke".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "AssistantDelta"));
+    assert!(events
+        .iter()
+        .any(|event| event.event_kind == "AssistantTurnCompleted"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn compatibility_runtime_and_session_facade_observe_same_session_state() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;
