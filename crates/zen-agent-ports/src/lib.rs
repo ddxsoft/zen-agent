@@ -52,7 +52,7 @@ pub use channel_adapter::{
     OutboundChannelMessage, TransportPollBatch, TransportSendOutcome, TransportTestResult,
 };
 pub use channel_store::ChannelStorePort;
-pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort};
+pub use chat_model::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 pub use coder_tools::{
     ApplyApprovedMutationRequest, CoderMutationPort, ParsePatchRequest, PatchParserPort,
     PreviewEditRequest, PreviewPatchRequest, ReadonlyGitPort, ReadonlyGitRequest,

@@ -1,10 +1,18 @@
-use std::sync::Arc;
+use std::{
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
+use async_trait::async_trait;
 use taiyi_llm_adapters::StaticDriver;
-use taiyi_llm_core::LlmFailureKind;
+use taiyi_llm_core::{
+    LlmDriver, LlmError, LlmFailureKind, LlmFinishReason, LlmRequest, LlmResponse, LlmStreamEvent,
+    LlmUsage,
+};
+use tokio_stream::{Stream, StreamExt};
 use zen_agent_domain::{
-    ChatCompletionOutcome, ChatCompletionRequest, ModelMessage, NormalizedProviderError,
-    ProviderApiFormat,
+    ChatCompletionOutcome, ChatCompletionRequest, ChatModelStreamEvent, ModelMessage,
+    NormalizedProviderError, ProviderApiFormat,
 };
 use zen_agent_llm_bridge::config::{
     provider_status_to_runtime_config, ZenAgentFallbackRouteInput, ZenAgentProviderStatusInput,
@@ -84,6 +92,118 @@ async fn taiyi_errors_are_normalized_provider_errors() {
     .await
     .expect_err("static error should map");
 
+    let normalized = error
+        .downcast_ref::<NormalizedProviderError>()
+        .expect("normalized provider error");
+    assert_eq!(normalized.category, "auth_missing");
+}
+
+#[tokio::test]
+async fn stream_path_projects_taiyi_events_to_chat_model_events() {
+    let model = TaiyiChatModel::from_driver(
+        Arc::new(StreamingDriver::new(vec![
+            Ok(LlmStreamEvent::MessageStart),
+            Ok(LlmStreamEvent::TextDelta("hel".to_owned())),
+            Ok(LlmStreamEvent::ThinkingDelta("hidden reasoning".to_owned())),
+            Ok(LlmStreamEvent::ToolCallStart {
+                id: "call-1".to_owned(),
+                name: "native.echo".to_owned(),
+            }),
+            Ok(LlmStreamEvent::ToolCallArgumentsDelta {
+                id: "call-1".to_owned(),
+                delta: "{\"text\"".to_owned(),
+            }),
+            Ok(LlmStreamEvent::ToolCallEnd {
+                id: "call-1".to_owned(),
+            }),
+            Ok(LlmStreamEvent::Usage(LlmUsage {
+                input_tokens: Some(4),
+                output_tokens: Some(2),
+                total_tokens: Some(6),
+            })),
+            Ok(LlmStreamEvent::MessageEnd {
+                finish_reason: Some(LlmFinishReason::Stop),
+            }),
+        ])),
+        TaiyiChatModelMetadata::new("static", "static-test").with_streaming(true, None),
+    );
+
+    let events = zen_agent_ports::ChatModelPort::stream(
+        &model,
+        ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        },
+    )
+    .await
+    .expect("stream should construct")
+    .collect::<Vec<_>>()
+    .await
+    .into_iter()
+    .collect::<anyhow::Result<Vec<_>>>()
+    .expect("stream events should project");
+
+    assert_eq!(
+        events,
+        vec![
+            ChatModelStreamEvent::MessageStarted,
+            ChatModelStreamEvent::AssistantTextDelta {
+                delta: "hel".to_owned(),
+            },
+            ChatModelStreamEvent::ThinkingDelta {
+                delta: "hidden reasoning".to_owned(),
+            },
+            ChatModelStreamEvent::ToolCallStarted {
+                id: "call-1".to_owned(),
+                name: "native.echo".to_owned(),
+            },
+            ChatModelStreamEvent::ToolCallArgumentsDelta {
+                id: "call-1".to_owned(),
+                delta: "{\"text\"".to_owned(),
+            },
+            ChatModelStreamEvent::ToolCallEnded {
+                id: "call-1".to_owned(),
+            },
+            ChatModelStreamEvent::Usage {
+                input_tokens: Some(4),
+                output_tokens: Some(2),
+                total_tokens: Some(6),
+            },
+            ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn stream_errors_are_normalized_provider_errors() {
+    let model = TaiyiChatModel::from_driver(
+        Arc::new(StreamingDriver::new(vec![Err(LlmError::provider(
+            LlmFailureKind::AuthMissing,
+            Some("static".to_owned()),
+            Some("static-test".to_owned()),
+            None,
+            Some("missing api key".to_owned()),
+            None,
+        ))])),
+        TaiyiChatModelMetadata::new("static", "static-test").with_streaming(true, None),
+    );
+
+    let mut stream = zen_agent_ports::ChatModelPort::stream(
+        &model,
+        ChatCompletionRequest {
+            messages: vec![ModelMessage::user("hello")],
+            tools: vec![],
+        },
+    )
+    .await
+    .expect("stream should construct");
+    let error = stream
+        .next()
+        .await
+        .expect("stream should yield error")
+        .expect_err("provider error should map");
     let normalized = error
         .downcast_ref::<NormalizedProviderError>()
         .expect("normalized provider error");
@@ -172,5 +292,37 @@ fn ready_status() -> ZenAgentProviderStatusInput {
         readiness_state: "ready".to_owned(),
         trust_state: "trusted".to_owned(),
         fallback_routes: Vec::new(),
+    }
+}
+
+struct StreamingDriver {
+    events: Mutex<Option<Vec<Result<LlmStreamEvent, LlmError>>>>,
+}
+
+impl StreamingDriver {
+    fn new(events: Vec<Result<LlmStreamEvent, LlmError>>) -> Self {
+        Self {
+            events: Mutex::new(Some(events)),
+        }
+    }
+}
+
+#[async_trait]
+impl LlmDriver for StreamingDriver {
+    async fn complete(&self, _req: LlmRequest) -> Result<LlmResponse, LlmError> {
+        Err(LlmError::unsupported("complete unused in stream test"))
+    }
+
+    fn stream(
+        &self,
+        _req: LlmRequest,
+    ) -> Pin<Box<dyn Stream<Item = Result<LlmStreamEvent, LlmError>> + Send + 'static>> {
+        let events = self
+            .events
+            .lock()
+            .expect("stream events mutex poisoned")
+            .take()
+            .expect("stream already consumed");
+        Box::pin(tokio_stream::iter(events))
     }
 }

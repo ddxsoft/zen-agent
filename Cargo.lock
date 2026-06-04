@@ -3724,6 +3724,7 @@ dependencies = [
  "taiyi-llm-core",
  "taiyi-llm-reliable",
  "tokio",
+ "tokio-stream",
  "zen-agent-domain",
  "zen-agent-ports",
 ]

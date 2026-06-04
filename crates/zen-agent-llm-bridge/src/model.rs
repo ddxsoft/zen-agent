@@ -5,8 +5,8 @@ use taiyi_llm_catalog::{CapabilityRequirement, CapabilityValidation, ModelCatalo
 use taiyi_llm_config::LlmProfileRouteConfig;
 use taiyi_llm_core::LlmDriver;
 use taiyi_llm_reliable::{LlmRoute, ReliableLlmDriverBuilder};
-use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult};
-use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
+use zen_agent_domain::{ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
 use crate::config::ZenAgentRuntimeProjection;
 use crate::error::llm_error_to_normalized;
@@ -14,6 +14,7 @@ use crate::factory::ZenAgentTaiyiDriverFactory;
 use crate::project::{
     chat_request_to_llm_request, llm_response_to_chat_result, RequestProjectionContext,
 };
+use crate::stream::{project_stream_event, ZenAgentStreamProjection};
 
 #[derive(Clone)]
 pub struct TaiyiChatModel {
@@ -221,6 +222,25 @@ impl ChatModelPort for TaiyiChatModel {
         llm_response_to_chat_result(response)
     }
 
+    async fn stream(&self, request: ChatCompletionRequest) -> anyhow::Result<ChatModelStream> {
+        let request = chat_request_to_llm_request(
+            request,
+            RequestProjectionContext {
+                request_id: None,
+                provider_profile: self.metadata.provider_profile.clone(),
+            },
+        )?;
+        let stream = self.driver.stream(request);
+        Ok(Box::pin(tokio_stream::StreamExt::filter_map(
+            stream,
+            |event| match event {
+                Ok(event) => project_stream_event(event)
+                    .map(|projection| Ok(stream_projection_to_chat_event(projection))),
+                Err(error) => Some(Err(anyhow::Error::new(llm_error_to_normalized(error)))),
+            },
+        )))
+    }
+
     fn provider_label(&self) -> String {
         self.metadata.provider.clone()
     }
@@ -259,5 +279,41 @@ impl ChatModelPort for TaiyiChatModel {
             tool_calls_unsupported_reason: self.metadata.tool_calls_unsupported_reason.clone(),
             max_context_units: self.max_context_units(),
         }
+    }
+}
+
+fn stream_projection_to_chat_event(projection: ZenAgentStreamProjection) -> ChatModelStreamEvent {
+    match projection {
+        ZenAgentStreamProjection::MessageStarted => ChatModelStreamEvent::MessageStarted,
+        ZenAgentStreamProjection::AssistantTextDelta { delta } => {
+            ChatModelStreamEvent::AssistantTextDelta { delta }
+        }
+        ZenAgentStreamProjection::ThinkingDelta { delta } => {
+            ChatModelStreamEvent::ThinkingDelta { delta }
+        }
+        ZenAgentStreamProjection::ToolCallStarted { id, name } => {
+            ChatModelStreamEvent::ToolCallStarted { id, name }
+        }
+        ZenAgentStreamProjection::ToolCallArgumentsDelta { id, delta } => {
+            ChatModelStreamEvent::ToolCallArgumentsDelta { id, delta }
+        }
+        ZenAgentStreamProjection::ToolCallEnded { id } => {
+            ChatModelStreamEvent::ToolCallEnded { id }
+        }
+        ZenAgentStreamProjection::Usage {
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        } => ChatModelStreamEvent::Usage {
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        },
+        ZenAgentStreamProjection::MessageEnded { finish_reason } => {
+            ChatModelStreamEvent::MessageEnded { finish_reason }
+        }
+        ZenAgentStreamProjection::ProviderError { .. } => ChatModelStreamEvent::MessageEnded {
+            finish_reason: Some("provider_error".to_owned()),
+        },
     }
 }
