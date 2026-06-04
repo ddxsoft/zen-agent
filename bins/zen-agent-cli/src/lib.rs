@@ -206,6 +206,22 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("active_model: {active_model}"));
     lines.push(format!("active_capabilities: {active_capabilities}"));
     lines.push(format!("provider_error: {provider_error}"));
+    lines.push(format!(
+        "streaming_evidence: thinking_count={} thinking={} usage={} cost={}",
+        snapshot.latest_thinking_delta_count.unwrap_or_default(),
+        snapshot
+            .latest_thinking_event_summary
+            .as_deref()
+            .unwrap_or(""),
+        snapshot
+            .latest_provider_usage_summary
+            .as_deref()
+            .unwrap_or(""),
+        snapshot
+            .latest_provider_cost_summary
+            .as_deref()
+            .unwrap_or("")
+    ));
     if let Some(failure_chain) = snapshot.latest_failure_chain.as_deref() {
         lines.push(failure_chain.to_owned());
     }

@@ -1913,6 +1913,10 @@ message GetSessionDiagnosticsReply {
   uint32 latest_retry_input_units_before = 91;
   uint32 latest_retry_input_units_after = 92;
   optional LocalEcosystemSnapshot local_ecosystem = 93;
+  uint32 latest_thinking_delta_count = 94;
+  string latest_thinking_event_summary = 95;
+  string latest_provider_usage_summary = 96;
+  string latest_provider_cost_summary = 97;
 }
 
 message GetTaskDiagnosticsRequest {

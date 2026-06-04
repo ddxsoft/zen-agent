@@ -8114,6 +8114,10 @@ where
         let latest_streaming_event_type = all_runtime_events
             .last()
             .map(|event| event.event_kind.as_str().to_owned());
+        let latest_thinking_delta_count = thinking_delta_count(&all_runtime_events);
+        let latest_thinking_event_summary = thinking_event_summary(&all_runtime_events);
+        let latest_provider_usage_summary = provider_usage_summary(&all_runtime_events);
+        let latest_provider_cost_summary = provider_cost_summary(&all_runtime_events);
         let latest_context = latest_context_payload(&all_runtime_events);
         let latest_model_metadata = latest_model_call_started_payload(&all_runtime_events);
         let latest_provider_error = latest_provider_error_payload(&all_runtime_events);
@@ -8371,6 +8375,10 @@ where
             runtime_events,
             latest_runtime_sequence_no,
             latest_streaming_event_type,
+            latest_thinking_delta_count: Some(latest_thinking_delta_count),
+            latest_thinking_event_summary,
+            latest_provider_usage_summary,
+            latest_provider_cost_summary,
             latest_context_pressure_state: latest_context
                 .as_ref()
                 .map(|payload| payload.pressure_state.clone()),
@@ -12749,6 +12757,85 @@ fn latest_provider_error_payload(
         .and_then(|event| {
             serde_json::from_str::<ProviderErrorClassifiedPayload>(&event.payload_json).ok()
         })
+}
+
+fn thinking_delta_count(events: &[RuntimeEventRecord]) -> u32 {
+    events
+        .iter()
+        .filter(|event| event.event_kind == RuntimeEventKind::AssistantThinkingDelta)
+        .count() as u32
+}
+
+fn thinking_event_summary(events: &[RuntimeEventRecord]) -> Option<String> {
+    let count = thinking_delta_count(events);
+    if count == 0 {
+        return None;
+    }
+    let latest_index = events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::AssistantThinkingDelta {
+            return None;
+        }
+        serde_json::from_str::<AssistantThinkingDeltaPayload>(&event.payload_json)
+            .ok()
+            .map(|payload| payload.delta_index)
+    });
+    Some(format!(
+        "thinking_deltas={count} latest_delta_index={}",
+        latest_index.unwrap_or_default()
+    ))
+}
+
+fn provider_usage_summary(events: &[RuntimeEventRecord]) -> Option<String> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
+            return None;
+        }
+        let payload: ProviderUsageRecordedPayload =
+            serde_json::from_str(&event.payload_json).ok()?;
+        Some(format!(
+            "{}/{} input={} output={} total={}",
+            payload.provider,
+            payload.model,
+            option_u32_label(payload.input_tokens),
+            option_u32_label(payload.output_tokens),
+            option_u32_label(payload.total_tokens)
+        ))
+    })
+}
+
+fn provider_cost_summary(events: &[RuntimeEventRecord]) -> Option<String> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ProviderCostEstimated {
+            return None;
+        }
+        let payload: ProviderCostEstimatedPayload =
+            serde_json::from_str(&event.payload_json).ok()?;
+        Some(format!(
+            "{}/{} state={} currency={} total_microunits={} reason={}",
+            payload.provider,
+            payload.model,
+            payload.state,
+            if payload.currency.is_empty() {
+                "unknown"
+            } else {
+                payload.currency.as_str()
+            },
+            option_u64_label(payload.total_microunits),
+            payload.reason
+        ))
+    })
+}
+
+fn option_u32_label(value: Option<u32>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn option_u64_label(value: Option<u64>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 fn latest_channel_prompt_evidence(

@@ -857,7 +857,7 @@ fn tui_session_diagnostics_renders_latest_tool_outcome_contract() {
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
-    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 30);
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
 
     assert!(rendered.contains("native.fs.write"));
     assert!(rendered.contains("FAILED"));
@@ -874,12 +874,36 @@ fn tui_session_diagnostics_renders_compression_retry_surface() {
         ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
     };
 
-    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 160, 30);
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
 
     assert!(rendered.contains("compression:"));
     assert!(rendered.contains("checkpoint=microcompact"));
     assert!(rendered.contains("gap=3"));
     assert!(rendered.contains("retry=succeeded"));
+}
+
+#[test]
+fn tui_session_diagnostics_renders_streaming_provider_evidence() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        latest_thinking_delta_count: Some(2),
+        latest_thinking_event_summary: Some("thinking_deltas=2 latest_delta_index=1".to_owned()),
+        latest_provider_usage_summary: Some(
+            "cost-test/stream-model input=11 output=7 total=18".to_owned(),
+        ),
+        latest_provider_cost_summary: Some(
+            "cost-test/stream-model state=cost_unknown currency=unknown total_microunits=unknown reason=provider_cost_catalog_unavailable"
+                .to_owned(),
+        ),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
+
+    assert!(rendered.contains("streaming_evidence:"));
+    assert!(rendered.contains("thinking_count=2"));
+    assert!(rendered.contains("thinking_deltas=2 latest_delta_index=1"));
+    assert!(rendered.contains("input=11 output=7 total=18"));
+    assert!(rendered.contains("state=cost_unknown"));
 }
 
 #[test]

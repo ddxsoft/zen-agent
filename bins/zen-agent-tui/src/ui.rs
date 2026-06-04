@@ -1347,7 +1347,7 @@ pub fn draw_session_diagnostics_dashboard(
 
     frame.render_widget(
         Paragraph::new(format!(
-            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {} | compression: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
+            "tool_budget: {}/{} | provider/model: {}/{}\nprovider_error: {}\nstreaming_evidence: {}\ncontext: {}\nprofile: {} | learning: {}\nmemory: {}\nrecovery: {} | compression: {}\nexplain: {}\nlatest_tool: {}\nlatest_approval: {}\napproval_safety: {}\nlatest_background: {}",
             snapshot.budget_usage.consumed_tool_units,
             snapshot.budget_usage.max_tool_units,
             snapshot.active_provider.as_deref().unwrap_or(""),
@@ -1359,6 +1359,7 @@ pub fn draw_session_diagnostics_dashboard(
                 snapshot.latest_provider_error_message.as_deref(),
                 snapshot.latest_provider_error_note.as_deref(),
             ),
+            format_streaming_evidence(snapshot),
             match (
                 snapshot.latest_context_pressure_state.as_deref(),
                 snapshot.latest_context_used_units,
@@ -3215,6 +3216,25 @@ fn format_provider_error(
         (Some(category), _, _, None, _) => category.to_owned(),
         _ => String::new(),
     }
+}
+
+fn format_streaming_evidence(snapshot: &SessionDiagnosticsSnapshot) -> String {
+    format!(
+        "thinking_count={} thinking={} usage={} cost={}",
+        snapshot.latest_thinking_delta_count.unwrap_or_default(),
+        snapshot
+            .latest_thinking_event_summary
+            .as_deref()
+            .unwrap_or(""),
+        snapshot
+            .latest_provider_usage_summary
+            .as_deref()
+            .unwrap_or(""),
+        snapshot
+            .latest_provider_cost_summary
+            .as_deref()
+            .unwrap_or("")
+    )
 }
 
 fn format_profile_context(state: Option<&str>, count: Option<u32>) -> String {

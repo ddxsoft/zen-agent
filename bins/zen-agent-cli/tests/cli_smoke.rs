@@ -1310,6 +1310,30 @@ fn cli_formats_streaming_runtime_events_with_cursor_metadata() {
 }
 
 #[test]
+fn cli_formats_streaming_provider_evidence_in_diagnostics() {
+    let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
+        latest_thinking_delta_count: Some(2),
+        latest_thinking_event_summary: Some("thinking_deltas=2 latest_delta_index=1".to_owned()),
+        latest_provider_usage_summary: Some(
+            "cost-test/stream-model input=11 output=7 total=18".to_owned(),
+        ),
+        latest_provider_cost_summary: Some(
+            "cost-test/stream-model state=cost_unknown currency=unknown total_microunits=unknown reason=provider_cost_catalog_unavailable"
+                .to_owned(),
+        ),
+        ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_cli::format_diagnostics(&snapshot);
+
+    assert!(rendered.contains("streaming_evidence:"));
+    assert!(rendered.contains("thinking_count=2"));
+    assert!(rendered.contains("thinking_deltas=2 latest_delta_index=1"));
+    assert!(rendered.contains("input=11 output=7 total=18"));
+    assert!(rendered.contains("state=cost_unknown"));
+}
+
+#[test]
 fn cli_formats_terminal_watch_cursor_marker() {
     let event = zen_agent_cli::client::RuntimeEventSnapshot {
         session_id: "session-1".to_owned(),

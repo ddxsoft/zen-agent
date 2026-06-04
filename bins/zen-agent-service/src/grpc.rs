@@ -3878,6 +3878,14 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .latest_retry_input_units_after
                 .unwrap_or_default(),
             local_ecosystem: snapshot.local_ecosystem.map(map_local_ecosystem_snapshot),
+            latest_thinking_delta_count: snapshot.latest_thinking_delta_count.unwrap_or_default(),
+            latest_thinking_event_summary: snapshot
+                .latest_thinking_event_summary
+                .unwrap_or_default(),
+            latest_provider_usage_summary: snapshot
+                .latest_provider_usage_summary
+                .unwrap_or_default(),
+            latest_provider_cost_summary: snapshot.latest_provider_cost_summary.unwrap_or_default(),
         }))
     }
 

@@ -2062,6 +2062,9 @@ async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() 
     let events = service
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
+    let diagnostics = service
+        .inspect_session(started.session_id.clone(), 0, 32)
+        .await?;
 
     assert_eq!(reply.assistant_text, "provider-cost-ok");
     let cost = events
@@ -2078,6 +2081,25 @@ async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() 
     assert!(!events
         .iter()
         .any(|event| event.event_kind == "BudgetCharged"));
+    assert_eq!(
+        diagnostics.latest_streaming_event_type.as_deref(),
+        Some("TaskStateChanged")
+    );
+    assert_eq!(diagnostics.latest_thinking_delta_count, Some(1));
+    assert_eq!(
+        diagnostics.latest_thinking_event_summary.as_deref(),
+        Some("thinking_deltas=1 latest_delta_index=0")
+    );
+    assert_eq!(
+        diagnostics.latest_provider_usage_summary.as_deref(),
+        Some("cost-test/stream-model input=11 output=7 total=18")
+    );
+    assert_eq!(
+        diagnostics.latest_provider_cost_summary.as_deref(),
+        Some(
+            "cost-test/stream-model state=cost_unknown currency=unknown total_microunits=unknown reason=provider_cost_catalog_unavailable"
+        )
+    );
     Ok(())
 }
 
@@ -3585,6 +3607,9 @@ impl ChatModelPort for ProviderUsageStreamingModel {
             Ok(ChatModelStreamEvent::MessageStarted),
             Ok(ChatModelStreamEvent::AssistantTextDelta {
                 delta: "provider-cost-ok".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::ThinkingDelta {
+                delta: "hidden diagnostics reasoning".to_owned(),
             }),
             Ok(ChatModelStreamEvent::Usage {
                 input_tokens: Some(11),
