@@ -12,16 +12,17 @@ use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
-    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind,
-    AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, BackgroundJobCompletedPayload,
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, BudgetChargeId, BudgetChargeRecord,
-    BudgetChargedPayload, Channel, ChannelBindingDecision, ChannelBindingDecisionId,
-    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
-    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
-    ChatCompletionRequest, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
+    AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
+    AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
+    AutonomyLevel, BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel, ChannelBindingDecision,
+    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ChatModelStreamEvent, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
     DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
@@ -36,13 +37,13 @@ use zen_agent_domain::{
     PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
     ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    ProviderUsageRecordedPayload, RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentState, ScheduleIntentTargetAction, ScheduleMissedRunPolicy,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    SessionInterruptedPayload, SessionLifecycleState, SessionRecord, SessionResumedPayload,
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
@@ -56,20 +57,21 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
-    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort, ChatModelPort,
-    ContextProjectionStorePort, CredentialPoolPort, CredentialReadinessQuery,
-    ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort,
-    ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort, FeishuCallbackVerifierPort,
-    FeishuOutboundTransportPort, GatewayBindingStorePort, HookLifecycleObservationRequest,
-    HookLifecycleObserverPort, HookLifecycleReadinessQuery, HookRegistryPort,
-    LearningIntentStorePort, McpClientPort, McpOperatorStorePort, MemoryEvidenceStorePort,
-    MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort, PromptGuardPort,
-    PromptGuardRequest, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageExportRequest,
-    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
-    TaskStorePort, ToolCallStorePort, ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort,
-    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    BudgetUsageQuery, ChannelAdapterPort, ChannelStorePort, ChannelTransportPort,
+    ChatModelCapabilityMetadata, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
+    CredentialReadinessQuery, ExecutableSourceLifecycleQuery, ExecutableSourceLifecycleStorePort,
+    ExperienceRecordStorePort, ExtensionCatalogPort, ExternalSourceTrustPolicyStorePort,
+    FeishuCallbackVerifierPort, FeishuOutboundTransportPort, GatewayBindingStorePort,
+    HookLifecycleObservationRequest, HookLifecycleObserverPort, HookLifecycleReadinessQuery,
+    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, PromptGuardRequest, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
+    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
+    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
 pub use crate::channel::api::GatewaySubmitPromptResult;
@@ -6617,11 +6619,16 @@ where
                 return Err(normalized.into());
             }
             let completion = match self
-                .chat_model
-                .complete(ChatCompletionRequest {
-                    messages: messages.clone(),
-                    tools: tools.clone(),
-                })
+                .execute_chat_model_request(
+                    &session.session_id,
+                    &executing_task.task_id.0.to_string(),
+                    &mut next_sequence_no,
+                    &metadata,
+                    ChatCompletionRequest {
+                        messages: messages.clone(),
+                        tools: tools.clone(),
+                    },
+                )
                 .await
             {
                 Ok(completion) => completion,
@@ -6691,11 +6698,16 @@ where
                         )
                         .await?;
                         match self
-                            .chat_model
-                            .complete(ChatCompletionRequest {
-                                messages: prepared_retry.retry_messages.clone(),
-                                tools,
-                            })
+                            .execute_chat_model_request(
+                                &session.session_id,
+                                &executing_task.task_id.0.to_string(),
+                                &mut next_sequence_no,
+                                &metadata,
+                                ChatCompletionRequest {
+                                    messages: prepared_retry.retry_messages.clone(),
+                                    tools,
+                                },
+                            )
                             .await
                         {
                             Ok(completion) => {
@@ -6770,6 +6782,7 @@ where
                             &mut next_sequence_no,
                             assistant_message.content,
                             "assistant reply persisted",
+                            !self.chat_model.supports_streaming(),
                         )
                         .await?;
                     return Ok(SubmitPromptResult {
@@ -6874,6 +6887,126 @@ where
         ))
     }
 
+    async fn execute_chat_model_request(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        request: ChatCompletionRequest,
+    ) -> Result<ChatCompletionResult> {
+        if !self.chat_model.supports_streaming() {
+            return self.chat_model.complete(request).await;
+        }
+
+        let mut stream = self.chat_model.stream(request).await?;
+        let mut assistant_text = String::new();
+        let mut text_delta_index = 0_u32;
+        let mut thinking_delta_index = 0_u32;
+        let mut tool_calls = Vec::<ModelToolCall>::new();
+        let mut active_tool_call_id: Option<String> = None;
+        let mut active_tool_call_name: Option<String> = None;
+        let mut active_tool_call_arguments = String::new();
+
+        while let Some(event) = tokio_stream::StreamExt::next(&mut stream).await {
+            match event? {
+                ChatModelStreamEvent::MessageStarted => {}
+                ChatModelStreamEvent::AssistantTextDelta { delta } => {
+                    self.append_runtime_event(
+                        session_id,
+                        next_sequence_no,
+                        RuntimeEventKind::AssistantDelta,
+                        serde_json::to_string(&AssistantDeltaPayload {
+                            task_id: task_id.to_owned(),
+                            delta_text: delta.clone(),
+                            delta_index: text_delta_index,
+                            is_final_delta: false,
+                        })?,
+                    )
+                    .await?;
+                    text_delta_index += 1;
+                    assistant_text.push_str(&delta);
+                }
+                ChatModelStreamEvent::ThinkingDelta { delta } => {
+                    self.append_runtime_event(
+                        session_id,
+                        next_sequence_no,
+                        RuntimeEventKind::AssistantThinkingDelta,
+                        serde_json::to_string(&AssistantThinkingDeltaPayload {
+                            task_id: task_id.to_owned(),
+                            delta_text: delta,
+                            delta_index: thinking_delta_index,
+                        })?,
+                    )
+                    .await?;
+                    thinking_delta_index += 1;
+                }
+                ChatModelStreamEvent::ToolCallStarted { id, name } => {
+                    active_tool_call_id = Some(id);
+                    active_tool_call_name = Some(name);
+                    active_tool_call_arguments.clear();
+                }
+                ChatModelStreamEvent::ToolCallArgumentsDelta { id, delta } => {
+                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                        active_tool_call_arguments.push_str(&delta);
+                    }
+                }
+                ChatModelStreamEvent::ToolCallEnded { id } => {
+                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                        let tool_name = active_tool_call_name
+                            .take()
+                            .ok_or_else(|| anyhow!("streamed tool call ended without tool name"))?;
+                        tool_calls.push(ModelToolCall {
+                            tool_call_id: id,
+                            tool_name,
+                            arguments_json: active_tool_call_arguments.clone(),
+                        });
+                        active_tool_call_id = None;
+                        active_tool_call_arguments.clear();
+                    }
+                }
+                ChatModelStreamEvent::ToolCallsReady {
+                    tool_calls: ready_tool_calls,
+                } => {
+                    tool_calls.extend(ready_tool_calls);
+                }
+                ChatModelStreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                } => {
+                    self.append_runtime_event(
+                        session_id,
+                        next_sequence_no,
+                        RuntimeEventKind::ProviderUsageRecorded,
+                        serde_json::to_string(&ProviderUsageRecordedPayload {
+                            task_id: task_id.to_owned(),
+                            provider: metadata.provider.clone(),
+                            model: metadata.model.clone(),
+                            input_tokens,
+                            output_tokens,
+                            total_tokens,
+                        })?,
+                    )
+                    .await?;
+                }
+                ChatModelStreamEvent::MessageEnded { .. } => {}
+            }
+        }
+
+        if !tool_calls.is_empty() {
+            return Ok(ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+            });
+        }
+
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(assistant_text),
+            },
+        })
+    }
+
     async fn persist_assistant_turn_and_complete_task(
         &self,
         session_id: &SessionId,
@@ -6882,20 +7015,23 @@ where
         next_sequence_no: &mut i64,
         assistant_text: String,
         completion_reason: &str,
+        write_assistant_delta: bool,
     ) -> Result<ToolExecutionAppOutcome> {
         let previous_state = task.lifecycle_state.as_str().to_owned();
-        self.append_runtime_event(
-            session_id,
-            next_sequence_no,
-            RuntimeEventKind::AssistantDelta,
-            serde_json::to_string(&AssistantDeltaPayload {
-                task_id: task.task_id.0.to_string(),
-                delta_text: assistant_text.clone(),
-                delta_index: 0,
-                is_final_delta: true,
-            })?,
-        )
-        .await?;
+        if write_assistant_delta {
+            self.append_runtime_event(
+                session_id,
+                next_sequence_no,
+                RuntimeEventKind::AssistantDelta,
+                serde_json::to_string(&AssistantDeltaPayload {
+                    task_id: task.task_id.0.to_string(),
+                    delta_text: assistant_text.clone(),
+                    delta_index: 0,
+                    is_final_delta: true,
+                })?,
+            )
+            .await?;
+        }
         self.append_runtime_event(
             session_id,
             next_sequence_no,
@@ -10445,6 +10581,7 @@ where
                             &mut next_sequence_no,
                             format!("stub-tool: {}", outcome.tool_result_message.content),
                             "tool result persisted",
+                            true,
                         )
                         .await?
                         .task
@@ -10793,6 +10930,7 @@ where
                         &mut next_sequence_no,
                         format!("stub-tool: {}", outcome.tool_result_message.content),
                         "tool result persisted",
+                        true,
                     )
                     .await?;
 

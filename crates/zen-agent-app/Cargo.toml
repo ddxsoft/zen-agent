@@ -11,6 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 time.workspace = true
+tokio-stream.workspace = true
 uuid.workspace = true
 zen-agent-adapters = { path = "../zen-agent-adapters" }
 zen-agent-core = { path = "../zen-agent-core" }

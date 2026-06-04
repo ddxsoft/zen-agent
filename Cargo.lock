@@ -3662,6 +3662,7 @@ dependencies = [
  "sha2",
  "time",
  "tokio",
+ "tokio-stream",
  "uuid",
  "zen-agent-adapters",
  "zen-agent-core",

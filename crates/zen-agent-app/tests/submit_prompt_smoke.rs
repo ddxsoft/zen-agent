@@ -1,4 +1,10 @@
 use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    ModelMessage,
+};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
@@ -84,8 +90,107 @@ async fn submit_prompt_records_streaming_model_and_assistant_delta_events() -> R
 }
 
 #[tokio::test]
+async fn submit_prompt_consumes_real_streaming_text_thinking_and_usage_events() -> Result<()> {
+    let db_url = temp_db_url("real-streaming-model");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        PlannedStreamingChatModel,
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    let reply = service
+        .submit_prompt(started.session_id.clone(), "hello stream".to_owned())
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+
+    assert_eq!(reply.assistant_text, "hello world");
+
+    let deltas = events
+        .iter()
+        .filter(|event| event.event_kind == "AssistantDelta")
+        .collect::<Vec<_>>();
+    assert_eq!(deltas.len(), 2);
+    assert!(deltas[0].payload_json.contains("\"delta_text\":\"hello \""));
+    assert!(deltas[0].payload_json.contains("\"delta_index\":0"));
+    assert!(deltas[1].payload_json.contains("\"delta_text\":\"world\""));
+    assert!(deltas[1].payload_json.contains("\"delta_index\":1"));
+
+    let thinking = events
+        .iter()
+        .find(|event| event.event_kind == "AssistantThinkingDelta")
+        .expect("thinking event");
+    assert!(thinking.payload_json.contains("hidden reasoning"));
+    assert!(!reply.assistant_text.contains("hidden reasoning"));
+
+    let usage = events
+        .iter()
+        .find(|event| event.event_kind == "ProviderUsageRecorded")
+        .expect("usage event");
+    assert!(usage.payload_json.contains("\"input_tokens\":3"));
+    assert!(usage.payload_json.contains("\"output_tokens\":2"));
+    assert!(usage.payload_json.contains("\"total_tokens\":5"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn streaming_turn_loop_smoke() -> Result<()> {
     assert_submit_prompt_streaming_turn_loop().await
+}
+
+#[derive(Clone)]
+struct PlannedStreamingChatModel;
+
+#[async_trait]
+impl ChatModelPort for PlannedStreamingChatModel {
+    async fn complete(&self, _request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("complete fallback should not run"),
+            },
+        })
+    }
+
+    async fn stream(&self, _request: ChatCompletionRequest) -> Result<ChatModelStream> {
+        Ok(Box::pin(tokio_stream::iter(vec![
+            Ok(ChatModelStreamEvent::MessageStarted),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "hello ".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::ThinkingDelta {
+                delta: "hidden reasoning".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::AssistantTextDelta {
+                delta: "world".to_owned(),
+            }),
+            Ok(ChatModelStreamEvent::Usage {
+                input_tokens: Some(3),
+                output_tokens: Some(2),
+                total_tokens: Some(5),
+            }),
+            Ok(ChatModelStreamEvent::MessageEnded {
+                finish_reason: Some("stop".to_owned()),
+            }),
+        ])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "stream-test".to_owned(),
+            model: "stream-model".to_owned(),
+            streaming_state: "supported".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: None,
+        }
+    }
 }
 
 #[tokio::test]
@@ -222,4 +327,13 @@ async fn draft_resume_prompt_does_not_execute_tools_even_if_action_summary_menti
         .await?
         .is_empty());
     Ok(())
+}
+
+fn temp_db_url(name: &str) -> String {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "zen-agent-submit-{name}-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
 }
