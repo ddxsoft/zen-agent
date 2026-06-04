@@ -13,6 +13,7 @@ mod external_source_trust;
 mod gateway;
 mod hook;
 mod learning;
+mod managed_runtime;
 mod llm;
 mod mcp;
 mod memory;
@@ -113,6 +114,11 @@ pub use learning::{
     LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
     LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
     LearningIntentSourceKind, LearningIntentSourceLink, LearningSignal, LearningSignalKind,
+};
+pub use managed_runtime::{
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeKindConfig,
+    ManagedRuntimeReasonCode, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, RuntimeVersionRequirement,
 };
 pub use llm::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
