@@ -19,6 +19,9 @@ pub enum RuntimeEventKind {
     ModelCallStarted,
     ModelCallCompleted,
     AssistantDelta,
+    AssistantThinkingDelta,
+    ProviderUsageRecorded,
+    ProviderCostEstimated,
     TaskStateChanged,
     ContextSignalEmitted,
     AssistantTurnCompleted,
@@ -57,6 +60,9 @@ impl RuntimeEventKind {
             Self::ModelCallStarted => "ModelCallStarted",
             Self::ModelCallCompleted => "ModelCallCompleted",
             Self::AssistantDelta => "AssistantDelta",
+            Self::AssistantThinkingDelta => "AssistantThinkingDelta",
+            Self::ProviderUsageRecorded => "ProviderUsageRecorded",
+            Self::ProviderCostEstimated => "ProviderCostEstimated",
             Self::TaskStateChanged => "TaskStateChanged",
             Self::ContextSignalEmitted => "ContextSignalEmitted",
             Self::AssistantTurnCompleted => "AssistantTurnCompleted",
@@ -190,6 +196,45 @@ pub struct AssistantDeltaPayload {
     pub delta_text: String,
     pub delta_index: u32,
     pub is_final_delta: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantThinkingDeltaPayload {
+    pub task_id: String,
+    pub delta_text: String,
+    pub delta_index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderUsageRecordedPayload {
+    pub task_id: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub input_tokens: Option<u32>,
+    #[serde(default)]
+    pub output_tokens: Option<u32>,
+    #[serde(default)]
+    pub total_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCostEstimatedPayload {
+    pub task_id: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub input_microunits: Option<u64>,
+    #[serde(default)]
+    pub output_microunits: Option<u64>,
+    #[serde(default)]
+    pub total_microunits: Option<u64>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

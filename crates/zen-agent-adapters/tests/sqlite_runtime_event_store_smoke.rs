@@ -117,6 +117,9 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
     let kinds = vec![
         RuntimeEventKind::ModelCallStarted,
         RuntimeEventKind::AssistantDelta,
+        RuntimeEventKind::AssistantThinkingDelta,
+        RuntimeEventKind::ProviderUsageRecorded,
+        RuntimeEventKind::ProviderCostEstimated,
         RuntimeEventKind::ModelCallCompleted,
         RuntimeEventKind::TaskStateChanged,
         RuntimeEventKind::ContextSignalEmitted,
@@ -136,10 +139,22 @@ async fn sqlite_runtime_event_store_round_trips_streaming_event_kinds() -> Resul
     }
 
     let replayed = store.list_session_events_after(&session_id, 1).await?;
-    assert_eq!(replayed.len(), 4);
+    assert_eq!(replayed.len(), 7);
     assert_eq!(replayed[0].event_kind, RuntimeEventKind::AssistantDelta);
     assert_eq!(
+        replayed[1].event_kind,
+        RuntimeEventKind::AssistantThinkingDelta
+    );
+    assert_eq!(
+        replayed[2].event_kind,
+        RuntimeEventKind::ProviderUsageRecorded
+    );
+    assert_eq!(
         replayed[3].event_kind,
+        RuntimeEventKind::ProviderCostEstimated
+    );
+    assert_eq!(
+        replayed[6].event_kind,
         RuntimeEventKind::ContextSignalEmitted
     );
     Ok(())

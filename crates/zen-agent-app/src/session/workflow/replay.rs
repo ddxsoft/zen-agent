@@ -61,6 +61,9 @@ pub fn project_transcript(events: &[RuntimeEventRecord]) -> Result<Vec<Transcrip
             | RuntimeEventKind::ModelCallStarted
             | RuntimeEventKind::ModelCallCompleted
             | RuntimeEventKind::AssistantDelta
+            | RuntimeEventKind::AssistantThinkingDelta
+            | RuntimeEventKind::ProviderUsageRecorded
+            | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted
             | RuntimeEventKind::ProviderErrorClassified

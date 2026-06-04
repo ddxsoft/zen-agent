@@ -334,6 +334,9 @@ pub fn assemble_replay_messages_with_trace(
             | RuntimeEventKind::ModelCallStarted
             | RuntimeEventKind::ModelCallCompleted
             | RuntimeEventKind::AssistantDelta
+            | RuntimeEventKind::AssistantThinkingDelta
+            | RuntimeEventKind::ProviderUsageRecorded
+            | RuntimeEventKind::ProviderCostEstimated
             | RuntimeEventKind::TaskStateChanged
             | RuntimeEventKind::ContextSignalEmitted
             | RuntimeEventKind::ProviderErrorClassified
