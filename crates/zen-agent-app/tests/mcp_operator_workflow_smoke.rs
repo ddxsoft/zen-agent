@@ -14,7 +14,9 @@ use zen_agent_app::{
 };
 use zen_agent_domain::{
     CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
-    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, SecretInjectionMode,
+    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode,
     SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_ports::{
@@ -188,6 +190,32 @@ async fn mcp_operator_http_check_records_transport_error_category() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn runtime_declared_stdio_setup_needed_records_runtime_evidence_without_startup() -> Result<()>
+{
+    let mcp_client = CountingMcpClient::ready("runtime_docs");
+    let service = build_sqlite_backed_app_service_with_runtime_mcp_operator_for_test(
+        unique_workspace("mcp-runtime-setup-needed")?,
+        mcp_client.clone(),
+    )
+    .await?;
+
+    let evidence = service
+        .check_mcp_server_for_operator("runtime_docs")
+        .await?;
+
+    assert_eq!(evidence.runtime_state, "blocked");
+    assert_eq!(evidence.reason_code, "mcp.operator.runtime.setup_needed");
+    assert_eq!(mcp_client.initialize_count(), 0);
+    let runtime = evidence
+        .runtime_resolution
+        .as_ref()
+        .expect("runtime evidence");
+    assert_eq!(runtime.runtime_kind, ManagedRuntimeKind::Node);
+    assert_eq!(runtime.state, RuntimeResolutionState::SetupNeeded);
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 struct CountingMcpClient {
     server_id: String,
@@ -344,6 +372,9 @@ async fn build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
                 enabled: true,
                 transport: "http".to_owned(),
                 command: None,
+                runtime_kind: None,
+                script_entrypoint: None,
+                runtime_resolution: None,
                 endpoint_url: Some("https://mcp.example.test/rpc".to_owned()),
                 args: vec![],
                 working_dir: None,
@@ -360,6 +391,67 @@ async fn build_sqlite_backed_app_service_with_http_mcp_operator_for_test(
                 allowed_resource_uri_prefixes: vec![
                     "https://mcp.example.test/resources/".to_owned()
                 ],
+                read_only: true,
+                trust_state: None,
+            }],
+            errors: vec![],
+        }),
+    )
+}
+
+async fn build_sqlite_backed_app_service_with_runtime_mcp_operator_for_test(
+    workspace_root: std::path::PathBuf,
+    mcp_client: Arc<dyn McpClientPort>,
+) -> Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    std::fs::create_dir_all(&workspace_root)?;
+    let database_url = temp_db_url("mcp-runtime-operator");
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    Ok(
+        build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &database_url,
+            workspace_root,
+            StubChatModel,
+        )
+        .await?
+        .with_mcp_client(mcp_client)
+        .with_mcp_operator_store(Arc::new(store.clone()))
+        .with_mcp_operator_config_catalog(McpOperatorConfigCatalogInput {
+            configs: vec![McpOperatorConfigInput {
+                server_id: "runtime_docs".to_owned(),
+                display_name: "Runtime Docs".to_owned(),
+                enabled: true,
+                transport: "stdio".to_owned(),
+                command: None,
+                runtime_kind: Some("node".to_owned()),
+                script_entrypoint: Some("servers/docs.js".to_owned()),
+                runtime_resolution: Some(RuntimeResolutionEvidence {
+                    runtime_kind: ManagedRuntimeKind::Node,
+                    required_version: "22.x".to_owned(),
+                    resolved_version: None,
+                    source: RuntimeResolutionSource::Unresolved,
+                    state: RuntimeResolutionState::SetupNeeded,
+                    path_label: None,
+                    cache_key: None,
+                    checksum_state: None,
+                    download_source_label: None,
+                    reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                    operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+                    side_effects: RuntimeSideEffectMode::None,
+                }),
+                endpoint_url: None,
+                args: vec!["--stdio".to_owned()],
+                working_dir: None,
+                env_keys: vec![],
+                credential_ref: None,
+                header_ref_names: vec![],
+                timeout_secs: 8,
+                connect_timeout_secs: 8,
+                request_timeout_secs: 8,
+                max_response_bytes: 65536,
+                allow_localhost: false,
+                startup_policy: "manual".to_owned(),
+                allowed_tool_name_prefixes: vec!["mcp.runtime_docs.".to_owned()],
+                allowed_resource_uri_prefixes: vec!["mcp://runtime_docs/".to_owned()],
                 read_only: true,
                 trust_state: None,
             }],

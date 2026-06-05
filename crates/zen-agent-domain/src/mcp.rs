@@ -259,6 +259,7 @@ pub enum McpOperatorReasonCode {
     TransportTimeout,
     TransportProtocolInvalid,
     CatalogDegraded,
+    RuntimeSetupNeeded,
     OutputTruncated,
 }
 
@@ -282,6 +283,7 @@ impl McpOperatorReasonCode {
             Self::TransportTimeout => "mcp.operator.transport.timeout",
             Self::TransportProtocolInvalid => "mcp.operator.transport.protocol_invalid",
             Self::CatalogDegraded => "mcp.operator.catalog.degraded",
+            Self::RuntimeSetupNeeded => "mcp.operator.runtime.setup_needed",
             Self::OutputTruncated => "mcp.operator.output.truncated",
         }
     }

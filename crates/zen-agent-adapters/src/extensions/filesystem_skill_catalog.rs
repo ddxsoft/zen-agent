@@ -141,6 +141,11 @@ struct RemoteRegistrySourceFile {
     review_required: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct RuntimeCacheManifestFile {
+    executable_relative_path: String,
+}
+
 fn default_concurrency_safe() -> bool {
     true
 }
@@ -727,6 +732,7 @@ impl FilesystemSkillCatalog {
                     working_dir_ref: tool.working_dir_ref,
                     runtime_kind,
                     script_entrypoint,
+                    resolved_runtime_executable_path: None,
                 },
                 input_schema_version: tool
                     .input_schema_version
@@ -809,7 +815,13 @@ impl FilesystemSkillCatalog {
                 })
                 .await?;
             let ready = evidence.state == RuntimeResolutionState::Ready;
+            let runtime_executable_path = if ready {
+                Self::runtime_executable_path(config, &evidence)?
+            } else {
+                None
+            };
             tool.runtime_resolution = Some(evidence);
+            tool.entrypoint.resolved_runtime_executable_path = runtime_executable_path;
             if !ready {
                 tool.state = ExecutableSourceState::SetupNeeded;
                 tool.reason_code = ExecutableSourceReasonCode::RuntimeSetupNeeded;
@@ -827,6 +839,61 @@ impl FilesystemSkillCatalog {
         }
 
         Ok(source)
+    }
+
+    fn runtime_executable_path(
+        config: &zen_agent_domain::ManagedRuntimeConfig,
+        evidence: &zen_agent_domain::RuntimeResolutionEvidence,
+    ) -> Result<Option<String>> {
+        match evidence.source {
+            zen_agent_domain::RuntimeResolutionSource::ManualPath => {
+                Ok(match evidence.runtime_kind {
+                    ManagedRuntimeKind::Node => config.node.manual_path.clone(),
+                    ManagedRuntimeKind::Python => config.python.manual_path.clone(),
+                })
+            }
+            zen_agent_domain::RuntimeResolutionSource::SystemPath => Ok(evidence
+                .path_label
+                .as_deref()
+                .and_then(|label| label.strip_prefix("system:"))
+                .map(str::to_owned)),
+            zen_agent_domain::RuntimeResolutionSource::ManagedCache => {
+                let Some(cache_dir) = config.cache_dir.as_deref() else {
+                    return Ok(None);
+                };
+                let Some(cache_key) = evidence.cache_key.as_deref() else {
+                    return Ok(None);
+                };
+                let manifest_path = Path::new(cache_dir).join(cache_key).join("manifest.json");
+                if !manifest_path.is_file() {
+                    return Ok(None);
+                }
+                let manifest: RuntimeCacheManifestFile =
+                    serde_json::from_str(&std::fs::read_to_string(manifest_path)?)?;
+                if manifest.executable_relative_path.trim().is_empty()
+                    || manifest.executable_relative_path.contains('\\')
+                    || manifest.executable_relative_path.contains(':')
+                {
+                    return Ok(None);
+                }
+                let relative_path = Path::new(&manifest.executable_relative_path);
+                if relative_path.is_absolute()
+                    || relative_path
+                        .components()
+                        .any(|component| !matches!(component, Component::Normal(_)))
+                {
+                    return Ok(None);
+                }
+                Ok(Some(
+                    Path::new(cache_dir)
+                        .join(cache_key)
+                        .join(relative_path)
+                        .to_string_lossy()
+                        .to_string(),
+                ))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {

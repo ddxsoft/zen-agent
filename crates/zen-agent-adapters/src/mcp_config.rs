@@ -1,4 +1,7 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Component, Path},
+};
 
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
@@ -11,6 +14,8 @@ pub struct McpServerConfig {
     pub enabled: bool,
     pub transport: String,
     pub command: Option<String>,
+    pub runtime_kind: Option<String>,
+    pub script_entrypoint: Option<String>,
     pub endpoint_url: Option<String>,
     pub args: Vec<String>,
     pub working_dir: Option<String>,
@@ -49,6 +54,8 @@ struct RawMcpServerConfig {
     enabled: Option<bool>,
     transport: String,
     command: Option<String>,
+    runtime_kind: Option<String>,
+    script_entrypoint: Option<String>,
     endpoint_url: Option<String>,
     args: Option<Vec<String>>,
     working_dir: Option<String>,
@@ -136,19 +143,44 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
     }
 
     let mut command = None;
+    let mut runtime_kind = None;
+    let mut script_entrypoint = None;
     let mut endpoint_url = None;
     match transport {
         McpTransport::Stdio => {
-            let raw_command = raw
-                .command
-                .clone()
-                .ok_or_else(|| anyhow!("mcp command must not be empty"))?;
-            if raw_command.trim().is_empty() {
-                return Err(anyhow!("mcp command must not be empty"));
+            runtime_kind = match raw.runtime_kind.as_deref().map(str::trim) {
+                Some("") | None => None,
+                Some(value) => Some(parse_runtime_kind(value)?),
+            };
+            if runtime_kind.is_some() {
+                script_entrypoint = Some(validate_script_entrypoint(
+                    raw.script_entrypoint.as_deref(),
+                )?);
+            } else {
+                let raw_command = raw
+                    .command
+                    .clone()
+                    .ok_or_else(|| anyhow!("mcp command must not be empty"))?;
+                if raw_command.trim().is_empty() {
+                    return Err(anyhow!("mcp command must not be empty"));
+                }
+                command = Some(raw_command);
             }
-            command = Some(raw_command);
         }
         McpTransport::Http | McpTransport::Sse => {
+            if raw
+                .runtime_kind
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
+                || raw
+                    .script_entrypoint
+                    .as_deref()
+                    .is_some_and(|value| !value.trim().is_empty())
+            {
+                return Err(anyhow!(
+                    "mcp runtime declarations are only supported for stdio"
+                ));
+            }
             endpoint_url = Some(validate_remote_endpoint(
                 transport.as_str(),
                 raw.endpoint_url.as_deref(),
@@ -177,6 +209,8 @@ fn load_one(path: &Path) -> Result<McpServerConfig> {
         enabled: raw.enabled.unwrap_or(true),
         transport: transport.as_str().to_owned(),
         command,
+        runtime_kind,
+        script_entrypoint,
         endpoint_url,
         args: raw.args.unwrap_or_default(),
         working_dir: raw.working_dir,
@@ -208,6 +242,10 @@ fn classify_config_error(message: &str) -> &'static str {
         "mcp.transport.credential_ref_missing"
     } else if message.contains("read_only") {
         "mcp.config.read_only_required"
+    } else if message.contains("runtime") {
+        "mcp.config.runtime_kind_invalid"
+    } else if message.contains("script_entrypoint") {
+        "mcp.config.script_entrypoint_invalid"
     } else if message.contains("command") {
         "mcp.config.command_blocked"
     } else if message.contains("server_id") {
@@ -215,6 +253,35 @@ fn classify_config_error(message: &str) -> &'static str {
     } else {
         "mcp.config.invalid_shape"
     }
+}
+
+fn parse_runtime_kind(value: &str) -> Result<String> {
+    match value {
+        "node" | "python" => Ok(value.to_owned()),
+        _ => Err(anyhow!("mcp runtime_kind must be node or python")),
+    }
+}
+
+fn validate_script_entrypoint(script_entrypoint: Option<&str>) -> Result<String> {
+    let value = script_entrypoint
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("mcp script_entrypoint must not be empty"))?;
+    if value.contains('\\') || value.contains(':') {
+        return Err(anyhow!(
+            "mcp script_entrypoint must be a relative slash path"
+        ));
+    }
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return Err(anyhow!("mcp script_entrypoint must be relative"));
+    }
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(anyhow!("mcp script_entrypoint path is unsafe"));
+        }
+    }
+    Ok(value.to_owned())
 }
 
 fn validate_remote_endpoint(

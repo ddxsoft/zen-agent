@@ -102,6 +102,7 @@ impl StaticExtensionCatalog {
                 working_dir_ref: Some("plugin_root".to_owned()),
                 runtime_kind: None,
                 script_entrypoint: None,
+                resolved_runtime_executable_path: None,
             },
             input_schema_version: "json_schema.v1".to_owned(),
             output_contract_version: "tool_output.v1".to_owned(),

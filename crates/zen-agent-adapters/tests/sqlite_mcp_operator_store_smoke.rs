@@ -88,6 +88,7 @@ fn check_evidence(evidence_id: &str, checked_at: &str) -> McpServerCheckEvidence
         response_byte_bound: 65536,
         transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
+        runtime_resolution: None,
         checked_at: checked_at.to_owned(),
     }
 }

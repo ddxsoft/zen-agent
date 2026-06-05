@@ -147,6 +147,7 @@ fn evidence(id: &str) -> McpServerCheckEvidence {
         response_byte_bound: 65536,
         transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
+        runtime_resolution: None,
         checked_at: match id {
             "one" => "2026-05-25T00:00:01Z".to_owned(),
             _ => "2026-05-25T00:00:02Z".to_owned(),

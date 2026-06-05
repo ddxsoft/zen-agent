@@ -54,7 +54,8 @@ pub use mcp_protocol::{
 };
 pub use mcp_sse::{McpSseClient, McpSseServerConfig};
 pub use mcp_stdio::{
-    FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
+    mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
+    McpStdioServerConfig,
 };
 pub use policy::{
     BuiltinPromptInjectionGuard, StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog,

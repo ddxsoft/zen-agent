@@ -1015,6 +1015,12 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                     latest_check_transport: "http".to_owned(),
                     latest_check_network_egress_posture: "allowed".to_owned(),
                     latest_check_tls_policy: "required".to_owned(),
+                    latest_runtime_kind: String::new(),
+                    latest_runtime_source: String::new(),
+                    latest_runtime_state: String::new(),
+                    latest_runtime_version: String::new(),
+                    latest_runtime_path_label: String::new(),
+                    latest_runtime_reason_code: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_tui::client::McpToolInvokeOutcomeSnapshot {
@@ -1103,6 +1109,12 @@ fn tui_renders_mcp_operator_snapshot() {
                     latest_check_transport: "http".to_owned(),
                     latest_check_network_egress_posture: "allowed".to_owned(),
                     latest_check_tls_policy: "required".to_owned(),
+                    latest_runtime_kind: "node".to_owned(),
+                    latest_runtime_source: "managed_cache".to_owned(),
+                    latest_runtime_state: "ready".to_owned(),
+                    latest_runtime_version: "v22.11.0".to_owned(),
+                    latest_runtime_path_label: "managed-cache".to_owned(),
+                    latest_runtime_reason_code: "runtime.ready".to_owned(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: None,
@@ -1121,8 +1133,22 @@ fn tui_renders_mcp_operator_snapshot() {
     assert!(rendered.contains("network=allowed"));
     assert!(rendered.contains("tls=required"));
     assert!(rendered.contains("latest_check=mcp.operator.check.succeeded"));
+    assert!(rendered.contains(
+        "runtime=kind:node source:managed_cache state:ready version:v22.11.0 path_label:managed-cache"
+    ));
     assert!(rendered.contains("check_message=startup=started"));
     assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+}
+
+#[test]
+fn tui_client_runtime_rendering_remains_service_owned() {
+    let client_source = include_str!("../src/client.rs");
+
+    assert!(!client_source.contains("Command::new(\"node\""));
+    assert!(!client_source.contains("where.exe"));
+    assert!(!client_source.contains("which("));
 }
 
 #[test]

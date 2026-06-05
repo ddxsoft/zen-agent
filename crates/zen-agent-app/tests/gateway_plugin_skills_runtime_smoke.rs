@@ -50,6 +50,21 @@ async fn remote_registry_review_snapshot_projects_governance_without_installing(
 }
 
 #[tokio::test]
+async fn gateway_runtime_boundary_keeps_setup_needed_skill_executable_tool_hidden() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
+        )
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+
+    assert!(visible
+        .iter()
+        .all(|tool| tool.name != "skill.runtime-missing.node_echo"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn gateway_ingress_creates_then_reuses_service_owned_session() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
 

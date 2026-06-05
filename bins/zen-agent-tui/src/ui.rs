@@ -2950,7 +2950,7 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             }
             lines.extend(mcp.servers.iter().map(|server| {
                 format!(
-                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} latest_check={} check_message={} checked_at={}",
+                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} latest_check={} runtime={} check_message={} checked_at={}",
                     server.server_id,
                     non_empty_value(&server.transport, "unknown"),
                     non_empty_value(&server.endpoint_summary, "none"),
@@ -2976,6 +2976,14 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
                     } else {
                         &server.latest_check_reason_code
                     },
+                    format_runtime_summary(
+                        &server.latest_runtime_kind,
+                        &server.latest_runtime_source,
+                        &server.latest_runtime_state,
+                        &server.latest_runtime_version,
+                        &server.latest_runtime_path_label,
+                        &server.latest_runtime_reason_code,
+                    ),
                     if server.latest_check_message.is_empty() {
                         "none"
                     } else {
@@ -3123,6 +3131,34 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
         }));
     }
     lines.join("\n")
+}
+
+fn format_runtime_summary(
+    runtime_kind: &str,
+    runtime_source: &str,
+    runtime_state: &str,
+    runtime_version: &str,
+    runtime_path_label: &str,
+    runtime_reason_code: &str,
+) -> String {
+    if runtime_kind.is_empty()
+        && runtime_source.is_empty()
+        && runtime_state.is_empty()
+        && runtime_version.is_empty()
+        && runtime_path_label.is_empty()
+        && runtime_reason_code.is_empty()
+    {
+        return "none".to_owned();
+    }
+    format!(
+        "kind:{} source:{} state:{} version:{} path_label:{} reason:{}",
+        non_empty_value(runtime_kind, "none"),
+        non_empty_value(runtime_source, "none"),
+        non_empty_value(runtime_state, "none"),
+        non_empty_value(runtime_version, "none"),
+        non_empty_value(runtime_path_label, "none"),
+        non_empty_value(runtime_reason_code, "none")
+    )
 }
 
 pub fn render_tool_diagnostics_for_test(snapshot: &SessionDiagnosticsSnapshot) -> String {

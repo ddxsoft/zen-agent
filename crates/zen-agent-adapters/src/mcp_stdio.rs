@@ -7,7 +7,9 @@ use std::{
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use tokio::process::Command;
-use zen_agent_domain::McpConnectionState;
+use zen_agent_domain::{
+    ManagedRuntimeKind, McpConnectionState, RuntimeResolutionEvidence, RuntimeResolutionState,
+};
 use zen_agent_ports::{
     McpClientPort, McpConnectionStatus, McpInitializeRequest, McpInvokeToolRequest,
     McpInvokeToolResult, McpListResourcesRequest, McpListToolsRequest, McpReadResourceRequest,
@@ -23,6 +25,9 @@ pub struct McpStdioServerConfig {
     pub args: Vec<String>,
     pub working_dir: Option<PathBuf>,
     pub timeout_secs: u64,
+    pub runtime_kind: Option<ManagedRuntimeKind>,
+    pub script_entrypoint: Option<String>,
+    pub runtime_resolution: Option<RuntimeResolutionEvidence>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +99,9 @@ impl McpStdioClient {
             args: Vec::new(),
             working_dir: None,
             timeout_secs: 1,
+            runtime_kind: None,
+            script_entrypoint: None,
+            runtime_resolution: None,
         };
         let mut catalogs = BTreeMap::new();
         catalogs.insert(
@@ -165,7 +173,7 @@ impl McpClientPort for McpStdioClient {
             .get(&request.server_id)
             .ok_or_else(|| anyhow!("unknown MCP server: {}", request.server_id))?;
         let mut command = Command::new(&config.command);
-        command.args(&config.args);
+        command.args(command_args(config)?);
         if let Some(working_dir) = &config.working_dir {
             command.current_dir(working_dir);
         }
@@ -176,6 +184,11 @@ impl McpClientPort for McpStdioClient {
 
         match command.spawn() {
             Ok(mut child) => {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(config.timeout_secs.max(1).min(5)),
+                    child.wait(),
+                )
+                .await;
                 let _ = child.kill().await;
                 let status = McpConnectionStatus {
                     server_id: request.server_id,
@@ -319,4 +332,56 @@ impl McpClientPort for McpStdioClient {
         let _ = self.configured_status(server_id)?;
         Ok(())
     }
+}
+
+fn command_args(config: &McpStdioServerConfig) -> Result<Vec<String>> {
+    if config.runtime_kind.is_none() {
+        return Ok(config.args.clone());
+    }
+    let runtime_resolution = config
+        .runtime_resolution
+        .as_ref()
+        .ok_or_else(|| anyhow!("MCP stdio runtime evidence is missing"))?;
+    if runtime_resolution.state != RuntimeResolutionState::Ready {
+        return Err(anyhow!("MCP stdio runtime is not ready"));
+    }
+    let script_entrypoint = config
+        .script_entrypoint
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("MCP stdio script_entrypoint is missing"))?;
+    let script_path = if let Some(working_dir) = &config.working_dir {
+        let root = working_dir.canonicalize()?;
+        let candidate = root.join(script_entrypoint);
+        let canonical = candidate.canonicalize()?;
+        if !canonical.starts_with(&root) || !canonical.is_file() {
+            return Err(anyhow!("MCP stdio script_entrypoint escapes working_dir"));
+        }
+        canonical.to_string_lossy().to_string()
+    } else {
+        script_entrypoint.to_owned()
+    };
+    let mut args = Vec::with_capacity(config.args.len() + 1);
+    if is_powershell_command(&config.command) {
+        args.push("-File".to_owned());
+    }
+    args.push(script_path);
+    args.extend(config.args.clone());
+    Ok(args)
+}
+
+pub fn mcp_stdio_command_args_for_test(config: &McpStdioServerConfig) -> Result<Vec<String>> {
+    command_args(config)
+}
+
+fn is_powershell_command(command: &str) -> bool {
+    let name = std::path::Path::new(command)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(command)
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe"
+    )
 }

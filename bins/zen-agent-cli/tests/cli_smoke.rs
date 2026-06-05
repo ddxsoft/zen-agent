@@ -267,8 +267,20 @@ fn cli_formats_mcp_operator_list_and_inspect() {
             transport_error_category: String::new(),
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: "2026-05-25T00:00:00Z".to_owned(),
+            runtime_kind: String::new(),
+            runtime_source: String::new(),
+            runtime_resolution_state: String::new(),
+            runtime_version: String::new(),
+            runtime_path_label: String::new(),
+            runtime_reason_code: String::new(),
         }),
         next_action: "none".to_owned(),
+        runtime_kind: String::new(),
+        runtime_source: String::new(),
+        runtime_resolution_state: String::new(),
+        runtime_version: String::new(),
+        runtime_path_label: String::new(),
+        runtime_reason_code: String::new(),
     };
 
     let listed = zen_agent_cli::format_mcp_server_list(std::slice::from_ref(&server));
@@ -285,7 +297,54 @@ fn cli_formats_mcp_operator_list_and_inspect() {
     assert!(inspected.contains("tls: required"));
     assert!(inspected.contains("credential refs: DOCS_TOKEN"));
     assert!(inspected.contains("latest check: tools=1 resources=2 startup=started"));
+    assert!(inspected.contains("runtime: none"));
     assert!(!inspected.contains("sk-live-secret"));
+}
+
+#[test]
+fn cli_formats_mcp_runtime_evidence_from_service_snapshot_without_path_scan() {
+    let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
+        evidence_id: "evidence-runtime".to_owned(),
+        workspace_id: "default".to_owned(),
+        server_id: "runtime_docs".to_owned(),
+        config_digest: "sha256:runtime-docs".to_owned(),
+        runtime_state: "blocked".to_owned(),
+        reason_code: "mcp.operator.runtime.setup_needed".to_owned(),
+        message: "runtime setup needed".to_owned(),
+        credential_refs: vec![],
+        trust_state: String::new(),
+        startup_result: "runtime_setup_needed".to_owned(),
+        timeout_ms: 8000,
+        tool_count: 0,
+        resource_count: 0,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        transport: "stdio".to_owned(),
+        endpoint_summary: String::new(),
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        response_byte_bound: 65536,
+        transport_error_category: String::new(),
+        redaction_marker: "credential_refs_only".to_owned(),
+        checked_at: "2026-06-05T00:00:00Z".to_owned(),
+        runtime_kind: "node".to_owned(),
+        runtime_source: "managed_cache".to_owned(),
+        runtime_resolution_state: "setup_needed".to_owned(),
+        runtime_version: String::new(),
+        runtime_path_label: "managed-cache".to_owned(),
+        runtime_reason_code: "runtime.setup_needed".to_owned(),
+    };
+
+    let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
+    let client_source = include_str!("../src/client.rs");
+
+    assert!(rendered.contains("runtime: kind=node source=managed_cache"));
+    assert!(rendered.contains("path_label=managed-cache"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+    assert!(!client_source.contains("Command::new(\"node\""));
+    assert!(!client_source.contains("where.exe"));
+    assert!(!client_source.contains("which("));
 }
 
 #[test]
@@ -314,6 +373,12 @@ fn cli_formats_mcp_check_evidence() {
         transport_error_category: String::new(),
         redaction_marker: "credential_refs_only".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        runtime_kind: String::new(),
+        runtime_source: String::new(),
+        runtime_resolution_state: String::new(),
+        runtime_version: String::new(),
+        runtime_path_label: String::new(),
+        runtime_reason_code: String::new(),
     };
 
     let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
@@ -327,6 +392,7 @@ fn cli_formats_mcp_check_evidence() {
     assert!(rendered.contains("response_bound: 65536"));
     assert!(rendered.contains("credential refs: DOCS_TOKEN"));
     assert!(rendered.contains("startup: skipped"));
+    assert!(rendered.contains("runtime: none"));
     assert!(!rendered.contains("DOCS_TOKEN_VALUE"));
 }
 
@@ -471,6 +537,12 @@ fn cli_m3_outputs_do_not_print_secret_values() {
         transport_error_category: String::new(),
         redaction_marker: "credential_refs_only".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        runtime_kind: String::new(),
+        runtime_source: String::new(),
+        runtime_resolution_state: String::new(),
+        runtime_version: String::new(),
+        runtime_path_label: String::new(),
+        runtime_reason_code: String::new(),
     };
 
     let rendered = zen_agent_cli::format_mcp_check_evidence(&evidence);
@@ -1499,6 +1571,12 @@ fn cli_status_formats_m4_tool_diagnostics() {
                     latest_check_transport: "http".to_owned(),
                     latest_check_network_egress_posture: "allowed".to_owned(),
                     latest_check_tls_policy: "required".to_owned(),
+                    latest_runtime_kind: String::new(),
+                    latest_runtime_source: String::new(),
+                    latest_runtime_state: String::new(),
+                    latest_runtime_version: String::new(),
+                    latest_runtime_path_label: String::new(),
+                    latest_runtime_reason_code: String::new(),
                 }],
                 latest_resource_read: None,
                 latest_tool_invoke: Some(zen_agent_cli::client::McpToolInvokeOutcomeSnapshot {

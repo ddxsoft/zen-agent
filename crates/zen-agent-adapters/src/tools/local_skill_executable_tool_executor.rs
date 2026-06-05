@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, LocalExecutableToolManifestSnapshot,
-    SandboxCapability,
+    RuntimeResolutionState, SandboxCapability,
 };
 use zen_agent_ports::{ToolExecutionRequest, ToolExecutionResult, ToolExecutorPort};
 
@@ -56,6 +56,69 @@ fn resolve_command_path(root: &Path, command: &str) -> Result<PathBuf> {
     Ok(canonical)
 }
 
+fn resolve_script_entrypoint_path(root: &Path, script_entrypoint: &str) -> Result<PathBuf> {
+    resolve_command_path(root, script_entrypoint)
+}
+
+fn resolve_runtime_executable_path(
+    manifest: &LocalExecutableToolManifestSnapshot,
+) -> Result<PathBuf> {
+    let executable = manifest
+        .entrypoint
+        .resolved_runtime_executable_path
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!("runtime-declared local executable is missing resolved runtime path")
+        })?;
+    let path = Path::new(executable);
+    if path.is_absolute() {
+        if !path.is_file() {
+            return Err(anyhow!("resolved runtime executable path is not a file"));
+        }
+        return Ok(path.to_path_buf());
+    }
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(anyhow!("unsafe resolved runtime executable path"));
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
+fn command_plan(
+    root: &Path,
+    manifest: &LocalExecutableToolManifestSnapshot,
+) -> Result<(PathBuf, Vec<String>)> {
+    if manifest.entrypoint.runtime_kind.is_none() {
+        return Ok((
+            resolve_command_path(root, &manifest.entrypoint.command)?,
+            manifest.entrypoint.args.clone(),
+        ));
+    }
+
+    let runtime_resolution = manifest
+        .runtime_resolution
+        .as_ref()
+        .ok_or_else(|| anyhow!("runtime-declared local executable is missing runtime evidence"))?;
+    if runtime_resolution.state != RuntimeResolutionState::Ready {
+        return Err(anyhow!(
+            "runtime-declared local executable runtime is not ready"
+        ));
+    }
+    let script_entrypoint = manifest
+        .entrypoint
+        .script_entrypoint
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("runtime-declared local executable is missing script entrypoint"))?;
+    let script_path = resolve_script_entrypoint_path(root, script_entrypoint)?;
+    let mut args = Vec::with_capacity(1 + manifest.entrypoint.args.len());
+    args.push(script_path.to_string_lossy().to_string());
+    args.extend(manifest.entrypoint.args.clone());
+    Ok((resolve_runtime_executable_path(manifest)?, args))
+}
+
 fn sensitive_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     upper.contains("API_KEY")
@@ -79,7 +142,7 @@ fn local_executable_output_json(
     failure_chain: &str,
     recovery_hint: &str,
 ) -> String {
-    json!({
+    let mut output = json!({
         "contract_kind": "local_executable_tool_output",
         "source_kind": manifest.source_kind.as_str(),
         "source_id": manifest.source_id,
@@ -99,8 +162,15 @@ fn local_executable_output_json(
         "default_compaction_rule": manifest.default_compaction_rule,
         "required_env_names": manifest.required_env_names,
         "required_config_keys": manifest.required_config_keys,
-    })
-    .to_string()
+    });
+    if let Some(runtime_resolution) = &manifest.runtime_resolution {
+        output["runtime_kind"] = json!(runtime_resolution.runtime_kind.as_str());
+        output["runtime_source"] = json!(runtime_resolution.source.as_str());
+        output["runtime_state"] = json!(runtime_resolution.state.as_str());
+        output["runtime_version"] = json!(runtime_resolution.resolved_version);
+        output["runtime_path_label"] = json!(runtime_resolution.path_label);
+    }
+    output.to_string()
 }
 
 fn bounded_streams(
@@ -152,14 +222,11 @@ impl ToolExecutorPort for LocalSkillExecutableToolExecutor {
             ));
         }
 
-        let command_path = resolve_command_path(
-            &request.context.workspace_root,
-            &manifest.entrypoint.command,
-        )?;
+        let (command_path, args) = command_plan(&request.context.workspace_root, manifest)?;
         let max_result_bytes = manifest.max_result_bytes.unwrap_or(8192);
         let timeout = std::time::Duration::from_millis(manifest.timeout_ms);
         let mut command = tokio::process::Command::new(command_path);
-        command.args(&manifest.entrypoint.args);
+        command.args(&args);
         command.current_dir(&request.context.workspace_root);
         command.kill_on_drop(true);
         command.stdout(Stdio::piped());

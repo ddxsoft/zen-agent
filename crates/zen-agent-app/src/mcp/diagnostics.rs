@@ -253,6 +253,24 @@ pub fn build_mcp_runtime_diagnostics_snapshot_from_input(
                 latest_check_tls_policy: latest_check
                     .map(|check| check.tls_policy.clone())
                     .filter(|value| !value.is_empty()),
+                latest_runtime_kind: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .map(|runtime| runtime.runtime_kind.as_str().to_owned()),
+                latest_runtime_source: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .map(|runtime| runtime.source.as_str().to_owned()),
+                latest_runtime_state: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .map(|runtime| runtime.state.as_str().to_owned()),
+                latest_runtime_version: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .and_then(|runtime| runtime.resolved_version.clone()),
+                latest_runtime_path_label: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .and_then(|runtime| runtime.path_label.clone()),
+                latest_runtime_reason_code: latest_check
+                    .and_then(|check| check.runtime_resolution.as_ref())
+                    .map(|runtime| runtime.reason_code.as_str().to_owned()),
             }
         })
         .collect::<Vec<_>>();
@@ -340,6 +358,7 @@ mod tests {
             response_byte_bound: 65536,
             transport_error_category: None,
             redaction_marker: "redacted".to_owned(),
+            runtime_resolution: None,
             checked_at: "2026-05-26T00:00:00Z".to_owned(),
         }
     }

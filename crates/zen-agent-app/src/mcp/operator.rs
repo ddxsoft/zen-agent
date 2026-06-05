@@ -6,7 +6,7 @@ use zen_agent_domain::{
     ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
     ExternalSourceTrustReadinessState, McpOperatorAction, McpOperatorReasonCode,
     McpOperatorServerRuntimeState, McpServerCheckEvidence, McpServerEnabledOverride,
-    McpServerOperatorSnapshot, SourceTransport,
+    McpServerOperatorSnapshot, RuntimeResolutionEvidence, RuntimeResolutionState, SourceTransport,
 };
 use zen_agent_ports::{McpInitializeRequest, McpListResourcesRequest, McpListToolsRequest};
 
@@ -25,6 +25,9 @@ pub struct McpOperatorConfigInput {
     pub enabled: bool,
     pub transport: String,
     pub command: Option<String>,
+    pub runtime_kind: Option<String>,
+    pub script_entrypoint: Option<String>,
+    pub runtime_resolution: Option<RuntimeResolutionEvidence>,
     pub endpoint_url: Option<String>,
     pub args: Vec<String>,
     pub working_dir: Option<String>,
@@ -149,6 +152,36 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                         reason_code,
                         "MCP remote check is blocked by trust policy".to_owned(),
                         "trust_blocked".to_owned(),
+                        config.timeout_secs.saturating_mul(1000),
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                    .await?;
+                store
+                    .record_mcp_server_check_evidence(evidence.clone())
+                    .await?;
+                return Ok(evidence);
+            }
+        }
+
+        if config.transport == "stdio" && config.runtime_kind.is_some() {
+            let runtime_resolution = config.runtime_resolution.clone();
+            if !runtime_resolution
+                .as_ref()
+                .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready)
+            {
+                let evidence = self
+                    .build_mcp_check_evidence(
+                        config,
+                        McpOperatorServerRuntimeState::Blocked,
+                        McpOperatorReasonCode::RuntimeSetupNeeded
+                            .as_str()
+                            .to_owned(),
+                        "MCP stdio runtime is not ready".to_owned(),
+                        "runtime_setup_needed".to_owned(),
                         config.timeout_secs.saturating_mul(1000),
                         None,
                         0,
@@ -357,7 +390,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             trust_state: config.trust_state.clone(),
             allowed_tool_name_prefixes: config.allowed_tool_name_prefixes.clone(),
             allowed_resource_uri_prefixes: config.allowed_resource_uri_prefixes.clone(),
-            latest_check,
+            latest_check: latest_check.clone(),
             next_action: Some(
                 if enabled {
                     McpOperatorAction::Check
@@ -367,7 +400,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 .as_str()
                 .to_owned(),
             ),
-            runtime_resolution: None,
+            runtime_resolution: latest_check
+                .as_ref()
+                .and_then(|check| check.runtime_resolution.clone())
+                .or_else(|| config.runtime_resolution.clone()),
         })
     }
 
@@ -409,7 +445,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             transport_error_category,
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: now_rfc3339()?,
-            runtime_resolution: None,
+            runtime_resolution: config.runtime_resolution.clone(),
         })
     }
 }
@@ -459,6 +495,8 @@ fn digest_mcp_config(config: &McpOperatorConfigInput) -> String {
         "enabled": config.enabled,
         "transport": config.transport,
         "command": config.command,
+        "runtime_kind": config.runtime_kind,
+        "script_entrypoint": config.script_entrypoint,
         "endpoint_url": config.endpoint_url,
         "args": config.args,
         "working_dir": config.working_dir,

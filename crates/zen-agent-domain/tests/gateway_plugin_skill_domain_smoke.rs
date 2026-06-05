@@ -292,6 +292,9 @@ fn local_executable_tool_manifest_snapshot_is_redaction_safe() {
             command: "echo-tool".to_owned(),
             args: vec!["--json".to_owned()],
             working_dir_ref: Some("plugin_root".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            resolved_runtime_executable_path: None,
         },
         input_schema_version: "json_schema.v1".to_owned(),
         output_contract_version: "tool_output.v1".to_owned(),
@@ -309,6 +312,7 @@ fn local_executable_tool_manifest_snapshot_is_redaction_safe() {
         state: ExecutableSourceState::ApprovalRequired,
         reason_code: ExecutableSourceReasonCode::ApprovalRequired,
         redaction_marker: "[REDACTED:plugin.local.echo]".to_owned(),
+        runtime_resolution: None,
     };
 
     assert_eq!(manifest.source_kind.as_str(), "plugin.local");

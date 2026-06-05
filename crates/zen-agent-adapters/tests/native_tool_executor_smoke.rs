@@ -608,6 +608,9 @@ fn skill_executable_source(
             command: command.to_owned(),
             args: Vec::new(),
             working_dir_ref: Some("package_root".to_owned()),
+            runtime_kind: None,
+            script_entrypoint: None,
+            resolved_runtime_executable_path: None,
         },
         input_schema_version: "local_executable.input.v1".to_owned(),
         output_contract_version: "local_executable.output.v1".to_owned(),
@@ -625,6 +628,7 @@ fn skill_executable_source(
         state: ExecutableSourceState::CatalogVisible,
         reason_code: ExecutableSourceReasonCode::CatalogVisible,
         redaction_marker: "[REDACTED:skill.executable]".to_owned(),
+        runtime_resolution: None,
     };
     LocalExecutableSourceSnapshot {
         source_kind: ExecutableSourceKind::SkillPackageLocal,

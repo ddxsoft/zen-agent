@@ -481,6 +481,8 @@ pub struct LocalExecutableEntrypointRef {
     pub runtime_kind: Option<ManagedRuntimeKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_entrypoint: Option<String>,
+    #[serde(default, skip)]
+    pub resolved_runtime_executable_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

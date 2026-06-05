@@ -34,6 +34,12 @@ pub struct McpServerDiagnosticsSnapshot {
     pub latest_check_transport: Option<String>,
     pub latest_check_network_egress_posture: Option<String>,
     pub latest_check_tls_policy: Option<String>,
+    pub latest_runtime_kind: Option<String>,
+    pub latest_runtime_source: Option<String>,
+    pub latest_runtime_state: Option<String>,
+    pub latest_runtime_version: Option<String>,
+    pub latest_runtime_path_label: Option<String>,
+    pub latest_runtime_reason_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

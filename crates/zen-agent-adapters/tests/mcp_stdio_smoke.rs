@@ -1,8 +1,12 @@
 use anyhow::Result;
 use zen_agent_adapters::{
-    FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient, McpStdioServerConfig,
+    mcp_stdio_command_args_for_test, FakeMcpResourceContent, FakeMcpToolOutput, McpStdioClient,
+    McpStdioServerConfig,
 };
-use zen_agent_domain::McpConnectionState;
+use zen_agent_domain::{
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, McpConnectionState, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
+};
 use zen_agent_ports::{
     McpClientPort, McpInitializeRequest, McpInvokeToolRequest, McpListResourcesRequest,
     McpListToolsRequest, McpReadResourceRequest, McpResourceDescriptor, McpToolDescriptor,
@@ -16,6 +20,9 @@ async fn mcp_stdio_client_reports_not_started_before_initialize() -> Result<()> 
         args: Vec::new(),
         working_dir: None,
         timeout_secs: 1,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
     }]);
 
     let status = client.connection_status("docs").await?;
@@ -192,6 +199,9 @@ async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
         args: Vec::new(),
         working_dir: None,
         timeout_secs: 1,
+        runtime_kind: None,
+        script_entrypoint: None,
+        runtime_resolution: None,
     }]);
 
     let error = client
@@ -208,4 +218,55 @@ async fn mcp_stdio_initialize_reports_bounded_startup_failure() -> Result<()> {
     assert_eq!(status.state, "degraded");
     assert!(status.message.len() <= 2048);
     Ok(())
+}
+
+#[test]
+fn runtime_declared_stdio_builds_interpreter_args_with_script_entrypoint() -> Result<()> {
+    let workspace = unique_workspace("mcp-runtime-stdio")?;
+    std::fs::create_dir_all(workspace.join("servers"))?;
+    let script = workspace.join("servers").join("docs.js");
+    std::fs::write(&script, "// mcp fixture")?;
+    let config = McpStdioServerConfig {
+        server_id: "docs".to_owned(),
+        command: "node".to_owned(),
+        args: vec!["--stdio".to_owned()],
+        working_dir: Some(workspace.clone()),
+        timeout_secs: 1,
+        runtime_kind: Some(ManagedRuntimeKind::Node),
+        script_entrypoint: Some("servers/docs.js".to_owned()),
+        runtime_resolution: Some(ready_runtime_evidence()),
+    };
+
+    let args = mcp_stdio_command_args_for_test(&config)?;
+    assert_eq!(
+        args,
+        vec![
+            script.canonicalize()?.to_string_lossy().to_string(),
+            "--stdio".to_owned()
+        ]
+    );
+    Ok(())
+}
+
+fn ready_runtime_evidence() -> RuntimeResolutionEvidence {
+    RuntimeResolutionEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        source: RuntimeResolutionSource::ManagedCache,
+        state: RuntimeResolutionState::Ready,
+        path_label: Some("managed-cache".to_owned()),
+        cache_key: Some("node-v22.11.0".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        download_source_label: None,
+        reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+        operator_hint: None,
+        side_effects: RuntimeSideEffectMode::None,
+    }
+}
+
+fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {
+    let root = std::env::temp_dir().join(format!("zen-agent-{label}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
 }

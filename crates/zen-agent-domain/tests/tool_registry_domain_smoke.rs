@@ -260,6 +260,7 @@ fn runtime_declared_local_executable_manifest_carries_redacted_runtime_evidence(
             working_dir_ref: None,
             runtime_kind: Some(ManagedRuntimeKind::Node),
             script_entrypoint: Some("bin/echo.js".to_owned()),
+            resolved_runtime_executable_path: None,
         },
         input_schema_version: "json-schema-draft7".to_owned(),
         output_contract_version: "local-executable-v1".to_owned(),

@@ -410,6 +410,9 @@ impl ControlPlaneGrpc {
                     enabled: mcp.enabled,
                     transport: mcp.transport.clone(),
                     command: mcp.command.clone(),
+                    runtime_kind: mcp.runtime_kind.clone(),
+                    script_entrypoint: mcp.script_entrypoint.clone(),
+                    runtime_resolution: None,
                     endpoint_url: mcp.endpoint_url.clone(),
                     args: mcp.args.clone(),
                     working_dir: mcp.working_dir.clone(),
@@ -450,6 +453,9 @@ impl ControlPlaneGrpc {
                         args: mcp.args.clone(),
                         working_dir: mcp.working_dir.clone().map(Into::into),
                         timeout_secs: mcp.timeout_secs,
+                        runtime_kind: None,
+                        script_entrypoint: None,
+                        runtime_resolution: None,
                     })
                 })
                 .collect(),
@@ -6018,6 +6024,7 @@ fn map_remote_registry_staged_proposal_snapshot(
 fn map_mcp_server_check_evidence(
     evidence: zen_agent_domain::McpServerCheckEvidence,
 ) -> McpServerCheckEvidence {
+    let runtime_resolution = evidence.runtime_resolution.as_ref();
     McpServerCheckEvidence {
         evidence_id: evidence.evidence_id,
         workspace_id: evidence.workspace_id,
@@ -6042,12 +6049,31 @@ fn map_mcp_server_check_evidence(
         tls_policy: evidence.tls_policy,
         response_byte_bound: evidence.response_byte_bound,
         transport_error_category: evidence.transport_error_category.unwrap_or_default(),
+        runtime_kind: runtime_resolution
+            .map(|runtime| runtime.runtime_kind.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_source: runtime_resolution
+            .map(|runtime| runtime.source.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_resolution_state: runtime_resolution
+            .map(|runtime| runtime.state.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_version: runtime_resolution
+            .and_then(|runtime| runtime.resolved_version.clone())
+            .unwrap_or_default(),
+        runtime_path_label: runtime_resolution
+            .and_then(|runtime| runtime.path_label.clone())
+            .unwrap_or_default(),
+        runtime_reason_code: runtime_resolution
+            .map(|runtime| runtime.reason_code.as_str().to_owned())
+            .unwrap_or_default(),
     }
 }
 
 fn map_mcp_server_operator_snapshot(
     snapshot: zen_agent_domain::McpServerOperatorSnapshot,
 ) -> McpServerOperatorSnapshot {
+    let runtime_resolution = snapshot.runtime_resolution.as_ref();
     McpServerOperatorSnapshot {
         server_id: snapshot.server_id,
         display_name: snapshot.display_name,
@@ -6067,6 +6093,24 @@ fn map_mcp_server_operator_snapshot(
         allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
         latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
         next_action: snapshot.next_action.unwrap_or_default(),
+        runtime_kind: runtime_resolution
+            .map(|runtime| runtime.runtime_kind.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_source: runtime_resolution
+            .map(|runtime| runtime.source.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_resolution_state: runtime_resolution
+            .map(|runtime| runtime.state.as_str().to_owned())
+            .unwrap_or_default(),
+        runtime_version: runtime_resolution
+            .and_then(|runtime| runtime.resolved_version.clone())
+            .unwrap_or_default(),
+        runtime_path_label: runtime_resolution
+            .and_then(|runtime| runtime.path_label.clone())
+            .unwrap_or_default(),
+        runtime_reason_code: runtime_resolution
+            .map(|runtime| runtime.reason_code.as_str().to_owned())
+            .unwrap_or_default(),
     }
 }
 
@@ -6218,6 +6262,12 @@ fn map_mcp_runtime_diagnostics_snapshot(
                     .latest_check_network_egress_posture
                     .unwrap_or_default(),
                 latest_check_tls_policy: server.latest_check_tls_policy.unwrap_or_default(),
+                latest_runtime_kind: server.latest_runtime_kind.unwrap_or_default(),
+                latest_runtime_source: server.latest_runtime_source.unwrap_or_default(),
+                latest_runtime_state: server.latest_runtime_state.unwrap_or_default(),
+                latest_runtime_version: server.latest_runtime_version.unwrap_or_default(),
+                latest_runtime_path_label: server.latest_runtime_path_label.unwrap_or_default(),
+                latest_runtime_reason_code: server.latest_runtime_reason_code.unwrap_or_default(),
             })
             .collect(),
         latest_resource_read: snapshot.latest_resource_read.map(|read| {

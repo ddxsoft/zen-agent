@@ -263,6 +263,12 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         tls_policy: "not_applicable".to_owned(),
         response_byte_bound: 65536,
         transport_error_category: String::new(),
+        runtime_kind: String::new(),
+        runtime_source: String::new(),
+        runtime_resolution_state: String::new(),
+        runtime_version: String::new(),
+        runtime_path_label: String::new(),
+        runtime_reason_code: String::new(),
     };
     let server = McpServerOperatorSnapshot {
         server_id: "docs".to_owned(),
@@ -283,6 +289,12 @@ fn proto_exposes_mcp_operator_workflow_contract() {
         allowed_resource_uri_prefixes: vec!["mcp://docs/".to_owned()],
         latest_check: Some(evidence.clone()),
         next_action: "check".to_owned(),
+        runtime_kind: String::new(),
+        runtime_source: String::new(),
+        runtime_resolution_state: String::new(),
+        runtime_version: String::new(),
+        runtime_path_label: String::new(),
+        runtime_reason_code: String::new(),
     };
     let listed = ListMcpServersReply {
         servers: vec![server.clone()],
@@ -1820,6 +1832,12 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 latest_check_transport: "http".to_owned(),
                 latest_check_network_egress_posture: "policy_allowed".to_owned(),
                 latest_check_tls_policy: "required".to_owned(),
+                latest_runtime_kind: String::new(),
+                latest_runtime_source: String::new(),
+                latest_runtime_state: String::new(),
+                latest_runtime_version: String::new(),
+                latest_runtime_path_label: String::new(),
+                latest_runtime_reason_code: String::new(),
             }],
             latest_resource_read: None,
             latest_tool_invoke: Some(zen_agent_proto::control::McpToolInvokeOutcomeSnapshot {
@@ -1898,6 +1916,12 @@ fn proto_mcp_check_evidence_preserves_transport_fields() {
         tls_policy: "required".to_owned(),
         response_byte_bound: 65536,
         transport_error_category: String::new(),
+        runtime_kind: "node".to_owned(),
+        runtime_source: "managed_cache".to_owned(),
+        runtime_resolution_state: "ready".to_owned(),
+        runtime_version: "v22.11.0".to_owned(),
+        runtime_path_label: "managed-cache".to_owned(),
+        runtime_reason_code: "runtime.ready".to_owned(),
     };
 
     assert_eq!(evidence.transport, "http");
@@ -1905,6 +1929,8 @@ fn proto_mcp_check_evidence_preserves_transport_fields() {
     assert_eq!(evidence.network_egress_posture, "policy_allowed");
     assert_eq!(evidence.tls_policy, "required");
     assert_eq!(evidence.response_byte_bound, 65536);
+    assert_eq!(evidence.runtime_kind, "node");
+    assert_eq!(evidence.runtime_path_label, "managed-cache");
 }
 
 #[test]

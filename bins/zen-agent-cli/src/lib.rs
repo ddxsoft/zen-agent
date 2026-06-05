@@ -267,7 +267,7 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
             ));
             for server in &mcp.servers {
                 lines.push(format!(
-                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={}",
+                    "mcp.server {} transport={} endpoint={} network={} tls={} state={} catalog={} trust={} read_only={} tools={} resources={} reason={} runtime={}",
                     server.server_id,
                     empty_or(&server.transport, "unknown"),
                     empty_or(&server.endpoint_summary, "none"),
@@ -287,7 +287,15 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
                         "none"
                     } else {
                         &server.reason_code
-                    }
+                    },
+                    format_runtime_evidence_fields(
+                        &server.latest_runtime_kind,
+                        &server.latest_runtime_source,
+                        &server.latest_runtime_state,
+                        &server.latest_runtime_version,
+                        &server.latest_runtime_path_label,
+                        &server.latest_runtime_reason_code,
+                    )
                 ));
             }
             if let Some(read) = &mcp.latest_resource_read {
@@ -2076,6 +2084,7 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
             "  state: {state}\n",
             "  reason: {reason}\n",
             "  trust: {trust}\n",
+            "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
             "  latest check: {latest_check}\n",
             "  next action: {next_action}\n"
@@ -2090,6 +2099,14 @@ pub fn format_mcp_server_inspect(server: &client::McpServerOperatorSnapshot) -> 
         state = server.runtime_state,
         reason = empty_as_none(&server.reason_code),
         trust = empty_as_none(&server.trust_state),
+        runtime = format_runtime_evidence_fields(
+            &server.runtime_kind,
+            &server.runtime_source,
+            &server.runtime_resolution_state,
+            &server.runtime_version,
+            &server.runtime_path_label,
+            &server.runtime_reason_code,
+        ),
         credential_refs = join_or_none(&server.credential_refs),
         latest_check = latest_check,
         next_action = empty_as_none(&server.next_action),
@@ -2110,6 +2127,7 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
             "  tls: {tls}\n",
             "  response_bound: {response_bound}\n",
             "  transport_error: {transport_error}\n",
+            "  runtime: {runtime}\n",
             "  credential refs: {credential_refs}\n",
             "  startup: {startup}\n",
             "  tools: {tools}\n",
@@ -2128,6 +2146,14 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
         tls = empty_as_none(&evidence.tls_policy),
         response_bound = evidence.response_byte_bound,
         transport_error = empty_as_none(&evidence.transport_error_category),
+        runtime = format_runtime_evidence_fields(
+            &evidence.runtime_kind,
+            &evidence.runtime_source,
+            &evidence.runtime_resolution_state,
+            &evidence.runtime_version,
+            &evidence.runtime_path_label,
+            &evidence.runtime_reason_code,
+        ),
         credential_refs = join_or_none(&evidence.credential_refs),
         startup = empty_as_none(&evidence.startup_result),
         tools = evidence.tool_count,
@@ -2135,6 +2161,34 @@ pub fn format_mcp_check_evidence(evidence: &client::McpServerCheckEvidenceSnapsh
         degraded_tools = evidence.degraded_tool_count,
         degraded_resources = evidence.degraded_resource_count,
         checked_at = empty_as_none(&evidence.checked_at),
+    )
+}
+
+fn format_runtime_evidence_fields(
+    runtime_kind: &str,
+    runtime_source: &str,
+    runtime_state: &str,
+    runtime_version: &str,
+    runtime_path_label: &str,
+    runtime_reason_code: &str,
+) -> String {
+    if runtime_kind.is_empty()
+        && runtime_source.is_empty()
+        && runtime_state.is_empty()
+        && runtime_version.is_empty()
+        && runtime_path_label.is_empty()
+        && runtime_reason_code.is_empty()
+    {
+        return "none".to_owned();
+    }
+    format!(
+        "kind={} source={} state={} version={} path_label={} reason={}",
+        empty_as_none(runtime_kind),
+        empty_as_none(runtime_source),
+        empty_as_none(runtime_state),
+        empty_as_none(runtime_version),
+        empty_as_none(runtime_path_label),
+        empty_as_none(runtime_reason_code)
     )
 }
 

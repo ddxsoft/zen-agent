@@ -42,6 +42,68 @@ read_only = true
 }
 
 #[test]
+fn mcp_config_loader_accepts_runtime_declared_stdio_server_with_script_entrypoint() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("runtime-docs.toml"),
+        r#"
+server_id = "runtime_docs"
+display_name = "Runtime Docs"
+enabled = true
+transport = "stdio"
+runtime_kind = "node"
+script_entrypoint = "servers/docs.js"
+args = ["--stdio"]
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert_eq!(report.configs.len(), 1);
+    assert!(report.errors.is_empty());
+    let config = &report.configs[0];
+    assert_eq!(config.command, None);
+    assert_eq!(config.runtime_kind.as_deref(), Some("node"));
+    assert_eq!(config.script_entrypoint.as_deref(), Some("servers/docs.js"));
+    Ok(())
+}
+
+#[test]
+fn mcp_config_loader_rejects_runtime_declared_stdio_unsafe_script_entrypoint() -> Result<()> {
+    let dir = tempdir()?;
+    let mcp_dir = dir.path().join(".zen-agent").join("mcp");
+    fs::create_dir_all(&mcp_dir)?;
+    fs::write(
+        mcp_dir.join("unsafe-runtime.toml"),
+        r#"
+server_id = "unsafe_runtime"
+enabled = true
+transport = "stdio"
+runtime_kind = "node"
+script_entrypoint = "../outside.js"
+timeout_secs = 8
+startup_policy = "manual"
+read_only = true
+"#,
+    )?;
+
+    let report = load_mcp_server_configs_from_dir(&mcp_dir)?;
+
+    assert!(report.configs.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(
+        report.errors[0].reason_code,
+        "mcp.config.script_entrypoint_invalid"
+    );
+    Ok(())
+}
+
+#[test]
 fn mcp_config_loader_rejects_unsupported_transport_and_non_read_only_stdio_servers() -> Result<()> {
     let dir = tempdir()?;
     let mcp_dir = dir.path().join(".zen-agent").join("mcp");

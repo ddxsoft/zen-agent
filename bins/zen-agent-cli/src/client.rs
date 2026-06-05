@@ -684,6 +684,12 @@ pub struct McpServerDiagnosticsSnapshot {
     pub latest_check_transport: String,
     pub latest_check_network_egress_posture: String,
     pub latest_check_tls_policy: String,
+    pub latest_runtime_kind: String,
+    pub latest_runtime_source: String,
+    pub latest_runtime_state: String,
+    pub latest_runtime_version: String,
+    pub latest_runtime_path_label: String,
+    pub latest_runtime_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -711,6 +717,12 @@ pub struct McpServerCheckEvidenceSnapshot {
     pub transport_error_category: String,
     pub redaction_marker: String,
     pub checked_at: String,
+    pub runtime_kind: String,
+    pub runtime_source: String,
+    pub runtime_resolution_state: String,
+    pub runtime_version: String,
+    pub runtime_path_label: String,
+    pub runtime_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -733,6 +745,12 @@ pub struct McpServerOperatorSnapshot {
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub latest_check: Option<McpServerCheckEvidenceSnapshot>,
     pub next_action: String,
+    pub runtime_kind: String,
+    pub runtime_source: String,
+    pub runtime_resolution_state: String,
+    pub runtime_version: String,
+    pub runtime_path_label: String,
+    pub runtime_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5291,6 +5309,12 @@ fn map_mcp_server_diagnostics_snapshot(
         latest_check_transport: snapshot.latest_check_transport,
         latest_check_network_egress_posture: snapshot.latest_check_network_egress_posture,
         latest_check_tls_policy: snapshot.latest_check_tls_policy,
+        latest_runtime_kind: snapshot.latest_runtime_kind,
+        latest_runtime_source: snapshot.latest_runtime_source,
+        latest_runtime_state: snapshot.latest_runtime_state,
+        latest_runtime_version: snapshot.latest_runtime_version,
+        latest_runtime_path_label: snapshot.latest_runtime_path_label,
+        latest_runtime_reason_code: snapshot.latest_runtime_reason_code,
     }
 }
 
@@ -5321,6 +5345,12 @@ fn map_mcp_server_check_evidence(
         transport_error_category: evidence.transport_error_category,
         redaction_marker: evidence.redaction_marker,
         checked_at: evidence.checked_at,
+        runtime_kind: evidence.runtime_kind,
+        runtime_source: evidence.runtime_source,
+        runtime_resolution_state: evidence.runtime_resolution_state,
+        runtime_version: evidence.runtime_version,
+        runtime_path_label: evidence.runtime_path_label,
+        runtime_reason_code: evidence.runtime_reason_code,
     }
 }
 
@@ -5346,6 +5376,12 @@ fn map_mcp_server_operator_snapshot(
         allowed_resource_uri_prefixes: snapshot.allowed_resource_uri_prefixes,
         latest_check: snapshot.latest_check.map(map_mcp_server_check_evidence),
         next_action: snapshot.next_action,
+        runtime_kind: snapshot.runtime_kind,
+        runtime_source: snapshot.runtime_source,
+        runtime_resolution_state: snapshot.runtime_resolution_state,
+        runtime_version: snapshot.runtime_version,
+        runtime_path_label: snapshot.runtime_path_label,
+        runtime_reason_code: snapshot.runtime_reason_code,
     }
 }
 

@@ -538,6 +538,49 @@ async fn mcp_transport_visibility_hides_trust_blocked_http_tool() -> Result<()> 
 }
 
 #[tokio::test]
+async fn runtime_setup_needed_mcp_catalog_tool_is_not_model_visible() -> Result<()> {
+    let catalog = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
+        server_id: "runtime_docs".to_owned(),
+        display_name: "Runtime Docs".to_owned(),
+        transport: "stdio".to_owned(),
+        enabled: true,
+        connection_state: "setup_needed".to_owned(),
+        trust_state: None,
+        credential_refs: Vec::new(),
+        tools: vec![McpToolDescriptor {
+            name: "search_docs".to_owned(),
+            description: "Search docs".to_owned(),
+            input_schema_json: "{}".to_owned(),
+            read_only: true,
+        }],
+        resources: Vec::new(),
+    })?;
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_mcp_sources_for_test(
+        std::env::temp_dir().join(format!(
+            "zen-agent-mcp-runtime-setup-needed-{}",
+            uuid::Uuid::new_v4()
+        )),
+        vec![catalog.source],
+    )
+    .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+
+    assert!(!visible
+        .iter()
+        .any(|tool| tool.name == "mcp.runtime_docs.search_docs"));
+    let tool = diagnostics
+        .tools
+        .iter()
+        .find(|tool| tool.name == "mcp.runtime_docs.search_docs")
+        .expect("hidden runtime setup-needed mcp tool diagnostics");
+    assert!(!tool.model_visible);
+    assert_eq!(tool.visibility_reason_code, "FILTERED_SCOPE");
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_mcp_diagnostics_reports_conflicted_tools_without_model_visibility() -> Result<()> {
     let docs = zen_agent_adapters::normalize_mcp_catalog(zen_agent_adapters::McpCatalogInput {
         server_id: "shared".to_owned(),
