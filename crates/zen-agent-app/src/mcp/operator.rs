@@ -367,6 +367,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
                 .as_str()
                 .to_owned(),
             ),
+            runtime_resolution: None,
         })
     }
 
@@ -408,6 +409,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             transport_error_category,
             redaction_marker: "credential_refs_only".to_owned(),
             checked_at: now_rfc3339()?,
+            runtime_resolution: None,
         })
     }
 }
@@ -446,6 +448,7 @@ fn snapshot_for_invalid_mcp_config(
         allowed_resource_uri_prefixes: vec![],
         latest_check: None,
         next_action: None,
+        runtime_resolution: None,
     }
 }
 

@@ -737,3 +737,26 @@ async fn runtime_registry_registers_skill_executable_tool_when_explicitly_enable
     }));
     Ok(())
 }
+
+#[tokio::test]
+async fn skill_executable_runtime_setup_needed_is_not_model_visible() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
+        )
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .all(|tool| tool.name != "skill.runtime-missing.node_echo"));
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let source = diagnostics
+        .executable_sources
+        .iter()
+        .find(|source| source.source_id == "skill.runtime-missing")
+        .expect("runtime missing executable source");
+    assert_eq!(source.state, "setup_needed");
+    assert_eq!(source.reason_code, "executable_source.runtime.setup_needed");
+    Ok(())
+}

@@ -38,18 +38,20 @@ use zen_agent_adapters::{
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
     AutonomyAuditEvent, AutonomyAuditEventId, AutonomyLevel, DelegationScope, DelegationScopeId,
-    FollowUpTask, FollowUpTaskId, GoalMemoryLink, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    FollowUpTask, FollowUpTaskId, GoalMemoryLink, ManagedRuntimeConfig, ManagedRuntimeKind,
+    ManagedRuntimeReasonCode, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
     MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
-    ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId,
-    WatchTrigger, WatchTriggerId, WorkspaceId,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun,
+    StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
     AutonomyStorePort, ChatModelPort, ExtensionCatalogPort, McpClientPort, MemoryEvidenceStorePort,
-    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, SkillPackageStateStorePort,
-    StewardshipStorePort,
+    MemoryStorePort, ProfileFactStorePort, RuntimeEventStorePort, RuntimeResolveRequest,
+    RuntimeResolverPort, SkillPackageStateStorePort, StewardshipStorePort,
 };
 
 pub use app::runtime::ZenAgentApp;
@@ -118,6 +120,10 @@ pub use provider_check::{
     ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,
 };
 pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
+pub use readiness::managed_runtime_bootstrap::{
+    run_managed_runtime_bootstrap_workflow, ManagedRuntimeBootstrapWorkflowInput,
+    ManagedRuntimeBootstrapWorkflowOutput,
+};
 pub use readiness::snapshot::{
     ReadinessCheckSnapshot, ReadinessRequest, ReadinessSnapshot, ReadinessSummarySnapshot,
 };
@@ -151,13 +157,12 @@ pub use readiness::workflow::{
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
     ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
     LocalExecutableSourceReadinessInput, LocalExecutableSourcesReadinessInput,
-    ManagedRuntimeReadinessInput,
-    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
-    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
-    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
-    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
-    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
-    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+    ManagedRuntimeReadinessInput, McpServerStaticReadinessConfigInput,
+    McpServerStaticReadinessErrorInput, McpServerStaticReadinessInput, McpStaticReadinessInput,
+    PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
+    ProviderProfileReadinessInput, ReadinessBuildInput, RegistryStaticReadinessInput,
+    RegistryStaticReadinessSourceInput, ShellReadinessInput, SkillLifecycleReadinessCheckInput,
+    SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
@@ -1099,6 +1104,161 @@ pub async fn build_sqlite_backed_app_service_with_enabled_skill_executable_catal
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
 > {
     build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(true).await
+}
+
+pub async fn build_sqlite_backed_app_service_with_runtime_setup_needed_skill_executable_catalog_for_test(
+) -> anyhow::Result<
+    ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
+> {
+    let workspace_root = unique_temp_workspace_root("zen-agent-runtime-skill-executable");
+    let workspace_skills_dir = workspace_root.join("skills");
+    let profile_skills_dir = workspace_root.join(".zen-agent").join("skills");
+    let package_dir = workspace_skills_dir.join("runtime-missing");
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.runtime-missing
+description: Runtime missing local executable skill fixture.
+version: 1.0.0
+category: automation
+---
+
+Use this fixture only for runtime setup-needed smoke tests.
+"#,
+    )?;
+    std::fs::write(package_dir.join("bin").join("echo.js"), "console.log('ok')")?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "node-echo",
+                "display_name": "Node Echo",
+                "normalized_tool_name": "skill.runtime-missing.node_echo",
+                "runtime_kind": "node",
+                "script_entrypoint": "bin/echo.js",
+                "args": ["--json"],
+                "input_schema_version": "local_executable.input.v1",
+                "output_contract_version": "local_executable.output.v1",
+                "permission_level": "execute",
+                "toolset": "skill.local",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 3000,
+                "default_compaction_rule": "local_executable_summary",
+                "concurrency_safe": true,
+                "trust_policy_ref": "trust.skill.runtime-missing",
+                "redaction_marker": "[REDACTED:skill.runtime-missing]"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let extension_catalog = FilesystemSkillCatalog::new(profile_skills_dir, workspace_skills_dir)
+        .with_runtime_resolver(
+            Arc::new(StaticRuntimeResolverForTest {
+                evidence: RuntimeResolutionEvidence {
+                    runtime_kind: ManagedRuntimeKind::Node,
+                    required_version: "22.x".to_owned(),
+                    resolved_version: None,
+                    source: RuntimeResolutionSource::Unresolved,
+                    state: RuntimeResolutionState::SetupNeeded,
+                    path_label: None,
+                    cache_key: None,
+                    checksum_state: None,
+                    download_source_label: None,
+                    reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                    operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+                    side_effects: RuntimeSideEffectMode::None,
+                },
+            }),
+            ManagedRuntimeConfig::default(),
+        );
+    let db_path = std::env::temp_dir().join(format!(
+        "zen-agent-runtime-skill-executable-{}.sqlite3",
+        uuid::Uuid::new_v4()
+    ));
+    let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
+    let store = SqliteRuntimeStateStore::connect(&database_url).await?;
+    store
+        .upsert_skill_package_state(zen_agent_domain::SkillPackageStateRecord {
+            workspace_id: build_bootstrap_workspace(),
+            skill_name: "skill.runtime-missing".to_owned(),
+            runtime_state: zen_agent_domain::SkillPackageRuntimeState::Enabled,
+            disabled_reason: None,
+            updated_at: time::OffsetDateTime::now_utc(),
+        })
+        .await?;
+    let states = crate::extensions::workflow::state_records_by_skill_name(
+        store
+            .list_skill_package_states(&build_bootstrap_workspace())
+            .await?,
+    );
+    let executable_sources =
+        crate::extensions::workflow::overlay_skill_package_state_on_executable_sources(
+            extension_catalog.list_local_executable_sources().await?,
+            &states,
+        );
+    let registry_sources = executable_sources
+        .iter()
+        .filter_map(local_plugin_executable_registry_source_from_snapshot)
+        .chain(
+            executable_sources
+                .iter()
+                .filter_map(local_skill_executable_registry_source_from_snapshot),
+        )
+        .collect::<Vec<_>>();
+    let local_skill_executor = LocalSkillExecutableToolExecutor::new(executable_sources);
+
+    Ok(SessionRuntimeAppService::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        StaticToolRegistry::for_v0_6_6_m3_with_executable_sources(registry_sources),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_local_skill_executor(local_skill_executor),
+        BuiltinPromptInjectionGuard::default(),
+        BuiltinToolOutputCompactor::default(),
+        StubChatModel::default(),
+        StaticPersonalPolicyEvaluator::for_p4_m4(),
+        store.clone(),
+        StaticSandboxProfileCatalog::for_p4_m4(),
+        extension_catalog,
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        Arc::new(store.clone()),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        package_dir,
+        PersonalBudgetLimit::session_tool_units(16),
+    )
+    .with_external_source_trust_policy_store(Arc::new(store.clone()))
+    .with_executable_source_lifecycle_store(Arc::new(store.clone())))
+}
+
+#[derive(Debug, Clone)]
+struct StaticRuntimeResolverForTest {
+    evidence: RuntimeResolutionEvidence,
+}
+
+#[async_trait]
+impl RuntimeResolverPort for StaticRuntimeResolverForTest {
+    async fn resolve_runtime(
+        &self,
+        request: RuntimeResolveRequest,
+    ) -> anyhow::Result<RuntimeResolutionEvidence> {
+        debug_assert_eq!(request.kind, ManagedRuntimeKind::Node);
+        Ok(self.evidence.clone())
+    }
 }
 
 async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test_inner(
