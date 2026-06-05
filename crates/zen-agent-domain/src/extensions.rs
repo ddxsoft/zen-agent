@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{
-    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ToolPermissionLevel,
-    ToolSource, WorkspaceId,
+    ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ManagedRuntimeKind,
+    RuntimeResolutionEvidence, ToolPermissionLevel, ToolSource, WorkspaceId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -477,6 +477,10 @@ pub struct LocalExecutableEntrypointRef {
     pub command: String,
     pub args: Vec<String>,
     pub working_dir_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_kind: Option<ManagedRuntimeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_entrypoint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,6 +509,8 @@ pub struct LocalExecutableToolManifestSnapshot {
     pub state: ExecutableSourceState,
     pub reason_code: ExecutableSourceReasonCode,
     pub redaction_marker: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_resolution: Option<RuntimeResolutionEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

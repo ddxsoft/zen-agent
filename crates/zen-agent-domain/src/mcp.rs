@@ -1,6 +1,8 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::RuntimeResolutionEvidence;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerId(String);
 
@@ -319,6 +321,8 @@ pub struct McpServerCheckEvidence {
     pub transport_error_category: Option<String>,
     pub redaction_marker: String,
     pub checked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_resolution: Option<RuntimeResolutionEvidence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -341,4 +345,6 @@ pub struct McpServerOperatorSnapshot {
     pub allowed_resource_uri_prefixes: Vec<String>,
     pub latest_check: Option<McpServerCheckEvidence>,
     pub next_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_resolution: Option<RuntimeResolutionEvidence>,
 }

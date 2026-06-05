@@ -1,7 +1,8 @@
 use zen_agent_domain::{
-    McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,
-    McpReadinessReasonCode, McpServerCheckEvidence, McpServerOperatorSnapshot,
-    McpServerReadinessState, McpTransport,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, McpOperatorAction, McpOperatorReasonCode,
+    McpOperatorServerRuntimeState, McpReadinessReasonCode, McpServerCheckEvidence,
+    McpServerOperatorSnapshot, McpServerReadinessState, McpTransport, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
 };
 
 #[test]
@@ -251,6 +252,7 @@ fn mcp_check_evidence_serializes_without_secret_values() {
         transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs]".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        runtime_resolution: None,
     };
 
     let json = serde_json::to_string(&evidence).expect("serialize");
@@ -284,6 +286,7 @@ fn mcp_check_evidence_includes_transport_metadata_without_endpoint_secrets() {
         transport_error_category: None,
         redaction_marker: "[redacted:mcp.docs_http]".to_owned(),
         checked_at: "2026-05-25T00:00:00Z".to_owned(),
+        runtime_resolution: None,
     };
 
     let json = serde_json::to_string(&evidence).expect("serialize");
@@ -315,9 +318,90 @@ fn mcp_operator_snapshot_includes_latest_check() {
         allowed_resource_uri_prefixes: vec!["file:///".to_owned()],
         latest_check: None,
         next_action: None,
+        runtime_resolution: None,
     };
 
     assert_eq!(snapshot.server_id, "docs");
     assert!(snapshot.enabled);
     assert_eq!(snapshot.transport, "stdio");
+}
+
+#[test]
+fn mcp_check_and_operator_snapshot_carry_redacted_runtime_evidence() {
+    let runtime_resolution = RuntimeResolutionEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        source: RuntimeResolutionSource::ManagedCache,
+        state: RuntimeResolutionState::Ready,
+        path_label: Some("managed-cache".to_owned()),
+        cache_key: Some("runtime-node/test-platform/22.x".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        download_source_label: Some("fixture:node".to_owned()),
+        reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+        operator_hint: None,
+        side_effects: RuntimeSideEffectMode::None,
+    };
+
+    let latest_check = McpServerCheckEvidence {
+        evidence_id: "check-runtime-1".to_owned(),
+        workspace_id: "bootstrap".to_owned(),
+        server_id: "docs_node".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.check.succeeded".to_owned(),
+        message: "runtime resolved before stdio startup".to_owned(),
+        credential_refs: vec![],
+        trust_state: Some("trusted".to_owned()),
+        startup_result: "initialized".to_owned(),
+        timeout_ms: 1000,
+        tool_count: 1,
+        resource_count: 0,
+        degraded_resource_count: 0,
+        degraded_tool_count: 0,
+        transport: "stdio".to_owned(),
+        endpoint_summary: None,
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        response_byte_bound: 8192,
+        transport_error_category: None,
+        redaction_marker: "[redacted:mcp.docs_node]".to_owned(),
+        checked_at: "2026-06-05T00:00:00Z".to_owned(),
+        runtime_resolution: Some(runtime_resolution.clone()),
+    };
+
+    let snapshot = McpServerOperatorSnapshot {
+        server_id: "docs_node".to_owned(),
+        display_name: "Docs Node".to_owned(),
+        enabled: true,
+        transport: "stdio".to_owned(),
+        endpoint_summary: None,
+        network_egress_posture: "not_required".to_owned(),
+        tls_policy: "not_applicable".to_owned(),
+        runtime_state: "ready".to_owned(),
+        reason_code: "mcp.operator.config.ready".to_owned(),
+        config_digest: "sha256:config".to_owned(),
+        startup_policy: "manual".to_owned(),
+        read_only: true,
+        credential_refs: vec![],
+        trust_state: Some("trusted".to_owned()),
+        allowed_tool_name_prefixes: vec!["search".to_owned()],
+        allowed_resource_uri_prefixes: vec![],
+        latest_check: Some(latest_check),
+        next_action: Some("check".to_owned()),
+        runtime_resolution: Some(runtime_resolution),
+    };
+
+    let rendered = format!("{snapshot:?}");
+    assert!(rendered.contains("managed-cache"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+    assert_eq!(
+        snapshot
+            .latest_check
+            .as_ref()
+            .and_then(|check| check.runtime_resolution.as_ref())
+            .map(|evidence| evidence.source),
+        Some(RuntimeResolutionSource::ManagedCache)
+    );
 }

@@ -1,5 +1,5 @@
 use zen_agent_domain::{
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode, RuntimeVersionRequirement,
 };
@@ -15,7 +15,10 @@ fn runtime_resolution_source_strings_are_stable() {
     assert_eq!(RuntimeResolutionSource::Disabled.as_str(), "disabled");
     assert_eq!(RuntimeResolutionSource::ManualPath.as_str(), "manual_path");
     assert_eq!(RuntimeResolutionSource::SystemPath.as_str(), "system_path");
-    assert_eq!(RuntimeResolutionSource::ManagedCache.as_str(), "managed_cache");
+    assert_eq!(
+        RuntimeResolutionSource::ManagedCache.as_str(),
+        "managed_cache"
+    );
     assert_eq!(RuntimeResolutionSource::Unresolved.as_str(), "unresolved");
 }
 
@@ -27,13 +30,19 @@ fn runtime_resolution_state_strings_are_stable() {
         RuntimeResolutionState::DownloadDisabled.as_str(),
         "download_disabled"
     );
-    assert_eq!(RuntimeResolutionState::VersionMismatch.as_str(), "version_mismatch");
+    assert_eq!(
+        RuntimeResolutionState::VersionMismatch.as_str(),
+        "version_mismatch"
+    );
     assert_eq!(RuntimeResolutionState::PathInvalid.as_str(), "path_invalid");
 }
 
 #[test]
 fn runtime_reason_code_strings_are_stable() {
-    assert_eq!(ManagedRuntimeReasonCode::RuntimeReady.as_str(), "runtime.ready");
+    assert_eq!(
+        ManagedRuntimeReasonCode::RuntimeReady.as_str(),
+        "runtime.ready"
+    );
     assert_eq!(
         ManagedRuntimeReasonCode::RuntimeDisabled.as_str(),
         "runtime.disabled"
@@ -104,4 +113,63 @@ fn evidence_debug_does_not_echo_absolute_path() {
     assert!(!debug.contains("C:\\Users"));
     assert!(!debug.contains("/home/"));
     assert!(debug.contains("<redacted:absolute-path>"));
+}
+
+#[test]
+fn m2_bootstrap_states_and_reason_codes_are_stable() {
+    assert_eq!(
+        RuntimeResolutionState::DownloadFailed.as_str(),
+        "download_failed"
+    );
+    assert_eq!(
+        RuntimeResolutionState::ChecksumFailed.as_str(),
+        "checksum_failed"
+    );
+    assert_eq!(
+        RuntimeResolutionState::ExtractFailed.as_str(),
+        "extract_failed"
+    );
+    assert_eq!(
+        RuntimeResolutionState::UnsupportedPlatform.as_str(),
+        "unsupported_platform"
+    );
+
+    assert_eq!(
+        ManagedRuntimeReasonCode::DownloadFailed.as_str(),
+        "runtime.download_failed"
+    );
+    assert_eq!(
+        ManagedRuntimeReasonCode::ChecksumFailed.as_str(),
+        "runtime.checksum_failed"
+    );
+    assert_eq!(
+        ManagedRuntimeReasonCode::ExtractFailed.as_str(),
+        "runtime.extract_failed"
+    );
+    assert_eq!(
+        ManagedRuntimeReasonCode::UnsupportedPlatform.as_str(),
+        "runtime.unsupported_platform"
+    );
+}
+
+#[test]
+fn m2_bootstrap_evidence_is_redaction_safe_and_side_effecting() {
+    let evidence = RuntimeBootstrapEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        state: RuntimeResolutionState::Ready,
+        source: RuntimeResolutionSource::ManagedCache,
+        cache_key: Some("runtime-node/test-platform/22.x".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        download_source_label: Some("https://example.invalid/node-v22.tar.gz".to_owned()),
+        path_label: Some("managed-cache".to_owned()),
+        reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+        operator_hint: None,
+        side_effects: RuntimeSideEffectMode::Download,
+    };
+
+    assert_eq!(evidence.side_effects.as_str(), "download");
+    assert!(!format!("{evidence:?}").contains("C:\\Users"));
+    assert!(!format!("{evidence:?}").contains("/home/"));
 }

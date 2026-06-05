@@ -1,6 +1,8 @@
 use zen_agent_domain::{
-    ToolAvailability, ToolBackend, ToolCategory, ToolExecutionMode, ToolInputSchema,
-    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode, ToolAvailability,
+    ToolBackend, ToolCategory, ToolExecutionMode, ToolInputSchema, ToolPermissionLevel, ToolScope,
+    ToolSource, ToolSpec,
 };
 
 #[test]
@@ -205,6 +207,10 @@ fn executable_source_vocabulary_string_values_are_stable() {
         "executable_source.runtime.degraded"
     );
     assert_eq!(
+        ExecutableSourceReasonCode::RuntimeSetupNeeded.as_str(),
+        "executable_source.runtime.setup_needed"
+    );
+    assert_eq!(
         ExecutableSourceReasonCode::OutputTruncated.as_str(),
         "executable_source.output.truncated"
     );
@@ -216,4 +222,74 @@ fn executable_source_vocabulary_string_values_are_stable() {
         ExecutableSourceReasonCode::ExecutionFailed.as_str(),
         "executable_source.execution.failed"
     );
+}
+
+#[test]
+fn runtime_declared_local_executable_manifest_carries_redacted_runtime_evidence() {
+    use zen_agent_domain::{
+        ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+        LocalExecutableEntrypointRef, LocalExecutableToolManifestSnapshot,
+    };
+
+    let runtime_resolution = RuntimeResolutionEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        source: RuntimeResolutionSource::ManagedCache,
+        state: RuntimeResolutionState::Ready,
+        path_label: Some("managed-cache".to_owned()),
+        cache_key: Some("runtime-node/test-platform/22.x".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        download_source_label: Some("fixture:node".to_owned()),
+        reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+        operator_hint: None,
+        side_effects: RuntimeSideEffectMode::None,
+    };
+
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::SkillPackageLocal,
+        source_id: "skill.runtime".to_owned(),
+        source_version: "1.0.0".to_owned(),
+        tool_stable_id: "node-echo".to_owned(),
+        display_name: "Node Echo".to_owned(),
+        normalized_tool_name: "skill.runtime.node_echo".to_owned(),
+        source: ToolSource::SkillPackage,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: String::new(),
+            args: vec!["--json".to_owned()],
+            working_dir_ref: None,
+            runtime_kind: Some(ManagedRuntimeKind::Node),
+            script_entrypoint: Some("bin/echo.js".to_owned()),
+        },
+        input_schema_version: "json-schema-draft7".to_owned(),
+        output_contract_version: "local-executable-v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "local-runtime".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes: Some(8192),
+        timeout_ms: 1000,
+        default_compaction_rule: "local_executable_summary".to_owned(),
+        concurrency_safe: true,
+        required_env_names: vec![],
+        required_config_keys: vec![],
+        trust_policy_ref: Some("trust.skill.runtime".to_owned()),
+        state: ExecutableSourceState::CatalogVisible,
+        reason_code: ExecutableSourceReasonCode::CatalogVisible,
+        redaction_marker: "[redacted:skill.runtime]".to_owned(),
+        runtime_resolution: Some(runtime_resolution),
+    };
+
+    let rendered = format!("{manifest:?}");
+    assert_eq!(
+        manifest.entrypoint.runtime_kind,
+        Some(ManagedRuntimeKind::Node)
+    );
+    assert_eq!(
+        manifest.entrypoint.script_entrypoint.as_deref(),
+        Some("bin/echo.js")
+    );
+    assert!(rendered.contains("managed-cache"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
 }

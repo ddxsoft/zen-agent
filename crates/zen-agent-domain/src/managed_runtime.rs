@@ -41,6 +41,10 @@ pub enum RuntimeResolutionState {
     Ready,
     SetupNeeded,
     DownloadDisabled,
+    DownloadFailed,
+    ChecksumFailed,
+    ExtractFailed,
+    UnsupportedPlatform,
     VersionMismatch,
     PathInvalid,
     Disabled,
@@ -52,6 +56,10 @@ impl RuntimeResolutionState {
             Self::Ready => "ready",
             Self::SetupNeeded => "setup_needed",
             Self::DownloadDisabled => "download_disabled",
+            Self::DownloadFailed => "download_failed",
+            Self::ChecksumFailed => "checksum_failed",
+            Self::ExtractFailed => "extract_failed",
+            Self::UnsupportedPlatform => "unsupported_platform",
             Self::VersionMismatch => "version_mismatch",
             Self::PathInvalid => "path_invalid",
             Self::Disabled => "disabled",
@@ -66,6 +74,10 @@ pub enum ManagedRuntimeReasonCode {
     ManualPathInvalid,
     VersionMismatch,
     DownloadDisabled,
+    DownloadFailed,
+    ChecksumFailed,
+    ExtractFailed,
+    UnsupportedPlatform,
     SetupNeeded,
 }
 
@@ -77,6 +89,10 @@ impl ManagedRuntimeReasonCode {
             Self::ManualPathInvalid => "runtime.manual_path_invalid",
             Self::VersionMismatch => "runtime.version_mismatch",
             Self::DownloadDisabled => "runtime.download_disabled",
+            Self::DownloadFailed => "runtime.download_failed",
+            Self::ChecksumFailed => "runtime.checksum_failed",
+            Self::ExtractFailed => "runtime.extract_failed",
+            Self::UnsupportedPlatform => "runtime.unsupported_platform",
             Self::SetupNeeded => "runtime.setup_needed",
         }
     }
@@ -85,12 +101,14 @@ impl ManagedRuntimeReasonCode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuntimeSideEffectMode {
     None,
+    Download,
 }
 
 impl RuntimeSideEffectMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
+            Self::Download => "download",
         }
     }
 }
@@ -187,6 +205,22 @@ pub struct RuntimeResolutionEvidence {
     pub cache_key: Option<String>,
     pub checksum_state: Option<String>,
     pub download_source_label: Option<String>,
+    pub reason_code: ManagedRuntimeReasonCode,
+    pub operator_hint: Option<String>,
+    pub side_effects: RuntimeSideEffectMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeBootstrapEvidence {
+    pub runtime_kind: ManagedRuntimeKind,
+    pub required_version: String,
+    pub resolved_version: Option<String>,
+    pub state: RuntimeResolutionState,
+    pub source: RuntimeResolutionSource,
+    pub cache_key: Option<String>,
+    pub checksum_state: Option<String>,
+    pub download_source_label: Option<String>,
+    pub path_label: Option<String>,
     pub reason_code: ManagedRuntimeReasonCode,
     pub operator_hint: Option<String>,
     pub side_effects: RuntimeSideEffectMode,
