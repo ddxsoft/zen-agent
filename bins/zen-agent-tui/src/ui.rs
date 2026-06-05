@@ -1323,7 +1323,7 @@ pub fn draw_session_diagnostics_dashboard(
     } else {
         Layout::vertical([
             Constraint::Length(6),
-            Constraint::Length(9),
+            Constraint::Length(13),
             Constraint::Min(8),
         ])
         .split(frame.area())
@@ -2177,13 +2177,33 @@ pub fn render_chat_workflow_to_string(
 }
 
 pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> String {
-    let backend = TestBackend::new(120, 14);
+    let fallback_routes = if snapshot.fallback_routes.is_empty() {
+        "none".to_owned()
+    } else {
+        snapshot
+            .fallback_routes
+            .iter()
+            .map(|route| format!("{}/{}", route.provider, route.model))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let latest_provider_error = if snapshot.latest_provider_error_category.is_empty() {
+        String::new()
+    } else if snapshot.latest_provider_error_message.is_empty() {
+        snapshot.latest_provider_error_category.clone()
+    } else {
+        format!(
+            "{}: {}",
+            snapshot.latest_provider_error_category, snapshot.latest_provider_error_message
+        )
+    };
+    let backend = TestBackend::new(160, 24);
     let mut terminal = Terminal::new(backend).expect("test backend");
     terminal
         .draw(|frame| {
             frame.render_widget(
                 Paragraph::new(format!(
-                    "provider: {}\nprovider_family: {}\napi_format: {}\napi_version: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}\nstreaming_state: {}\ntool_calls_state: {}\ntool_calls_unsupported_reason: {}",
+                    "provider: {}\nprovider_family: {}\napi_format: {}\napi_version: {}\nactive_model: {}\nstreaming: {}\ntool_calls: {}\nmax_context_units: {}\nstreaming_state: {}\ntool_calls_state: {}\ntool_calls_unsupported_reason: {}\nruntime_implementation: {}\nactive_route: {}\nfallback_routes: {}\nstreaming_mode: {}\ncatalog_validation_state: {}\nrollback_hint: {}\nlatest_provider_check: {}\nlatest_provider_fallback: {}\nlatest_provider_error: {}",
                     snapshot.provider,
                     snapshot.provider_family,
                     snapshot.api_format,
@@ -2200,7 +2220,16 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
                     snapshot
                         .tool_calls_unsupported_reason
                         .clone()
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    snapshot.runtime_implementation,
+                    snapshot.active_route_summary,
+                    fallback_routes,
+                    snapshot.streaming_mode,
+                    snapshot.catalog_validation_state,
+                    snapshot.rollback_hint,
+                    snapshot.latest_provider_check_status,
+                    snapshot.latest_provider_fallback_summary,
+                    latest_provider_error
                 ))
                 .block(Block::default().title("Provider").borders(Borders::ALL)),
                 frame.area(),

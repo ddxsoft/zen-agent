@@ -18,10 +18,11 @@ use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
     FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    LocalCredentialPool, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
-    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
-    OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
-    StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
+    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeResolver, McpClientRouter,
+    McpHttpClient, McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
+    McpStdioServerConfig, OpenAiCompatibleChatModel, ScriptedFeishuHttpClient,
+    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver,
+    StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
@@ -35,10 +36,12 @@ use zen_agent_app::{
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, CredentialKind, CredentialReference,
     CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
-    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ModelMessage,
-    NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
-    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
-    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ModelMessage, NormalizedProviderError, ProviderApiFormat,
+    ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
+    ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
+    RuntimeResolutionEvidence, SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport,
+    ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -74,18 +77,18 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot, BackgroundJobSnapshot,
-    BudgetUsageSnapshot, CancelChildTaskReply, CancelChildTaskRequest, CancelFollowUpReply,
-    CancelFollowUpRequest, CancelRecurringTriggerReply, CancelRecurringTriggerRequest,
-    CancelScheduleIntentReply, CancelScheduleIntentRequest, CancelTaskGraphReply,
-    CancelTaskGraphRequest, CancelTaskReply, CancelTaskRequest, ChannelBindingDecisionSnapshot,
-    ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot,
-    ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply, CheckMcpServerRequest,
-    CheckProviderProfileReply, CheckProviderProfileRequest, CloseStewardshipGoalReply,
-    CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply, CreateDelegatedTaskPlanRequest,
-    CreateFollowUpReply, CreateFollowUpRequest, CreateProviderProfileReply,
-    CreateProviderProfileRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
-    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
-    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    BootstrapManagedRuntimeReply, BootstrapManagedRuntimeRequest, BudgetUsageSnapshot,
+    CancelChildTaskReply, CancelChildTaskRequest, CancelFollowUpReply, CancelFollowUpRequest,
+    CancelRecurringTriggerReply, CancelRecurringTriggerRequest, CancelScheduleIntentReply,
+    CancelScheduleIntentRequest, CancelTaskGraphReply, CancelTaskGraphRequest, CancelTaskReply,
+    CancelTaskRequest, ChannelBindingDecisionSnapshot, ChannelIngressDiagnosticSnapshot,
+    ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
+    CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
+    CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply,
+    CreateDelegatedTaskPlanRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
+    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
+    CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
     DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
     DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
@@ -150,7 +153,8 @@ use zen_agent_proto::control::{
     PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
     PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
-    ProviderStatusSnapshot, ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
+    ProviderRouteSummary, ProviderStatusSnapshot,
+    ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
     ReadinessSnapshot as ProtoReadinessSnapshot,
     ReadinessSummarySnapshot as ProtoReadinessSummarySnapshot, RebindChannelThreadReply,
     RebindChannelThreadRequest, RefreshRemoteRegistryReply, RefreshRemoteRegistryRequest,
@@ -537,6 +541,14 @@ impl ControlPlaneGrpc {
             .map_err(|_| tonic::Status::internal("provider status lock poisoned"))
     }
 
+    fn active_runtime_implementation(&self) -> Result<String, tonic::Status> {
+        self.provider_state
+            .inner
+            .read()
+            .map(|model| model.implementation_label().to_owned())
+            .map_err(|_| tonic::Status::internal("provider implementation lock poisoned"))
+    }
+
     async fn active_provider_status(&self) -> Result<ResolvedProviderStatus, tonic::Status> {
         if let Some(profile) = self
             .provider_profiles
@@ -547,6 +559,21 @@ impl ControlPlaneGrpc {
             return Ok(resolved_status_from_provider_profile(&profile));
         }
         self.provider_status()
+    }
+
+    async fn provider_status_snapshot(&self) -> Result<ProviderStatusSnapshot, tonic::Status> {
+        let status = self.active_provider_status().await?;
+        let runtime_implementation = self.active_runtime_implementation()?;
+        let latest_check = self
+            .provider_profiles
+            .latest_provider_check_evidence(status.provider.as_str())
+            .await
+            .map_err(internal_error)?;
+        Ok(map_provider_status_snapshot(
+            status,
+            runtime_implementation,
+            latest_check.as_ref(),
+        ))
     }
 }
 
@@ -2392,9 +2419,7 @@ impl ProviderControl for ControlPlaneGrpc {
         _request: tonic::Request<GetProviderStatusRequest>,
     ) -> Result<tonic::Response<GetProviderStatusReply>, tonic::Status> {
         Ok(tonic::Response::new(GetProviderStatusReply {
-            status: Some(map_provider_status_snapshot(
-                self.active_provider_status().await?,
-            )),
+            status: Some(self.provider_status_snapshot().await?),
         }))
     }
 
@@ -2470,7 +2495,11 @@ impl ProviderControl for ControlPlaneGrpc {
         }
 
         Ok(tonic::Response::new(SwitchModelReply {
-            status: Some(map_provider_status_snapshot(next_status)),
+            status: Some(map_provider_status_snapshot(
+                next_status,
+                self.active_runtime_implementation()?,
+                None,
+            )),
             previous_model: current_status.active_model,
         }))
     }
@@ -3711,6 +3740,48 @@ impl DiagnosticsControl for ControlPlaneGrpc {
         }))
     }
 
+    async fn bootstrap_managed_runtime(
+        &self,
+        request: tonic::Request<BootstrapManagedRuntimeRequest>,
+    ) -> Result<tonic::Response<BootstrapManagedRuntimeReply>, tonic::Status> {
+        let request = request.into_inner();
+        let kind = parse_managed_runtime_kind(&request.runtime_kind).map_err(internal_error)?;
+        let mut config = ManagedRuntimeConfig::default();
+        config.prefer_system = false;
+        config.auto_download_fallback = true;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+
+        match kind {
+            ManagedRuntimeKind::Node => {
+                config.node.download_source = optional_non_empty(request.download_source);
+                config.node.checksum = optional_non_empty(request.checksum);
+            }
+            ManagedRuntimeKind::Python => {
+                config.python.download_source = optional_non_empty(request.download_source);
+                config.python.checksum = optional_non_empty(request.checksum);
+            }
+        }
+
+        let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
+            &LocalRuntimeBootstrapper::new(),
+            &LocalRuntimeResolver::new(),
+            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput { kind, config },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        Ok(tonic::Response::new(BootstrapManagedRuntimeReply {
+            evidence_json: managed_runtime_bootstrap_evidence_json(&output.bootstrap)
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?,
+            resolved_evidence_json: output
+                .resolved
+                .map(|resolved| managed_runtime_resolution_evidence_json(&resolved))
+                .transpose()
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?
+                .unwrap_or_default(),
+        }))
+    }
+
     async fn get_session_diagnostics(
         &self,
         request: tonic::Request<GetSessionDiagnosticsRequest>,
@@ -4556,7 +4627,24 @@ fn provider_check_output_from_error(error: anyhow::Error) -> ProviderCheckRunOut
     }
 }
 
-fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatusSnapshot {
+fn map_provider_status_snapshot(
+    status: ResolvedProviderStatus,
+    runtime_implementation: String,
+    latest_check: Option<&zen_agent_domain::ProviderCheckEvidence>,
+) -> ProviderStatusSnapshot {
+    let active_route_summary = format!("{}/{}", status.provider, status.active_model);
+    let streaming_mode = if status.streaming {
+        "stream"
+    } else {
+        "complete_fallback"
+    }
+    .to_owned();
+    let latest_provider_check_status = latest_check
+        .map(|check| check.status.as_str().to_owned())
+        .unwrap_or_default();
+    let latest_provider_check_reason = latest_check
+        .map(|check| check.reason_code.as_str().to_owned())
+        .unwrap_or_default();
     ProviderStatusSnapshot {
         provider: status.provider,
         active_model: status.active_model,
@@ -4574,6 +4662,17 @@ fn map_provider_status_snapshot(status: ResolvedProviderStatus) -> ProviderStatu
         api_format: status.api_format,
         provider_family: status.provider_family.unwrap_or_default(),
         api_version: status.api_version,
+        runtime_implementation,
+        active_route_summary,
+        fallback_routes: Vec::<ProviderRouteSummary>::new(),
+        streaming_mode,
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+        latest_provider_check_status,
+        latest_provider_check_reason,
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
     }
 }
 
@@ -4801,6 +4900,54 @@ fn limit_or_default(limit: u32, default: usize) -> usize {
 
 fn optional_non_empty(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
+}
+
+fn parse_managed_runtime_kind(value: &str) -> anyhow::Result<ManagedRuntimeKind> {
+    match value {
+        "node" => Ok(ManagedRuntimeKind::Node),
+        "python" => Ok(ManagedRuntimeKind::Python),
+        _ => Err(anyhow::anyhow!(
+            "unsupported managed runtime kind `{value}`"
+        )),
+    }
+}
+
+fn managed_runtime_bootstrap_evidence_json(
+    evidence: &RuntimeBootstrapEvidence,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({
+        "runtime_kind": evidence.runtime_kind.as_str(),
+        "required_version": evidence.required_version,
+        "resolved_version": evidence.resolved_version,
+        "state": evidence.state.as_str(),
+        "source": evidence.source.as_str(),
+        "cache_key": evidence.cache_key,
+        "checksum_state": evidence.checksum_state,
+        "download_source_label": evidence.download_source_label,
+        "path_label": evidence.path_label,
+        "reason_code": evidence.reason_code.as_str(),
+        "operator_hint": evidence.operator_hint,
+        "side_effects": evidence.side_effects.as_str(),
+    }))
+}
+
+fn managed_runtime_resolution_evidence_json(
+    evidence: &RuntimeResolutionEvidence,
+) -> serde_json::Result<String> {
+    serde_json::to_string(&serde_json::json!({
+        "runtime_kind": evidence.runtime_kind.as_str(),
+        "required_version": evidence.required_version,
+        "resolved_version": evidence.resolved_version,
+        "state": evidence.state.as_str(),
+        "source": evidence.source.as_str(),
+        "cache_key": evidence.cache_key,
+        "checksum_state": evidence.checksum_state,
+        "download_source_label": evidence.download_source_label,
+        "path_label": evidence.path_label,
+        "reason_code": evidence.reason_code.as_str(),
+        "operator_hint": evidence.operator_hint,
+        "side_effects": evidence.side_effects.as_str(),
+    }))
 }
 
 fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {

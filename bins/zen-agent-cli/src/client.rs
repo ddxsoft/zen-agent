@@ -807,6 +807,15 @@ pub struct McpRuntimeDiagnosticsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderRouteSummarySnapshot {
+    pub provider: String,
+    pub model: String,
+    pub route_id: String,
+    pub api_format: String,
+    pub streaming_state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderStatusSnapshot {
     pub provider: String,
     pub api_format: String,
@@ -824,6 +833,17 @@ pub struct ProviderStatusSnapshot {
     pub streaming_unsupported_reason: Option<String>,
     pub tool_calls_state: String,
     pub tool_calls_unsupported_reason: Option<String>,
+    pub runtime_implementation: String,
+    pub active_route_summary: String,
+    pub fallback_routes: Vec<ProviderRouteSummarySnapshot>,
+    pub streaming_mode: String,
+    pub catalog_validation_state: String,
+    pub rollback_hint: String,
+    pub latest_provider_check_status: String,
+    pub latest_provider_check_reason: String,
+    pub latest_provider_fallback_summary: String,
+    pub latest_provider_error_category: String,
+    pub latest_provider_error_message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4695,6 +4715,27 @@ fn map_provider_status_snapshot(status: ProtoProviderStatusSnapshot) -> Provider
         streaming_unsupported_reason: status.streaming_unsupported_reason,
         tool_calls_state: status.tool_calls_state,
         tool_calls_unsupported_reason: status.tool_calls_unsupported_reason,
+        runtime_implementation: status.runtime_implementation,
+        active_route_summary: status.active_route_summary,
+        fallback_routes: status
+            .fallback_routes
+            .into_iter()
+            .map(|route| ProviderRouteSummarySnapshot {
+                provider: route.provider,
+                model: route.model,
+                route_id: route.route_id,
+                api_format: route.api_format,
+                streaming_state: route.streaming_state,
+            })
+            .collect(),
+        streaming_mode: status.streaming_mode,
+        catalog_validation_state: status.catalog_validation_state,
+        rollback_hint: status.rollback_hint,
+        latest_provider_check_status: status.latest_provider_check_status,
+        latest_provider_check_reason: status.latest_provider_check_reason,
+        latest_provider_fallback_summary: status.latest_provider_fallback_summary,
+        latest_provider_error_category: status.latest_provider_error_category,
+        latest_provider_error_message: status.latest_provider_error_message,
     }
 }
 

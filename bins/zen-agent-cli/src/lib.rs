@@ -642,6 +642,26 @@ pub fn format_skill_package_export(export: &client::SkillPackageExportSnapshot) 
 }
 
 pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> String {
+    let fallback_routes = if snapshot.fallback_routes.is_empty() {
+        "none".to_owned()
+    } else {
+        snapshot
+            .fallback_routes
+            .iter()
+            .map(|route| format!("{}/{}", route.provider, route.model))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let latest_provider_error = if snapshot.latest_provider_error_category.is_empty() {
+        String::new()
+    } else if snapshot.latest_provider_error_message.is_empty() {
+        snapshot.latest_provider_error_category.clone()
+    } else {
+        format!(
+            "{}: {}",
+            snapshot.latest_provider_error_category, snapshot.latest_provider_error_message
+        )
+    };
     format!(
         concat!(
             "provider: {provider}\n",
@@ -659,7 +679,16 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             "streaming_state: {streaming_state}\n",
             "streaming_unsupported_reason: {streaming_unsupported_reason}\n",
             "tool_calls_state: {tool_calls_state}\n",
-            "tool_calls_unsupported_reason: {tool_calls_unsupported_reason}\n"
+            "tool_calls_unsupported_reason: {tool_calls_unsupported_reason}\n",
+            "runtime_implementation: {runtime_implementation}\n",
+            "active_route: {active_route}\n",
+            "fallback_routes: {fallback_routes}\n",
+            "streaming_mode: {streaming_mode}\n",
+            "catalog_validation_state: {catalog_validation_state}\n",
+            "rollback_hint: {rollback_hint}\n",
+            "latest_provider_check: {latest_provider_check}\n",
+            "latest_provider_fallback: {latest_provider_fallback}\n",
+            "latest_provider_error: {latest_provider_error}\n"
         ),
         provider = snapshot.provider,
         provider_family = snapshot.provider_family,
@@ -689,6 +718,15 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
             .tool_calls_unsupported_reason
             .clone()
             .unwrap_or_default(),
+        runtime_implementation = snapshot.runtime_implementation,
+        active_route = snapshot.active_route_summary,
+        fallback_routes = fallback_routes,
+        streaming_mode = snapshot.streaming_mode,
+        catalog_validation_state = snapshot.catalog_validation_state,
+        rollback_hint = snapshot.rollback_hint,
+        latest_provider_check = snapshot.latest_provider_check_status,
+        latest_provider_fallback = snapshot.latest_provider_fallback_summary,
+        latest_provider_error = latest_provider_error,
     )
 }
 

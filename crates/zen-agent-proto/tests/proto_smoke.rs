@@ -10,10 +10,11 @@ use zen_agent_proto::control::{
     runtime_control_client::RuntimeControlClient,
     stewardship_control_client::StewardshipControlClient, task_control_client::TaskControlClient,
     ApproveScheduleIntentReply, ApproveScheduleIntentRequest, AutonomyAuditEventSnapshot,
-    AutonomyDecisionSnapshot, AutonomyLevelSnapshot, CancelChildTaskRequest,
-    CancelTaskGraphRequest, CancelTaskReply, CheckMcpServerReply, CheckMcpServerRequest,
-    CheckProviderProfileReply, CheckProviderProfileRequest, CreateDelegatedTaskPlanRequest,
-    DelegatedTaskPlanSnapshot, DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
+    AutonomyDecisionSnapshot, AutonomyLevelSnapshot, BootstrapManagedRuntimeReply,
+    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskGraphRequest,
+    CancelTaskReply, CheckMcpServerReply, CheckMcpServerRequest, CheckProviderProfileReply,
+    CheckProviderProfileRequest, CreateDelegatedTaskPlanRequest, DelegatedTaskPlanSnapshot,
+    DelegatedTaskScopeSnapshot, ExecutableSourceLifecycleEvidence,
     ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
     ExecuteScheduledAutomationRunsRequest, ExplainProfileFactReply, ExplainSkillPackageReply,
     ExplainSkillPackageRequest, ExternalSourceTrustPolicySnapshot, GetProfileFactReply,
@@ -1567,6 +1568,23 @@ fn proto_exposes_m4_provider_control_contract() {
         api_format: "openai_compatible".to_owned(),
         provider_family: "openai_compatible".to_owned(),
         api_version: None,
+        runtime_implementation: "taiyi".to_owned(),
+        active_route_summary: "anthropic/claude-3-5-sonnet-latest".to_owned(),
+        fallback_routes: vec![zen_agent_proto::control::ProviderRouteSummary {
+            provider: "openai-compatible".to_owned(),
+            model: "gpt-4o-mini".to_owned(),
+            route_id: "fallback.openai-mini".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            streaming_state: "supported".to_owned(),
+        }],
+        streaming_mode: "stream".to_owned(),
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+        latest_provider_check_status: "ready".to_owned(),
+        latest_provider_check_reason: "provider.anthropic.check.ready".to_owned(),
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
     };
     let get = GetProviderStatusReply {
         status: Some(status.clone()),
@@ -1596,6 +1614,42 @@ fn proto_exposes_m4_provider_control_contract() {
         get.status.expect("status").base_url.as_deref(),
         Some("http://127.0.0.1:11434/v1")
     );
+    let closure = ProviderStatusSnapshot {
+        runtime_implementation: "taiyi".to_owned(),
+        active_route_summary: "anthropic/claude-3-5-sonnet-latest".to_owned(),
+        fallback_routes: vec![zen_agent_proto::control::ProviderRouteSummary {
+            provider: "openai-compatible".to_owned(),
+            model: "gpt-4o-mini".to_owned(),
+            route_id: "fallback.openai-mini".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            streaming_state: "supported".to_owned(),
+        }],
+        streaming_mode: "stream".to_owned(),
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+        latest_provider_check_status: "ready".to_owned(),
+        latest_provider_check_reason: "provider.anthropic.check.ready".to_owned(),
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
+        ..Default::default()
+    };
+    assert_eq!(closure.runtime_implementation, "taiyi");
+    assert_eq!(
+        closure.active_route_summary,
+        "anthropic/claude-3-5-sonnet-latest"
+    );
+    assert_eq!(closure.fallback_routes[0].provider, "openai-compatible");
+    assert_eq!(closure.fallback_routes[0].model, "gpt-4o-mini");
+    assert_eq!(closure.streaming_mode, "stream");
+    assert_eq!(closure.catalog_validation_state, "not_enforced");
+    assert_eq!(
+        closure.rollback_hint,
+        "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"
+    );
+    assert_eq!(closure.latest_provider_check_status, "ready");
+    assert_eq!(closure.latest_provider_fallback_summary, "none");
+    assert_eq!(closure.latest_provider_error_category, "");
     let _ = GetProviderStatusRequest {};
     let _ = ListModelsRequest {};
     let _ = SwitchModelRequest {
@@ -1900,6 +1954,27 @@ fn proto_exposes_v0_6_1_m3_readiness_contract() {
         r#"{"normalized_path_hint":".env"}"#
     );
     assert_eq!(snapshot.side_effects, "none");
+}
+
+#[test]
+fn proto_exposes_v078_m2_explicit_managed_runtime_bootstrap_contract() {
+    let _client = std::any::type_name::<DiagnosticsControlClient<tonic::transport::Channel>>();
+    let request = BootstrapManagedRuntimeRequest {
+        runtime_kind: "node".to_owned(),
+        download_source: "fixture://node/v22.11.0".to_owned(),
+        checksum: "sha256:test".to_owned(),
+        cache_dir: String::new(),
+    };
+    let reply = BootstrapManagedRuntimeReply {
+        evidence_json: r#"{"runtime_kind":"node","side_effects":"download"}"#.to_owned(),
+        resolved_evidence_json: r#"{"source":"managed_cache","side_effects":"none"}"#.to_owned(),
+    };
+
+    assert_eq!(request.runtime_kind, "node");
+    assert!(reply
+        .evidence_json
+        .contains("\"side_effects\":\"download\""));
+    assert!(reply.resolved_evidence_json.contains("\"managed_cache\""));
 }
 
 #[test]

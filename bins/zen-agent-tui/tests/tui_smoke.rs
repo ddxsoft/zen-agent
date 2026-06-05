@@ -2097,10 +2097,39 @@ fn tui_provider_status_smoke() {
         streaming_unsupported_reason: None,
         tool_calls_state: "supported".to_owned(),
         tool_calls_unsupported_reason: None,
+        runtime_implementation: "taiyi".to_owned(),
+        active_route_summary: "anthropic/claude-3-5-sonnet-latest".to_owned(),
+        fallback_routes: vec![zen_agent_tui::client::ProviderRouteSummarySnapshot {
+            provider: "openai-compatible".to_owned(),
+            model: "gpt-4o-mini".to_owned(),
+            route_id: "fallback.openai-mini".to_owned(),
+            api_format: "openai_compatible".to_owned(),
+            streaming_state: "supported".to_owned(),
+        }],
+        streaming_mode: "stream".to_owned(),
+        catalog_validation_state: "not_enforced".to_owned(),
+        rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+        latest_provider_check_status: "ready".to_owned(),
+        latest_provider_check_reason: "provider.anthropic.check.ready".to_owned(),
+        latest_provider_fallback_summary: "none".to_owned(),
+        latest_provider_error_category: String::new(),
+        latest_provider_error_message: String::new(),
     };
 
     let rendered = zen_agent_tui::ui::render_provider_status_for_test(&snapshot);
 
+    assert!(rendered.contains("runtime_implementation"));
+    assert!(rendered.contains("taiyi"));
+    assert!(rendered.contains("active_route"));
+    assert!(rendered.contains("anthropic/claude-3-5-sonnet-latest"));
+    assert!(rendered.contains("fallback_routes"));
+    assert!(rendered.contains("openai-compatible/gpt-4o-mini"));
+    assert!(rendered.contains("streaming_mode"));
+    assert!(rendered.contains("not_enforced"));
+    assert!(rendered.contains("set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"));
+    assert!(rendered.contains("latest_provider_check"));
+    assert!(rendered.contains("latest_provider_fallback"));
+    assert!(rendered.contains("latest_provider_error"));
     assert!(rendered.contains("openai-compatible"));
     assert!(rendered.contains("qwen2.5-coder"));
     assert!(rendered.contains("streaming"));
@@ -2241,6 +2270,17 @@ fn tui_renders_provider_status_with_normalized_capability_metadata() {
             streaming_unsupported_reason: None,
             tool_calls_state: "unsupported".to_owned(),
             tool_calls_unsupported_reason: Some("model_unsupported".to_owned()),
+            runtime_implementation: "taiyi".to_owned(),
+            active_route_summary: "stub/stub-alt".to_owned(),
+            fallback_routes: vec![],
+            streaming_mode: "stream".to_owned(),
+            catalog_validation_state: "not_enforced".to_owned(),
+            rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+            latest_provider_check_status: String::new(),
+            latest_provider_check_reason: String::new(),
+            latest_provider_fallback_summary: "none".to_owned(),
+            latest_provider_error_category: String::new(),
+            latest_provider_error_message: String::new(),
         },
     );
 

@@ -2032,6 +2032,82 @@ fn v0_7_6_release_closure_links_feishu_channel_operator_limits_and_rollback() {
     assert!(design.contains("Feishu channel production pilot"));
 }
 
+#[test]
+fn v0_7_7_release_closure_links_provider_runtime_operator_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.7/v0.7.7/2026-06-03-zen-agent-v0.7.7-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.7/2026-06-03-zen-agent-v0.7.7-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.7/2026-06-04-zen-agent-v0.7.7-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-04-zen-agent-v0.7.7-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-04-zen-agent-v0.7.7-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-04-zen-agent-v0.7.7-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-04-zen-agent-v0.7.7-m3-release-validation-notes.md",
+    );
+
+    assert!(closure.contains("Taiyi Provider Runtime Pilot"));
+    assert!(closure.contains("default taiyi"));
+    assert!(closure.contains("ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"));
+    assert!(closure.contains("streaming evidence"));
+    assert!(closure.contains("thinking isolation"));
+    assert!(closure.contains("provider usage/cost evidence"));
+    assert!(closure.contains("fallback evidence"));
+    assert!(closure.contains("thin-client status surfaces"));
+    assert!(closure.contains(
+        "docs/operations/2026-06-03-zen-agent-v0.7.7-m1-provider-runtime-foundation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-06-03-zen-agent-v0.7.7-m2-provider-streaming-runtime-notes.md"
+    ));
+    assert!(operator.contains("## Inspect Provider Runtime Status"));
+    assert!(operator.contains("## Confirm Streaming Evidence"));
+    assert!(operator.contains("## Inspect Thinking Isolation"));
+    assert!(operator.contains("## Inspect Provider Usage And Cost Evidence"));
+    assert!(operator.contains("## Inspect Fallback Evidence"));
+    assert!(operator.contains("## Run Provider Check"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Use Legacy Rollback"));
+    assert!(operator.contains("## Confirm Redaction Guarantees"));
+    assert!(limitations.contains("no Ollama production provider"));
+    assert!(limitations.contains("no Gemini, Bedrock, OpenRouter, or provider family expansion"));
+    assert!(limitations.contains("no taiyi-llm v0.5 governance features"));
+    assert!(limitations.contains("no provider marketplace, remote vault, or policy router"));
+    assert!(limitations.contains("no catalog enforcement by default"));
+    assert!(limitations.contains("no provider cost-to-budget charging policy yet"));
+    assert!(limitations.contains("no CLI/TUI local provider endpoint calls"));
+    assert!(limitations.contains("no CLI/TUI secret reads"));
+    assert!(limitations.contains("no vision/image/audio/computer use"));
+    assert!(limitations.contains("no Feishu/channel expansion beyond v0.7.6"));
+    assert!(limitations.contains("no automatic rollback execution"));
+    assert!(limitations.contains("no remote SCM/PR/CI integration"));
+    assert!(limitations.contains("no Git or package manager mutation"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("provider profiles"));
+    assert!(rollback.contains("credential refs"));
+    assert!(rollback.contains("provider check evidence"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("streaming text/thinking/usage/cost/fallback/error evidence"));
+    assert!(rollback.contains("diagnostics"));
+    assert!(rollback.contains("transcripts"));
+    assert!(rollback.contains("approvals"));
+    assert!(rollback.contains("sandbox"));
+    assert!(rollback.contains("budget"));
+    assert!(rollback.contains("audit evidence"));
+    assert!(rollback.contains("must not delete evidence rows"));
+    assert!(rollback.contains("must not call provider endpoints from CLI/TUI"));
+    assert!(rollback.contains("must not run provider checks automatically"));
+    assert!(validation.contains("M3 Release Validation"));
+    assert!(milestones.contains("M3"));
+    assert!(design.contains("Taiyi Provider Runtime Pilot"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

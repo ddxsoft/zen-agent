@@ -23,14 +23,15 @@ use zen_agent_proto::control::{
     extension_control_client::ExtensionControlClient, health_control_client::HealthControlClient,
     learning_intent_control_client::LearningIntentControlClient,
     memory_evidence_control_client::MemoryEvidenceControlClient,
-    profile_control_client::ProfileControlClient, runtime_control_client::RuntimeControlClient,
-    session_control_client::SessionControlClient,
+    profile_control_client::ProfileControlClient, provider_control_client::ProviderControlClient,
+    runtime_control_client::RuntimeControlClient, session_control_client::SessionControlClient,
     skill_candidate_control_client::SkillCandidateControlClient,
     skill_lifecycle_control_client::SkillLifecycleControlClient,
-    task_control_client::TaskControlClient, ActivateSkillVersionRequest, CancelChildTaskRequest,
-    CancelTaskRequest, CreateDelegatedTaskPlanRequest, DisableProfileFactRequest,
-    ExplainProfileFactRequest, ExplainSkillPackageRequest, ExportSkillPackageRequest,
-    GetAggregatedDiagnosticsRequest, GetProfileFactRequest, GetReadinessRequest,
+    task_control_client::TaskControlClient, ActivateSkillVersionRequest,
+    BootstrapManagedRuntimeRequest, CancelChildTaskRequest, CancelTaskRequest,
+    CreateDelegatedTaskPlanRequest, DisableProfileFactRequest, ExplainProfileFactRequest,
+    ExplainSkillPackageRequest, ExportSkillPackageRequest, GetAggregatedDiagnosticsRequest,
+    GetProfileFactRequest, GetProviderStatusRequest, GetReadinessRequest,
     GetSessionDiagnosticsRequest, GetSessionRequest, GetSessionShellRequest,
     GetSessionTranscriptRequest, GetTaskDiagnosticsRequest, GetTaskGraphRequest, GetTaskRequest,
     GetVersionRequest, HealthCheckRequest, ImportSkillCandidateRequest, ImportSkillPackageRequest,
@@ -71,6 +72,72 @@ fn grpc_maps_local_ecosystem_snapshot_without_client_side_truth() {
 
     assert_eq!(proto.side_effects, "none");
     assert_eq!(proto.source_count, 1);
+}
+
+#[tokio::test]
+async fn grpc_provider_status_reports_runtime_closure_snapshot() -> Result<()> {
+    let _guard = env_lock();
+    std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
+    std::env::set_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY", "sk-m3-provider-fixture");
+
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_openai_compatible_profile("ZEN_AGENT_TEST_M3_PROVIDER_KEY").await?;
+    let mut client = ProviderControlClient::connect(endpoint.clone()).await?;
+    let status = client
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("provider status");
+
+    assert_eq!(status.runtime_implementation, "taiyi");
+    assert_eq!(
+        status.rollback_hint,
+        "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"
+    );
+    assert_eq!(
+        status.active_route_summary,
+        format!("{}/{}", status.provider, status.active_model)
+    );
+    assert_eq!(status.streaming_mode, "complete_fallback");
+    assert_eq!(status.catalog_validation_state, "not_enforced");
+    assert_eq!(status.latest_provider_check_status, "");
+    assert_eq!(status.latest_provider_fallback_summary, "none");
+    assert_eq!(status.latest_provider_error_category, "");
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY");
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_provider_status_reports_explicit_legacy_runtime() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_LLM_PROVIDER_IMPL", "legacy");
+    std::env::set_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY", "sk-m3-provider-fixture");
+
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_openai_compatible_profile("ZEN_AGENT_TEST_M3_PROVIDER_KEY").await?;
+    let mut client = ProviderControlClient::connect(endpoint.clone()).await?;
+    let status = client
+        .get_provider_status(GetProviderStatusRequest {})
+        .await?
+        .into_inner()
+        .status
+        .expect("provider status");
+
+    assert_eq!(status.runtime_implementation, "openai_compatible");
+    assert_eq!(
+        status.rollback_hint,
+        "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"
+    );
+
+    let _ = shutdown_tx.send(());
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_LLM_PROVIDER_IMPL");
+    std::env::remove_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY");
+    Ok(())
 }
 
 #[tokio::test]
@@ -3337,6 +3404,49 @@ async fn grpc_get_readiness_reports_provider_credential_metadata_without_secret(
     let _ = shutdown_tx.send(());
     server_task.await??;
     std::env::remove_var("ZEN_AGENT_TEST_M2_PROVIDER_KEY");
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_M3_PROVIDER_KEY", "sk-m3-provider-fixture");
+
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_openai_compatible_profile("ZEN_AGENT_TEST_M3_PROVIDER_KEY").await?;
+    let cache_dir =
+        std::env::temp_dir().join(format!("zen-agent-grpc-runtime-cache-{}", Uuid::new_v4()));
+    let mut diagnostics = DiagnosticsControlClient::connect(endpoint.clone()).await?;
+    let reply = diagnostics
+        .bootstrap_managed_runtime(BootstrapManagedRuntimeRequest {
+            runtime_kind: "node".to_owned(),
+            download_source: "fixture://node/v22.11.0".to_owned(),
+            checksum: "sha256:d27aff054e6d17444ada89b4884c5064560e93f019b4d300e366d238973476af"
+                .to_owned(),
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+
+    assert!(reply.evidence_json.contains("\"runtime_kind\":\"node\""));
+    assert!(reply
+        .evidence_json
+        .contains("\"side_effects\":\"download\""));
+    assert!(reply
+        .evidence_json
+        .contains("\"checksum_state\":\"verified\""));
+    assert!(reply
+        .resolved_evidence_json
+        .contains("\"source\":\"managed_cache\""));
+    assert!(!reply.evidence_json.contains("sk-m3-provider-fixture"));
+    assert!(!reply.evidence_json.contains("C:\\Users"));
+    assert!(!reply.evidence_json.contains("/home/"));
+    assert!(!reply.evidence_json.contains("command rewrite"));
+    assert!(!reply.evidence_json.contains("mcp"));
+    assert!(!reply.evidence_json.contains("skill"));
+
+    shutdown_tx.send(()).ok();
+    server_task.await??;
     Ok(())
 }
 

@@ -2169,8 +2169,34 @@ fn cli_formats_provider_status_with_normalized_capability_metadata() {
             api_format: "stub".to_owned(),
             provider_family: "stub".to_owned(),
             api_version: None,
+            runtime_implementation: "taiyi".to_owned(),
+            active_route_summary: "anthropic/claude-3-5-sonnet-latest".to_owned(),
+            fallback_routes: vec![zen_agent_cli::client::ProviderRouteSummarySnapshot {
+                provider: "openai-compatible".to_owned(),
+                model: "gpt-4o-mini".to_owned(),
+                route_id: "fallback.openai-mini".to_owned(),
+                api_format: "openai_compatible".to_owned(),
+                streaming_state: "supported".to_owned(),
+            }],
+            streaming_mode: "stream".to_owned(),
+            catalog_validation_state: "not_enforced".to_owned(),
+            rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+            latest_provider_check_status: "ready".to_owned(),
+            latest_provider_check_reason: "provider.anthropic.check.ready".to_owned(),
+            latest_provider_fallback_summary: "none".to_owned(),
+            latest_provider_error_category: String::new(),
+            latest_provider_error_message: String::new(),
         });
 
+    assert!(rendered.contains("runtime_implementation: taiyi"));
+    assert!(rendered.contains("active_route: anthropic/claude-3-5-sonnet-latest"));
+    assert!(rendered.contains("fallback_routes: openai-compatible/gpt-4o-mini"));
+    assert!(rendered.contains("streaming_mode: stream"));
+    assert!(rendered.contains("catalog_validation_state: not_enforced"));
+    assert!(rendered.contains("rollback_hint: set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy"));
+    assert!(rendered.contains("latest_provider_check: ready"));
+    assert!(rendered.contains("latest_provider_fallback: none"));
+    assert!(rendered.contains("latest_provider_error:"));
     assert!(rendered.contains("streaming_state: supported"));
     assert!(rendered.contains("tool_calls_state: unsupported"));
     assert!(rendered.contains("tool_calls_unsupported_reason: model_unsupported"));
@@ -2196,6 +2222,17 @@ fn cli_provider_status_formats_provider_family_and_api_version() {
             api_format: "anthropic_compatible".to_owned(),
             provider_family: "anthropic".to_owned(),
             api_version: Some("2023-06-01".to_owned()),
+            runtime_implementation: "taiyi".to_owned(),
+            active_route_summary: "anthropic/claude-sonnet-4-5".to_owned(),
+            fallback_routes: vec![],
+            streaming_mode: "complete_fallback".to_owned(),
+            catalog_validation_state: "not_enforced".to_owned(),
+            rollback_hint: "set ZEN_AGENT_LLM_PROVIDER_IMPL=legacy".to_owned(),
+            latest_provider_check_status: String::new(),
+            latest_provider_check_reason: String::new(),
+            latest_provider_fallback_summary: "none".to_owned(),
+            latest_provider_error_category: String::new(),
+            latest_provider_error_message: String::new(),
         });
 
     assert!(rendered.contains("provider_family: anthropic"));
