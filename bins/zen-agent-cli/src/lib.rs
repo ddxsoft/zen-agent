@@ -738,6 +738,79 @@ pub fn format_provider_status(snapshot: &client::ProviderStatusSnapshot) -> Stri
     )
 }
 
+pub fn format_managed_runtime_statuses(
+    snapshots: &[client::ManagedRuntimeStatusSnapshot],
+) -> String {
+    if snapshots.is_empty() {
+        return "managed runtimes: none\n".to_owned();
+    }
+    snapshots
+        .iter()
+        .map(|runtime| {
+            let latest_bootstrap = match (
+                runtime.latest_bootstrap_state.as_deref(),
+                runtime.latest_bootstrap_reason_code.as_deref(),
+                runtime.latest_bootstrap_source.as_deref(),
+            ) {
+                (None, None, None) => "none".to_owned(),
+                (state, reason, source) => format!(
+                    "state:{} reason:{} source:{} cache:{} checksum:{} source_label:{} path_label:{}",
+                    state.unwrap_or(""),
+                    reason.unwrap_or(""),
+                    source.unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_cache_key
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_checksum_state
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_download_source_label
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_path_label
+                        .as_deref()
+                        .unwrap_or(""),
+                ),
+            };
+            format!(
+                concat!(
+                    "runtime {kind} enabled={enabled} required={required} state={state} ",
+                    "source={source} reason={reason} resolved={resolved} path_label={path_label} ",
+                    "cache={cache} checksum={checksum} source_label={source_label} ",
+                    "side_effects={side_effects} latest_bootstrap={latest_bootstrap} hint={hint}"
+                ),
+                kind = runtime.runtime_kind,
+                enabled = runtime.enabled,
+                required = runtime.required_version,
+                state = runtime.resolution_state,
+                source = runtime.resolution_source,
+                reason = runtime.reason_code,
+                resolved = runtime.resolved_version.as_deref().unwrap_or(""),
+                path_label = runtime.path_label.as_deref().unwrap_or(""),
+                cache = runtime.cache_key.as_deref().unwrap_or(""),
+                checksum = runtime.checksum_state.as_deref().unwrap_or(""),
+                source_label = runtime.download_source_label.as_deref().unwrap_or(""),
+                side_effects = runtime.side_effects,
+                latest_bootstrap = latest_bootstrap,
+                hint = runtime.operator_hint.as_deref().unwrap_or(""),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+pub fn format_managed_runtime_bootstrap_result(
+    evidence_json: &str,
+    resolved_evidence_json: &str,
+) -> String {
+    format!("bootstrap_evidence: {evidence_json}\nresolved_evidence: {resolved_evidence_json}\n")
+}
+
 pub fn format_provider_check(snapshot: &client::ProviderCheckEvidenceSnapshot) -> String {
     format!(
         concat!(
@@ -1991,6 +2064,32 @@ pub async fn run_status_command(endpoint: String) -> Result<String> {
         crate_version = snapshot.crate_version,
         session_store_ready = snapshot.session_store_ready,
         supported_rpcs = snapshot.supported_rpcs.join(","),
+    ))
+}
+
+pub async fn run_runtime_list_command(endpoint: String) -> Result<String> {
+    let snapshots = client::fetch_managed_runtime_statuses(endpoint).await?;
+    Ok(format_managed_runtime_statuses(&snapshots))
+}
+
+pub async fn run_runtime_bootstrap_command(
+    endpoint: String,
+    runtime_kind: String,
+    download_source: String,
+    checksum: String,
+    cache_dir: Option<String>,
+) -> Result<String> {
+    let (evidence_json, resolved_evidence_json) = client::bootstrap_managed_runtime(
+        endpoint,
+        runtime_kind,
+        download_source,
+        checksum,
+        cache_dir,
+    )
+    .await?;
+    Ok(format_managed_runtime_bootstrap_result(
+        &evidence_json,
+        &resolved_evidence_json,
     ))
 }
 

@@ -38,15 +38,15 @@ use zen_agent_proto::control::{
     InspectExecutableSourceLifecycleRequest, InspectMcpServerRequest,
     InspectRemoteCatalogEntryRequest, InspectRemoteRegistryRequest, InspectSkillPackageRequest,
     InterruptSessionRequest, ListExtensionsRequest, ListLearningIntentsRequest,
-    ListMcpServersRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
-    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
-    ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
-    ListSkillRegistryEntriesRequest, ListTaskGraphsRequest, ListTasksRequest,
-    PollChannelTransportRequest, RefreshRemoteRegistryRequest, ResetProfileFactsRequest,
-    RespondApprovalRequest, ResumeParentFromTaskGraphRequest, ResumeSessionRequest,
-    ReviewDelegatedTaskPlanRequest, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateRequest, RevokeRememberedApprovalRequest,
-    RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
+    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListProfileFactsRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
+    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
+    ListSkillCandidatesRequest, ListSkillPackagesRequest, ListSkillRegistryEntriesRequest,
+    ListTaskGraphsRequest, ListTasksRequest, PollChannelTransportRequest,
+    RefreshRemoteRegistryRequest, ResetProfileFactsRequest, RespondApprovalRequest,
+    ResumeParentFromTaskGraphRequest, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
+    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateRequest,
+    RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentRequest,
     SetExecutableSourceLifecycleRequest, SetMcpServerEnabledRequest, SetSkillPackageStateRequest,
     StartSessionRequest, SubmitChannelIngressRequest, SubmitGatewayPromptRequest,
     SubmitPromptRequest, TestChannelTransportRequest, TickChannelDeliveryRequest,
@@ -3447,6 +3447,76 @@ async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()>
 
     shutdown_tx.send(()).ok();
     server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstrap() -> Result<()> {
+    let _guard = env_lock();
+    std::env::set_var("ZEN_AGENT_TEST_M4_PROVIDER_KEY", "sk-m4-provider-fixture");
+
+    let (endpoint, shutdown_tx, server_task) =
+        spawn_service_with_openai_compatible_profile("ZEN_AGENT_TEST_M4_PROVIDER_KEY").await?;
+    let cache_dir =
+        std::env::temp_dir().join(format!("zen-agent-grpc-runtime-status-{}", Uuid::new_v4()));
+    let mut runtime = RuntimeControlClient::connect(endpoint.clone()).await?;
+
+    let listed = runtime
+        .list_managed_runtimes(ListManagedRuntimesRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.runtimes.len(), 2);
+    assert!(listed
+        .runtimes
+        .iter()
+        .any(|runtime| runtime.runtime_kind == "node"));
+    assert!(listed
+        .runtimes
+        .iter()
+        .any(|runtime| runtime.runtime_kind == "python"));
+    assert!(listed
+        .runtimes
+        .iter()
+        .all(|runtime| runtime.side_effects == "none"));
+    let serialized = format!("{listed:?}");
+    assert!(!serialized.contains("sk-m4-provider-fixture"));
+    assert!(!serialized.contains("C:\\Users"));
+    assert!(!serialized.contains("/home/"));
+
+    let bootstrap = runtime
+        .bootstrap_managed_runtime(BootstrapManagedRuntimeRequest {
+            runtime_kind: "node".to_owned(),
+            download_source: "fixture://node/v22.11.0".to_owned(),
+            checksum: String::new(),
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert!(bootstrap
+        .evidence_json
+        .contains("\"side_effects\":\"download\""));
+    assert!(bootstrap.evidence_json.contains("checksum"));
+
+    let after_bootstrap = runtime
+        .list_managed_runtimes(ListManagedRuntimesRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+    let node = after_bootstrap
+        .runtimes
+        .iter()
+        .find(|runtime| runtime.runtime_kind == "node")
+        .expect("node status");
+    assert_eq!(node.side_effects, "none");
+    assert!(node.latest_bootstrap_reason_code.as_deref().is_some());
+    assert!(!format!("{after_bootstrap:?}").contains("sk-m4-provider-fixture"));
+
+    shutdown_tx.send(()).ok();
+    server_task.await??;
+    std::env::remove_var("ZEN_AGENT_TEST_M4_PROVIDER_KEY");
     Ok(())
 }
 

@@ -61,6 +61,10 @@ pub(crate) enum Command {
     ProviderCheck {
         profile_name: Option<String>,
     },
+    Runtime {
+        #[command(subcommand)]
+        command: RuntimeCommand,
+    },
     ExternalSourceTrust,
     Readiness {
         #[arg(long = "session")]
@@ -204,6 +208,20 @@ pub(crate) enum McpCommand {
     },
     Check {
         server_id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RuntimeCommand {
+    List,
+    Bootstrap {
+        runtime_kind: String,
+        #[arg(long = "download-source")]
+        download_source: String,
+        #[arg(long)]
+        checksum: String,
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
     },
 }
 
@@ -2096,6 +2114,32 @@ async fn run_cli(cli: Cli) -> Result<()> {
                 zen_agent_cli::run_provider_check_command(endpoint, profile_name).await?
             );
         }
+        Command::Runtime { command } => match command {
+            RuntimeCommand::List => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_runtime_list_command(endpoint).await?
+                );
+            }
+            RuntimeCommand::Bootstrap {
+                runtime_kind,
+                download_source,
+                checksum,
+                cache_dir,
+            } => {
+                print!(
+                    "{}",
+                    zen_agent_cli::run_runtime_bootstrap_command(
+                        endpoint,
+                        runtime_kind,
+                        download_source,
+                        checksum,
+                        cache_dir,
+                    )
+                    .await?
+                );
+            }
+        },
         Command::ExternalSourceTrust => {
             print!(
                 "{}",

@@ -2,6 +2,7 @@ use crate::config::{
     ResolvedChatModelConfig, ResolvedModelEntry, ResolvedProviderStatus, ResolvedServiceConfig,
 };
 use anyhow::Result;
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::time::Duration as StdDuration;
@@ -133,12 +134,12 @@ use zen_agent_proto::control::{
     ListExtensionsRequest, ListExternalSourceTrustPoliciesReply,
     ListExternalSourceTrustPoliciesRequest, ListFollowUpsReply, ListFollowUpsRequest,
     ListGoalMemoryLinksReply, ListGoalMemoryLinksRequest, ListLearningIntentsReply,
-    ListLearningIntentsRequest, ListMcpServersReply, ListMcpServersRequest,
-    ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply, ListModelsRequest,
-    ListProfileFactsReply, ListProfileFactsRequest, ListProviderProfilesReply,
-    ListProviderProfilesRequest, ListRememberedApprovalsReply, ListRememberedApprovalsRequest,
-    ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
+    ListLearningIntentsRequest, ListManagedRuntimesReply, ListManagedRuntimesRequest,
+    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
+    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProfileFactsRequest,
+    ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
+    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest,
+    ListRemoteRegistriesReply, ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
     ListRemoteRegistryStagedProposalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
@@ -146,12 +147,13 @@ use zen_agent_proto::control::{
     ListStewardshipGoalsRequest, ListTaskGraphsReply, ListTaskGraphsRequest, ListTasksReply,
     ListTasksRequest, ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest,
     ListWatchTriggersReply, ListWatchTriggersRequest, LocalEcosystemSnapshot,
-    ManualResumeFollowUpReply, ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot,
-    McpRuntimeDiagnosticsSnapshot, McpServerCheckEvidence, McpServerDiagnosticsSnapshot,
-    McpServerOperatorSnapshot, McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot,
-    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
-    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
-    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpReply,
+    ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
+    McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
+    McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
+    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
+    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
+    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderRouteSummary, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
@@ -323,6 +325,7 @@ pub struct ControlPlaneGrpc {
     compatibility: CompatibilityAppService<StaticCompatibilityCatalog>,
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
+    latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -536,6 +539,7 @@ impl ControlPlaneGrpc {
             compatibility: CompatibilityAppService::new(StaticCompatibilityCatalog::for_p5_m4()),
             provider_state,
             provider_profiles,
+            latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
         })
     }
 
@@ -581,6 +585,84 @@ impl ControlPlaneGrpc {
             latest_check.as_ref(),
         ))
     }
+
+    async fn bootstrap_managed_runtime_reply(
+        &self,
+        request: BootstrapManagedRuntimeRequest,
+    ) -> Result<BootstrapManagedRuntimeReply, tonic::Status> {
+        let kind = parse_managed_runtime_kind(&request.runtime_kind).map_err(internal_error)?;
+        let mut config = ManagedRuntimeConfig::default();
+        config.prefer_system = false;
+        config.auto_download_fallback = true;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+
+        match kind {
+            ManagedRuntimeKind::Node => {
+                config.node.download_source = optional_non_empty(request.download_source);
+                config.node.checksum = optional_non_empty(request.checksum);
+            }
+            ManagedRuntimeKind::Python => {
+                config.python.download_source = optional_non_empty(request.download_source);
+                config.python.checksum = optional_non_empty(request.checksum);
+            }
+        }
+
+        let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
+            &LocalRuntimeBootstrapper::new(),
+            &LocalRuntimeResolver::new(),
+            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput { kind, config },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        self.latest_runtime_bootstrap
+            .write()
+            .map_err(|_| internal_error(anyhow::anyhow!("runtime bootstrap lock poisoned")))?
+            .insert(kind.as_str().to_owned(), output.bootstrap.clone());
+
+        Ok(BootstrapManagedRuntimeReply {
+            evidence_json: managed_runtime_bootstrap_evidence_json(&output.bootstrap)
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?,
+            resolved_evidence_json: output
+                .resolved
+                .map(|resolved| managed_runtime_resolution_evidence_json(&resolved))
+                .transpose()
+                .map_err(|error| internal_error(anyhow::Error::from(error)))?
+                .unwrap_or_default(),
+        })
+    }
+
+    async fn list_managed_runtime_statuses_reply(
+        &self,
+        request: ListManagedRuntimesRequest,
+    ) -> Result<ListManagedRuntimesReply, tonic::Status> {
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+        let latest_bootstrap = self
+            .latest_runtime_bootstrap
+            .read()
+            .map_err(|_| internal_error(anyhow::anyhow!("runtime bootstrap lock poisoned")))?
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let statuses = zen_agent_app::list_managed_runtime_statuses(
+            &LocalRuntimeResolver::new(),
+            zen_agent_app::ManagedRuntimeStatusInput {
+                config,
+                latest_bootstrap,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+
+        Ok(ListManagedRuntimesReply {
+            runtimes: statuses
+                .into_iter()
+                .map(map_managed_runtime_status_snapshot)
+                .collect(),
+        })
+    }
 }
 
 #[tonic::async_trait]
@@ -610,6 +692,26 @@ impl RuntimeControl for ControlPlaneGrpc {
             protocol_version: version.protocol_version,
             phase: version.phase,
         }))
+    }
+
+    async fn list_managed_runtimes(
+        &self,
+        request: tonic::Request<ListManagedRuntimesRequest>,
+    ) -> Result<tonic::Response<ListManagedRuntimesReply>, tonic::Status> {
+        Ok(tonic::Response::new(
+            self.list_managed_runtime_statuses_reply(request.into_inner())
+                .await?,
+        ))
+    }
+
+    async fn bootstrap_managed_runtime(
+        &self,
+        request: tonic::Request<BootstrapManagedRuntimeRequest>,
+    ) -> Result<tonic::Response<BootstrapManagedRuntimeReply>, tonic::Status> {
+        Ok(tonic::Response::new(
+            self.bootstrap_managed_runtime_reply(request.into_inner())
+                .await?,
+        ))
     }
 }
 
@@ -3750,42 +3852,10 @@ impl DiagnosticsControl for ControlPlaneGrpc {
         &self,
         request: tonic::Request<BootstrapManagedRuntimeRequest>,
     ) -> Result<tonic::Response<BootstrapManagedRuntimeReply>, tonic::Status> {
-        let request = request.into_inner();
-        let kind = parse_managed_runtime_kind(&request.runtime_kind).map_err(internal_error)?;
-        let mut config = ManagedRuntimeConfig::default();
-        config.prefer_system = false;
-        config.auto_download_fallback = true;
-        config.cache_dir = optional_non_empty(request.cache_dir);
-
-        match kind {
-            ManagedRuntimeKind::Node => {
-                config.node.download_source = optional_non_empty(request.download_source);
-                config.node.checksum = optional_non_empty(request.checksum);
-            }
-            ManagedRuntimeKind::Python => {
-                config.python.download_source = optional_non_empty(request.download_source);
-                config.python.checksum = optional_non_empty(request.checksum);
-            }
-        }
-
-        let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
-            &LocalRuntimeBootstrapper::new(),
-            &LocalRuntimeResolver::new(),
-            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput { kind, config },
-        )
-        .await
-        .map_err(internal_error)?;
-
-        Ok(tonic::Response::new(BootstrapManagedRuntimeReply {
-            evidence_json: managed_runtime_bootstrap_evidence_json(&output.bootstrap)
-                .map_err(|error| internal_error(anyhow::Error::from(error)))?,
-            resolved_evidence_json: output
-                .resolved
-                .map(|resolved| managed_runtime_resolution_evidence_json(&resolved))
-                .transpose()
-                .map_err(|error| internal_error(anyhow::Error::from(error)))?
-                .unwrap_or_default(),
-        }))
+        Ok(tonic::Response::new(
+            self.bootstrap_managed_runtime_reply(request.into_inner())
+                .await?,
+        ))
     }
 
     async fn get_session_diagnostics(
@@ -4954,6 +5024,42 @@ fn managed_runtime_resolution_evidence_json(
         "operator_hint": evidence.operator_hint,
         "side_effects": evidence.side_effects.as_str(),
     }))
+}
+
+fn map_managed_runtime_status_snapshot(
+    snapshot: zen_agent_app::ManagedRuntimeStatusSnapshot,
+) -> ProtoManagedRuntimeStatusSnapshot {
+    let latest = snapshot.latest_bootstrap;
+    ProtoManagedRuntimeStatusSnapshot {
+        runtime_kind: snapshot.runtime_kind,
+        enabled: snapshot.enabled,
+        required_version: snapshot.required_version,
+        resolution_state: snapshot.resolution_state,
+        resolution_source: snapshot.resolution_source,
+        reason_code: snapshot.reason_code,
+        resolved_version: snapshot.resolved_version,
+        path_label: snapshot.path_label,
+        cache_key: snapshot.cache_key,
+        checksum_state: snapshot.checksum_state,
+        download_source_label: snapshot.download_source_label,
+        operator_hint: snapshot.operator_hint,
+        side_effects: snapshot.side_effects,
+        latest_bootstrap_state: latest.as_ref().map(|bootstrap| bootstrap.state.clone()),
+        latest_bootstrap_reason_code: latest
+            .as_ref()
+            .map(|bootstrap| bootstrap.reason_code.clone()),
+        latest_bootstrap_source: latest.as_ref().map(|bootstrap| bootstrap.source.clone()),
+        latest_bootstrap_cache_key: latest
+            .as_ref()
+            .and_then(|bootstrap| bootstrap.cache_key.clone()),
+        latest_bootstrap_checksum_state: latest
+            .as_ref()
+            .and_then(|bootstrap| bootstrap.checksum_state.clone()),
+        latest_bootstrap_download_source_label: latest
+            .as_ref()
+            .and_then(|bootstrap| bootstrap.download_source_label.clone()),
+        latest_bootstrap_path_label: latest.and_then(|bootstrap| bootstrap.path_label),
+    }
 }
 
 fn parse_rfc3339(value: &str) -> anyhow::Result<OffsetDateTime> {

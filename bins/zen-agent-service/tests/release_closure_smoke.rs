@@ -2108,6 +2108,113 @@ fn v0_7_7_release_closure_links_provider_runtime_operator_limits_and_rollback() 
     assert!(design.contains("Taiyi Provider Runtime Pilot"));
 }
 
+#[test]
+fn v0_7_8_release_closure_links_managed_runtime_operator_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.7/v0.7.8/2026-06-04-zen-agent-v0.7.8-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.8/2026-06-04-zen-agent-v0.7.8-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.8/2026-06-05-zen-agent-v0.7.8-release-closure.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-04-zen-agent-v0.7.8-m1-runtime-resolver-foundation-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m2-managed-runtime-bootstrap-and-cache-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m3-skill-mcp-runtime-integration-notes.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m4-release-validation-notes.md",
+    );
+
+    assert!(closure.contains("Progressive Managed Runtime Bootstrap"));
+    assert!(closure.contains("Node.js `22.x`"));
+    assert!(closure.contains("Python `3.12.x`"));
+    assert!(closure.contains("side-effect-free readiness"));
+    assert!(closure.contains("auto_download_fallback = false"));
+    assert!(closure.contains("explicit bootstrap workflow"));
+    assert!(closure.contains("checksum"));
+    assert!(closure.contains("managed cache manifest"));
+    assert!(closure.contains("lock"));
+    assert!(closure.contains("staging"));
+    assert!(closure.contains("atomic install"));
+    assert!(closure.contains("runtime-declared skill executable"));
+    assert!(closure.contains("MCP stdio"));
+    assert!(closure.contains("service-owned gRPC/CLI/TUI runtime status"));
+    assert!(closure.contains("no default download"));
+    assert!(closure.contains("no npm/pip/uv/pnpm/yarn"));
+    assert!(closure.contains("no cache prune"));
+    assert!(closure.contains("no Docker"));
+    assert!(closure.contains("no remote marketplace execution"));
+    assert!(closure.contains("disable auto-download"));
+    assert!(closure.contains("manual/system path"));
+    assert!(closure.contains("cargo test -q"));
+    assert!(closure.contains(
+        "docs/operations/2026-06-04-zen-agent-v0.7.8-m1-runtime-resolver-foundation-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m2-managed-runtime-bootstrap-and-cache-notes.md"
+    ));
+    assert!(closure.contains(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m3-skill-mcp-runtime-integration-notes.md"
+    ));
+    assert!(operator.contains("## Inspect Runtime Readiness"));
+    assert!(operator.contains("## List Managed Runtime Status"));
+    assert!(operator.contains("## Configure Manual Runtime Path"));
+    assert!(operator.contains("## Run Explicit Managed Runtime Bootstrap"));
+    assert!(operator.contains("## Verify Managed Cache Hit"));
+    assert!(operator.contains("## Inspect Skill Runtime Evidence"));
+    assert!(operator.contains("## Inspect MCP Runtime Evidence"));
+    assert!(operator.contains("## Interpret Runtime Reason Codes"));
+    assert!(operator.contains("## Roll Back To System Or Manual Runtime"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Confirm Redaction Guarantees"));
+    assert!(limitations.contains("no default runtime download"));
+    assert!(limitations.contains("no package manager mutation"));
+    assert!(limitations.contains("no cache prune"));
+    assert!(limitations.contains("no plugin executable runtime integration"));
+    assert!(limitations.contains("no runtime kinds beyond node/python"));
+    assert!(limitations.contains("no Docker"));
+    assert!(limitations.contains("no remote marketplace"));
+    assert!(limitations.contains("no CLI/TUI local PATH scanning"));
+    assert!(limitations.contains("no CLI/TUI local checksum truth"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("auto_download_fallback"));
+    assert!(rollback.contains("runtime declarations"));
+    assert!(rollback.contains("manual absolute path"));
+    assert!(rollback.contains("command-only skill/MCP behavior"));
+    assert!(rollback.contains("runtime cache manifests"));
+    assert!(rollback.contains("bootstrap evidence"));
+    assert!(rollback.contains("diagnostics"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("tool outcomes"));
+    assert!(rollback.contains("approvals"));
+    assert!(rollback.contains("sandbox"));
+    assert!(rollback.contains("budget"));
+    assert!(rollback.contains("must not delete runtime cache"));
+    assert!(rollback.contains("must not run bootstrap automatically"));
+    assert!(validation.contains("M4 Release Validation"));
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("Workspace Regression"));
+    assert!(milestones.contains(
+        "2026-06-05-zen-agent-v0.7.8-m4-release-closure-operator-surfaces-implementation-plan.md"
+    ));
+    assert!(design.contains("Progressive Managed Runtime Bootstrap"));
+    assert!(m1_notes.contains("side-effect-free"));
+    assert!(m2_notes.contains("explicit managed runtime bootstrap"));
+    assert!(m3_notes.contains("Skill/MCP Runtime Integration"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client

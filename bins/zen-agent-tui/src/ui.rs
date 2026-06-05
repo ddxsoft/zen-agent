@@ -19,13 +19,13 @@ use crate::client::{
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
     DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
-    FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot, MemoryEvidenceSnapshot,
-    ProfileFactSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
-    ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
-    ScheduledAutomationTickResult, SessionDiagnosticsSnapshot, SessionSnapshot,
-    SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
-    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
-    WatchTriggerSnapshot,
+    FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
+    ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
+    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
+    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
+    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2244,6 +2244,72 @@ pub fn render_provider_status_for_test(snapshot: &ProviderStatusSnapshot) -> Str
         .map(|cell| cell.symbol())
         .collect::<Vec<_>>()
         .join("")
+}
+
+pub fn render_managed_runtime_statuses_for_test(
+    snapshots: &[ManagedRuntimeStatusSnapshot],
+) -> String {
+    if snapshots.is_empty() {
+        return "Managed runtimes: none\n".to_owned();
+    }
+    snapshots
+        .iter()
+        .map(|runtime| {
+            let latest_bootstrap = match (
+                runtime.latest_bootstrap_state.as_deref(),
+                runtime.latest_bootstrap_reason_code.as_deref(),
+                runtime.latest_bootstrap_source.as_deref(),
+            ) {
+                (None, None, None) => "none".to_owned(),
+                (state, reason, source) => format!(
+                    "state:{} reason:{} source:{} cache:{} checksum:{} source_label:{} path_label:{}",
+                    state.unwrap_or(""),
+                    reason.unwrap_or(""),
+                    source.unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_cache_key
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_checksum_state
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_download_source_label
+                        .as_deref()
+                        .unwrap_or(""),
+                    runtime
+                        .latest_bootstrap_path_label
+                        .as_deref()
+                        .unwrap_or(""),
+                ),
+            };
+            format!(
+                concat!(
+                    "runtime {kind} enabled={enabled} required={required} state={state} ",
+                    "source={source} reason={reason} resolved={resolved} path_label={path_label} ",
+                    "cache={cache} checksum={checksum} source_label={source_label} ",
+                    "side_effects={side_effects} latest_bootstrap={latest_bootstrap} hint={hint}"
+                ),
+                kind = runtime.runtime_kind,
+                enabled = runtime.enabled,
+                required = runtime.required_version,
+                state = runtime.resolution_state,
+                source = runtime.resolution_source,
+                reason = runtime.reason_code,
+                resolved = runtime.resolved_version.as_deref().unwrap_or(""),
+                path_label = runtime.path_label.as_deref().unwrap_or(""),
+                cache = runtime.cache_key.as_deref().unwrap_or(""),
+                checksum = runtime.checksum_state.as_deref().unwrap_or(""),
+                source_label = runtime.download_source_label.as_deref().unwrap_or(""),
+                side_effects = runtime.side_effects,
+                latest_bootstrap = latest_bootstrap,
+                hint = runtime.operator_hint.as_deref().unwrap_or(""),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
 }
 
 pub fn render_provider_profiles_for_test(

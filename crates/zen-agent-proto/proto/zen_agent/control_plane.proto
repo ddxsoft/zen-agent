@@ -2028,6 +2028,37 @@ message BootstrapManagedRuntimeReply {
   string resolved_evidence_json = 2;
 }
 
+message ListManagedRuntimesRequest {
+  string cache_dir = 1;
+}
+
+message ManagedRuntimeStatusSnapshot {
+  string runtime_kind = 1;
+  bool enabled = 2;
+  string required_version = 3;
+  string resolution_state = 4;
+  string resolution_source = 5;
+  string reason_code = 6;
+  optional string resolved_version = 7;
+  optional string path_label = 8;
+  optional string cache_key = 9;
+  optional string checksum_state = 10;
+  optional string download_source_label = 11;
+  optional string operator_hint = 12;
+  string side_effects = 13;
+  optional string latest_bootstrap_state = 14;
+  optional string latest_bootstrap_reason_code = 15;
+  optional string latest_bootstrap_source = 16;
+  optional string latest_bootstrap_cache_key = 17;
+  optional string latest_bootstrap_checksum_state = 18;
+  optional string latest_bootstrap_download_source_label = 19;
+  optional string latest_bootstrap_path_label = 20;
+}
+
+message ListManagedRuntimesReply {
+  repeated ManagedRuntimeStatusSnapshot runtimes = 1;
+}
+
 message ExternalSourceTrustPolicySnapshot {
   string source_kind = 1;
   string source_id = 2;
@@ -2685,6 +2716,8 @@ service HealthControl {
 
 service RuntimeControl {
   rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
+  rpc ListManagedRuntimes(ListManagedRuntimesRequest) returns (ListManagedRuntimesReply);
+  rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
 }
 
 service ExtensionControl {

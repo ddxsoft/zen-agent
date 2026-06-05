@@ -20,7 +20,7 @@ use zen_agent_proto::control::{
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
     AutonomyDecisionSnapshot as ProtoAutonomyDecisionSnapshot,
     AutonomyLevelSnapshot as ProtoAutonomyLevelSnapshot,
-    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot,
+    BackgroundJobSnapshot as ProtoBackgroundJobSnapshot, BootstrapManagedRuntimeRequest,
     BudgetUsageSnapshot as ProtoBudgetUsageSnapshot, CancelChildTaskRequest, CancelFollowUpRequest,
     CancelRecurringTriggerRequest, CancelScheduleIntentRequest, CancelTaskGraphRequest,
     CancelTaskRequest, ChannelBindingDecisionSnapshot as ProtoChannelBindingDecisionSnapshot,
@@ -60,14 +60,15 @@ use zen_agent_proto::control::{
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListCompatibilityRequest,
     ListDelegationScopesRequest, ListExtensionsRequest, ListExternalSourceTrustPoliciesRequest,
     ListFollowUpsRequest, ListGoalMemoryLinksRequest, ListLearningIntentsRequest,
-    ListMcpServersRequest, ListMemoryEvidenceRequest, ListModelsRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest,
-    ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsRequest,
-    ListScheduleIntentsRequest, ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest,
-    ListSkillPackagesRequest, ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest,
-    ListTaskGraphsRequest, ListTasksRequest, ListUpcomingSchedulesRequest,
-    ListWatchTriggersRequest, LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
-    ManualResumeFollowUpRequest,
+    ListManagedRuntimesRequest, ListMcpServersRequest, ListMemoryEvidenceRequest,
+    ListModelsRequest, ListProfileFactsRequest, ListProviderProfilesRequest,
+    ListRememberedApprovalsRequest, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListScheduleIntentsRequest,
+    ListScheduledAutomationRunsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
+    ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTaskGraphsRequest,
+    ListTasksRequest, ListUpcomingSchedulesRequest, ListWatchTriggersRequest,
+    LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot, ManualResumeFollowUpRequest,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence as ProtoMcpServerCheckEvidence,
@@ -132,6 +133,30 @@ pub struct ControlPlaneStatusSnapshot {
     pub phase: String,
     pub session_store_ready: bool,
     pub supported_rpcs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedRuntimeStatusSnapshot {
+    pub runtime_kind: String,
+    pub enabled: bool,
+    pub required_version: String,
+    pub resolution_state: String,
+    pub resolution_source: String,
+    pub reason_code: String,
+    pub resolved_version: Option<String>,
+    pub path_label: Option<String>,
+    pub cache_key: Option<String>,
+    pub checksum_state: Option<String>,
+    pub download_source_label: Option<String>,
+    pub operator_hint: Option<String>,
+    pub side_effects: String,
+    pub latest_bootstrap_state: Option<String>,
+    pub latest_bootstrap_reason_code: Option<String>,
+    pub latest_bootstrap_source: Option<String>,
+    pub latest_bootstrap_cache_key: Option<String>,
+    pub latest_bootstrap_checksum_state: Option<String>,
+    pub latest_bootstrap_download_source_label: Option<String>,
+    pub latest_bootstrap_path_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1938,6 +1963,43 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
         session_store_ready: session.session_store_ready,
         supported_rpcs: session.supported_rpcs,
     })
+}
+
+pub async fn fetch_managed_runtime_statuses(
+    endpoint: String,
+) -> Result<Vec<ManagedRuntimeStatusSnapshot>> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .list_managed_runtimes(ListManagedRuntimesRequest {
+            cache_dir: String::new(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .runtimes
+        .into_iter()
+        .map(map_managed_runtime_status_snapshot)
+        .collect())
+}
+
+pub async fn bootstrap_managed_runtime(
+    endpoint: String,
+    runtime_kind: String,
+    download_source: String,
+    checksum: String,
+    cache_dir: Option<String>,
+) -> Result<(String, String)> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .bootstrap_managed_runtime(BootstrapManagedRuntimeRequest {
+            runtime_kind,
+            download_source,
+            checksum,
+            cache_dir: cache_dir.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    Ok((reply.evidence_json, reply.resolved_evidence_json))
 }
 
 pub async fn start_session(endpoint: String) -> Result<SessionSnapshot> {
@@ -5231,6 +5293,33 @@ fn map_ecosystem_tool_snapshot(tool: ProtoEcosystemToolSnapshot) -> EcosystemToo
         requires_approval: tool.requires_approval,
         required_sandbox_capabilities: tool.required_sandbox_capabilities,
         next_actions: tool.next_actions,
+    }
+}
+
+fn map_managed_runtime_status_snapshot(
+    snapshot: ProtoManagedRuntimeStatusSnapshot,
+) -> ManagedRuntimeStatusSnapshot {
+    ManagedRuntimeStatusSnapshot {
+        runtime_kind: snapshot.runtime_kind,
+        enabled: snapshot.enabled,
+        required_version: snapshot.required_version,
+        resolution_state: snapshot.resolution_state,
+        resolution_source: snapshot.resolution_source,
+        reason_code: snapshot.reason_code,
+        resolved_version: snapshot.resolved_version,
+        path_label: snapshot.path_label,
+        cache_key: snapshot.cache_key,
+        checksum_state: snapshot.checksum_state,
+        download_source_label: snapshot.download_source_label,
+        operator_hint: snapshot.operator_hint,
+        side_effects: snapshot.side_effects,
+        latest_bootstrap_state: snapshot.latest_bootstrap_state,
+        latest_bootstrap_reason_code: snapshot.latest_bootstrap_reason_code,
+        latest_bootstrap_source: snapshot.latest_bootstrap_source,
+        latest_bootstrap_cache_key: snapshot.latest_bootstrap_cache_key,
+        latest_bootstrap_checksum_state: snapshot.latest_bootstrap_checksum_state,
+        latest_bootstrap_download_source_label: snapshot.latest_bootstrap_download_source_label,
+        latest_bootstrap_path_label: snapshot.latest_bootstrap_path_label,
     }
 }
 

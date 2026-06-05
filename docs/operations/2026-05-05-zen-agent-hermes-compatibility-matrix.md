@@ -89,5 +89,7 @@
 - `v0.7.5` does not support no channel expansion, no multi-provider expansion, no OAuth, no streaming runtime, no vision/image/audio/computer use, no CLI/TUI local provider calls, and no automatic rollback execution.
 - `v0.7.6` adds Feishu channel production pilot with service-owned channel truth, credential ref-only Feishu configuration, side-effect-free readiness, explicit operator-triggered transport check, callback verification/decryption/dedupe, binding review before auto-response, outbound text delivery with persisted evidence, and gRPC/CLI/TUI thin-client posture. no Hermes/OpenHands parity is claimed.
 - `v0.7.6` does not support no multi-channel expansion, no OAuth, no rich media/card/file/image/voice/video, no long-connection receiver, no provider streaming runtime, no CLI/TUI local Feishu calls, and no automatic rollback execution.
+- `v0.7.8` adds Progressive Managed Runtime Bootstrap with service-owned Node/Python runtime resolution, explicit managed runtime bootstrap, managed cache evidence, opt-in skill/MCP runtime declarations, and gRPC/CLI/TUI runtime status surfaces. no Hermes/OpenHands parity is claimed.
+- `v0.7.8` does not support no package-manager install, no default download, no cache prune, no plugin executable runtime integration, no Docker sandbox, no remote marketplace execution, no additional runtime kinds, no CLI/TUI local PATH scanning, or no CLI/TUI local checksum truth.
 - No Hermes parity claim is made for `v0.6.1`.
 - 允许进入 `v0.3` 发布回归的兼容项仅限显式、可审计、已文档化的条目

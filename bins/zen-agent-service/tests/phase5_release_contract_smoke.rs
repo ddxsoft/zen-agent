@@ -1166,3 +1166,52 @@ fn v0_7_6_m4_docs_freeze_feishu_channel_operator_limits_rollback_and_matrix() {
     assert!(rollback.contains("## Preserve During Rollback"));
     assert!(validation.contains("## Serialized Workspace Validation"));
 }
+
+#[test]
+fn v0_7_8_m4_docs_freeze_managed_runtime_operator_limits_rollback_and_matrix() {
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.8/2026-06-04-zen-agent-v0.7.8-development-milestones.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.8/2026-06-05-zen-agent-v0.7.8-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-05-zen-agent-v0.7.8-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-05-zen-agent-v0.7.8-m4-release-validation-notes.md",
+    );
+    let hermes =
+        read_workspace_file("docs/operations/2026-05-05-zen-agent-hermes-compatibility-matrix.md");
+
+    assert!(milestones.contains("M4：Release Closure And Operator Surfaces"));
+    assert!(milestones.contains(
+        "2026-06-05-zen-agent-v0.7.8-m4-release-closure-operator-surfaces-implementation-plan.md"
+    ));
+    assert!(
+        matrix.contains("| `v0.7.8` | release closure for Progressive Managed Runtime Bootstrap")
+    );
+    assert!(matrix.contains("`V0.7.8-M1`"));
+    assert!(matrix.contains("`V0.7.8-M2`"));
+    assert!(matrix.contains("`V0.7.8-M3`"));
+    assert!(matrix.contains("`V0.7.8-M4`"));
+    assert!(hermes.contains("Progressive Managed Runtime Bootstrap"));
+    assert!(hermes.contains("service-owned Node/Python runtime resolution"));
+    assert!(hermes.contains("no Hermes/OpenHands parity"));
+    assert!(hermes.contains("no package-manager install"));
+    assert!(hermes.contains("no CLI/TUI local PATH scanning"));
+    assert!(closure.contains("Progressive Managed Runtime Bootstrap"));
+    assert!(closure.contains("service-owned gRPC/CLI/TUI runtime status"));
+    assert!(operator.contains("## List Managed Runtime Status"));
+    assert!(operator.contains("## Run Explicit Managed Runtime Bootstrap"));
+    assert!(limitations.contains("no default runtime download"));
+    assert!(limitations.contains("no package manager mutation"));
+    assert!(limitations.contains("no CLI/TUI local checksum truth"));
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("must not run bootstrap automatically"));
+    assert!(validation.contains("M4 Release Validation"));
+}

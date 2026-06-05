@@ -19,8 +19,10 @@ use zen_agent_domain::{
     FeishuCallbackEvidence, FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence,
     FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
     FeishuChannelReasonCode, HookActionKind, HookDefinition, HookDryRunMode, HookId,
-    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ModelMessage,
-    SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
+    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, ModelMessage, RuntimeBootstrapEvidence,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
     SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
     ToolPermissionLevel, TrustApprovalRequirement,
 };
@@ -30,7 +32,8 @@ use zen_agent_ports::{
     FeishuCallbackVerificationRequest, FeishuCallbackVerificationResult,
     FeishuCallbackVerifierPort, HookAuditEventQuery, HookEligibilityRequest,
     HookLifecycleObservationRequest, HookLifecycleObservationSnapshot, HookLifecycleObserverPort,
-    HookRegistryPort, SessionStorePort, StewardshipStorePort,
+    HookRegistryPort, RuntimeResolveRequest, RuntimeResolverPort, SessionStorePort,
+    StewardshipStorePort,
 };
 
 use zen_agent_app::{
@@ -65,6 +68,112 @@ fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<(
     assert_eq!(first_check.state, "ready");
     assert_eq!(first_check.reason_code, "readiness.foundation.ready");
     Ok(())
+}
+
+#[tokio::test]
+async fn managed_runtime_status_lists_node_python_without_bootstrap_side_effects() -> Result<()> {
+    let resolver = ManagedRuntimeStatusResolverForTest {
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    let latest_bootstrap = RuntimeBootstrapEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        state: RuntimeResolutionState::Ready,
+        source: RuntimeResolutionSource::ManagedCache,
+        cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        download_source_label: Some("fixture://node/v22.11.0".to_owned()),
+        path_label: Some("managed-cache".to_owned()),
+        reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+        operator_hint: None,
+        side_effects: RuntimeSideEffectMode::Download,
+    };
+
+    let statuses = zen_agent_app::list_managed_runtime_statuses(
+        &resolver,
+        zen_agent_app::ManagedRuntimeStatusInput {
+            config: ManagedRuntimeConfig::default(),
+            latest_bootstrap: vec![latest_bootstrap],
+        },
+    )
+    .await?;
+
+    assert_eq!(resolver.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(statuses.len(), 2);
+    let node = statuses
+        .iter()
+        .find(|status| status.runtime_kind == "node")
+        .expect("node status");
+    assert_eq!(node.required_version, "22.x");
+    assert_eq!(node.resolution_state, "ready");
+    assert_eq!(node.resolution_source, "managed_cache");
+    assert_eq!(node.reason_code, "runtime.ready");
+    assert_eq!(node.side_effects, "none");
+    assert_eq!(
+        node.latest_bootstrap
+            .as_ref()
+            .expect("latest bootstrap")
+            .reason_code,
+        "runtime.ready"
+    );
+    let python = statuses
+        .iter()
+        .find(|status| status.runtime_kind == "python")
+        .expect("python status");
+    assert_eq!(python.required_version, "3.12.x");
+    assert_eq!(python.resolution_state, "setup_needed");
+    assert_eq!(python.reason_code, "runtime.setup_needed");
+    assert_eq!(python.side_effects, "none");
+    assert!(python.latest_bootstrap.is_none());
+    assert!(!format!("{statuses:?}").contains("C:\\Users"));
+    assert!(!format!("{statuses:?}").contains("/home/"));
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct ManagedRuntimeStatusResolverForTest {
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl RuntimeResolverPort for ManagedRuntimeStatusResolverForTest {
+    async fn resolve_runtime(
+        &self,
+        request: RuntimeResolveRequest,
+    ) -> anyhow::Result<RuntimeResolutionEvidence> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(match request.kind {
+            ManagedRuntimeKind::Node => RuntimeResolutionEvidence {
+                runtime_kind: ManagedRuntimeKind::Node,
+                required_version: request.config.node.required_version.as_str().to_owned(),
+                resolved_version: Some("v22.11.0".to_owned()),
+                source: RuntimeResolutionSource::ManagedCache,
+                state: RuntimeResolutionState::Ready,
+                path_label: Some("managed-cache".to_owned()),
+                cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+                checksum_state: Some("verified".to_owned()),
+                download_source_label: Some("fixture://node/v22.11.0".to_owned()),
+                reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+                operator_hint: None,
+                side_effects: RuntimeSideEffectMode::None,
+            },
+            ManagedRuntimeKind::Python => RuntimeResolutionEvidence {
+                runtime_kind: ManagedRuntimeKind::Python,
+                required_version: request.config.python.required_version.as_str().to_owned(),
+                resolved_version: None,
+                source: RuntimeResolutionSource::Unresolved,
+                state: RuntimeResolutionState::SetupNeeded,
+                path_label: None,
+                cache_key: None,
+                checksum_state: Some("not_checked".to_owned()),
+                download_source_label: None,
+                reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+                operator_hint: Some("Configure a valid runtime path.".to_owned()),
+                side_effects: RuntimeSideEffectMode::None,
+            },
+        })
+    }
 }
 
 #[tokio::test]

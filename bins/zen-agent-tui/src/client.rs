@@ -45,12 +45,13 @@ use zen_agent_proto::control::{
     ListChannelDeliveryAttemptsRequest, ListChannelIngressDiagnosticsRequest,
     ListChannelThreadBindingsRequest, ListChannelsRequest, ListDelegationScopesRequest,
     ListExternalSourceTrustPoliciesRequest, ListFollowUpsRequest, ListGoalMemoryLinksRequest,
-    ListLearningIntentsRequest, ListMemoryEvidenceRequest, ListProfileFactsRequest,
-    ListProviderProfilesRequest, ListRemoteRegistriesRequest,
+    ListLearningIntentsRequest, ListManagedRuntimesRequest, ListMemoryEvidenceRequest,
+    ListProfileFactsRequest, ListProviderProfilesRequest, ListRemoteRegistriesRequest,
     ListRemoteRegistryStagedProposalsRequest, ListSkillCandidatesRequest, ListSkillPackagesRequest,
     ListSkillRegistryEntriesRequest, ListStewardshipGoalsRequest, ListTaskGraphsRequest,
     ListTasksRequest, ListUpcomingSchedulesRequest, ListWatchTriggersRequest,
     LocalEcosystemSnapshot as ProtoLocalEcosystemSnapshot,
+    ManagedRuntimeStatusSnapshot as ProtoManagedRuntimeStatusSnapshot,
     McpResourceReadOutcomeSnapshot as ProtoMcpResourceReadOutcomeSnapshot,
     McpRuntimeDiagnosticsSnapshot as ProtoMcpRuntimeDiagnosticsSnapshot,
     McpServerDiagnosticsSnapshot as ProtoMcpServerDiagnosticsSnapshot,
@@ -95,6 +96,30 @@ pub struct ControlPlaneStatusSnapshot {
     pub skill_packages: Vec<SkillPackageSummarySnapshot>,
     pub remote_registries: Vec<RemoteRegistrySourceOperatorSnapshot>,
     pub remote_staged_proposals: Vec<RemoteRegistryStagedProposalSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedRuntimeStatusSnapshot {
+    pub runtime_kind: String,
+    pub enabled: bool,
+    pub required_version: String,
+    pub resolution_state: String,
+    pub resolution_source: String,
+    pub reason_code: String,
+    pub resolved_version: Option<String>,
+    pub path_label: Option<String>,
+    pub cache_key: Option<String>,
+    pub checksum_state: Option<String>,
+    pub download_source_label: Option<String>,
+    pub operator_hint: Option<String>,
+    pub side_effects: String,
+    pub latest_bootstrap_state: Option<String>,
+    pub latest_bootstrap_reason_code: Option<String>,
+    pub latest_bootstrap_source: Option<String>,
+    pub latest_bootstrap_cache_key: Option<String>,
+    pub latest_bootstrap_checksum_state: Option<String>,
+    pub latest_bootstrap_download_source_label: Option<String>,
+    pub latest_bootstrap_path_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1477,6 +1502,23 @@ pub async fn fetch_status_snapshot(endpoint: String) -> Result<ControlPlaneStatu
     })
 }
 
+pub async fn fetch_managed_runtime_statuses(
+    endpoint: String,
+) -> Result<Vec<ManagedRuntimeStatusSnapshot>> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .list_managed_runtimes(ListManagedRuntimesRequest {
+            cache_dir: String::new(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .runtimes
+        .into_iter()
+        .map(map_managed_runtime_status_snapshot)
+        .collect())
+}
+
 pub async fn fetch_session_transcript(
     endpoint: String,
     session_id: String,
@@ -2753,6 +2795,33 @@ fn map_tool_call_snapshot(call: ProtoToolCallSnapshot) -> ToolCallSnapshot {
         tool_name: call.tool_name,
         lifecycle_state: call.lifecycle_state,
         output_json: call.output_json,
+    }
+}
+
+fn map_managed_runtime_status_snapshot(
+    snapshot: ProtoManagedRuntimeStatusSnapshot,
+) -> ManagedRuntimeStatusSnapshot {
+    ManagedRuntimeStatusSnapshot {
+        runtime_kind: snapshot.runtime_kind,
+        enabled: snapshot.enabled,
+        required_version: snapshot.required_version,
+        resolution_state: snapshot.resolution_state,
+        resolution_source: snapshot.resolution_source,
+        reason_code: snapshot.reason_code,
+        resolved_version: snapshot.resolved_version,
+        path_label: snapshot.path_label,
+        cache_key: snapshot.cache_key,
+        checksum_state: snapshot.checksum_state,
+        download_source_label: snapshot.download_source_label,
+        operator_hint: snapshot.operator_hint,
+        side_effects: snapshot.side_effects,
+        latest_bootstrap_state: snapshot.latest_bootstrap_state,
+        latest_bootstrap_reason_code: snapshot.latest_bootstrap_reason_code,
+        latest_bootstrap_source: snapshot.latest_bootstrap_source,
+        latest_bootstrap_cache_key: snapshot.latest_bootstrap_cache_key,
+        latest_bootstrap_checksum_state: snapshot.latest_bootstrap_checksum_state,
+        latest_bootstrap_download_source_label: snapshot.latest_bootstrap_download_source_label,
+        latest_bootstrap_path_label: snapshot.latest_bootstrap_path_label,
     }
 }
 

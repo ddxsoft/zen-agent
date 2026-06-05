@@ -29,36 +29,37 @@ use zen_agent_proto::control::{
     InterruptSessionRequest, LearningIntentRouteResultSnapshot, LearningIntentSnapshot,
     LearningIntentSourceSnapshot, ListExtensionsReply, ListExtensionsRequest,
     ListExternalSourceTrustPoliciesReply, ListLearningIntentsReply, ListLearningIntentsRequest,
-    ListMcpServersReply, ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest,
-    ListModelsReply, ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
+    ListManagedRuntimesReply, ListManagedRuntimesRequest, ListMcpServersReply,
+    ListMcpServersRequest, ListMemoryEvidenceReply, ListMemoryEvidenceRequest, ListModelsReply,
+    ListModelsRequest, ListProfileFactsReply, ListProviderProfilesReply,
     ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest, ListRemoteRegistriesReply,
     ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
     ListRemoteRegistryStagedProposalsRequest, ListScheduledAutomationRunsReply,
     ListScheduledAutomationRunsRequest, ListSkillCandidatesReply, ListSkillCandidatesRequest,
     ListSkillPackagesReply, ListSkillPackagesRequest, ListTaskGraphsRequest, ListTasksReply,
-    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, McpServerCheckEvidence,
-    McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot,
-    ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot, ProviderStatusSnapshot,
-    ReadinessCheckSnapshot, ReadinessSnapshot, ReadinessSummarySnapshot, RejectScheduleIntentReply,
-    RejectScheduleIntentRequest, RemoteCatalogEntryOperatorSnapshot,
-    RemoteRegistryInstallReviewSnapshot, RemoteRegistryReviewReply,
-    RemoteRegistrySourceOperatorSnapshot, RemoteRegistryStagedProposalSnapshot,
-    RespondApprovalReply, ResumeParentFromTaskGraphRequest, ResumeSessionReply,
-    ResumeSessionRequest, ReviewDelegatedTaskPlanRequest, ReviewLearningIntentReply,
-    ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply, ReviewRemoteCatalogEntryRequest,
-    ReviewSkillCandidateReply, ReviewSkillCandidateRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot,
-    SetExecutableSourceLifecycleReply, SetExecutableSourceLifecycleRequest,
-    SetMcpServerEnabledReply, SetMcpServerEnabledRequest, SetSkillPackageStateReply,
-    SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnostics,
-    SkillCandidateContentBlock, SkillCandidateSnapshot, SkillCandidateSource,
-    SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest, SubmitGatewayPromptReply,
-    SubmitPromptReply, SubmitPromptRequest, SwitchModelReply, SwitchModelRequest,
-    SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot,
-    TaskGraphResumeProjectionSnapshot, TaskSnapshot, ViewSkillPackageFileReply,
-    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
-    WatchTaskEventsReply,
+    ListUpcomingSchedulesReply, ListUpcomingSchedulesRequest, ManagedRuntimeStatusSnapshot,
+    McpServerCheckEvidence, McpServerOperatorSnapshot, MemoryEvidenceChunkSnapshot,
+    MemoryEvidenceProvenanceSnapshot, ModelDescriptor, PreviewScheduleReply,
+    PreviewScheduleRequest, ProfileFactSnapshot, ProviderCheckEvidenceSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, ReadinessCheckSnapshot, ReadinessSnapshot,
+    ReadinessSummarySnapshot, RejectScheduleIntentReply, RejectScheduleIntentRequest,
+    RemoteCatalogEntryOperatorSnapshot, RemoteRegistryInstallReviewSnapshot,
+    RemoteRegistryReviewReply, RemoteRegistrySourceOperatorSnapshot,
+    RemoteRegistryStagedProposalSnapshot, RespondApprovalReply, ResumeParentFromTaskGraphRequest,
+    ResumeSessionReply, ResumeSessionRequest, ReviewDelegatedTaskPlanRequest,
+    ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
+    ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
+    RouteLearningIntentReply, RouteLearningIntentRequest, ScheduleRunPreviewSnapshot,
+    ScheduledAutomationRunSnapshot, SetExecutableSourceLifecycleReply,
+    SetExecutableSourceLifecycleRequest, SetMcpServerEnabledReply, SetMcpServerEnabledRequest,
+    SetSkillPackageStateReply, SetSkillPackageStateRequest, SkillAuthoringDiagnosticIssue,
+    SkillAuthoringDiagnostics, SkillCandidateContentBlock, SkillCandidateSnapshot,
+    SkillCandidateSource, SkillPackageExportSnapshot, SkillPackageSummary, StartSessionRequest,
+    SubmitGatewayPromptReply, SubmitPromptReply, SubmitPromptRequest, SwitchModelReply,
+    SwitchModelRequest, SwitchProviderProfileRequest, TaskGraphChildDiagnosticsSnapshot,
+    TaskGraphDiagnosticsSnapshot, TaskGraphResumeProjectionSnapshot, TaskSnapshot,
+    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
+    WatchSessionEventsRequest, WatchTaskEventsReply,
 };
 
 #[test]
@@ -2001,6 +2002,50 @@ fn proto_exposes_v078_m2_explicit_managed_runtime_bootstrap_contract() {
         .evidence_json
         .contains("\"side_effects\":\"download\""));
     assert!(reply.resolved_evidence_json.contains("\"managed_cache\""));
+}
+
+#[test]
+fn proto_exposes_v078_m4_managed_runtime_status_contract() {
+    let _client = std::any::type_name::<RuntimeControlClient<tonic::transport::Channel>>();
+    let request = ListManagedRuntimesRequest {
+        cache_dir: String::new(),
+    };
+    let node = ManagedRuntimeStatusSnapshot {
+        runtime_kind: "node".to_owned(),
+        enabled: true,
+        required_version: "22.x".to_owned(),
+        resolution_state: "setup_needed".to_owned(),
+        resolution_source: "unresolved".to_owned(),
+        reason_code: "runtime.setup_needed".to_owned(),
+        resolved_version: None,
+        path_label: Some("system:node".to_owned()),
+        cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+        checksum_state: Some("not_checked".to_owned()),
+        download_source_label: None,
+        operator_hint: Some("run explicit managed runtime bootstrap".to_owned()),
+        side_effects: "none".to_owned(),
+        latest_bootstrap_state: Some("checksum_failed".to_owned()),
+        latest_bootstrap_reason_code: Some("runtime.checksum_failed".to_owned()),
+        latest_bootstrap_source: Some("unresolved".to_owned()),
+        latest_bootstrap_cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+        latest_bootstrap_checksum_state: Some("mismatch".to_owned()),
+        latest_bootstrap_download_source_label: Some("fixture://node/v22.11.0".to_owned()),
+        latest_bootstrap_path_label: Some("cache:runtime-node/windows-x64/22.x".to_owned()),
+    };
+    let reply = ListManagedRuntimesReply {
+        runtimes: vec![node.clone()],
+    };
+
+    assert!(request.cache_dir.is_empty());
+    assert_eq!(reply.runtimes[0].runtime_kind, "node");
+    assert_eq!(reply.runtimes[0].required_version, "22.x");
+    assert_eq!(reply.runtimes[0].side_effects, "none");
+    assert_eq!(
+        reply.runtimes[0].latest_bootstrap_reason_code.as_deref(),
+        Some("runtime.checksum_failed")
+    );
+    assert!(!format!("{reply:?}").contains("C:\\Users"));
+    assert!(!format!("{reply:?}").contains("/home/"));
 }
 
 #[test]

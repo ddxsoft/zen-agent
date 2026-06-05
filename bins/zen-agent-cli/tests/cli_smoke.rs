@@ -343,8 +343,82 @@ fn cli_formats_mcp_runtime_evidence_from_service_snapshot_without_path_scan() {
     assert!(!rendered.contains("C:\\Users"));
     assert!(!rendered.contains("/home/"));
     assert!(!client_source.contains("Command::new(\"node\""));
+    assert!(!client_source.contains("Command::new(\"python\""));
+    assert!(!client_source.contains("std::env::var("));
     assert!(!client_source.contains("where.exe"));
     assert!(!client_source.contains("which("));
+}
+
+#[test]
+fn cli_formats_managed_runtime_status_from_service_snapshot_without_path_scan() {
+    let snapshots = vec![
+        zen_agent_cli::client::ManagedRuntimeStatusSnapshot {
+            runtime_kind: "node".to_owned(),
+            enabled: true,
+            required_version: "22.x".to_owned(),
+            resolution_state: "ready".to_owned(),
+            resolution_source: "managed_cache".to_owned(),
+            reason_code: "runtime.ready".to_owned(),
+            resolved_version: Some("v22.11.0".to_owned()),
+            path_label: Some("managed-cache".to_owned()),
+            cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+            checksum_state: Some("verified".to_owned()),
+            download_source_label: Some("fixture://node/v22.11.0".to_owned()),
+            operator_hint: None,
+            side_effects: "none".to_owned(),
+            latest_bootstrap_state: Some("ready".to_owned()),
+            latest_bootstrap_reason_code: Some("runtime.ready".to_owned()),
+            latest_bootstrap_source: Some("managed_cache".to_owned()),
+            latest_bootstrap_cache_key: Some("runtime-node/windows-x64/22.x".to_owned()),
+            latest_bootstrap_checksum_state: Some("verified".to_owned()),
+            latest_bootstrap_download_source_label: Some("fixture://node/v22.11.0".to_owned()),
+            latest_bootstrap_path_label: Some("managed-cache".to_owned()),
+        },
+        zen_agent_cli::client::ManagedRuntimeStatusSnapshot {
+            runtime_kind: "python".to_owned(),
+            enabled: true,
+            required_version: "3.12.x".to_owned(),
+            resolution_state: "setup_needed".to_owned(),
+            resolution_source: "unresolved".to_owned(),
+            reason_code: "runtime.setup_needed".to_owned(),
+            resolved_version: None,
+            path_label: None,
+            cache_key: None,
+            checksum_state: Some("not_checked".to_owned()),
+            download_source_label: None,
+            operator_hint: Some("Configure a valid runtime path.".to_owned()),
+            side_effects: "none".to_owned(),
+            latest_bootstrap_state: None,
+            latest_bootstrap_reason_code: None,
+            latest_bootstrap_source: None,
+            latest_bootstrap_cache_key: None,
+            latest_bootstrap_checksum_state: None,
+            latest_bootstrap_download_source_label: None,
+            latest_bootstrap_path_label: None,
+        },
+    ];
+
+    let rendered = zen_agent_cli::format_managed_runtime_statuses(&snapshots);
+
+    assert!(rendered.contains("runtime node"));
+    assert!(rendered.contains("required=22.x"));
+    assert!(rendered.contains("state=ready"));
+    assert!(rendered.contains("source=managed_cache"));
+    assert!(rendered.contains("reason=runtime.ready"));
+    assert!(rendered.contains("path_label=managed-cache"));
+    assert!(rendered.contains("latest_bootstrap=state:ready"));
+    assert!(rendered.contains("runtime python"));
+    assert!(rendered.contains("required=3.12.x"));
+    assert!(rendered.contains("reason=runtime.setup_needed"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+
+    let client_source = include_str!("../src/client.rs");
+    assert!(!client_source.contains("std::env::var("));
+    assert!(!client_source.contains("which("));
+    assert!(!client_source.contains("where.exe"));
+    assert!(!client_source.contains("Command::new(\"node\""));
+    assert!(!client_source.contains("Command::new(\"python\""));
 }
 
 #[test]
