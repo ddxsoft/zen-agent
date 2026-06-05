@@ -26,8 +26,8 @@ mod profile_store;
 mod provider_check_store;
 mod provider_profile_store;
 mod remote_registry;
-mod runtime_resolver;
 mod runtime_event_store;
+mod runtime_resolver;
 mod sandbox_profile;
 mod session_store;
 mod skill_candidate_store;
@@ -109,8 +109,10 @@ pub use remote_registry::{
     RemoteRegistryRefreshOutcome, RemoteRegistryRefreshRequest, RemoteRegistryRefreshStatus,
     RemoteRegistryReviewQuery, RemoteRegistryReviewStorePort, RemoteRegistryStagedProposalQuery,
 };
-pub use runtime_resolver::{RuntimeResolveRequest, RuntimeResolverPort};
 pub use runtime_event_store::RuntimeEventStorePort;
+pub use runtime_resolver::{
+    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
+};
 pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::SessionStorePort;
 pub use skill_candidate_store::SkillCandidateStorePort;
