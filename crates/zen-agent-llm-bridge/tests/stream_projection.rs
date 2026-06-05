@@ -95,4 +95,3 @@ fn projects_stream_provider_error_without_secret_payload() {
     assert!(!format!("{projection:?}").contains("api_key"));
     assert!(!format!("{projection:?}").contains("Bearer "));
 }
-

@@ -17,14 +17,16 @@ struct MetadataOnlyDriver;
 #[async_trait]
 impl LlmDriver for MetadataOnlyDriver {
     async fn complete(&self, _req: LlmRequest) -> Result<LlmResponse, LlmError> {
-        Err(LlmError::unsupported("metadata test does not call complete"))
+        Err(LlmError::unsupported(
+            "metadata test does not call complete",
+        ))
     }
 }
 
 #[test]
 fn taiyi_chat_model_can_advertise_validated_streaming_support() {
-    let metadata = TaiyiChatModelMetadata::new("openai-compatible", "gpt-4o-mini")
-        .with_streaming(true, None);
+    let metadata =
+        TaiyiChatModelMetadata::new("openai-compatible", "gpt-4o-mini").with_streaming(true, None);
     let model = TaiyiChatModel::from_driver(Arc::new(MetadataOnlyDriver), metadata);
 
     let capability = model.capability_metadata();
