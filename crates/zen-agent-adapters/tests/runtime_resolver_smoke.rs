@@ -21,7 +21,10 @@ async fn disabled_runtime_returns_disabled_without_side_effects() -> Result<()> 
 
     assert_eq!(evidence.source, RuntimeResolutionSource::Disabled);
     assert_eq!(evidence.state, RuntimeResolutionState::Disabled);
-    assert_eq!(evidence.reason_code, ManagedRuntimeReasonCode::RuntimeDisabled);
+    assert_eq!(
+        evidence.reason_code,
+        ManagedRuntimeReasonCode::RuntimeDisabled
+    );
     assert_eq!(evidence.side_effects.as_str(), "none");
     Ok(())
 }
@@ -44,7 +47,10 @@ async fn invalid_manual_path_is_redacted_and_does_not_fall_back() -> Result<()> 
         evidence.reason_code,
         ManagedRuntimeReasonCode::ManualPathInvalid
     );
-    assert_eq!(evidence.path_label.as_deref(), Some("<redacted:absolute-path>"));
+    assert_eq!(
+        evidence.path_label.as_deref(),
+        Some("<redacted:absolute-path>")
+    );
     assert!(!format!("{evidence:?}").contains("secret"));
     Ok(())
 }
@@ -89,7 +95,10 @@ async fn cache_manifest_hit_returns_managed_cache_without_network() -> Result<()
         Some("runtime-node/test-platform/22.x")
     );
     assert_eq!(evidence.checksum_state.as_deref(), Some("manifest_present"));
-    assert_eq!(evidence.download_source_label.as_deref(), Some("local-test"));
+    assert_eq!(
+        evidence.download_source_label.as_deref(),
+        Some("local-test")
+    );
     assert_eq!(evidence.side_effects.as_str(), "none");
     Ok(())
 }
