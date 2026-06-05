@@ -9,6 +9,17 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ChatModelPort, ToolRegistryPort, ToolSpecQuery};
 
+#[test]
+fn openai_compatible_chat_model_is_frozen_as_legacy_complete_adapter() {
+    let source = include_str!("../src/llm/openai_compatible_chat_model.rs");
+
+    assert!(source.contains("retained for explicit rollback compatibility"));
+    assert!(source.contains("async fn complete"));
+    assert!(!source.contains("stream_chat"));
+    assert!(!source.contains("fallback_routes"));
+    assert!(!source.contains("ModelCatalog"));
+}
+
 #[tokio::test]
 async fn openai_compatible_chat_model_maps_request_and_decodes_final_text() -> Result<()> {
     let captured = Arc::new(Mutex::new(Vec::new()));

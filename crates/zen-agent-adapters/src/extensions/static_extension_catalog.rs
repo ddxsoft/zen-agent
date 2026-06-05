@@ -100,6 +100,8 @@ impl StaticExtensionCatalog {
                 command: "echo-plugin".to_owned(),
                 args: vec!["run".to_owned(), "--json".to_owned()],
                 working_dir_ref: Some("plugin_root".to_owned()),
+                runtime_kind: None,
+                script_entrypoint: None,
             },
             input_schema_version: "json_schema.v1".to_owned(),
             output_contract_version: "tool_output.v1".to_owned(),
@@ -117,6 +119,7 @@ impl StaticExtensionCatalog {
             state: ExecutableSourceState::CatalogVisible,
             reason_code: ExecutableSourceReasonCode::CatalogVisible,
             redaction_marker: "[REDACTED:plugin.local.echo]".to_owned(),
+            runtime_resolution: None,
         };
 
         Self {

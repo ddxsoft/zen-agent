@@ -207,5 +207,6 @@ fn map_check_evidence_row(row: sqlx::sqlite::SqliteRow) -> Result<McpServerCheck
         transport_error_category: row.get("transport_error_category"),
         redaction_marker: row.get("redaction_marker"),
         checked_at: row.get("checked_at"),
+        runtime_resolution: None,
     })
 }

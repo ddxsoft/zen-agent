@@ -1,11 +1,17 @@
 use anyhow::Result;
+use async_trait::async_trait;
 use std::path::PathBuf;
+use std::sync::Arc;
 use zen_agent_domain::{
-    RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RemoteCatalogEntryKind,
+    RemoteRegistrySourceConfig, RemoteRegistryTransport, RuntimeResolutionEvidence,
+    RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
     SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity, SkillLinkedFileKind,
     SkillLinkedFileScanState, SkillPackageScanVerdict,
 };
-use zen_agent_ports::{ExtensionCatalogPort, SkillPackageExportRequest};
+use zen_agent_ports::{
+    ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageExportRequest,
+};
 
 #[tokio::test]
 async fn filesystem_skill_catalog_merges_profile_and_workspace_skills() -> Result<()> {
@@ -546,6 +552,197 @@ Main body.
     assert_eq!(tool.required_env_names, vec!["SKILL_ECHO_TOKEN"]);
     assert_eq!(tool.required_config_keys, vec!["skill.echo.mode"]);
     assert_eq!(tool.redaction_marker, "[REDACTED:skill.executable]");
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_skill_executable_manifest_uses_script_entrypoint() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("runtime-executable");
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.runtime-executable
+description: Runtime declared executable.
+version: 1.0.0
+category: automation
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(package_dir.join("bin").join("echo.js"), "console.log('ok')")?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "node-echo",
+                "display_name": "Node Echo",
+                "normalized_tool_name": "skill.runtime.node_echo",
+                "runtime_kind": "node",
+                "script_entrypoint": "bin/echo.js",
+                "args": ["--json"],
+                "permission_level": "execute",
+                "toolset": "local-runtime",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 1000,
+                "default_compaction_rule": "local_executable_summary",
+                "trust_policy_ref": "trust.skill.runtime"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.runtime-executable")
+        .expect("runtime executable source");
+    let tool = &source.tools[0];
+
+    assert_eq!(source.state.as_str(), "catalog_visible");
+    assert_eq!(tool.entrypoint.runtime_kind, Some(ManagedRuntimeKind::Node));
+    assert_eq!(
+        tool.entrypoint.script_entrypoint.as_deref(),
+        Some("bin/echo.js")
+    );
+    assert_eq!(tool.entrypoint.command, "");
+    assert_eq!(tool.entrypoint.args, vec!["--json"]);
+    assert!(tool.runtime_resolution.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_skill_executable_rejects_unsafe_script_entrypoint() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    let package_dir = workspace_dir.join("runtime-invalid");
+    std::fs::create_dir_all(&package_dir)?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        r#"---
+name: skill.runtime-invalid
+description: Invalid runtime executable.
+version: 1.0.0
+category: automation
+---
+
+Main body.
+"#,
+    )?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "node-echo",
+                "display_name": "Node Echo",
+                "normalized_tool_name": "skill.runtime.invalid",
+                "runtime_kind": "node",
+                "script_entrypoint": "../outside.js",
+                "permission_level": "execute",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "default_compaction_rule": "local_executable_summary",
+                "trust_policy_ref": "trust.skill.runtime"
+            }]
+        })
+        .to_string(),
+    )?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir);
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.runtime-invalid")
+        .expect("invalid runtime executable source");
+
+    assert_eq!(source.state.as_str(), "invalid_manifest");
+    assert_eq!(
+        source.reason_code.as_str(),
+        "executable_source.manifest.invalid_shape"
+    );
+    assert!(source.tools.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_skill_executable_readiness_attaches_ready_runtime_evidence() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    write_runtime_executable_fixture(&workspace_dir, "runtime-ready", "skill.runtime-ready")?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir)
+        .with_runtime_resolver(
+            Arc::new(StaticRuntimeResolver {
+                evidence: runtime_evidence(RuntimeResolutionState::Ready),
+            }),
+            ManagedRuntimeConfig::default(),
+        );
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.runtime-ready")
+        .expect("runtime ready source");
+    let tool = &source.tools[0];
+
+    assert_eq!(source.state.as_str(), "catalog_visible");
+    assert_eq!(tool.state.as_str(), "catalog_visible");
+    assert_eq!(
+        tool.runtime_resolution
+            .as_ref()
+            .map(|evidence| evidence.source),
+        Some(RuntimeResolutionSource::ManagedCache)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_skill_executable_readiness_hides_setup_needed_runtime() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile_dir = temp.path().join(".zen-agent").join("skills");
+    let workspace_dir = temp.path().join("skills");
+    write_runtime_executable_fixture(&workspace_dir, "runtime-missing", "skill.runtime-missing")?;
+
+    let catalog = zen_agent_adapters::FilesystemSkillCatalog::new(profile_dir, workspace_dir)
+        .with_runtime_resolver(
+            Arc::new(StaticRuntimeResolver {
+                evidence: runtime_evidence(RuntimeResolutionState::SetupNeeded),
+            }),
+            ManagedRuntimeConfig::default(),
+        );
+    let sources = catalog.list_local_executable_sources().await?;
+    let source = sources
+        .iter()
+        .find(|source| source.source_id == "skill.runtime-missing")
+        .expect("runtime setup-needed source");
+    let tool = &source.tools[0];
+
+    assert_eq!(source.state.as_str(), "setup_needed");
+    assert_eq!(
+        source.reason_code.as_str(),
+        "executable_source.runtime.setup_needed"
+    );
+    assert_eq!(tool.state.as_str(), "setup_needed");
+    assert_eq!(
+        tool.reason_code.as_str(),
+        "executable_source.runtime.setup_needed"
+    );
+    assert_eq!(
+        tool.runtime_resolution
+            .as_ref()
+            .map(|evidence| evidence.state),
+        Some(RuntimeResolutionState::SetupNeeded)
+    );
     Ok(())
 }
 
@@ -1504,6 +1701,95 @@ fn remote_registry_file_source(index_url: String) -> Result<RemoteRegistrySource
         false,
         true,
     )
+}
+
+fn write_runtime_executable_fixture(
+    workspace_dir: &std::path::Path,
+    package_name: &str,
+    skill_name: &str,
+) -> Result<()> {
+    let package_dir = workspace_dir.join(package_name);
+    std::fs::create_dir_all(package_dir.join("bin"))?;
+    std::fs::write(
+        package_dir.join("SKILL.md"),
+        format!(
+            r#"---
+name: {skill_name}
+description: Runtime declared executable.
+version: 1.0.0
+category: automation
+---
+
+Main body.
+"#
+        ),
+    )?;
+    std::fs::write(package_dir.join("bin").join("echo.js"), "console.log('ok')")?;
+    std::fs::write(
+        package_dir.join("EXECUTABLES.json"),
+        serde_json::json!({
+            "tools": [{
+                "stable_id": "node-echo",
+                "display_name": "Node Echo",
+                "normalized_tool_name": format!("{skill_name}.node_echo"),
+                "runtime_kind": "node",
+                "script_entrypoint": "bin/echo.js",
+                "args": ["--json"],
+                "permission_level": "execute",
+                "toolset": "local-runtime",
+                "required_sandbox_capabilities": ["local_process"],
+                "requires_approval_hint": true,
+                "max_result_bytes": 8192,
+                "timeout_ms": 1000,
+                "default_compaction_rule": "local_executable_summary",
+                "trust_policy_ref": "trust.skill.runtime"
+            }]
+        })
+        .to_string(),
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct StaticRuntimeResolver {
+    evidence: RuntimeResolutionEvidence,
+}
+
+#[async_trait]
+impl RuntimeResolverPort for StaticRuntimeResolver {
+    async fn resolve_runtime(
+        &self,
+        request: RuntimeResolveRequest,
+    ) -> Result<RuntimeResolutionEvidence> {
+        assert_eq!(request.kind, ManagedRuntimeKind::Node);
+        Ok(self.evidence.clone())
+    }
+}
+
+fn runtime_evidence(state: RuntimeResolutionState) -> RuntimeResolutionEvidence {
+    let ready = state == RuntimeResolutionState::Ready;
+    RuntimeResolutionEvidence {
+        runtime_kind: ManagedRuntimeKind::Node,
+        required_version: "22.x".to_owned(),
+        resolved_version: ready.then(|| "v22.11.0".to_owned()),
+        source: if ready {
+            RuntimeResolutionSource::ManagedCache
+        } else {
+            RuntimeResolutionSource::Unresolved
+        },
+        state,
+        path_label: ready.then(|| "managed-cache".to_owned()),
+        cache_key: ready.then(|| "runtime-node/test-platform/22.x".to_owned()),
+        checksum_state: ready.then(|| "verified".to_owned()),
+        download_source_label: None,
+        reason_code: if ready {
+            ManagedRuntimeReasonCode::RuntimeReady
+        } else {
+            ManagedRuntimeReasonCode::SetupNeeded
+        },
+        operator_hint: (!ready).then(|| "Run explicit managed runtime bootstrap.".to_owned()),
+        side_effects: RuntimeSideEffectMode::None,
+    }
 }
 
 #[cfg(unix)]

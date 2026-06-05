@@ -4,31 +4,49 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, ExtensionAccessMode,
     GatewayDescriptor, LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
-    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillAuthoringDiagnosticIssue,
-    SkillAuthoringDiagnosticReasonCode, SkillAuthoringDiagnosticSeverity,
-    SkillAuthoringDiagnostics, SkillContextBlock, SkillDescriptor, SkillLinkedFileDescriptor,
-    SkillLinkedFileKind, SkillLinkedFileScanState, SkillPackageConditionSummary,
-    SkillPackageDescriptor, SkillPackageFileViewDescriptor, SkillPackageFormat,
-    SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict,
-    SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel, ToolSource,
+    LocalExecutableToolManifestSnapshot, ManagedRuntimeKind, PluginDescriptor,
+    RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
+    RuntimeResolutionState, SkillAuthoringDiagnosticIssue, SkillAuthoringDiagnosticReasonCode,
+    SkillAuthoringDiagnosticSeverity, SkillAuthoringDiagnostics, SkillContextBlock,
+    SkillDescriptor, SkillLinkedFileDescriptor, SkillLinkedFileKind, SkillLinkedFileScanState,
+    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
+    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
+    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
+    ToolSource,
 };
 use zen_agent_ports::{
-    ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
+    ExtensionCatalogPort, RuntimeResolveRequest, RuntimeResolverPort, SkillPackageExportDescriptor,
+    SkillPackageExportRequest,
 };
 
 use crate::StaticExtensionCatalog;
 
 const MAX_SKILL_FILE_BYTES: u64 = 65_536;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FilesystemSkillCatalog {
     profile_skills_dir: PathBuf,
     workspace_skills_dir: PathBuf,
     static_catalog: StaticExtensionCatalog,
+    runtime_resolver: Option<Arc<dyn RuntimeResolverPort>>,
+    runtime_config: Option<zen_agent_domain::ManagedRuntimeConfig>,
+}
+
+impl std::fmt::Debug for FilesystemSkillCatalog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FilesystemSkillCatalog")
+            .field("profile_skills_dir", &self.profile_skills_dir)
+            .field("workspace_skills_dir", &self.workspace_skills_dir)
+            .field("static_catalog", &self.static_catalog)
+            .field("runtime_resolver", &self.runtime_resolver.is_some())
+            .field("runtime_config", &self.runtime_config)
+            .finish()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,6 +85,8 @@ struct SkillExecutableToolDeclaration {
     display_name: Option<String>,
     normalized_tool_name: Option<String>,
     command: Option<String>,
+    runtime_kind: Option<String>,
+    script_entrypoint: Option<String>,
     #[serde(default)]
     args: Vec<String>,
     working_dir_ref: Option<String>,
@@ -151,11 +171,23 @@ impl FilesystemSkillCatalog {
             profile_skills_dir,
             workspace_skills_dir,
             static_catalog: StaticExtensionCatalog::for_p5_m1(),
+            runtime_resolver: None,
+            runtime_config: None,
         }
     }
 
     pub fn with_static_catalog(mut self, static_catalog: StaticExtensionCatalog) -> Self {
         self.static_catalog = static_catalog;
+        self
+    }
+
+    pub fn with_runtime_resolver(
+        mut self,
+        resolver: Arc<dyn RuntimeResolverPort>,
+        config: zen_agent_domain::ManagedRuntimeConfig,
+    ) -> Self {
+        self.runtime_resolver = Some(resolver);
+        self.runtime_config = Some(config);
         self
     }
 
@@ -491,6 +523,14 @@ impl FilesystemSkillCatalog {
         }
     }
 
+    fn parse_runtime_kind(raw: &str) -> Result<ManagedRuntimeKind> {
+        match raw {
+            "node" => Ok(ManagedRuntimeKind::Node),
+            "python" => Ok(ManagedRuntimeKind::Python),
+            _ => Err(anyhow!("unsupported managed runtime kind: {raw}")),
+        }
+    }
+
     fn validate_executable_command_path(package_dir: &Path, command: &str) -> Result<String> {
         let relative = Self::validate_view_relative_path(command)?;
         let package_root = package_dir.canonicalize()?;
@@ -503,6 +543,13 @@ impl FilesystemSkillCatalog {
             return Err(anyhow!("skill executable command is not a file"));
         }
         Ok(Self::slash_path(&relative))
+    }
+
+    fn validate_script_entrypoint_path(
+        package_dir: &Path,
+        script_entrypoint: &str,
+    ) -> Result<String> {
+        Self::validate_executable_command_path(package_dir, script_entrypoint)
     }
 
     fn executable_source_for_package(
@@ -584,20 +631,56 @@ impl FilesystemSkillCatalog {
                     "Add normalized_tool_name to every executable tool declaration.",
                 )));
             };
-            let Some(command) = tool.command.filter(|value| !value.trim().is_empty()) else {
-                return Ok(Some(invalid_source(
-                    ExecutableSourceReasonCode::ManifestMissingToolMetadata,
-                    "Add command to every executable tool declaration.",
-                )));
+            let runtime_kind = match tool.runtime_kind.as_deref().map(str::trim) {
+                Some("") | None => None,
+                Some(raw) => match Self::parse_runtime_kind(raw) {
+                    Ok(kind) => Some(kind),
+                    Err(_) => {
+                        return Ok(Some(invalid_source(
+                            ExecutableSourceReasonCode::ManifestInvalidShape,
+                            "Use a supported runtime_kind: node or python.",
+                        )));
+                    }
+                },
             };
-            let command = match Self::validate_executable_command_path(&package_dir, &command) {
-                Ok(command) => command,
-                Err(_) => {
+            let (command, script_entrypoint) = if runtime_kind.is_some() {
+                let Some(script_entrypoint) = tool
+                    .script_entrypoint
+                    .filter(|value| !value.trim().is_empty())
+                else {
                     return Ok(Some(invalid_source(
-                        ExecutableSourceReasonCode::ManifestInvalidShape,
-                        "Use a relative command path inside the skill package.",
+                        ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                        "Add script_entrypoint to every runtime-declared executable tool.",
                     )));
-                }
+                };
+                let script_entrypoint =
+                    match Self::validate_script_entrypoint_path(&package_dir, &script_entrypoint) {
+                        Ok(script_entrypoint) => script_entrypoint,
+                        Err(_) => {
+                            return Ok(Some(invalid_source(
+                                ExecutableSourceReasonCode::ManifestInvalidShape,
+                                "Use a relative script_entrypoint path inside the skill package.",
+                            )));
+                        }
+                    };
+                (String::new(), Some(script_entrypoint))
+            } else {
+                let Some(command) = tool.command.filter(|value| !value.trim().is_empty()) else {
+                    return Ok(Some(invalid_source(
+                        ExecutableSourceReasonCode::ManifestMissingToolMetadata,
+                        "Add command to every executable tool declaration.",
+                    )));
+                };
+                let command = match Self::validate_executable_command_path(&package_dir, &command) {
+                    Ok(command) => command,
+                    Err(_) => {
+                        return Ok(Some(invalid_source(
+                            ExecutableSourceReasonCode::ManifestInvalidShape,
+                            "Use a relative command path inside the skill package.",
+                        )));
+                    }
+                };
+                (command, None)
             };
             if tool.args.iter().any(|arg| {
                 arg.contains("$(") || arg.contains("${") || arg.contains('%') || arg.contains('`')
@@ -642,6 +725,8 @@ impl FilesystemSkillCatalog {
                     command,
                     args: tool.args,
                     working_dir_ref: tool.working_dir_ref,
+                    runtime_kind,
+                    script_entrypoint,
                 },
                 input_schema_version: tool
                     .input_schema_version
@@ -669,6 +754,7 @@ impl FilesystemSkillCatalog {
                 redaction_marker: tool
                     .redaction_marker
                     .unwrap_or_else(|| format!("[REDACTED:{}]", source_id)),
+                runtime_resolution: None,
             });
         }
 
@@ -698,6 +784,49 @@ impl FilesystemSkillCatalog {
             tools,
             next_action: None,
         }))
+    }
+
+    async fn resolve_runtime_for_source(
+        &self,
+        mut source: LocalExecutableSourceSnapshot,
+    ) -> Result<LocalExecutableSourceSnapshot> {
+        let Some(resolver) = &self.runtime_resolver else {
+            return Ok(source);
+        };
+        let Some(config) = &self.runtime_config else {
+            return Ok(source);
+        };
+
+        let mut source_setup_needed = false;
+        for tool in &mut source.tools {
+            let Some(runtime_kind) = tool.entrypoint.runtime_kind else {
+                continue;
+            };
+            let evidence = resolver
+                .resolve_runtime(RuntimeResolveRequest {
+                    kind: runtime_kind,
+                    config: config.clone(),
+                })
+                .await?;
+            let ready = evidence.state == RuntimeResolutionState::Ready;
+            tool.runtime_resolution = Some(evidence);
+            if !ready {
+                tool.state = ExecutableSourceState::SetupNeeded;
+                tool.reason_code = ExecutableSourceReasonCode::RuntimeSetupNeeded;
+                source_setup_needed = true;
+            }
+        }
+
+        if source_setup_needed {
+            source.state = ExecutableSourceState::SetupNeeded;
+            source.reason_code = ExecutableSourceReasonCode::RuntimeSetupNeeded;
+            source.next_action = Some(
+                "Resolve the declared managed runtime before enabling this executable source."
+                    .to_owned(),
+            );
+        }
+
+        Ok(source)
     }
 
     fn linked_file_kind(relative_path: &str) -> SkillLinkedFileKind {
@@ -1406,7 +1535,7 @@ impl ExtensionCatalogPort for FilesystemSkillCatalog {
         let mut sources = self.static_catalog.list_local_executable_sources().await?;
         for package in self.merged_packages()? {
             if let Some(source) = self.executable_source_for_package(&package)? {
-                sources.push(source);
+                sources.push(self.resolve_runtime_for_source(source).await?);
             }
         }
         Ok(sources)

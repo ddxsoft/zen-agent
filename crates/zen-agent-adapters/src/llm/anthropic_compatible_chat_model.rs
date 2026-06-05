@@ -14,6 +14,8 @@ use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort};
 const DEFAULT_MAX_TOKENS: u32 = 1024;
 const MAX_PROVIDER_ERROR_BODY_BYTES: usize = 4096;
 
+// v0.7.7: retained for explicit rollback compatibility. New Provider runtime
+// streaming, fallback, and catalog behavior belongs to zen-agent-llm-bridge/taiyi.
 #[derive(Debug, Clone)]
 pub struct AnthropicCompatibleChatModel {
     client: reqwest::Client,

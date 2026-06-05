@@ -3,6 +3,7 @@ mod compatibility;
 mod credential_pool;
 mod extensions;
 mod llm;
+mod managed_runtime;
 mod mcp_catalog;
 mod mcp_client_router;
 mod mcp_config;
@@ -10,7 +11,6 @@ mod mcp_http;
 mod mcp_protocol;
 mod mcp_sse;
 mod mcp_stdio;
-mod managed_runtime;
 mod policy;
 mod tools;
 
@@ -35,7 +35,7 @@ pub use extensions::{
     NormalizedRemoteRegistryIndex, StaticExtensionCatalog,
 };
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
-pub use managed_runtime::LocalRuntimeResolver;
+pub use managed_runtime::{LocalRuntimeBootstrapper, LocalRuntimeResolver};
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };

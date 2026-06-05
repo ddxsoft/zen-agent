@@ -11,6 +11,8 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::ChatModelPort;
 
+// v0.7.7: retained for explicit rollback compatibility. New Provider runtime
+// streaming, fallback, and catalog behavior belongs to zen-agent-llm-bridge/taiyi.
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatibleChatModel {
     client: reqwest::Client,

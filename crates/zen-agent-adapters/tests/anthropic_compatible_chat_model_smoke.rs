@@ -11,6 +11,17 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::ChatModelPort;
 
+#[test]
+fn anthropic_compatible_chat_model_is_frozen_as_legacy_complete_adapter() {
+    let source = include_str!("../src/llm/anthropic_compatible_chat_model.rs");
+
+    assert!(source.contains("retained for explicit rollback compatibility"));
+    assert!(source.contains("async fn complete"));
+    assert!(!source.contains("stream_chat"));
+    assert!(!source.contains("fallback_routes"));
+    assert!(!source.contains("ModelCatalog"));
+}
+
 #[tokio::test]
 async fn anthropic_messages_request_maps_roles_headers_and_decodes_final_text() -> Result<()> {
     let captured = Arc::new(Mutex::new(Vec::new()));
