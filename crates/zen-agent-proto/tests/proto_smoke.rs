@@ -2013,6 +2013,9 @@ fn proto_exposes_v078_m2_explicit_managed_runtime_bootstrap_contract() {
     let reply = BootstrapManagedRuntimeReply {
         evidence_json: r#"{"runtime_kind":"node","side_effects":"download"}"#.to_owned(),
         resolved_evidence_json: r#"{"source":"managed_cache","side_effects":"none"}"#.to_owned(),
+        source_policy_state: Some("allowed".to_owned()),
+        source_policy_reason_code: Some("runtime.source_policy.allowed".to_owned()),
+        source_policy_label: Some("mirror:fixture".to_owned()),
     };
 
     assert_eq!(request.runtime_kind, "node");
@@ -2064,6 +2067,93 @@ fn proto_exposes_v078_m4_managed_runtime_status_contract() {
     );
     assert!(!format!("{reply:?}").contains("C:\\Users"));
     assert!(!format!("{reply:?}").contains("/home/"));
+}
+
+#[test]
+fn proto_exposes_v079_m2_source_policy_contract() {
+    let _client = std::any::type_name::<RuntimeControlClient<tonic::transport::Channel>>();
+    let request = zen_agent_proto::control::ListRuntimeSourcePoliciesRequest {};
+    let reply = zen_agent_proto::control::ListRuntimeSourcePoliciesReply {
+        policies: vec![zen_agent_proto::control::RuntimeSourcePolicySnapshot {
+            policy_id: "runtime-source-default".to_owned(),
+            enabled: true,
+            offline_mode: false,
+            rules: vec![zen_agent_proto::control::RuntimeSourcePolicyRuleSnapshot {
+                source_label: "mirror:fixture".to_owned(),
+                url_prefix: "fixture://".to_owned(),
+                required_checksum: true,
+                supported_platforms: vec!["windows-x64".to_owned()],
+            }],
+        }],
+    };
+
+    assert_eq!(
+        request,
+        zen_agent_proto::control::ListRuntimeSourcePoliciesRequest {}
+    );
+    assert_eq!(reply.policies[0].policy_id, "runtime-source-default");
+    assert!(reply.policies[0].rules[0].required_checksum);
+    assert_eq!(
+        reply.policies[0].rules[0].supported_platforms,
+        ["windows-x64"]
+    );
+}
+
+#[test]
+fn proto_exposes_v079_m2_dependency_preparation_contract() {
+    let status = zen_agent_proto::control::DependencyPreparationSnapshot {
+        manager: "npm".to_owned(),
+        state: "missing".to_owned(),
+        reason_code: "dependency.prepare.missing".to_owned(),
+        manifest_path_label: "package.json".to_owned(),
+        lockfile_path_label: Some("package-lock.json".to_owned()),
+        dependency_root_label: Some("node_modules".to_owned()),
+        operator_hint: Some("create a preparation proposal".to_owned()),
+    };
+    let proposal = zen_agent_proto::control::DependencyPreparationProposalSnapshot {
+        proposal_id: "dependency-prepare-npm-package.json".to_owned(),
+        manager: "npm".to_owned(),
+        state: "proposal_ready".to_owned(),
+        reason_code: "dependency.prepare.proposal_ready".to_owned(),
+        command: Some(
+            zen_agent_proto::control::DependencyPreparationCommandPreviewSnapshot {
+                executable: "npm".to_owned(),
+                args: vec!["install".to_owned()],
+                working_dir_label: ".".to_owned(),
+            },
+        ),
+        workspace_impact_summary: "Would prepare npm dependencies.".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval: true,
+        run_policy: "disabled".to_owned(),
+        review_decision: None,
+    };
+
+    let inspect = zen_agent_proto::control::InspectDependencyPreparationRequest {
+        manager: "npm".to_owned(),
+        manifest_path_label: "package.json".to_owned(),
+        lockfile_path_label: Some("package-lock.json".to_owned()),
+        dependency_root_label: Some("node_modules".to_owned()),
+    };
+    let create = zen_agent_proto::control::CreateDependencyPreparationProposalRequest {
+        manager: inspect.manager.clone(),
+        manifest_path_label: inspect.manifest_path_label.clone(),
+        lockfile_path_label: inspect.lockfile_path_label.clone(),
+        dependency_root_label: inspect.dependency_root_label.clone(),
+    };
+    let review = zen_agent_proto::control::ReviewDependencyPreparationProposalRequest {
+        proposal_id: proposal.proposal_id.clone(),
+        decision: "approve".to_owned(),
+    };
+    let run = zen_agent_proto::control::RunDependencyPreparationProposalRequest {
+        proposal_id: proposal.proposal_id.clone(),
+    };
+
+    assert_eq!(status.manager, "npm");
+    assert_eq!(create.manifest_path_label, "package.json");
+    assert_eq!(review.decision, "approve");
+    assert_eq!(run.proposal_id, proposal.proposal_id);
+    assert_eq!(proposal.command.expect("command").args, ["install"]);
 }
 
 #[test]

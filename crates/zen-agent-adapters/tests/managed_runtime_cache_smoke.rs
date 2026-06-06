@@ -4,7 +4,7 @@ use tempfile::TempDir;
 use zen_agent_adapters::{LocalRuntimeBootstrapper, LocalRuntimeResolver};
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeResolutionSource,
-    RuntimeResolutionState,
+    RuntimeResolutionState, RuntimeSourcePolicy,
 };
 use zen_agent_ports::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
@@ -20,6 +20,7 @@ async fn bootstrap_rejects_cache_root_traversal() -> Result<()> {
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: ManagedRuntimeKind::Node,
             config,
+            source_policy: disabled_source_policy(),
         })
         .await?;
 
@@ -48,12 +49,14 @@ async fn bootstrap_reuses_existing_manifest_on_second_call() -> Result<()> {
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: ManagedRuntimeKind::Node,
             config: config.clone(),
+            source_policy: disabled_source_policy(),
         })
         .await?;
     let second = bootstrapper
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: ManagedRuntimeKind::Node,
             config,
+            source_policy: disabled_source_policy(),
         })
         .await?;
 
@@ -77,6 +80,7 @@ async fn resolver_recognizes_manifest_written_by_bootstrap() -> Result<()> {
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: ManagedRuntimeKind::Node,
             config: config.clone(),
+            source_policy: disabled_source_policy(),
         })
         .await?;
 
@@ -92,6 +96,14 @@ async fn resolver_recognizes_manifest_written_by_bootstrap() -> Result<()> {
     assert_eq!(evidence.resolved_version.as_deref(), Some("v22.11.0"));
     assert_eq!(evidence.checksum_state.as_deref(), Some("manifest_present"));
     Ok(())
+}
+
+fn disabled_source_policy() -> RuntimeSourcePolicy {
+    RuntimeSourcePolicy {
+        enabled: false,
+        offline_mode: false,
+        allowlist: Vec::new(),
+    }
 }
 
 fn bootstrap_config(cache_dir: String) -> ManagedRuntimeConfig {

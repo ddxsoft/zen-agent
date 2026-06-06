@@ -8,9 +8,10 @@ use std::{
 };
 use tokio::process::Command;
 use zen_agent_domain::{
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeKindConfig, ManagedRuntimeReasonCode,
-    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode,
+    evaluate_runtime_source_policy, ManagedRuntimeConfig, ManagedRuntimeKind,
+    ManagedRuntimeKindConfig, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, RuntimeSourcePolicyDecision, RuntimeSourcePolicyReasonCode,
 };
 use zen_agent_ports::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
@@ -185,6 +186,20 @@ impl RuntimeBootstrapPort for LocalRuntimeBootstrapper {
             }
         };
 
+        let source_policy = evaluate_runtime_source_policy(
+            &request.source_policy,
+            Some(source),
+            runtime_config.checksum.as_deref(),
+            MANAGED_RUNTIME_PLATFORM,
+        );
+        if !source_policy.allowed() {
+            return Ok(source_policy_blocked_evidence(
+                request.kind,
+                runtime_config,
+                source_policy,
+            ));
+        }
+
         let expected_checksum = match runtime_config.checksum.as_deref() {
             Some(checksum) if !checksum.trim().is_empty() => checksum,
             _ => {
@@ -275,6 +290,9 @@ impl RuntimeBootstrapPort for LocalRuntimeBootstrapper {
             reason_code: ManagedRuntimeReasonCode::RuntimeReady,
             operator_hint: None,
             side_effects: RuntimeSideEffectMode::Download,
+            source_policy_state: Some(source_policy.state.as_str().to_owned()),
+            source_policy_reason_code: Some(source_policy.reason_code.as_str().to_owned()),
+            source_policy_label: source_policy.source_label,
         })
     }
 }
@@ -471,6 +489,9 @@ fn read_cache_manifest_evidence(
         reason_code: ManagedRuntimeReasonCode::RuntimeReady,
         operator_hint: None,
         side_effects: RuntimeSideEffectMode::None,
+        source_policy_state: None,
+        source_policy_reason_code: None,
+        source_policy_label: None,
     }))
 }
 
@@ -653,5 +674,48 @@ fn bootstrap_evidence(
         reason_code,
         operator_hint,
         side_effects,
+        source_policy_state: None,
+        source_policy_reason_code: None,
+        source_policy_label: None,
+    }
+}
+
+fn source_policy_blocked_evidence(
+    kind: ManagedRuntimeKind,
+    config: &ManagedRuntimeKindConfig,
+    decision: RuntimeSourcePolicyDecision,
+) -> RuntimeBootstrapEvidence {
+    let reason_code = match decision.reason_code {
+        RuntimeSourcePolicyReasonCode::ChecksumRequired => {
+            ManagedRuntimeReasonCode::SourcePolicyChecksumRequired
+        }
+        RuntimeSourcePolicyReasonCode::Offline => ManagedRuntimeReasonCode::SourcePolicyOffline,
+        RuntimeSourcePolicyReasonCode::PlatformUnsupported => {
+            ManagedRuntimeReasonCode::SourcePolicyPlatformUnsupported
+        }
+        _ => ManagedRuntimeReasonCode::SourcePolicyBlocked,
+    };
+    let state = if decision.reason_code == RuntimeSourcePolicyReasonCode::ChecksumRequired {
+        RuntimeResolutionState::ChecksumFailed
+    } else {
+        RuntimeResolutionState::DownloadFailed
+    };
+
+    RuntimeBootstrapEvidence {
+        runtime_kind: kind,
+        required_version: config.required_version.as_str().to_owned(),
+        resolved_version: None,
+        state,
+        source: RuntimeResolutionSource::Unresolved,
+        cache_key: None,
+        checksum_state: None,
+        download_source_label: decision.source_label.clone(),
+        path_label: None,
+        reason_code,
+        operator_hint: decision.operator_hint,
+        side_effects: RuntimeSideEffectMode::None,
+        source_policy_state: Some(decision.state.as_str().to_owned()),
+        source_policy_reason_code: Some(decision.reason_code.as_str().to_owned()),
+        source_policy_label: decision.source_label,
     }
 }

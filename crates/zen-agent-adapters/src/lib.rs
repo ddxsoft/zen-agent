@@ -1,6 +1,7 @@
 mod channels;
 mod compatibility;
 mod credential_pool;
+mod dependency_preparation;
 mod extensions;
 mod llm;
 mod managed_runtime;
@@ -28,6 +29,7 @@ pub use channels::{
 };
 pub use compatibility::StaticCompatibilityCatalog;
 pub use credential_pool::{CredentialDefinition, LocalCredentialPool};
+pub use dependency_preparation::LocalDependencyPreparationInspector;
 pub use extensions::{
     local_plugin_executable_tool_spec_from_manifest,
     local_skill_executable_tool_spec_from_manifest, normalize_remote_registry_index,

@@ -88,6 +88,9 @@ async fn managed_runtime_status_lists_node_python_without_bootstrap_side_effects
         reason_code: ManagedRuntimeReasonCode::RuntimeReady,
         operator_hint: None,
         side_effects: RuntimeSideEffectMode::Download,
+        source_policy_state: Some("allowed".to_owned()),
+        source_policy_reason_code: Some("runtime.source_policy.allowed".to_owned()),
+        source_policy_label: Some("mirror:fixture".to_owned()),
     };
 
     let statuses = zen_agent_app::list_managed_runtime_statuses(

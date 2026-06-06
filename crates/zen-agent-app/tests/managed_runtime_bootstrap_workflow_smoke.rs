@@ -4,10 +4,11 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
+use zen_agent_adapters::LocalRuntimeBootstrapper;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode,
+    RuntimeSideEffectMode, RuntimeSourcePolicy, RuntimeSourcePolicyRule,
 };
 use zen_agent_ports::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
@@ -19,6 +20,7 @@ fn runtime_readiness_builder_does_not_call_bootstrap() {
     let _bootstrapper = StubBootstrapper {
         calls: calls.clone(),
         state: RuntimeResolutionState::Ready,
+        expected_source_policy_enabled: None,
     };
 
     let check = zen_agent_app::build_managed_runtime_readiness_check_for_test(
@@ -50,6 +52,7 @@ async fn explicit_bootstrap_workflow_calls_bootstrap_and_resolves_after_success(
         &StubBootstrapper {
             calls: bootstrap_calls.clone(),
             state: RuntimeResolutionState::Ready,
+            expected_source_policy_enabled: Some(false),
         },
         &StubResolver {
             calls: resolve_calls.clone(),
@@ -57,6 +60,7 @@ async fn explicit_bootstrap_workflow_calls_bootstrap_and_resolves_after_success(
         zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
             kind: ManagedRuntimeKind::Node,
             config: bootstrap_config(),
+            source_policy: disabled_source_policy(),
         },
     )
     .await?;
@@ -80,6 +84,7 @@ async fn explicit_bootstrap_workflow_returns_failure_without_resolving() -> Resu
         &StubBootstrapper {
             calls: bootstrap_calls.clone(),
             state: RuntimeResolutionState::ChecksumFailed,
+            expected_source_policy_enabled: Some(false),
         },
         &StubResolver {
             calls: resolve_calls.clone(),
@@ -87,6 +92,7 @@ async fn explicit_bootstrap_workflow_returns_failure_without_resolving() -> Resu
         zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
             kind: ManagedRuntimeKind::Node,
             config: bootstrap_config(),
+            source_policy: disabled_source_policy(),
         },
     )
     .await?;
@@ -106,6 +112,7 @@ async fn explicit_bootstrap_workflow_returns_failure_without_resolving() -> Resu
 struct StubBootstrapper {
     calls: Arc<AtomicUsize>,
     state: RuntimeResolutionState,
+    expected_source_policy_enabled: Option<bool>,
 }
 
 #[async_trait]
@@ -115,6 +122,9 @@ impl RuntimeBootstrapPort for StubBootstrapper {
         request: RuntimeBootstrapRequest,
     ) -> Result<RuntimeBootstrapEvidence> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(expected) = self.expected_source_policy_enabled {
+            assert_eq!(request.source_policy.enabled, expected);
+        }
         Ok(RuntimeBootstrapEvidence {
             runtime_kind: request.kind,
             required_version: "22.x".to_owned(),
@@ -142,8 +152,78 @@ impl RuntimeBootstrapPort for StubBootstrapper {
             operator_hint: (self.state != RuntimeResolutionState::Ready)
                 .then(|| "Configure a sha256 checksum before bootstrapping runtime.".to_owned()),
             side_effects: RuntimeSideEffectMode::Download,
+            source_policy_state: None,
+            source_policy_reason_code: None,
+            source_policy_label: None,
         })
     }
+}
+
+#[tokio::test]
+async fn explicit_bootstrap_workflow_passes_source_policy_to_bootstrapper() -> Result<()> {
+    let bootstrap_calls = Arc::new(AtomicUsize::new(0));
+
+    let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
+        &StubBootstrapper {
+            calls: bootstrap_calls.clone(),
+            state: RuntimeResolutionState::ChecksumFailed,
+            expected_source_policy_enabled: Some(true),
+        },
+        &StubResolver {
+            calls: Arc::new(AtomicUsize::new(0)),
+        },
+        zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
+            kind: ManagedRuntimeKind::Node,
+            config: bootstrap_config(),
+            source_policy: RuntimeSourcePolicy::default(),
+        },
+    )
+    .await?;
+
+    assert_eq!(bootstrap_calls.load(Ordering::SeqCst), 1);
+    assert!(output.resolved.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_bootstrap_workflow_default_source_policy_blocks_untrusted_source() -> Result<()> {
+    let cache_root =
+        std::env::temp_dir().join(format!("zen-agent-source-policy-{}", uuid::Uuid::new_v4()));
+    let mut config = bootstrap_config();
+    config.cache_dir = Some(cache_root.to_string_lossy().to_string());
+    config.node.download_source = Some("fixture://node/v22.11.0".to_owned());
+    config.node.checksum = Some("sha256:test".to_owned());
+    let resolve_calls = Arc::new(AtomicUsize::new(0));
+
+    let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
+        &LocalRuntimeBootstrapper::new(),
+        &StubResolver {
+            calls: resolve_calls.clone(),
+        },
+        zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
+            kind: ManagedRuntimeKind::Node,
+            config,
+            source_policy: RuntimeSourcePolicy::default(),
+        },
+    )
+    .await?;
+
+    assert_eq!(
+        output.bootstrap.state,
+        RuntimeResolutionState::DownloadFailed
+    );
+    assert_eq!(
+        output.bootstrap.reason_code,
+        ManagedRuntimeReasonCode::SourcePolicyBlocked
+    );
+    assert_eq!(
+        output.bootstrap.source_policy_reason_code.as_deref(),
+        Some("runtime.source_policy.blocked")
+    );
+    assert_eq!(output.bootstrap.side_effects, RuntimeSideEffectMode::None);
+    assert_eq!(resolve_calls.load(Ordering::SeqCst), 0);
+    assert!(output.resolved.is_none());
+    Ok(())
 }
 
 struct StubResolver {
@@ -180,4 +260,26 @@ fn bootstrap_config() -> ManagedRuntimeConfig {
     config.node.download_source = Some("fixture://node/v22.11.0".to_owned());
     config.node.checksum = Some("sha256:test".to_owned());
     config
+}
+
+fn disabled_source_policy() -> RuntimeSourcePolicy {
+    RuntimeSourcePolicy {
+        enabled: false,
+        offline_mode: false,
+        allowlist: Vec::new(),
+    }
+}
+
+#[allow(dead_code)]
+fn allowlisted_fixture_source_policy() -> RuntimeSourcePolicy {
+    RuntimeSourcePolicy {
+        enabled: true,
+        offline_mode: false,
+        allowlist: vec![RuntimeSourcePolicyRule {
+            source_label: "mirror:fixture".to_owned(),
+            url_prefix: "fixture://node/".to_owned(),
+            required_checksum: true,
+            supported_platforms: vec!["test-platform".to_owned()],
+        }],
+    }
 }

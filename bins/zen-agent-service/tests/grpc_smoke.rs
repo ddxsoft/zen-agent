@@ -3521,6 +3521,106 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
 }
 
 #[tokio::test]
+async fn grpc_source_policy_is_service_owned_and_restricted_by_default() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+
+    let reply = runtime
+        .list_runtime_source_policies(zen_agent_proto::control::ListRuntimeSourcePoliciesRequest {})
+        .await?
+        .into_inner();
+
+    assert_eq!(reply.policies.len(), 1);
+    let policy = &reply.policies[0];
+    assert_eq!(policy.policy_id, "runtime-source-default");
+    assert!(policy.enabled);
+    assert!(!policy.offline_mode);
+    assert!(policy.rules.is_empty());
+    let serialized = format!("{reply:?}");
+    assert!(!serialized.contains("C:\\Users"));
+    assert!(!serialized.contains("/home/"));
+
+    shutdown_tx.send(()).ok();
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn grpc_dependency_preparation_is_proposal_only_and_run_disabled() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let request = zen_agent_proto::control::InspectDependencyPreparationRequest {
+        manager: "npm".to_owned(),
+        manifest_path_label: "missing-package.json".to_owned(),
+        lockfile_path_label: Some("package-lock.json".to_owned()),
+        dependency_root_label: Some("node_modules".to_owned()),
+    };
+
+    let inspected = runtime
+        .inspect_dependency_preparation(request.clone())
+        .await?
+        .into_inner()
+        .snapshot
+        .expect("dependency snapshot");
+    assert_eq!(inspected.manager, "npm");
+    assert_eq!(inspected.state, "setup_needed");
+    assert_eq!(inspected.reason_code, "dependency.prepare.setup_needed");
+
+    let proposal = runtime
+        .create_dependency_preparation_proposal(
+            zen_agent_proto::control::CreateDependencyPreparationProposalRequest {
+                manager: request.manager,
+                manifest_path_label: request.manifest_path_label,
+                lockfile_path_label: request.lockfile_path_label,
+                dependency_root_label: request.dependency_root_label,
+            },
+        )
+        .await?
+        .into_inner()
+        .proposal
+        .expect("dependency proposal");
+    assert_eq!(proposal.run_policy, "disabled");
+    assert_eq!(
+        proposal.command.as_ref().expect("command").executable,
+        "npm"
+    );
+    assert_eq!(
+        proposal.command.as_ref().expect("command").args,
+        ["install"]
+    );
+
+    let reviewed = runtime
+        .review_dependency_preparation_proposal(
+            zen_agent_proto::control::ReviewDependencyPreparationProposalRequest {
+                proposal_id: proposal.proposal_id.clone(),
+                decision: "approve".to_owned(),
+            },
+        )
+        .await?
+        .into_inner()
+        .proposal
+        .expect("reviewed proposal");
+    assert_eq!(reviewed.review_decision.as_deref(), Some("approved"));
+
+    let run = runtime
+        .run_dependency_preparation_proposal(
+            zen_agent_proto::control::RunDependencyPreparationProposalRequest {
+                proposal_id: proposal.proposal_id,
+            },
+        )
+        .await?
+        .into_inner();
+    assert_eq!(run.state, "policy_blocked");
+    assert_eq!(run.reason_code, "dependency.prepare.run_disabled");
+    assert!(!format!("{run:?}").contains("C:\\Users"));
+    assert!(!format!("{run:?}").contains("/home/"));
+
+    shutdown_tx.send(()).ok();
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;

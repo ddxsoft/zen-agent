@@ -2,6 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
+    RuntimeSourcePolicy,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub trait RuntimeResolverPort: Send + Sync {
 pub struct RuntimeBootstrapRequest {
     pub kind: ManagedRuntimeKind,
     pub config: ManagedRuntimeConfig,
+    pub source_policy: RuntimeSourcePolicy,
 }
 
 #[async_trait]

@@ -1201,6 +1201,93 @@ fn tui_renders_managed_runtime_status_from_service_snapshot() {
 }
 
 #[test]
+fn tui_renders_source_policy_from_service_snapshot() {
+    let policies = vec![zen_agent_tui::client::RuntimeSourcePolicySnapshot {
+        policy_id: "runtime-source-default".to_owned(),
+        enabled: true,
+        offline_mode: false,
+        rules: vec![zen_agent_tui::client::RuntimeSourcePolicyRuleSnapshot {
+            source_label: "mirror:fixture".to_owned(),
+            url_prefix: "fixture://".to_owned(),
+            required_checksum: true,
+            supported_platforms: vec!["windows-x64".to_owned()],
+        }],
+    }];
+
+    let rendered = zen_agent_tui::ui::render_runtime_source_policies_for_test(&policies);
+
+    assert!(rendered.contains("runtime-source-default"));
+    assert!(rendered.contains("offline=false"));
+    assert!(rendered.contains("mirror:fixture"));
+    assert!(rendered.contains("checksum=true"));
+    assert!(rendered.contains("windows-x64"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+}
+
+#[test]
+fn tui_renders_dependency_preparation_from_service_snapshot() {
+    let status = zen_agent_tui::client::DependencyPreparationSnapshot {
+        manager: "pip".to_owned(),
+        state: "missing".to_owned(),
+        reason_code: "dependency.prepare.missing".to_owned(),
+        manifest_path_label: "requirements.txt".to_owned(),
+        lockfile_path_label: None,
+        dependency_root_label: Some(".venv".to_owned()),
+        operator_hint: Some("create proposal".to_owned()),
+    };
+    let proposal = zen_agent_tui::client::DependencyPreparationProposalSnapshot {
+        proposal_id: "dependency-prepare-pip-requirements.txt".to_owned(),
+        manager: "pip".to_owned(),
+        state: "proposal_ready".to_owned(),
+        reason_code: "dependency.prepare.proposal_ready".to_owned(),
+        command: Some(
+            zen_agent_tui::client::DependencyPreparationCommandPreviewSnapshot {
+                executable: "pip".to_owned(),
+                args: vec![
+                    "install".to_owned(),
+                    "-r".to_owned(),
+                    "requirements.txt".to_owned(),
+                ],
+                working_dir_label: ".".to_owned(),
+            },
+        ),
+        workspace_impact_summary: "Would prepare pip dependencies.".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval: true,
+        run_policy: "disabled".to_owned(),
+        review_decision: None,
+    };
+    let run = zen_agent_tui::client::DependencyPreparationRunResult {
+        proposal_id: proposal.proposal_id.clone(),
+        state: "policy_blocked".to_owned(),
+        reason_code: "dependency.prepare.run_disabled".to_owned(),
+        message: "Dependency preparation run is disabled in v0.7.9-M2.".to_owned(),
+    };
+
+    let rendered = zen_agent_tui::ui::render_dependency_preparation_for_test(
+        &status,
+        Some(&proposal),
+        Some(&run),
+    );
+
+    assert!(rendered.contains("manager=pip state=missing"));
+    assert!(rendered.contains("manifest=requirements.txt"));
+    assert!(rendered.contains("command=pip install -r requirements.txt"));
+    assert!(rendered.contains("run_policy=disabled"));
+    assert!(rendered.contains("dependency.prepare.run_disabled"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+
+    let client_source = include_str!("../src/client.rs");
+    assert!(!client_source.contains("std::env::var("));
+    assert!(!client_source.contains("which("));
+    assert!(!client_source.contains("where.exe"));
+    assert!(!client_source.contains("Command::new(\"npm\""));
+    assert!(!client_source.contains("Command::new(\"pip\""));
+}
+
+#[test]
 fn tui_renders_executable_lifecycle_snapshot() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_tui::client::ToolDiagnosticsSnapshot {

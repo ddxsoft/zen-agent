@@ -422,6 +422,91 @@ fn cli_formats_managed_runtime_status_from_service_snapshot_without_path_scan() 
 }
 
 #[test]
+fn cli_formats_source_policy_from_service_snapshot() {
+    let policies = vec![zen_agent_cli::client::RuntimeSourcePolicySnapshot {
+        policy_id: "runtime-source-default".to_owned(),
+        enabled: true,
+        offline_mode: false,
+        rules: vec![zen_agent_cli::client::RuntimeSourcePolicyRuleSnapshot {
+            source_label: "mirror:fixture".to_owned(),
+            url_prefix: "fixture://".to_owned(),
+            required_checksum: true,
+            supported_platforms: vec!["windows-x64".to_owned()],
+        }],
+    }];
+
+    let rendered = zen_agent_cli::format_runtime_source_policies(&policies);
+
+    assert!(rendered.contains("policy runtime-source-default"));
+    assert!(rendered.contains("offline=false"));
+    assert!(rendered.contains("source_label=mirror:fixture"));
+    assert!(rendered.contains("checksum_required=true"));
+    assert!(rendered.contains("platforms=windows-x64"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+}
+
+#[test]
+fn cli_formats_dependency_preparation_status_proposal_and_disabled_run() {
+    let status = zen_agent_cli::client::DependencyPreparationSnapshot {
+        manager: "npm".to_owned(),
+        state: "missing".to_owned(),
+        reason_code: "dependency.prepare.missing".to_owned(),
+        manifest_path_label: "package.json".to_owned(),
+        lockfile_path_label: Some("package-lock.json".to_owned()),
+        dependency_root_label: Some("node_modules".to_owned()),
+        operator_hint: Some("create a preparation proposal".to_owned()),
+    };
+    let proposal = zen_agent_cli::client::DependencyPreparationProposalSnapshot {
+        proposal_id: "dependency-prepare-npm-package.json".to_owned(),
+        manager: "npm".to_owned(),
+        state: "proposal_ready".to_owned(),
+        reason_code: "dependency.prepare.proposal_ready".to_owned(),
+        command: Some(
+            zen_agent_cli::client::DependencyPreparationCommandPreviewSnapshot {
+                executable: "npm".to_owned(),
+                args: vec!["install".to_owned()],
+                working_dir_label: ".".to_owned(),
+            },
+        ),
+        workspace_impact_summary: "Would prepare npm dependencies.".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval: true,
+        run_policy: "disabled".to_owned(),
+        review_decision: None,
+    };
+    let run = zen_agent_cli::client::DependencyPreparationRunResult {
+        proposal_id: proposal.proposal_id.clone(),
+        state: "policy_blocked".to_owned(),
+        reason_code: "dependency.prepare.run_disabled".to_owned(),
+        message: "Dependency preparation run is disabled in v0.7.9-M2.".to_owned(),
+    };
+
+    let rendered = format!(
+        "{}{}{}",
+        zen_agent_cli::format_dependency_preparation_status(&status),
+        zen_agent_cli::format_dependency_preparation_proposal(&proposal),
+        zen_agent_cli::format_dependency_preparation_run_result(&run),
+    );
+
+    assert!(rendered.contains("manager=npm state=missing"));
+    assert!(rendered.contains("manifest=package.json"));
+    assert!(rendered.contains("lockfile=package-lock.json"));
+    assert!(rendered.contains("command=npm install"));
+    assert!(rendered.contains("run_policy=disabled"));
+    assert!(rendered.contains("reason=dependency.prepare.run_disabled"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+
+    let client_source = include_str!("../src/client.rs");
+    assert!(!client_source.contains("std::env::var("));
+    assert!(!client_source.contains("which("));
+    assert!(!client_source.contains("where.exe"));
+    assert!(!client_source.contains("Command::new(\"npm\""));
+    assert!(!client_source.contains("Command::new(\"pip\""));
+}
+
+#[test]
 fn cli_formats_mcp_check_evidence() {
     let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
         evidence_id: "evidence-1".to_owned(),

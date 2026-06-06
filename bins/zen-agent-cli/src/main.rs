@@ -65,6 +65,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RuntimeCommand,
     },
+    Dependency {
+        #[command(subcommand)]
+        command: DependencyCommand,
+    },
     ExternalSourceTrust,
     Readiness {
         #[arg(long = "session")]
@@ -214,6 +218,10 @@ pub(crate) enum McpCommand {
 #[derive(Debug, Subcommand)]
 pub(crate) enum RuntimeCommand {
     List,
+    SourcePolicy {
+        #[command(subcommand)]
+        command: RuntimeSourcePolicyCommand,
+    },
     Bootstrap {
         runtime_kind: String,
         #[arg(long = "download-source")]
@@ -222,6 +230,45 @@ pub(crate) enum RuntimeCommand {
         checksum: String,
         #[arg(long = "cache-dir")]
         cache_dir: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RuntimeSourcePolicyCommand {
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum DependencyCommand {
+    Inspect {
+        #[arg(long)]
+        manager: String,
+        #[arg(long = "manifest")]
+        manifest_path_label: String,
+        #[arg(long = "lockfile")]
+        lockfile_path_label: Option<String>,
+        #[arg(long = "dependency-root")]
+        dependency_root_label: Option<String>,
+    },
+    Prepare {
+        #[arg(long)]
+        manager: String,
+        #[arg(long = "manifest")]
+        manifest_path_label: String,
+        #[arg(long = "lockfile")]
+        lockfile_path_label: Option<String>,
+        #[arg(long = "dependency-root")]
+        dependency_root_label: Option<String>,
+    },
+    Review {
+        #[arg(long = "proposal-id")]
+        proposal_id: String,
+        #[arg(long)]
+        decision: String,
+    },
+    Run {
+        #[arg(long = "proposal-id")]
+        proposal_id: String,
     },
 }
 
@@ -2121,6 +2168,14 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     zen_agent_cli::run_runtime_list_command(endpoint).await?
                 );
             }
+            RuntimeCommand::SourcePolicy { command } => match command {
+                RuntimeSourcePolicyCommand::List => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_source_policy_list_command(endpoint).await?
+                    );
+                }
+            },
             RuntimeCommand::Bootstrap {
                 runtime_kind,
                 download_source,
@@ -2139,6 +2194,52 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     .await?
                 );
             }
+        },
+        Command::Dependency { command } => match command {
+            DependencyCommand::Inspect {
+                manager,
+                manifest_path_label,
+                lockfile_path_label,
+                dependency_root_label,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_dependency_inspect_command(
+                    endpoint,
+                    manager,
+                    manifest_path_label,
+                    lockfile_path_label,
+                    dependency_root_label,
+                )
+                .await?
+            ),
+            DependencyCommand::Prepare {
+                manager,
+                manifest_path_label,
+                lockfile_path_label,
+                dependency_root_label,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_dependency_prepare_command(
+                    endpoint,
+                    manager,
+                    manifest_path_label,
+                    lockfile_path_label,
+                    dependency_root_label,
+                )
+                .await?
+            ),
+            DependencyCommand::Review {
+                proposal_id,
+                decision,
+            } => print!(
+                "{}",
+                zen_agent_cli::run_dependency_review_command(endpoint, proposal_id, decision,)
+                    .await?
+            ),
+            DependencyCommand::Run { proposal_id } => print!(
+                "{}",
+                zen_agent_cli::run_dependency_run_command(endpoint, proposal_id).await?
+            ),
         },
         Command::ExternalSourceTrust => {
             print!(

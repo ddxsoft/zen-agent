@@ -121,6 +121,11 @@ pub use provider_check::{
     ProviderCheckRunOutput, ProviderCheckRunner, ProviderCheckSnapshot,
 };
 pub use provider_profile::{build_provider_profile_snapshot, ProviderProfileSnapshot};
+pub use readiness::dependency_preparation::{
+    create_dependency_preparation_proposal, inspect_dependency_preparation,
+    review_dependency_preparation_proposal, run_dependency_preparation_proposal,
+    DependencyPreparationRunEvidence,
+};
 pub use readiness::managed_runtime_bootstrap::{
     run_managed_runtime_bootstrap_workflow, ManagedRuntimeBootstrapWorkflowInput,
     ManagedRuntimeBootstrapWorkflowOutput,

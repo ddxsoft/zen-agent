@@ -1,7 +1,12 @@
 use zen_agent_domain::{
-    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
+    evaluate_runtime_source_policy, DependencyManagerKind, DependencyPreparationCommandPreview,
+    DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
+    DependencyPreparationRunPolicy, DependencyReadinessState, ManagedRuntimeConfig,
+    ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, RuntimeVersionRequirement,
+    RuntimeSideEffectMode, RuntimeSourcePolicy, RuntimeSourcePolicyReasonCode,
+    RuntimeSourcePolicyRule, RuntimeSourcePolicyState, RuntimeVersionRequirement,
 };
 
 #[test]
@@ -62,6 +67,14 @@ fn runtime_reason_code_strings_are_stable() {
     assert_eq!(
         ManagedRuntimeReasonCode::SetupNeeded.as_str(),
         "runtime.setup_needed"
+    );
+    assert_eq!(
+        ManagedRuntimeReasonCode::SourcePolicyBlocked.as_str(),
+        "runtime.source_policy.blocked"
+    );
+    assert_eq!(
+        ManagedRuntimeReasonCode::SourcePolicyChecksumRequired.as_str(),
+        "runtime.source_policy.checksum_required"
     );
 }
 
@@ -167,9 +180,206 @@ fn m2_bootstrap_evidence_is_redaction_safe_and_side_effecting() {
         reason_code: ManagedRuntimeReasonCode::RuntimeReady,
         operator_hint: None,
         side_effects: RuntimeSideEffectMode::Download,
+        source_policy_state: Some("allowed".to_owned()),
+        source_policy_reason_code: Some("runtime.source_policy.allowed".to_owned()),
+        source_policy_label: Some("mirror:fixture".to_owned()),
     };
 
     assert_eq!(evidence.side_effects.as_str(), "download");
     assert!(!format!("{evidence:?}").contains("C:\\Users"));
     assert!(!format!("{evidence:?}").contains("/home/"));
+}
+
+#[test]
+fn source_policy_reason_code_strings_are_stable() {
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::Allowed.as_str(),
+        "runtime.source_policy.allowed"
+    );
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::Blocked.as_str(),
+        "runtime.source_policy.blocked"
+    );
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::Offline.as_str(),
+        "runtime.source_policy.offline"
+    );
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::ChecksumRequired.as_str(),
+        "runtime.source_policy.checksum_required"
+    );
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::PlatformUnsupported.as_str(),
+        "runtime.source_policy.platform_unsupported"
+    );
+    assert_eq!(
+        RuntimeSourcePolicyReasonCode::NotConfigured.as_str(),
+        "runtime.source_policy.not_configured"
+    );
+}
+
+#[test]
+fn source_policy_default_blocks_arbitrary_runtime_source() {
+    let decision = evaluate_runtime_source_policy(
+        &RuntimeSourcePolicy::default(),
+        Some("https://runtime.example.invalid/node.tar.gz"),
+        Some("sha256:test"),
+        "test-platform",
+    );
+
+    assert_eq!(decision.state, RuntimeSourcePolicyState::Blocked);
+    assert_eq!(decision.reason_code, RuntimeSourcePolicyReasonCode::Blocked);
+    assert!(!decision.allowed());
+}
+
+#[test]
+fn source_policy_allows_allowlisted_mirror_with_checksum() {
+    let policy = allowlisted_policy();
+
+    let decision = evaluate_runtime_source_policy(
+        &policy,
+        Some("https://mirror.example.test/runtime/node-v22.tar.gz"),
+        Some("sha256:test"),
+        "test-platform",
+    );
+
+    assert_eq!(decision.state, RuntimeSourcePolicyState::Allowed);
+    assert_eq!(decision.reason_code, RuntimeSourcePolicyReasonCode::Allowed);
+    assert_eq!(decision.source_label.as_deref(), Some("mirror:internal"));
+}
+
+#[test]
+fn source_policy_blocks_offline_and_missing_checksum() {
+    let mut policy = allowlisted_policy();
+    policy.offline_mode = true;
+
+    let offline = evaluate_runtime_source_policy(
+        &policy,
+        Some("https://mirror.example.test/runtime/node-v22.tar.gz"),
+        Some("sha256:test"),
+        "test-platform",
+    );
+    assert_eq!(offline.reason_code, RuntimeSourcePolicyReasonCode::Offline);
+
+    policy.offline_mode = false;
+    let missing_checksum = evaluate_runtime_source_policy(
+        &policy,
+        Some("https://mirror.example.test/runtime/node-v22.tar.gz"),
+        None,
+        "test-platform",
+    );
+    assert_eq!(
+        missing_checksum.reason_code,
+        RuntimeSourcePolicyReasonCode::ChecksumRequired
+    );
+}
+
+#[test]
+fn source_policy_blocks_unsupported_platform() {
+    let decision = evaluate_runtime_source_policy(
+        &allowlisted_policy(),
+        Some("https://mirror.example.test/runtime/node-v22.tar.gz"),
+        Some("sha256:test"),
+        "other-platform",
+    );
+
+    assert_eq!(
+        decision.reason_code,
+        RuntimeSourcePolicyReasonCode::PlatformUnsupported
+    );
+    assert_eq!(decision.source_label.as_deref(), Some("mirror:internal"));
+}
+
+fn allowlisted_policy() -> RuntimeSourcePolicy {
+    RuntimeSourcePolicy {
+        enabled: true,
+        offline_mode: false,
+        allowlist: vec![RuntimeSourcePolicyRule {
+            source_label: "mirror:internal".to_owned(),
+            url_prefix: "https://mirror.example.test/runtime/".to_owned(),
+            required_checksum: true,
+            supported_platforms: vec!["test-platform".to_owned()],
+        }],
+    }
+}
+
+#[test]
+fn dependency_preparation_vocabulary_strings_are_stable() {
+    assert_eq!(DependencyManagerKind::Npm.as_str(), "npm");
+    assert_eq!(DependencyManagerKind::Pip.as_str(), "pip");
+    assert_eq!(
+        DependencyReadinessState::NotDeclared.as_str(),
+        "not_declared"
+    );
+    assert_eq!(DependencyReadinessState::Declared.as_str(), "declared");
+    assert_eq!(DependencyReadinessState::Missing.as_str(), "missing");
+    assert_eq!(
+        DependencyReadinessState::ProposalReady.as_str(),
+        "proposal_ready"
+    );
+    assert_eq!(
+        DependencyReadinessState::PolicyBlocked.as_str(),
+        "policy_blocked"
+    );
+    assert_eq!(DependencyReadinessState::Ready.as_str(), "ready");
+    assert_eq!(
+        DependencyReadinessState::SetupNeeded.as_str(),
+        "setup_needed"
+    );
+    assert_eq!(
+        DependencyPreparationReasonCode::ProposalReady.as_str(),
+        "dependency.prepare.proposal_ready"
+    );
+    assert_eq!(
+        DependencyPreparationReasonCode::PolicyBlocked.as_str(),
+        "dependency.prepare.policy_blocked"
+    );
+    assert_eq!(
+        DependencyPreparationReasonCode::RunDisabled.as_str(),
+        "dependency.prepare.run_disabled"
+    );
+    assert_eq!(
+        DependencyPreparationReasonCode::Approved.as_str(),
+        "dependency.prepare.approved"
+    );
+    assert_eq!(
+        DependencyPreparationReasonCode::Rejected.as_str(),
+        "dependency.prepare.rejected"
+    );
+}
+
+#[test]
+fn dependency_preparation_command_preview_is_structured_not_shell_string() {
+    let declaration = DependencyPreparationDeclaration {
+        manager: DependencyManagerKind::Npm,
+        manifest_path_label: "package.json".to_owned(),
+        lockfile_path_label: Some("package-lock.json".to_owned()),
+        dependency_root_label: Some("node_modules".to_owned()),
+    };
+    let command_preview = DependencyPreparationCommandPreview {
+        executable: "npm".to_owned(),
+        args: vec!["install".to_owned()],
+        working_dir_label: ".".to_owned(),
+    };
+    let proposal = DependencyPreparationProposal {
+        proposal_id: "dependency-proposal-1".to_owned(),
+        manager: declaration.manager,
+        state: DependencyReadinessState::ProposalReady,
+        reason_code: DependencyPreparationReasonCode::ProposalReady,
+        command_preview,
+        workspace_impact_summary: "Would install npm dependencies for package.json.".to_owned(),
+        required_sandbox_capabilities: vec![
+            "local_process".to_owned(),
+            "workspace_write".to_owned(),
+        ],
+        requires_approval: true,
+        run_policy: DependencyPreparationRunPolicy::Disabled,
+        review_decision: Some(DependencyPreparationReviewDecision::Approved),
+    };
+
+    assert_eq!(proposal.command_preview.executable, "npm");
+    assert_eq!(proposal.command_preview.args, vec!["install"]);
+    assert!(!format!("{proposal:?}").contains("npm install"));
+    assert!(!format!("{proposal:?}").contains("C:\\Users"));
+    assert!(!format!("{proposal:?}").contains("/home/"));
 }

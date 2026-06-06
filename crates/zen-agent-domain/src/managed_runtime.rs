@@ -79,6 +79,10 @@ pub enum ManagedRuntimeReasonCode {
     ExtractFailed,
     UnsupportedPlatform,
     SetupNeeded,
+    SourcePolicyBlocked,
+    SourcePolicyChecksumRequired,
+    SourcePolicyOffline,
+    SourcePolicyPlatformUnsupported,
 }
 
 impl ManagedRuntimeReasonCode {
@@ -94,8 +98,307 @@ impl ManagedRuntimeReasonCode {
             Self::ExtractFailed => "runtime.extract_failed",
             Self::UnsupportedPlatform => "runtime.unsupported_platform",
             Self::SetupNeeded => "runtime.setup_needed",
+            Self::SourcePolicyBlocked => "runtime.source_policy.blocked",
+            Self::SourcePolicyChecksumRequired => "runtime.source_policy.checksum_required",
+            Self::SourcePolicyOffline => "runtime.source_policy.offline",
+            Self::SourcePolicyPlatformUnsupported => "runtime.source_policy.platform_unsupported",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeSourcePolicyReasonCode {
+    Allowed,
+    Blocked,
+    Offline,
+    ChecksumRequired,
+    PlatformUnsupported,
+    NotConfigured,
+}
+
+impl RuntimeSourcePolicyReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "runtime.source_policy.allowed",
+            Self::Blocked => "runtime.source_policy.blocked",
+            Self::Offline => "runtime.source_policy.offline",
+            Self::ChecksumRequired => "runtime.source_policy.checksum_required",
+            Self::PlatformUnsupported => "runtime.source_policy.platform_unsupported",
+            Self::NotConfigured => "runtime.source_policy.not_configured",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeSourcePolicyState {
+    Allowed,
+    Blocked,
+}
+
+impl RuntimeSourcePolicyState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allowed => "allowed",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeSourcePolicyRule {
+    pub source_label: String,
+    pub url_prefix: String,
+    #[serde(default)]
+    pub required_checksum: bool,
+    #[serde(default)]
+    pub supported_platforms: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeSourcePolicy {
+    pub enabled: bool,
+    pub offline_mode: bool,
+    pub allowlist: Vec<RuntimeSourcePolicyRule>,
+}
+
+impl Default for RuntimeSourcePolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            offline_mode: false,
+            allowlist: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeSourcePolicyDecision {
+    pub state: RuntimeSourcePolicyState,
+    pub reason_code: RuntimeSourcePolicyReasonCode,
+    pub source_label: Option<String>,
+    pub operator_hint: Option<String>,
+}
+
+impl RuntimeSourcePolicyDecision {
+    pub fn allowed(&self) -> bool {
+        self.state == RuntimeSourcePolicyState::Allowed
+    }
+}
+
+pub fn evaluate_runtime_source_policy(
+    policy: &RuntimeSourcePolicy,
+    source: Option<&str>,
+    checksum: Option<&str>,
+    platform: &str,
+) -> RuntimeSourcePolicyDecision {
+    if !policy.enabled {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Allowed,
+            reason_code: RuntimeSourcePolicyReasonCode::Allowed,
+            source_label: Some("policy_disabled".to_owned()),
+            operator_hint: None,
+        };
+    }
+
+    if policy.offline_mode {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Blocked,
+            reason_code: RuntimeSourcePolicyReasonCode::Offline,
+            source_label: None,
+            operator_hint: Some("Runtime source policy is in offline mode.".to_owned()),
+        };
+    }
+
+    let Some(source) = source.filter(|source| !source.trim().is_empty()) else {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Blocked,
+            reason_code: RuntimeSourcePolicyReasonCode::NotConfigured,
+            source_label: None,
+            operator_hint: Some("Configure an allowlisted runtime source.".to_owned()),
+        };
+    };
+
+    let Some(rule) = policy
+        .allowlist
+        .iter()
+        .find(|rule| source.starts_with(&rule.url_prefix))
+    else {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Blocked,
+            reason_code: RuntimeSourcePolicyReasonCode::Blocked,
+            source_label: None,
+            operator_hint: Some("Runtime source is not allowlisted.".to_owned()),
+        };
+    };
+
+    if !rule.supported_platforms.is_empty()
+        && !rule
+            .supported_platforms
+            .iter()
+            .any(|supported| supported == platform)
+    {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Blocked,
+            reason_code: RuntimeSourcePolicyReasonCode::PlatformUnsupported,
+            source_label: Some(rule.source_label.clone()),
+            operator_hint: Some("Runtime source policy does not allow this platform.".to_owned()),
+        };
+    }
+
+    if rule.required_checksum && checksum.is_none_or(|checksum| checksum.trim().is_empty()) {
+        return RuntimeSourcePolicyDecision {
+            state: RuntimeSourcePolicyState::Blocked,
+            reason_code: RuntimeSourcePolicyReasonCode::ChecksumRequired,
+            source_label: Some(rule.source_label.clone()),
+            operator_hint: Some("Configure a checksum for this runtime source.".to_owned()),
+        };
+    }
+
+    RuntimeSourcePolicyDecision {
+        state: RuntimeSourcePolicyState::Allowed,
+        reason_code: RuntimeSourcePolicyReasonCode::Allowed,
+        source_label: Some(rule.source_label.clone()),
+        operator_hint: None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DependencyManagerKind {
+    Npm,
+    Pip,
+}
+
+impl DependencyManagerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Pip => "pip",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DependencyReadinessState {
+    NotDeclared,
+    Declared,
+    Missing,
+    ProposalReady,
+    PolicyBlocked,
+    Ready,
+    SetupNeeded,
+}
+
+impl DependencyReadinessState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotDeclared => "not_declared",
+            Self::Declared => "declared",
+            Self::Missing => "missing",
+            Self::ProposalReady => "proposal_ready",
+            Self::PolicyBlocked => "policy_blocked",
+            Self::Ready => "ready",
+            Self::SetupNeeded => "setup_needed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DependencyPreparationReasonCode {
+    NotDeclared,
+    Declared,
+    Missing,
+    SetupNeeded,
+    ProposalReady,
+    PolicyBlocked,
+    RunDisabled,
+    Approved,
+    Rejected,
+}
+
+impl DependencyPreparationReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotDeclared => "dependency.prepare.not_declared",
+            Self::Declared => "dependency.prepare.declared",
+            Self::Missing => "dependency.prepare.missing",
+            Self::SetupNeeded => "dependency.prepare.setup_needed",
+            Self::ProposalReady => "dependency.prepare.proposal_ready",
+            Self::PolicyBlocked => "dependency.prepare.policy_blocked",
+            Self::RunDisabled => "dependency.prepare.run_disabled",
+            Self::Approved => "dependency.prepare.approved",
+            Self::Rejected => "dependency.prepare.rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DependencyPreparationReviewDecision {
+    Approved,
+    Rejected,
+}
+
+impl DependencyPreparationReviewDecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DependencyPreparationRunPolicy {
+    Disabled,
+    ProposalOnly,
+}
+
+impl DependencyPreparationRunPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::ProposalOnly => "proposal_only",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyPreparationDeclaration {
+    pub manager: DependencyManagerKind,
+    pub manifest_path_label: String,
+    pub lockfile_path_label: Option<String>,
+    pub dependency_root_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyPreparationSnapshot {
+    pub manager: DependencyManagerKind,
+    pub state: DependencyReadinessState,
+    pub reason_code: DependencyPreparationReasonCode,
+    pub manifest_path_label: String,
+    pub lockfile_path_label: Option<String>,
+    pub dependency_root_label: Option<String>,
+    pub operator_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyPreparationCommandPreview {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub working_dir_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DependencyPreparationProposal {
+    pub proposal_id: String,
+    pub manager: DependencyManagerKind,
+    pub state: DependencyReadinessState,
+    pub reason_code: DependencyPreparationReasonCode,
+    pub command_preview: DependencyPreparationCommandPreview,
+    pub workspace_impact_summary: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval: bool,
+    pub run_policy: DependencyPreparationRunPolicy,
+    pub review_decision: Option<DependencyPreparationReviewDecision>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,4 +527,10 @@ pub struct RuntimeBootstrapEvidence {
     pub reason_code: ManagedRuntimeReasonCode,
     pub operator_hint: Option<String>,
     pub side_effects: RuntimeSideEffectMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_policy_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_policy_reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_policy_label: Option<String>,
 }

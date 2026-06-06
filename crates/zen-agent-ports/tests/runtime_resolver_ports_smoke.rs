@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode,
+    RuntimeSideEffectMode, RuntimeSourcePolicy,
 };
 use zen_agent_ports::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
@@ -75,6 +75,9 @@ impl RuntimeBootstrapPort for StubRuntimeBootstrapper {
             reason_code: ManagedRuntimeReasonCode::RuntimeReady,
             operator_hint: None,
             side_effects: RuntimeSideEffectMode::Download,
+            source_policy_state: Some("allowed".to_owned()),
+            source_policy_reason_code: Some("runtime.source_policy.allowed".to_owned()),
+            source_policy_label: Some("mirror:fixture".to_owned()),
         })
     }
 }
@@ -90,6 +93,11 @@ async fn runtime_bootstrap_port_is_explicit_and_side_effecting() -> Result<()> {
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: ManagedRuntimeKind::Node,
             config,
+            source_policy: RuntimeSourcePolicy {
+                enabled: false,
+                offline_mode: false,
+                allowlist: Vec::new(),
+            },
         })
         .await?;
 

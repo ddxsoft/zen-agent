@@ -819,6 +819,96 @@ pub fn format_managed_runtime_bootstrap_result(
     format!("bootstrap_evidence: {evidence_json}\nresolved_evidence: {resolved_evidence_json}\n")
 }
 
+pub fn format_runtime_source_policies(policies: &[client::RuntimeSourcePolicySnapshot]) -> String {
+    if policies.is_empty() {
+        return "runtime source policies: none\n".to_owned();
+    }
+    policies
+        .iter()
+        .map(|policy| {
+            let rules = if policy.rules.is_empty() {
+                "rules=none".to_owned()
+            } else {
+                policy
+                    .rules
+                    .iter()
+                    .map(|rule| {
+                        format!(
+                            "source_label={} prefix={} checksum_required={} platforms={}",
+                            rule.source_label,
+                            rule.url_prefix,
+                            rule.required_checksum,
+                            rule.supported_platforms.join(",")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            format!(
+                "policy {} enabled={} offline={} {}",
+                policy.policy_id, policy.enabled, policy.offline_mode, rules
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+pub fn format_dependency_preparation_status(
+    snapshot: &client::DependencyPreparationSnapshot,
+) -> String {
+    format!(
+        "dependency manager={} state={} reason={} manifest={} lockfile={} dependency_root={} hint={}\n",
+        snapshot.manager,
+        snapshot.state,
+        snapshot.reason_code,
+        snapshot.manifest_path_label,
+        snapshot.lockfile_path_label.as_deref().unwrap_or(""),
+        snapshot.dependency_root_label.as_deref().unwrap_or(""),
+        snapshot.operator_hint.as_deref().unwrap_or("")
+    )
+}
+
+pub fn format_dependency_preparation_proposal(
+    proposal: &client::DependencyPreparationProposalSnapshot,
+) -> String {
+    let command = proposal
+        .command
+        .as_ref()
+        .map(|command| format!("{} {}", command.executable, command.args.join(" ")))
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        concat!(
+            "dependency proposal={} manager={} state={} reason={} command={} working_dir={} ",
+            "impact={} sandbox={} approval={} run_policy={} review={}\n"
+        ),
+        proposal.proposal_id,
+        proposal.manager,
+        proposal.state,
+        proposal.reason_code,
+        command,
+        proposal
+            .command
+            .as_ref()
+            .map(|command| command.working_dir_label.as_str())
+            .unwrap_or(""),
+        proposal.workspace_impact_summary,
+        proposal.required_sandbox_capabilities.join(","),
+        proposal.requires_approval,
+        proposal.run_policy,
+        proposal.review_decision.as_deref().unwrap_or("")
+    )
+}
+
+pub fn format_dependency_preparation_run_result(
+    result: &client::DependencyPreparationRunResult,
+) -> String {
+    format!(
+        "dependency run proposal={} state={} reason={} message={}\n",
+        result.proposal_id, result.state, result.reason_code, result.message
+    )
+}
+
 pub fn format_provider_check(snapshot: &client::ProviderCheckEvidenceSnapshot) -> String {
     format!(
         concat!(
@@ -2099,6 +2189,62 @@ pub async fn run_runtime_bootstrap_command(
         &evidence_json,
         &resolved_evidence_json,
     ))
+}
+
+pub async fn run_runtime_source_policy_list_command(endpoint: String) -> Result<String> {
+    let policies = client::fetch_runtime_source_policies(endpoint).await?;
+    Ok(format_runtime_source_policies(&policies))
+}
+
+pub async fn run_dependency_inspect_command(
+    endpoint: String,
+    manager: String,
+    manifest_path_label: String,
+    lockfile_path_label: Option<String>,
+    dependency_root_label: Option<String>,
+) -> Result<String> {
+    let snapshot = client::inspect_dependency_preparation(
+        endpoint,
+        manager,
+        manifest_path_label,
+        lockfile_path_label,
+        dependency_root_label,
+    )
+    .await?;
+    Ok(format_dependency_preparation_status(&snapshot))
+}
+
+pub async fn run_dependency_prepare_command(
+    endpoint: String,
+    manager: String,
+    manifest_path_label: String,
+    lockfile_path_label: Option<String>,
+    dependency_root_label: Option<String>,
+) -> Result<String> {
+    let proposal = client::create_dependency_preparation_proposal(
+        endpoint,
+        manager,
+        manifest_path_label,
+        lockfile_path_label,
+        dependency_root_label,
+    )
+    .await?;
+    Ok(format_dependency_preparation_proposal(&proposal))
+}
+
+pub async fn run_dependency_review_command(
+    endpoint: String,
+    proposal_id: String,
+    decision: String,
+) -> Result<String> {
+    let proposal =
+        client::review_dependency_preparation_proposal(endpoint, proposal_id, decision).await?;
+    Ok(format_dependency_preparation_proposal(&proposal))
+}
+
+pub async fn run_dependency_run_command(endpoint: String, proposal_id: String) -> Result<String> {
+    let result = client::run_dependency_preparation_proposal(endpoint, proposal_id).await?;
+    Ok(format_dependency_preparation_run_result(&result))
 }
 
 pub async fn run_extensions_command(endpoint: String) -> Result<String> {

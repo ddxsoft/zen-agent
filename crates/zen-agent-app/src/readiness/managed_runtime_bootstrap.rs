@@ -1,7 +1,7 @@
 use anyhow::Result;
 use zen_agent_domain::{
     ManagedRuntimeConfig, ManagedRuntimeKind, RuntimeBootstrapEvidence, RuntimeResolutionEvidence,
-    RuntimeResolutionState,
+    RuntimeResolutionState, RuntimeSourcePolicy,
 };
 use zen_agent_ports::{
     RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
@@ -11,6 +11,7 @@ use zen_agent_ports::{
 pub struct ManagedRuntimeBootstrapWorkflowInput {
     pub kind: ManagedRuntimeKind,
     pub config: ManagedRuntimeConfig,
+    pub source_policy: RuntimeSourcePolicy,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +29,7 @@ pub async fn run_managed_runtime_bootstrap_workflow(
         .bootstrap_runtime(RuntimeBootstrapRequest {
             kind: input.kind,
             config: input.config.clone(),
+            source_policy: input.source_policy,
         })
         .await?;
 

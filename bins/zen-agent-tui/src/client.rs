@@ -83,6 +83,14 @@ use zen_agent_proto::control::{
     ToolRegistryConflictSnapshot as ProtoToolRegistryConflictSnapshot, WatchSessionEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
+use zen_agent_proto::control::{
+    CreateDependencyPreparationProposalRequest,
+    DependencyPreparationProposalSnapshot as ProtoDependencyPreparationProposalSnapshot,
+    DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot,
+    InspectDependencyPreparationRequest, ListRuntimeSourcePoliciesRequest,
+    ReviewDependencyPreparationProposalRequest, RunDependencyPreparationProposalRequest,
+    RuntimeSourcePolicySnapshot as ProtoRuntimeSourcePolicySnapshot,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlPlaneStatusSnapshot {
@@ -120,6 +128,62 @@ pub struct ManagedRuntimeStatusSnapshot {
     pub latest_bootstrap_checksum_state: Option<String>,
     pub latest_bootstrap_download_source_label: Option<String>,
     pub latest_bootstrap_path_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeSourcePolicyRuleSnapshot {
+    pub source_label: String,
+    pub url_prefix: String,
+    pub required_checksum: bool,
+    pub supported_platforms: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeSourcePolicySnapshot {
+    pub policy_id: String,
+    pub enabled: bool,
+    pub offline_mode: bool,
+    pub rules: Vec<RuntimeSourcePolicyRuleSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyPreparationSnapshot {
+    pub manager: String,
+    pub state: String,
+    pub reason_code: String,
+    pub manifest_path_label: String,
+    pub lockfile_path_label: Option<String>,
+    pub dependency_root_label: Option<String>,
+    pub operator_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyPreparationCommandPreviewSnapshot {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub working_dir_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyPreparationProposalSnapshot {
+    pub proposal_id: String,
+    pub manager: String,
+    pub state: String,
+    pub reason_code: String,
+    pub command: Option<DependencyPreparationCommandPreviewSnapshot>,
+    pub workspace_impact_summary: String,
+    pub required_sandbox_capabilities: Vec<String>,
+    pub requires_approval: bool,
+    pub run_policy: String,
+    pub review_decision: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyPreparationRunResult {
+    pub proposal_id: String,
+    pub state: String,
+    pub reason_code: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1525,6 +1589,105 @@ pub async fn fetch_managed_runtime_statuses(
         .collect())
 }
 
+pub async fn fetch_runtime_source_policies(
+    endpoint: String,
+) -> Result<Vec<RuntimeSourcePolicySnapshot>> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .list_runtime_source_policies(ListRuntimeSourcePoliciesRequest {})
+        .await?
+        .into_inner();
+    Ok(reply
+        .policies
+        .into_iter()
+        .map(map_runtime_source_policy_snapshot)
+        .collect())
+}
+
+pub async fn inspect_dependency_preparation(
+    endpoint: String,
+    manager: String,
+    manifest_path_label: String,
+    lockfile_path_label: Option<String>,
+    dependency_root_label: Option<String>,
+) -> Result<DependencyPreparationSnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .inspect_dependency_preparation(InspectDependencyPreparationRequest {
+            manager,
+            manifest_path_label,
+            lockfile_path_label,
+            dependency_root_label,
+        })
+        .await?
+        .into_inner();
+    reply
+        .snapshot
+        .map(map_dependency_preparation_snapshot)
+        .ok_or_else(|| anyhow::anyhow!("dependency preparation snapshot missing"))
+}
+
+pub async fn create_dependency_preparation_proposal(
+    endpoint: String,
+    manager: String,
+    manifest_path_label: String,
+    lockfile_path_label: Option<String>,
+    dependency_root_label: Option<String>,
+) -> Result<DependencyPreparationProposalSnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .create_dependency_preparation_proposal(CreateDependencyPreparationProposalRequest {
+            manager,
+            manifest_path_label,
+            lockfile_path_label,
+            dependency_root_label,
+        })
+        .await?
+        .into_inner();
+    reply
+        .proposal
+        .map(map_dependency_preparation_proposal)
+        .ok_or_else(|| anyhow::anyhow!("dependency preparation proposal missing"))
+}
+
+pub async fn review_dependency_preparation_proposal(
+    endpoint: String,
+    proposal_id: String,
+    decision: String,
+) -> Result<DependencyPreparationProposalSnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .review_dependency_preparation_proposal(ReviewDependencyPreparationProposalRequest {
+            proposal_id,
+            decision,
+        })
+        .await?
+        .into_inner();
+    reply
+        .proposal
+        .map(map_dependency_preparation_proposal)
+        .ok_or_else(|| anyhow::anyhow!("reviewed dependency proposal missing"))
+}
+
+pub async fn run_dependency_preparation_proposal(
+    endpoint: String,
+    proposal_id: String,
+) -> Result<DependencyPreparationRunResult> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .run_dependency_preparation_proposal(RunDependencyPreparationProposalRequest {
+            proposal_id,
+        })
+        .await?
+        .into_inner();
+    Ok(DependencyPreparationRunResult {
+        proposal_id: reply.proposal_id,
+        state: reply.state,
+        reason_code: reply.reason_code,
+        message: reply.message,
+    })
+}
+
 pub async fn fetch_session_transcript(
     endpoint: String,
     session_id: String,
@@ -2828,6 +2991,63 @@ fn map_managed_runtime_status_snapshot(
         latest_bootstrap_checksum_state: snapshot.latest_bootstrap_checksum_state,
         latest_bootstrap_download_source_label: snapshot.latest_bootstrap_download_source_label,
         latest_bootstrap_path_label: snapshot.latest_bootstrap_path_label,
+    }
+}
+
+fn map_runtime_source_policy_snapshot(
+    snapshot: ProtoRuntimeSourcePolicySnapshot,
+) -> RuntimeSourcePolicySnapshot {
+    RuntimeSourcePolicySnapshot {
+        policy_id: snapshot.policy_id,
+        enabled: snapshot.enabled,
+        offline_mode: snapshot.offline_mode,
+        rules: snapshot
+            .rules
+            .into_iter()
+            .map(|rule| RuntimeSourcePolicyRuleSnapshot {
+                source_label: rule.source_label,
+                url_prefix: rule.url_prefix,
+                required_checksum: rule.required_checksum,
+                supported_platforms: rule.supported_platforms,
+            })
+            .collect(),
+    }
+}
+
+fn map_dependency_preparation_snapshot(
+    snapshot: ProtoDependencyPreparationSnapshot,
+) -> DependencyPreparationSnapshot {
+    DependencyPreparationSnapshot {
+        manager: snapshot.manager,
+        state: snapshot.state,
+        reason_code: snapshot.reason_code,
+        manifest_path_label: snapshot.manifest_path_label,
+        lockfile_path_label: snapshot.lockfile_path_label,
+        dependency_root_label: snapshot.dependency_root_label,
+        operator_hint: snapshot.operator_hint,
+    }
+}
+
+fn map_dependency_preparation_proposal(
+    proposal: ProtoDependencyPreparationProposalSnapshot,
+) -> DependencyPreparationProposalSnapshot {
+    DependencyPreparationProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        manager: proposal.manager,
+        state: proposal.state,
+        reason_code: proposal.reason_code,
+        command: proposal
+            .command
+            .map(|command| DependencyPreparationCommandPreviewSnapshot {
+                executable: command.executable,
+                args: command.args,
+                working_dir_label: command.working_dir_label,
+            }),
+        workspace_impact_summary: proposal.workspace_impact_summary,
+        required_sandbox_capabilities: proposal.required_sandbox_capabilities,
+        requires_approval: proposal.requires_approval,
+        run_policy: proposal.run_policy,
+        review_decision: proposal.review_decision,
     }
 }
 

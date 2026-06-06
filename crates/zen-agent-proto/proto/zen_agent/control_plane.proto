@@ -2032,6 +2032,9 @@ message BootstrapManagedRuntimeRequest {
 message BootstrapManagedRuntimeReply {
   string evidence_json = 1;
   string resolved_evidence_json = 2;
+  optional string source_policy_state = 3;
+  optional string source_policy_reason_code = 4;
+  optional string source_policy_label = 5;
 }
 
 message ListManagedRuntimesRequest {
@@ -2063,6 +2066,97 @@ message ManagedRuntimeStatusSnapshot {
 
 message ListManagedRuntimesReply {
   repeated ManagedRuntimeStatusSnapshot runtimes = 1;
+}
+
+message RuntimeSourcePolicyRuleSnapshot {
+  string source_label = 1;
+  string url_prefix = 2;
+  bool required_checksum = 3;
+  repeated string supported_platforms = 4;
+}
+
+message RuntimeSourcePolicySnapshot {
+  string policy_id = 1;
+  bool enabled = 2;
+  bool offline_mode = 3;
+  repeated RuntimeSourcePolicyRuleSnapshot rules = 4;
+}
+
+message ListRuntimeSourcePoliciesRequest {}
+
+message ListRuntimeSourcePoliciesReply {
+  repeated RuntimeSourcePolicySnapshot policies = 1;
+}
+
+message DependencyPreparationSnapshot {
+  string manager = 1;
+  string state = 2;
+  string reason_code = 3;
+  string manifest_path_label = 4;
+  optional string lockfile_path_label = 5;
+  optional string dependency_root_label = 6;
+  optional string operator_hint = 7;
+}
+
+message DependencyPreparationCommandPreviewSnapshot {
+  string executable = 1;
+  repeated string args = 2;
+  string working_dir_label = 3;
+}
+
+message DependencyPreparationProposalSnapshot {
+  string proposal_id = 1;
+  string manager = 2;
+  string state = 3;
+  string reason_code = 4;
+  optional DependencyPreparationCommandPreviewSnapshot command = 5;
+  string workspace_impact_summary = 6;
+  repeated string required_sandbox_capabilities = 7;
+  bool requires_approval = 8;
+  string run_policy = 9;
+  optional string review_decision = 10;
+}
+
+message InspectDependencyPreparationRequest {
+  string manager = 1;
+  string manifest_path_label = 2;
+  optional string lockfile_path_label = 3;
+  optional string dependency_root_label = 4;
+}
+
+message InspectDependencyPreparationReply {
+  optional DependencyPreparationSnapshot snapshot = 1;
+}
+
+message CreateDependencyPreparationProposalRequest {
+  string manager = 1;
+  string manifest_path_label = 2;
+  optional string lockfile_path_label = 3;
+  optional string dependency_root_label = 4;
+}
+
+message CreateDependencyPreparationProposalReply {
+  optional DependencyPreparationProposalSnapshot proposal = 1;
+}
+
+message ReviewDependencyPreparationProposalRequest {
+  string proposal_id = 1;
+  string decision = 2;
+}
+
+message ReviewDependencyPreparationProposalReply {
+  optional DependencyPreparationProposalSnapshot proposal = 1;
+}
+
+message RunDependencyPreparationProposalRequest {
+  string proposal_id = 1;
+}
+
+message RunDependencyPreparationProposalReply {
+  string proposal_id = 1;
+  string state = 2;
+  string reason_code = 3;
+  string message = 4;
 }
 
 message ExternalSourceTrustPolicySnapshot {
@@ -2724,6 +2818,11 @@ service RuntimeControl {
   rpc GetVersion(GetVersionRequest) returns (GetVersionReply);
   rpc ListManagedRuntimes(ListManagedRuntimesRequest) returns (ListManagedRuntimesReply);
   rpc BootstrapManagedRuntime(BootstrapManagedRuntimeRequest) returns (BootstrapManagedRuntimeReply);
+  rpc ListRuntimeSourcePolicies(ListRuntimeSourcePoliciesRequest) returns (ListRuntimeSourcePoliciesReply);
+  rpc InspectDependencyPreparation(InspectDependencyPreparationRequest) returns (InspectDependencyPreparationReply);
+  rpc CreateDependencyPreparationProposal(CreateDependencyPreparationProposalRequest) returns (CreateDependencyPreparationProposalReply);
+  rpc ReviewDependencyPreparationProposal(ReviewDependencyPreparationProposalRequest) returns (ReviewDependencyPreparationProposalReply);
+  rpc RunDependencyPreparationProposal(RunDependencyPreparationProposalRequest) returns (RunDependencyPreparationProposalReply);
 }
 
 service ExtensionControl {

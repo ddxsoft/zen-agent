@@ -3,6 +3,7 @@ use crate::config::{
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 use std::time::Duration as StdDuration;
@@ -36,13 +37,14 @@ use zen_agent_app::{
 };
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, CredentialKind, CredentialReference,
-    CredentialScope, ExternalSourceId, ExternalSourceKind, ExternalSourceTrustPolicy,
-    ExternalSourceTrustPolicyId, ExternalSourceTrustReadinessState, ManagedRuntimeConfig,
-    ManagedRuntimeKind, ModelMessage, NormalizedProviderError, ProviderApiFormat,
-    ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
-    ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
-    RuntimeResolutionEvidence, SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport,
-    ToolPermissionLevel,
+    CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
+    DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
+    ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
+    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind, ModelMessage,
+    NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
+    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
+    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -86,22 +88,24 @@ use zen_agent_proto::control::{
     ChannelPromptEvidenceSnapshot, ChannelSnapshot as ProtoChannelSnapshot, CheckMcpServerReply,
     CheckMcpServerRequest, CheckProviderProfileReply, CheckProviderProfileRequest,
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply,
-    CreateDelegatedTaskPlanRequest, CreateFollowUpReply, CreateFollowUpRequest,
+    CreateDelegatedTaskPlanRequest, CreateDependencyPreparationProposalReply,
+    CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
     CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
     CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
     CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
     DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
     DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
-    DisableProfileFactReply, DisableProfileFactRequest, DisableSkillRegistryEntryRequest,
-    DraftFollowUpResumeSnapshot, DraftResumeFollowUpReply, DraftResumeFollowUpRequest,
-    EcosystemSourceSnapshot, EcosystemToolSnapshot, EvaluateFollowUpTriggersReply,
-    EvaluateFollowUpTriggersRequest, ExecutableSourceDiagnosticsSnapshot,
-    ExecutableSourceLifecycleEvidence, ExecutableSourceLifecycleSnapshot,
-    ExecuteScheduledAutomationRunsReply, ExecuteScheduledAutomationRunsRequest,
-    ExplainFollowUpReply, ExplainFollowUpRequest, ExplainProfileFactReply,
-    ExplainProfileFactRequest, ExplainSkillPackageReply, ExplainSkillPackageRequest,
-    ExportSkillPackageReply, ExportSkillPackageRequest,
+    DependencyPreparationCommandPreviewSnapshot, DependencyPreparationProposalSnapshot,
+    DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot, DisableProfileFactReply,
+    DisableProfileFactRequest, DisableSkillRegistryEntryRequest, DraftFollowUpResumeSnapshot,
+    DraftResumeFollowUpReply, DraftResumeFollowUpRequest, EcosystemSourceSnapshot,
+    EcosystemToolSnapshot, EvaluateFollowUpTriggersReply, EvaluateFollowUpTriggersRequest,
+    ExecutableSourceDiagnosticsSnapshot, ExecutableSourceLifecycleEvidence,
+    ExecutableSourceLifecycleSnapshot, ExecuteScheduledAutomationRunsReply,
+    ExecuteScheduledAutomationRunsRequest, ExplainFollowUpReply, ExplainFollowUpRequest,
+    ExplainProfileFactReply, ExplainProfileFactRequest, ExplainSkillPackageReply,
+    ExplainSkillPackageRequest, ExportSkillPackageReply, ExportSkillPackageRequest,
     ExternalSourceTrustPolicySnapshot as ProtoExternalSourceTrustPolicySnapshot,
     FollowUpTaskSnapshot as ProtoFollowUpTaskSnapshot, GetAggregatedDiagnosticsReply,
     GetAggregatedDiagnosticsRequest, GetAutonomyLevelReply, GetAutonomyLevelRequest,
@@ -116,7 +120,8 @@ use zen_agent_proto::control::{
     GetVersionRequest, GoalMemoryLinkSnapshot as ProtoGoalMemoryLinkSnapshot,
     GrantDelegationScopeReply, GrantDelegationScopeRequest, HealthCheckReply, HealthCheckRequest,
     ImportSkillCandidateReply, ImportSkillCandidateRequest, ImportSkillPackageReply,
-    ImportSkillPackageRequest, InspectExecutableSourceLifecycleReply,
+    ImportSkillPackageRequest, InspectDependencyPreparationReply,
+    InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
     InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
     InspectRemoteRegistryRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
@@ -140,7 +145,8 @@ use zen_agent_proto::control::{
     ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesReply, ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
-    ListRemoteRegistryStagedProposalsRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
+    ListRemoteRegistryStagedProposalsRequest, ListRuntimeSourcePoliciesReply,
+    ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
     ListSkillRegistryEntriesReply, ListSkillRegistryEntriesRequest, ListStewardshipGoalsReply,
@@ -169,12 +175,14 @@ use zen_agent_proto::control::{
     ResumeParentFromTaskGraphReply, ResumeParentFromTaskGraphRequest, ResumeRecurringTriggerReply,
     ResumeRecurringTriggerRequest, ResumeSessionReply, ResumeSessionRequest,
     RetireSkillRegistryEntryRequest, ReviewDelegatedTaskPlanReply, ReviewDelegatedTaskPlanRequest,
+    ReviewDependencyPreparationProposalReply, ReviewDependencyPreparationProposalRequest,
     ReviewLearningIntentReply, ReviewLearningIntentRequest, ReviewRemoteCatalogEntryReply,
     ReviewRemoteCatalogEntryRequest, ReviewSkillCandidateReply, ReviewSkillCandidateRequest,
     RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
     RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
-    RouteLearningIntentRequest, RuntimeEventSnapshot,
-    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    RouteLearningIntentRequest, RunDependencyPreparationProposalReply,
+    RunDependencyPreparationProposalRequest, RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot,
+    RuntimeSourcePolicySnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
@@ -326,6 +334,8 @@ pub struct ControlPlaneGrpc {
     provider_state: SwitchableChatModel,
     provider_profiles: SqliteRuntimeStateStore,
     latest_runtime_bootstrap: Arc<RwLock<BTreeMap<String, RuntimeBootstrapEvidence>>>,
+    workspace_root: PathBuf,
+    dependency_preparation_proposals: Arc<RwLock<BTreeMap<String, DependencyPreparationProposal>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -540,6 +550,8 @@ impl ControlPlaneGrpc {
             provider_state,
             provider_profiles,
             latest_runtime_bootstrap: Arc::new(RwLock::new(BTreeMap::new())),
+            workspace_root: config.workspace_root.clone(),
+            dependency_preparation_proposals: Arc::new(RwLock::new(BTreeMap::new())),
         })
     }
 
@@ -610,7 +622,11 @@ impl ControlPlaneGrpc {
         let output = zen_agent_app::run_managed_runtime_bootstrap_workflow(
             &LocalRuntimeBootstrapper::new(),
             &LocalRuntimeResolver::new(),
-            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput { kind, config },
+            zen_agent_app::ManagedRuntimeBootstrapWorkflowInput {
+                kind,
+                config,
+                source_policy: zen_agent_domain::RuntimeSourcePolicy::default(),
+            },
         )
         .await
         .map_err(internal_error)?;
@@ -629,6 +645,9 @@ impl ControlPlaneGrpc {
                 .transpose()
                 .map_err(|error| internal_error(anyhow::Error::from(error)))?
                 .unwrap_or_default(),
+            source_policy_state: output.bootstrap.source_policy_state.clone(),
+            source_policy_reason_code: output.bootstrap.source_policy_reason_code.clone(),
+            source_policy_label: output.bootstrap.source_policy_label.clone(),
         })
     }
 
@@ -711,6 +730,105 @@ impl RuntimeControl for ControlPlaneGrpc {
         Ok(tonic::Response::new(
             self.bootstrap_managed_runtime_reply(request.into_inner())
                 .await?,
+        ))
+    }
+
+    async fn list_runtime_source_policies(
+        &self,
+        _request: tonic::Request<ListRuntimeSourcePoliciesRequest>,
+    ) -> Result<tonic::Response<ListRuntimeSourcePoliciesReply>, tonic::Status> {
+        Ok(tonic::Response::new(ListRuntimeSourcePoliciesReply {
+            policies: vec![map_runtime_source_policy_snapshot(
+                "runtime-source-default",
+                RuntimeSourcePolicy::default(),
+            )],
+        }))
+    }
+
+    async fn inspect_dependency_preparation(
+        &self,
+        request: tonic::Request<InspectDependencyPreparationRequest>,
+    ) -> Result<tonic::Response<InspectDependencyPreparationReply>, tonic::Status> {
+        let declaration = dependency_declaration_from_request(request.into_inner())?;
+        let snapshot =
+            zen_agent_app::inspect_dependency_preparation(&self.workspace_root, declaration)
+                .map_err(internal_error)?;
+        Ok(tonic::Response::new(InspectDependencyPreparationReply {
+            snapshot: Some(map_dependency_preparation_snapshot(snapshot)),
+        }))
+    }
+
+    async fn create_dependency_preparation_proposal(
+        &self,
+        request: tonic::Request<CreateDependencyPreparationProposalRequest>,
+    ) -> Result<tonic::Response<CreateDependencyPreparationProposalReply>, tonic::Status> {
+        let request = request.into_inner();
+        let declaration = dependency_declaration_from_values(
+            &request.manager,
+            request.manifest_path_label,
+            request.lockfile_path_label,
+            request.dependency_root_label,
+        )?;
+        let proposal = zen_agent_app::create_dependency_preparation_proposal(
+            &self.workspace_root,
+            declaration,
+        )
+        .map_err(internal_error)?;
+        self.dependency_preparation_proposals
+            .write()
+            .map_err(|_| internal_error(anyhow::anyhow!("dependency proposal lock poisoned")))?
+            .insert(proposal.proposal_id.clone(), proposal.clone());
+        Ok(tonic::Response::new(
+            CreateDependencyPreparationProposalReply {
+                proposal: Some(map_dependency_preparation_proposal(proposal)),
+            },
+        ))
+    }
+
+    async fn review_dependency_preparation_proposal(
+        &self,
+        request: tonic::Request<ReviewDependencyPreparationProposalRequest>,
+    ) -> Result<tonic::Response<ReviewDependencyPreparationProposalReply>, tonic::Status> {
+        let request = request.into_inner();
+        let decision = parse_dependency_review_decision(&request.decision)?;
+        let proposal = self
+            .dependency_preparation_proposals
+            .read()
+            .map_err(|_| internal_error(anyhow::anyhow!("dependency proposal lock poisoned")))?
+            .get(&request.proposal_id)
+            .cloned()
+            .ok_or_else(|| tonic::Status::not_found("dependency proposal not found"))?;
+        let reviewed = zen_agent_app::review_dependency_preparation_proposal(proposal, decision);
+        self.dependency_preparation_proposals
+            .write()
+            .map_err(|_| internal_error(anyhow::anyhow!("dependency proposal lock poisoned")))?
+            .insert(reviewed.proposal_id.clone(), reviewed.clone());
+        Ok(tonic::Response::new(
+            ReviewDependencyPreparationProposalReply {
+                proposal: Some(map_dependency_preparation_proposal(reviewed)),
+            },
+        ))
+    }
+
+    async fn run_dependency_preparation_proposal(
+        &self,
+        request: tonic::Request<RunDependencyPreparationProposalRequest>,
+    ) -> Result<tonic::Response<RunDependencyPreparationProposalReply>, tonic::Status> {
+        let proposal = self
+            .dependency_preparation_proposals
+            .read()
+            .map_err(|_| internal_error(anyhow::anyhow!("dependency proposal lock poisoned")))?
+            .get(&request.into_inner().proposal_id)
+            .cloned()
+            .ok_or_else(|| tonic::Status::not_found("dependency proposal not found"))?;
+        let evidence = zen_agent_app::run_dependency_preparation_proposal(&proposal);
+        Ok(tonic::Response::new(
+            RunDependencyPreparationProposalReply {
+                proposal_id: evidence.proposal_id,
+                state: evidence.state,
+                reason_code: evidence.reason_code,
+                message: evidence.message,
+            },
         ))
     }
 }
@@ -5059,6 +5177,110 @@ fn map_managed_runtime_status_snapshot(
             .as_ref()
             .and_then(|bootstrap| bootstrap.download_source_label.clone()),
         latest_bootstrap_path_label: latest.and_then(|bootstrap| bootstrap.path_label),
+    }
+}
+
+fn map_runtime_source_policy_snapshot(
+    policy_id: &str,
+    policy: RuntimeSourcePolicy,
+) -> RuntimeSourcePolicySnapshot {
+    RuntimeSourcePolicySnapshot {
+        policy_id: policy_id.to_owned(),
+        enabled: policy.enabled,
+        offline_mode: policy.offline_mode,
+        rules: policy
+            .allowlist
+            .into_iter()
+            .map(|rule| RuntimeSourcePolicyRuleSnapshot {
+                source_label: rule.source_label,
+                url_prefix: rule.url_prefix,
+                required_checksum: rule.required_checksum,
+                supported_platforms: rule.supported_platforms,
+            })
+            .collect(),
+    }
+}
+
+fn dependency_declaration_from_request(
+    request: InspectDependencyPreparationRequest,
+) -> Result<DependencyPreparationDeclaration, tonic::Status> {
+    dependency_declaration_from_values(
+        &request.manager,
+        request.manifest_path_label,
+        request.lockfile_path_label,
+        request.dependency_root_label,
+    )
+}
+
+fn dependency_declaration_from_values(
+    manager: &str,
+    manifest_path_label: String,
+    lockfile_path_label: Option<String>,
+    dependency_root_label: Option<String>,
+) -> Result<DependencyPreparationDeclaration, tonic::Status> {
+    let manager = match manager.trim().to_ascii_lowercase().as_str() {
+        "npm" => DependencyManagerKind::Npm,
+        "pip" => DependencyManagerKind::Pip,
+        _ => {
+            return Err(tonic::Status::invalid_argument(
+                "unsupported dependency manager",
+            ))
+        }
+    };
+    Ok(DependencyPreparationDeclaration {
+        manager,
+        manifest_path_label,
+        lockfile_path_label,
+        dependency_root_label,
+    })
+}
+
+fn parse_dependency_review_decision(
+    decision: &str,
+) -> Result<DependencyPreparationReviewDecision, tonic::Status> {
+    match decision.trim().to_ascii_lowercase().as_str() {
+        "approve" | "approved" => Ok(DependencyPreparationReviewDecision::Approved),
+        "reject" | "rejected" => Ok(DependencyPreparationReviewDecision::Rejected),
+        _ => Err(tonic::Status::invalid_argument(
+            "dependency review decision must be approve or reject",
+        )),
+    }
+}
+
+fn map_dependency_preparation_snapshot(
+    snapshot: zen_agent_domain::DependencyPreparationSnapshot,
+) -> ProtoDependencyPreparationSnapshot {
+    ProtoDependencyPreparationSnapshot {
+        manager: snapshot.manager.as_str().to_owned(),
+        state: snapshot.state.as_str().to_owned(),
+        reason_code: snapshot.reason_code.as_str().to_owned(),
+        manifest_path_label: snapshot.manifest_path_label,
+        lockfile_path_label: snapshot.lockfile_path_label,
+        dependency_root_label: snapshot.dependency_root_label,
+        operator_hint: snapshot.operator_hint,
+    }
+}
+
+fn map_dependency_preparation_proposal(
+    proposal: DependencyPreparationProposal,
+) -> DependencyPreparationProposalSnapshot {
+    DependencyPreparationProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        manager: proposal.manager.as_str().to_owned(),
+        state: proposal.state.as_str().to_owned(),
+        reason_code: proposal.reason_code.as_str().to_owned(),
+        command: Some(DependencyPreparationCommandPreviewSnapshot {
+            executable: proposal.command_preview.executable,
+            args: proposal.command_preview.args,
+            working_dir_label: proposal.command_preview.working_dir_label,
+        }),
+        workspace_impact_summary: proposal.workspace_impact_summary,
+        required_sandbox_capabilities: proposal.required_sandbox_capabilities,
+        requires_approval: proposal.requires_approval,
+        run_policy: proposal.run_policy.as_str().to_owned(),
+        review_decision: proposal
+            .review_decision
+            .map(|decision| decision.as_str().to_owned()),
     }
 }
 

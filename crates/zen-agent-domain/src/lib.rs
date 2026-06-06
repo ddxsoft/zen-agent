@@ -120,9 +120,15 @@ pub use llm::{
     ModelMessage, ModelMessageRole, ModelToolCall,
 };
 pub use managed_runtime::{
+    evaluate_runtime_source_policy, DependencyManagerKind, DependencyPreparationCommandPreview,
+    DependencyPreparationDeclaration, DependencyPreparationProposal,
+    DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
+    DependencyPreparationRunPolicy, DependencyPreparationSnapshot, DependencyReadinessState,
     ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeKindConfig, ManagedRuntimeReasonCode,
     RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
-    RuntimeResolutionState, RuntimeSideEffectMode, RuntimeVersionRequirement,
+    RuntimeResolutionState, RuntimeSideEffectMode, RuntimeSourcePolicy,
+    RuntimeSourcePolicyDecision, RuntimeSourcePolicyReasonCode, RuntimeSourcePolicyRule,
+    RuntimeSourcePolicyState, RuntimeVersionRequirement,
 };
 pub use mcp::{
     McpConnectionState, McpOperatorAction, McpOperatorReasonCode, McpOperatorServerRuntimeState,

@@ -18,14 +18,16 @@ use crate::client::{
     ChannelBindingDecisionSnapshot, ChannelBindingsSnapshot, ChannelDeliveryAttemptSnapshot,
     ChannelIngressDiagnosticSnapshot, ChannelPromptEvidenceSnapshot, ChannelSnapshot,
     ChannelTransportPilotSnapshot, ChatWorkflowSnapshot, ControlPlaneStatusSnapshot,
-    DelegationScopeSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
+    DelegationScopeSnapshot, DependencyPreparationProposalSnapshot, DependencyPreparationRunResult,
+    DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
     ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot, ScheduleIntentSnapshot,
-    ScheduleRunPreviewSnapshot, ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult,
-    SessionDiagnosticsSnapshot, SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot,
-    SkillRegistryEntrySnapshot, StewardshipGoalSnapshot, TaskDiagnosticsSnapshot,
-    TaskGraphDiagnosticsSnapshot, TaskSnapshot, WatchTriggerSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    RuntimeSourcePolicySnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
+    ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, SessionDiagnosticsSnapshot,
+    SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
+    StewardshipGoalSnapshot, TaskDiagnosticsSnapshot, TaskGraphDiagnosticsSnapshot, TaskSnapshot,
+    WatchTriggerSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2310,6 +2312,84 @@ pub fn render_managed_runtime_statuses_for_test(
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"
+}
+
+pub fn render_runtime_source_policies_for_test(policies: &[RuntimeSourcePolicySnapshot]) -> String {
+    if policies.is_empty() {
+        return "Runtime source policies: none\n".to_owned();
+    }
+    policies
+        .iter()
+        .map(|policy| {
+            let rules = if policy.rules.is_empty() {
+                "rules=none".to_owned()
+            } else {
+                policy
+                    .rules
+                    .iter()
+                    .map(|rule| {
+                        format!(
+                            "source={} prefix={} checksum={} platforms={}",
+                            rule.source_label,
+                            rule.url_prefix,
+                            rule.required_checksum,
+                            rule.supported_platforms.join(",")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            format!(
+                "policy {} enabled={} offline={} {}",
+                policy.policy_id, policy.enabled, policy.offline_mode, rules
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+pub fn render_dependency_preparation_for_test(
+    status: &DependencyPreparationSnapshot,
+    proposal: Option<&DependencyPreparationProposalSnapshot>,
+    run: Option<&DependencyPreparationRunResult>,
+) -> String {
+    let mut lines = vec![format!(
+        "dependency manager={} state={} reason={} manifest={} lockfile={} root={} hint={}",
+        status.manager,
+        status.state,
+        status.reason_code,
+        status.manifest_path_label,
+        status.lockfile_path_label.as_deref().unwrap_or(""),
+        status.dependency_root_label.as_deref().unwrap_or(""),
+        status.operator_hint.as_deref().unwrap_or("")
+    )];
+    if let Some(proposal) = proposal {
+        let command = proposal
+            .command
+            .as_ref()
+            .map(|command| format!("{} {}", command.executable, command.args.join(" ")))
+            .unwrap_or_else(|| "none".to_owned());
+        lines.push(format!(
+            "proposal={} state={} reason={} command={} impact={} sandbox={} approval={} run_policy={} review={}",
+            proposal.proposal_id,
+            proposal.state,
+            proposal.reason_code,
+            command,
+            proposal.workspace_impact_summary,
+            proposal.required_sandbox_capabilities.join(","),
+            proposal.requires_approval,
+            proposal.run_policy,
+            proposal.review_decision.as_deref().unwrap_or("")
+        ));
+    }
+    if let Some(run) = run {
+        lines.push(format!(
+            "run proposal={} state={} reason={} message={}",
+            run.proposal_id, run.state, run.reason_code, run.message
+        ));
+    }
+    lines.join("\n") + "\n"
 }
 
 pub fn render_provider_profiles_for_test(
