@@ -3429,15 +3429,13 @@ async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()>
         .into_inner();
 
     assert!(reply.evidence_json.contains("\"runtime_kind\":\"node\""));
-    assert!(reply
-        .evidence_json
-        .contains("\"side_effects\":\"download\""));
-    assert!(reply
-        .evidence_json
-        .contains("\"checksum_state\":\"verified\""));
-    assert!(reply
-        .resolved_evidence_json
-        .contains("\"source\":\"managed_cache\""));
+    assert!(reply.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(reply.evidence_json.contains("\"state\":\"download_failed\""));
+    assert_eq!(reply.source_policy_state.as_deref(), Some("blocked"));
+    assert_eq!(
+        reply.source_policy_reason_code.as_deref(),
+        Some("runtime.source_policy.blocked")
+    );
     assert!(!reply.evidence_json.contains("sk-m3-provider-fixture"));
     assert!(!reply.evidence_json.contains("C:\\Users"));
     assert!(!reply.evidence_json.contains("/home/"));
@@ -3494,10 +3492,13 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
         })
         .await?
         .into_inner();
-    assert!(bootstrap
-        .evidence_json
-        .contains("\"side_effects\":\"download\""));
-    assert!(bootstrap.evidence_json.contains("checksum"));
+    assert!(bootstrap.evidence_json.contains("\"side_effects\":\"none\""));
+    assert!(bootstrap.evidence_json.contains("\"state\":\"download_failed\""));
+    assert_eq!(bootstrap.source_policy_state.as_deref(), Some("blocked"));
+    assert_eq!(
+        bootstrap.source_policy_reason_code.as_deref(),
+        Some("runtime.source_policy.blocked")
+    );
 
     let after_bootstrap = runtime
         .list_managed_runtimes(ListManagedRuntimesRequest {
@@ -3512,6 +3513,10 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
         .expect("node status");
     assert_eq!(node.side_effects, "none");
     assert!(node.latest_bootstrap_reason_code.as_deref().is_some());
+    assert_eq!(
+        node.latest_bootstrap_reason_code.as_deref(),
+        Some("runtime.source_policy.blocked")
+    );
     assert!(!format!("{after_bootstrap:?}").contains("sk-m4-provider-fixture"));
 
     shutdown_tx.send(()).ok();
