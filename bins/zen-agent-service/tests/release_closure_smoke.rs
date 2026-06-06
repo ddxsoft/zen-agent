@@ -2215,6 +2215,53 @@ fn v0_7_8_release_closure_links_managed_runtime_operator_limits_and_rollback() {
     assert!(m3_notes.contains("Skill/MCP Runtime Integration"));
 }
 
+#[test]
+fn v0_7_9_release_closure_links_runtime_ecosystem_completion_limits_and_rollback() {
+    let closure = read_workspace_file(
+        "docs/architecture/v0.7/v0.7.9/2026-06-06-zen-agent-v0.7.9-release-closure.md",
+    );
+    let guide =
+        read_workspace_file("docs/operations/2026-06-06-zen-agent-v0.7.9-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-06-zen-agent-v0.7.9-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-06-zen-agent-v0.7.9-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-06-zen-agent-v0.7.9-m4-release-validation-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    assert!(closure.contains("Runtime & Ecosystem Completion With Source Policy"));
+    assert!(closure.contains("plugin executable runtime integration"));
+    assert!(closure.contains("runtime source policy"));
+    assert!(closure.contains("dependency preparation"));
+    assert!(closure.contains("runtime cache lifecycle"));
+    assert!(closure.contains("provider cost-to-budget policy remains default-disabled"));
+
+    assert!(guide.contains("runtime cache cleanup"));
+    assert!(guide.contains("dependency preparation proposal"));
+    assert!(guide.contains("source policy"));
+    assert!(guide.contains("CLI/TUI render service-owned snapshots"));
+
+    assert!(limitations.contains("no package-manager auto-install"));
+    assert!(limitations.contains("no provider cost-to-budget charging by default"));
+    assert!(limitations.contains("no Docker/container sandbox productization"));
+    assert!(limitations.contains("no MCP OAuth"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("runtime cache manifests"));
+    assert!(rollback.contains("source policy evidence"));
+    assert!(rollback.contains("dependency preparation proposals"));
+    assert!(rollback.contains("cleanup evidence"));
+    assert!(rollback.contains("provider usage/cost evidence"));
+    assert!(rollback.contains("must not delete runtime cache"));
+    assert!(rollback.contains("must not run package managers"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("Workspace Regression"));
+    assert!(matrix.contains("v0.7.9"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
