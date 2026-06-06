@@ -111,7 +111,10 @@ pub use remote_registry::{
 };
 pub use runtime_event_store::RuntimeEventStorePort;
 pub use runtime_resolver::{
-    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeResolveRequest, RuntimeResolverPort,
+    RuntimeBootstrapPort, RuntimeBootstrapRequest, RuntimeCacheCleanupApplyRequest,
+    RuntimeCacheLifecycleInspectRequest, RuntimeCacheLifecycleListRequest,
+    RuntimeCacheLifecyclePort, RuntimeCacheLifecycleVerifyRequest,
+    RuntimeCachePruneProposalRequest, RuntimeResolveRequest, RuntimeResolverPort,
 };
 pub use sandbox_profile::SandboxProfileCatalogPort;
 pub use session_store::SessionStorePort;

@@ -2159,6 +2159,81 @@ message RunDependencyPreparationProposalReply {
   string message = 4;
 }
 
+message RuntimeCacheEntrySnapshot {
+  string runtime_kind = 1;
+  string cache_key = 2;
+  string required_version = 3;
+  optional string resolved_version = 4;
+  string manifest_status = 5;
+  optional string verification_state = 6;
+  optional string checksum_state = 7;
+  optional string source_label = 8;
+  string path_label = 9;
+  string reason_code = 10;
+  optional string operator_hint = 11;
+}
+
+message RuntimeCachePruneProposalSnapshot {
+  string proposal_id = 1;
+  bool dry_run = 2;
+  repeated RuntimeCacheEntrySnapshot entries = 3;
+  string reason_code = 4;
+  bool requires_operator_intent = 5;
+}
+
+message RuntimeCacheCleanupEvidenceSnapshot {
+  string proposal_id = 1;
+  bool applied = 2;
+  repeated string deleted_cache_keys = 3;
+  repeated string skipped_cache_keys = 4;
+  string reason_code = 5;
+  optional string operator_hint = 6;
+}
+
+message ListRuntimeCacheEntriesRequest {
+  string cache_dir = 1;
+}
+
+message ListRuntimeCacheEntriesReply {
+  repeated RuntimeCacheEntrySnapshot entries = 1;
+}
+
+message InspectRuntimeCacheEntryRequest {
+  string cache_dir = 1;
+  string cache_key = 2;
+}
+
+message InspectRuntimeCacheEntryReply {
+  optional RuntimeCacheEntrySnapshot entry = 1;
+}
+
+message VerifyRuntimeCacheEntryRequest {
+  string cache_dir = 1;
+  string cache_key = 2;
+}
+
+message VerifyRuntimeCacheEntryReply {
+  optional RuntimeCacheEntrySnapshot entry = 1;
+}
+
+message CreateRuntimeCachePruneProposalRequest {
+  string cache_dir = 1;
+}
+
+message CreateRuntimeCachePruneProposalReply {
+  optional RuntimeCachePruneProposalSnapshot proposal = 1;
+}
+
+message ApplyRuntimeCacheCleanupRequest {
+  string cache_dir = 1;
+  bool apply = 2;
+  optional RuntimeCachePruneProposalSnapshot proposal = 3;
+}
+
+message ApplyRuntimeCacheCleanupReply {
+  optional RuntimeCacheCleanupEvidenceSnapshot evidence = 1;
+}
+
 message ExternalSourceTrustPolicySnapshot {
   string source_kind = 1;
   string source_id = 2;
@@ -2823,6 +2898,11 @@ service RuntimeControl {
   rpc CreateDependencyPreparationProposal(CreateDependencyPreparationProposalRequest) returns (CreateDependencyPreparationProposalReply);
   rpc ReviewDependencyPreparationProposal(ReviewDependencyPreparationProposalRequest) returns (ReviewDependencyPreparationProposalReply);
   rpc RunDependencyPreparationProposal(RunDependencyPreparationProposalRequest) returns (RunDependencyPreparationProposalReply);
+  rpc ListRuntimeCacheEntries(ListRuntimeCacheEntriesRequest) returns (ListRuntimeCacheEntriesReply);
+  rpc InspectRuntimeCacheEntry(InspectRuntimeCacheEntryRequest) returns (InspectRuntimeCacheEntryReply);
+  rpc VerifyRuntimeCacheEntry(VerifyRuntimeCacheEntryRequest) returns (VerifyRuntimeCacheEntryReply);
+  rpc CreateRuntimeCachePruneProposal(CreateRuntimeCachePruneProposalRequest) returns (CreateRuntimeCachePruneProposalReply);
+  rpc ApplyRuntimeCacheCleanup(ApplyRuntimeCacheCleanupRequest) returns (ApplyRuntimeCacheCleanupReply);
 }
 
 service ExtensionControl {

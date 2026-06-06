@@ -84,12 +84,18 @@ use zen_agent_proto::control::{
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 use zen_agent_proto::control::{
-    CreateDependencyPreparationProposalRequest,
+    ApplyRuntimeCacheCleanupRequest, CreateDependencyPreparationProposalRequest,
+    CreateRuntimeCachePruneProposalRequest,
     DependencyPreparationProposalSnapshot as ProtoDependencyPreparationProposalSnapshot,
     DependencyPreparationSnapshot as ProtoDependencyPreparationSnapshot,
-    InspectDependencyPreparationRequest, ListRuntimeSourcePoliciesRequest,
+    InspectDependencyPreparationRequest, InspectRuntimeCacheEntryRequest,
+    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesRequest,
     ReviewDependencyPreparationProposalRequest, RunDependencyPreparationProposalRequest,
+    RuntimeCacheCleanupEvidenceSnapshot as ProtoRuntimeCacheCleanupEvidenceSnapshot,
+    RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot,
+    RuntimeCachePruneProposalSnapshot as ProtoRuntimeCachePruneProposalSnapshot,
     RuntimeSourcePolicySnapshot as ProtoRuntimeSourcePolicySnapshot,
+    VerifyRuntimeCacheEntryRequest,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +190,40 @@ pub struct DependencyPreparationRunResult {
     pub state: String,
     pub reason_code: String,
     pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeCacheEntrySnapshot {
+    pub runtime_kind: String,
+    pub cache_key: String,
+    pub required_version: String,
+    pub resolved_version: Option<String>,
+    pub manifest_status: String,
+    pub verification_state: Option<String>,
+    pub checksum_state: Option<String>,
+    pub source_label: Option<String>,
+    pub path_label: String,
+    pub reason_code: String,
+    pub operator_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeCachePruneProposalSnapshot {
+    pub proposal_id: String,
+    pub dry_run: bool,
+    pub entries: Vec<RuntimeCacheEntrySnapshot>,
+    pub reason_code: String,
+    pub requires_operator_intent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeCacheCleanupEvidenceSnapshot {
+    pub proposal_id: String,
+    pub applied: bool,
+    pub deleted_cache_keys: Vec<String>,
+    pub skipped_cache_keys: Vec<String>,
+    pub reason_code: String,
+    pub operator_hint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1688,6 +1728,100 @@ pub async fn run_dependency_preparation_proposal(
     })
 }
 
+pub async fn list_runtime_cache_entries(
+    endpoint: String,
+    cache_dir: Option<String>,
+) -> Result<Vec<RuntimeCacheEntrySnapshot>> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .list_runtime_cache_entries(ListRuntimeCacheEntriesRequest {
+            cache_dir: cache_dir.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    Ok(reply
+        .entries
+        .into_iter()
+        .map(map_runtime_cache_entry)
+        .collect())
+}
+
+pub async fn inspect_runtime_cache_entry(
+    endpoint: String,
+    cache_dir: Option<String>,
+    cache_key: String,
+) -> Result<RuntimeCacheEntrySnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .inspect_runtime_cache_entry(InspectRuntimeCacheEntryRequest {
+            cache_dir: cache_dir.unwrap_or_default(),
+            cache_key,
+        })
+        .await?
+        .into_inner();
+    reply
+        .entry
+        .map(map_runtime_cache_entry)
+        .ok_or_else(|| anyhow::anyhow!("runtime cache entry missing"))
+}
+
+pub async fn verify_runtime_cache_entry(
+    endpoint: String,
+    cache_dir: Option<String>,
+    cache_key: String,
+) -> Result<RuntimeCacheEntrySnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .verify_runtime_cache_entry(VerifyRuntimeCacheEntryRequest {
+            cache_dir: cache_dir.unwrap_or_default(),
+            cache_key,
+        })
+        .await?
+        .into_inner();
+    reply
+        .entry
+        .map(map_runtime_cache_entry)
+        .ok_or_else(|| anyhow::anyhow!("runtime cache entry missing"))
+}
+
+pub async fn create_runtime_cache_prune_proposal(
+    endpoint: String,
+    cache_dir: Option<String>,
+) -> Result<RuntimeCachePruneProposalSnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .create_runtime_cache_prune_proposal(CreateRuntimeCachePruneProposalRequest {
+            cache_dir: cache_dir.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+    reply
+        .proposal
+        .map(map_runtime_cache_prune_proposal)
+        .ok_or_else(|| anyhow::anyhow!("runtime cache prune proposal missing"))
+}
+
+pub async fn apply_runtime_cache_cleanup(
+    endpoint: String,
+    cache_dir: Option<String>,
+    apply: bool,
+    proposal: RuntimeCachePruneProposalSnapshot,
+) -> Result<RuntimeCacheCleanupEvidenceSnapshot> {
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let reply = runtime
+        .apply_runtime_cache_cleanup(ApplyRuntimeCacheCleanupRequest {
+            cache_dir: cache_dir.unwrap_or_default(),
+            apply,
+            proposal: Some(proto_runtime_cache_prune_proposal(proposal)),
+        })
+        .await?
+        .into_inner();
+    reply
+        .evidence
+        .map(map_runtime_cache_cleanup_evidence)
+        .ok_or_else(|| anyhow::anyhow!("runtime cache cleanup evidence missing"))
+}
+
 pub async fn fetch_session_transcript(
     endpoint: String,
     session_id: String,
@@ -3048,6 +3182,83 @@ fn map_dependency_preparation_proposal(
         requires_approval: proposal.requires_approval,
         run_policy: proposal.run_policy,
         review_decision: proposal.review_decision,
+    }
+}
+
+fn map_runtime_cache_entry(entry: ProtoRuntimeCacheEntrySnapshot) -> RuntimeCacheEntrySnapshot {
+    RuntimeCacheEntrySnapshot {
+        runtime_kind: entry.runtime_kind,
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: entry.manifest_status,
+        verification_state: entry.verification_state,
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: entry.reason_code,
+        operator_hint: entry.operator_hint,
+    }
+}
+
+fn map_runtime_cache_prune_proposal(
+    proposal: ProtoRuntimeCachePruneProposalSnapshot,
+) -> RuntimeCachePruneProposalSnapshot {
+    RuntimeCachePruneProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(map_runtime_cache_entry)
+            .collect(),
+        reason_code: proposal.reason_code,
+        requires_operator_intent: proposal.requires_operator_intent,
+    }
+}
+
+fn map_runtime_cache_cleanup_evidence(
+    evidence: ProtoRuntimeCacheCleanupEvidenceSnapshot,
+) -> RuntimeCacheCleanupEvidenceSnapshot {
+    RuntimeCacheCleanupEvidenceSnapshot {
+        proposal_id: evidence.proposal_id,
+        applied: evidence.applied,
+        deleted_cache_keys: evidence.deleted_cache_keys,
+        skipped_cache_keys: evidence.skipped_cache_keys,
+        reason_code: evidence.reason_code,
+        operator_hint: evidence.operator_hint,
+    }
+}
+
+fn proto_runtime_cache_prune_proposal(
+    proposal: RuntimeCachePruneProposalSnapshot,
+) -> ProtoRuntimeCachePruneProposalSnapshot {
+    ProtoRuntimeCachePruneProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(proto_runtime_cache_entry)
+            .collect(),
+        reason_code: proposal.reason_code,
+        requires_operator_intent: proposal.requires_operator_intent,
+    }
+}
+
+fn proto_runtime_cache_entry(entry: RuntimeCacheEntrySnapshot) -> ProtoRuntimeCacheEntrySnapshot {
+    ProtoRuntimeCacheEntrySnapshot {
+        runtime_kind: entry.runtime_kind,
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: entry.manifest_status,
+        verification_state: entry.verification_state,
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: entry.reason_code,
+        operator_hint: entry.operator_hint,
     }
 }
 

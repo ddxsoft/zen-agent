@@ -2157,6 +2157,69 @@ fn proto_exposes_v079_m2_dependency_preparation_contract() {
 }
 
 #[test]
+fn proto_exposes_v079_m3_runtime_cache_lifecycle_contract() {
+    let _client = std::any::type_name::<RuntimeControlClient<tonic::transport::Channel>>();
+    let entry = zen_agent_proto::control::RuntimeCacheEntrySnapshot {
+        runtime_kind: "node".to_owned(),
+        cache_key: "runtime-node/test-platform/22.x".to_owned(),
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        manifest_status: "present".to_owned(),
+        verification_state: Some("verified".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        source_label: Some("mirror:fixture".to_owned()),
+        path_label: "managed-cache".to_owned(),
+        reason_code: "runtime.cache.checksum_verified".to_owned(),
+        operator_hint: None,
+    };
+    let proposal = zen_agent_proto::control::RuntimeCachePruneProposalSnapshot {
+        proposal_id: "runtime-cache-prune-1".to_owned(),
+        dry_run: true,
+        entries: vec![entry.clone()],
+        reason_code: "runtime.cache.cleanup_proposed".to_owned(),
+        requires_operator_intent: true,
+    };
+    let cleanup = zen_agent_proto::control::RuntimeCacheCleanupEvidenceSnapshot {
+        proposal_id: proposal.proposal_id.clone(),
+        applied: false,
+        deleted_cache_keys: Vec::new(),
+        skipped_cache_keys: vec![entry.cache_key.clone()],
+        reason_code: "runtime.cache.cleanup_noop".to_owned(),
+        operator_hint: Some("Cleanup requires explicit operator intent.".to_owned()),
+    };
+    let list = zen_agent_proto::control::ListRuntimeCacheEntriesRequest {
+        cache_dir: String::new(),
+    };
+    let inspect = zen_agent_proto::control::InspectRuntimeCacheEntryRequest {
+        cache_dir: String::new(),
+        cache_key: entry.cache_key.clone(),
+    };
+    let verify = zen_agent_proto::control::VerifyRuntimeCacheEntryRequest {
+        cache_dir: String::new(),
+        cache_key: entry.cache_key.clone(),
+    };
+    let prune = zen_agent_proto::control::CreateRuntimeCachePruneProposalRequest {
+        cache_dir: String::new(),
+    };
+    let apply = zen_agent_proto::control::ApplyRuntimeCacheCleanupRequest {
+        cache_dir: String::new(),
+        apply: false,
+        proposal: Some(proposal.clone()),
+    };
+
+    assert!(list.cache_dir.is_empty());
+    assert_eq!(inspect.cache_key, "runtime-node/test-platform/22.x");
+    assert_eq!(verify.cache_key, inspect.cache_key);
+    assert!(prune.cache_dir.is_empty());
+    assert!(proposal.dry_run);
+    assert!(proposal.requires_operator_intent);
+    assert_eq!(apply.proposal.expect("proposal").entries.len(), 1);
+    assert_eq!(cleanup.reason_code, "runtime.cache.cleanup_noop");
+    assert!(!format!("{cleanup:?}").contains("C:\\Users"));
+    assert!(!format!("{cleanup:?}").contains("/home/"));
+}
+
+#[test]
 fn proto_exposes_m5_approval_safety_contract() {
     let approval = zen_agent_proto::control::ApprovalRequestSnapshot {
         approval_request_id: "approval-1".to_owned(),

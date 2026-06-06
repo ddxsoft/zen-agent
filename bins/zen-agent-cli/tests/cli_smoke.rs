@@ -507,6 +507,64 @@ fn cli_formats_dependency_preparation_status_proposal_and_disabled_run() {
 }
 
 #[test]
+fn cli_formats_runtime_cache_lifecycle_snapshots() {
+    let entry = zen_agent_cli::client::RuntimeCacheEntrySnapshot {
+        runtime_kind: "node".to_owned(),
+        cache_key: "runtime-node/test-platform/22.x".to_owned(),
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        manifest_status: "present".to_owned(),
+        verification_state: Some("verified".to_owned()),
+        checksum_state: Some("verified".to_owned()),
+        source_label: Some("mirror:fixture".to_owned()),
+        path_label: "managed-cache".to_owned(),
+        reason_code: "runtime.cache.checksum_verified".to_owned(),
+        operator_hint: None,
+    };
+    let proposal = zen_agent_cli::client::RuntimeCachePruneProposalSnapshot {
+        proposal_id: "runtime-cache-prune-1".to_owned(),
+        dry_run: true,
+        entries: vec![entry.clone()],
+        reason_code: "runtime.cache.cleanup_proposed".to_owned(),
+        requires_operator_intent: true,
+    };
+    let cleanup = zen_agent_cli::client::RuntimeCacheCleanupEvidenceSnapshot {
+        proposal_id: proposal.proposal_id.clone(),
+        applied: false,
+        deleted_cache_keys: Vec::new(),
+        skipped_cache_keys: vec![entry.cache_key.clone()],
+        reason_code: "runtime.cache.cleanup_noop".to_owned(),
+        operator_hint: Some("Cleanup requires explicit operator intent.".to_owned()),
+    };
+
+    let rendered = format!(
+        "{}{}{}",
+        zen_agent_cli::format_runtime_cache_entries(&[entry]),
+        zen_agent_cli::format_runtime_cache_prune_proposal(&proposal),
+        zen_agent_cli::format_runtime_cache_cleanup_evidence(&cleanup),
+    );
+
+    assert!(rendered.contains("cache runtime-node/test-platform/22.x"));
+    assert!(rendered.contains("manifest=present"));
+    assert!(rendered.contains("verification=verified"));
+    assert!(rendered.contains("reason=runtime.cache.checksum_verified"));
+    assert!(rendered.contains("dry_run=true"));
+    assert!(rendered.contains("requires_operator_intent=true"));
+    assert!(rendered.contains("applied=false"));
+    assert!(rendered.contains("skipped=runtime-node/test-platform/22.x"));
+    assert!(!rendered.contains("C:\\Users"));
+    assert!(!rendered.contains("/home/"));
+
+    let client_source = include_str!("../src/client.rs");
+    assert!(!client_source.contains("std::fs::read_to_string"));
+    assert!(!client_source.contains("std::fs::remove_dir_all"));
+    assert!(!client_source.contains("Command::new(\"rm\""));
+    assert!(!client_source.contains("Remove-Item"));
+    assert!(!client_source.contains("which("));
+    assert!(!client_source.contains("where.exe"));
+}
+
+#[test]
 fn cli_formats_mcp_check_evidence() {
     let evidence = zen_agent_cli::client::McpServerCheckEvidenceSnapshot {
         evidence_id: "evidence-1".to_owned(),

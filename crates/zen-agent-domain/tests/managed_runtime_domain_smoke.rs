@@ -4,6 +4,8 @@ use zen_agent_domain::{
     DependencyPreparationReasonCode, DependencyPreparationReviewDecision,
     DependencyPreparationRunPolicy, DependencyReadinessState, ManagedRuntimeConfig,
     ManagedRuntimeKind, ManagedRuntimeReasonCode, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
     RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
     RuntimeSideEffectMode, RuntimeSourcePolicy, RuntimeSourcePolicyReasonCode,
     RuntimeSourcePolicyRule, RuntimeSourcePolicyState, RuntimeVersionRequirement,
@@ -382,4 +384,122 @@ fn dependency_preparation_command_preview_is_structured_not_shell_string() {
     assert!(!format!("{proposal:?}").contains("npm install"));
     assert!(!format!("{proposal:?}").contains("C:\\Users"));
     assert!(!format!("{proposal:?}").contains("/home/"));
+}
+
+#[test]
+fn cache_lifecycle_vocabulary_strings_are_stable() {
+    assert_eq!(RuntimeCacheManifestStatus::Present.as_str(), "present");
+    assert_eq!(RuntimeCacheManifestStatus::Missing.as_str(), "missing");
+    assert_eq!(RuntimeCacheManifestStatus::Corrupt.as_str(), "corrupt");
+    assert_eq!(
+        RuntimeCacheManifestStatus::Incompatible.as_str(),
+        "incompatible"
+    );
+
+    assert_eq!(RuntimeCacheVerificationState::Verified.as_str(), "verified");
+    assert_eq!(
+        RuntimeCacheVerificationState::ChecksumMissing.as_str(),
+        "checksum_missing"
+    );
+    assert_eq!(
+        RuntimeCacheVerificationState::ChecksumMismatch.as_str(),
+        "checksum_mismatch"
+    );
+    assert_eq!(
+        RuntimeCacheVerificationState::VersionMismatch.as_str(),
+        "version_mismatch"
+    );
+    assert_eq!(
+        RuntimeCacheVerificationState::ExecutableMissing.as_str(),
+        "executable_missing"
+    );
+    assert_eq!(
+        RuntimeCacheVerificationState::ManifestCorrupt.as_str(),
+        "manifest_corrupt"
+    );
+
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::Present.as_str(),
+        "runtime.cache.present"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::Missing.as_str(),
+        "runtime.cache.missing"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::CorruptManifest.as_str(),
+        "runtime.cache.corrupt_manifest"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::Orphan.as_str(),
+        "runtime.cache.orphan"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::Stale.as_str(),
+        "runtime.cache.stale"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::ChecksumVerified.as_str(),
+        "runtime.cache.checksum_verified"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::ChecksumMismatch.as_str(),
+        "runtime.cache.checksum_mismatch"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::CleanupProposed.as_str(),
+        "runtime.cache.cleanup_proposed"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::CleanupApplied.as_str(),
+        "runtime.cache.cleanup_applied"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::CleanupRejected.as_str(),
+        "runtime.cache.cleanup_rejected"
+    );
+    assert_eq!(
+        RuntimeCacheLifecycleReasonCode::CleanupNoop.as_str(),
+        "runtime.cache.cleanup_noop"
+    );
+}
+
+#[test]
+fn cache_lifecycle_proposal_is_dry_run_and_redaction_safe() {
+    let entry = RuntimeCacheEntrySnapshot {
+        runtime_kind: ManagedRuntimeKind::Node,
+        cache_key: "runtime-node/test-platform/22.x".to_owned(),
+        required_version: "22.x".to_owned(),
+        resolved_version: Some("v22.11.0".to_owned()),
+        manifest_status: RuntimeCacheManifestStatus::Present,
+        verification_state: Some(RuntimeCacheVerificationState::Verified),
+        checksum_state: Some("verified".to_owned()),
+        source_label: Some("mirror:fixture".to_owned()),
+        path_label: "managed-cache".to_owned(),
+        reason_code: RuntimeCacheLifecycleReasonCode::ChecksumVerified,
+        operator_hint: None,
+    };
+    let proposal = RuntimeCachePruneProposal {
+        proposal_id: "runtime-cache-prune-1".to_owned(),
+        dry_run: true,
+        entries: vec![entry],
+        reason_code: RuntimeCacheLifecycleReasonCode::CleanupProposed,
+        requires_operator_intent: true,
+    };
+    let cleanup = RuntimeCacheCleanupEvidence {
+        proposal_id: proposal.proposal_id.clone(),
+        applied: false,
+        deleted_cache_keys: Vec::new(),
+        skipped_cache_keys: vec!["runtime-node/test-platform/22.x".to_owned()],
+        reason_code: RuntimeCacheLifecycleReasonCode::CleanupNoop,
+        operator_hint: Some("Cleanup requires explicit operator intent.".to_owned()),
+    };
+
+    assert!(proposal.dry_run);
+    assert!(proposal.requires_operator_intent);
+    assert!(!format!("{proposal:?}").contains("rm -rf"));
+    assert!(!format!("{cleanup:?}").contains("Remove-Item"));
+    assert!(!format!("{proposal:?}").contains("C:\\Users"));
+    assert!(!format!("{proposal:?}").contains("/home/"));
+    assert!(!proposal.entries[0].cache_key.contains(':'));
 }

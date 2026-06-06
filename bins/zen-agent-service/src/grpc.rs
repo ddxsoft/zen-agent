@@ -20,11 +20,11 @@ use tonic::transport::Server;
 use zen_agent_adapters::{
     load_mcp_server_configs_from_dir, AnthropicCompatibleChatModel, CredentialDefinition,
     FeishuOutboundTransport, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeResolver, McpClientRouter,
-    McpHttpClient, McpHttpServerConfig, McpRoute, McpSseClient, McpSseServerConfig, McpStdioClient,
-    McpStdioServerConfig, OpenAiCompatibleChatModel, ScriptedFeishuHttpClient,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver,
-    StubChatModel,
+    LocalCredentialPool, LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle,
+    LocalRuntimeResolver, McpClientRouter, McpHttpClient, McpHttpServerConfig, McpRoute,
+    McpSseClient, McpSseServerConfig, McpStdioClient, McpStdioServerConfig,
+    OpenAiCompatibleChatModel, ScriptedFeishuHttpClient, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StaticFeishuOutboundSecretResolver, StubChatModel,
 };
 use zen_agent_app::{
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog,
@@ -43,8 +43,10 @@ use zen_agent_domain::{
     ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind, ModelMessage,
     NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
     ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
-    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
-    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
+    RuntimeCacheLifecycleReasonCode, RuntimeCacheManifestStatus, RuntimeCachePruneProposal,
+    RuntimeCacheVerificationState, RuntimeResolutionEvidence, RuntimeSourcePolicy,
+    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -74,7 +76,8 @@ use zen_agent_proto::control::{
     stewardship_control_server::{StewardshipControl, StewardshipControlServer},
     task_control_server::{TaskControl, TaskControlServer},
     ActivateScheduleIntentReply, ActivateScheduleIntentRequest, ActivateSkillVersionRequest,
-    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot, ApprovalRequestSnapshot,
+    AggregatedDiagnosticsSnapshot as ProtoAggregatedDiagnosticsSnapshot,
+    ApplyRuntimeCacheCleanupReply, ApplyRuntimeCacheCleanupRequest, ApprovalRequestSnapshot,
     ApproveChannelBindingReply, ApproveChannelBindingRequest, ApproveRemoteRegistryReviewRequest,
     ApproveScheduleIntentReply, ApproveScheduleIntentRequest,
     AutonomyAuditEventSnapshot as ProtoAutonomyAuditEventSnapshot,
@@ -90,9 +93,10 @@ use zen_agent_proto::control::{
     CloseStewardshipGoalReply, CloseStewardshipGoalRequest, CreateDelegatedTaskPlanReply,
     CreateDelegatedTaskPlanRequest, CreateDependencyPreparationProposalReply,
     CreateDependencyPreparationProposalRequest, CreateFollowUpReply, CreateFollowUpRequest,
-    CreateProviderProfileReply, CreateProviderProfileRequest, CreateScheduleIntentReply,
-    CreateScheduleIntentRequest, CreateStewardshipGoalReply, CreateStewardshipGoalRequest,
-    CreateWatchTriggerReply, CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
+    CreateProviderProfileReply, CreateProviderProfileRequest, CreateRuntimeCachePruneProposalReply,
+    CreateRuntimeCachePruneProposalRequest, CreateScheduleIntentReply, CreateScheduleIntentRequest,
+    CreateStewardshipGoalReply, CreateStewardshipGoalRequest, CreateWatchTriggerReply,
+    CreateWatchTriggerRequest, DecideAutonomyReply, DecideAutonomyRequest,
     DelegatedTaskPlanSnapshot as ProtoDelegatedTaskPlanSnapshot,
     DelegatedTaskScopeSnapshot as ProtoDelegatedTaskScopeSnapshot,
     DelegationScopeSnapshot as ProtoDelegationScopeSnapshot, DeliveryAttemptSnapshot,
@@ -124,8 +128,9 @@ use zen_agent_proto::control::{
     InspectDependencyPreparationRequest, InspectExecutableSourceLifecycleReply,
     InspectExecutableSourceLifecycleRequest, InspectMcpServerReply, InspectMcpServerRequest,
     InspectRemoteCatalogEntryReply, InspectRemoteCatalogEntryRequest, InspectRemoteRegistryReply,
-    InspectRemoteRegistryRequest, InspectSkillPackageReply, InspectSkillPackageRequest,
-    InterruptSessionReply, InterruptSessionRequest,
+    InspectRemoteRegistryRequest, InspectRuntimeCacheEntryReply, InspectRuntimeCacheEntryRequest,
+    InspectSkillPackageReply, InspectSkillPackageRequest, InterruptSessionReply,
+    InterruptSessionRequest,
     LearningIntentRouteResultSnapshot as ProtoLearningIntentRouteResultSnapshot,
     LearningIntentSnapshot as ProtoLearningIntentSnapshot,
     LearningIntentSourceSnapshot as ProtoLearningIntentSourceSnapshot,
@@ -145,7 +150,8 @@ use zen_agent_proto::control::{
     ListProviderProfilesReply, ListProviderProfilesRequest, ListRememberedApprovalsReply,
     ListRememberedApprovalsRequest, ListRemoteCatalogEntriesReply, ListRemoteCatalogEntriesRequest,
     ListRemoteRegistriesReply, ListRemoteRegistriesRequest, ListRemoteRegistryStagedProposalsReply,
-    ListRemoteRegistryStagedProposalsRequest, ListRuntimeSourcePoliciesReply,
+    ListRemoteRegistryStagedProposalsRequest, ListRuntimeCacheEntriesReply,
+    ListRuntimeCacheEntriesRequest, ListRuntimeSourcePoliciesReply,
     ListRuntimeSourcePoliciesRequest, ListScheduleIntentsReply, ListScheduleIntentsRequest,
     ListScheduledAutomationRunsReply, ListScheduledAutomationRunsRequest, ListSkillCandidatesReply,
     ListSkillCandidatesRequest, ListSkillPackagesReply, ListSkillPackagesRequest,
@@ -181,8 +187,10 @@ use zen_agent_proto::control::{
     RevokeDelegationScopeReply, RevokeDelegationScopeRequest, RevokeRememberedApprovalReply,
     RevokeRememberedApprovalRequest, RollbackSkillRegistryEntryRequest, RouteLearningIntentReply,
     RouteLearningIntentRequest, RunDependencyPreparationProposalReply,
-    RunDependencyPreparationProposalRequest, RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot,
-    RuntimeSourcePolicySnapshot, ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
+    RunDependencyPreparationProposalRequest, RuntimeCacheCleanupEvidenceSnapshot,
+    RuntimeCacheEntrySnapshot as ProtoRuntimeCacheEntrySnapshot, RuntimeCachePruneProposalSnapshot,
+    RuntimeEventSnapshot, RuntimeSourcePolicyRuleSnapshot, RuntimeSourcePolicySnapshot,
+    ScheduleIntentSnapshot as ProtoScheduleIntentSnapshot,
     ScheduleRunPreviewSnapshot as ProtoScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot as ProtoScheduledAutomationRunSnapshot, SetAutonomyLevelReply,
     SetAutonomyLevelRequest, SetChannelEnabledReply, SetChannelEnabledRequest,
@@ -205,8 +213,9 @@ use zen_agent_proto::control::{
     TickChannelDeliveryRequest, TickChannelTransportDeliveryReply,
     TickChannelTransportDeliveryRequest, ToolCallSnapshot, ToolDiagnosticsEntrySnapshot,
     ToolDiagnosticsSnapshot, ToolRegistryConflictSnapshot, TranscriptItem,
-    ViewSkillPackageFileReply, ViewSkillPackageFileRequest, WatchSessionEventsReply,
-    WatchSessionEventsRequest, WatchTaskEventsReply, WatchTaskEventsRequest,
+    VerifyRuntimeCacheEntryReply, VerifyRuntimeCacheEntryRequest, ViewSkillPackageFileReply,
+    ViewSkillPackageFileRequest, WatchSessionEventsReply, WatchSessionEventsRequest,
+    WatchTaskEventsReply, WatchTaskEventsRequest,
     WatchTriggerSnapshot as ProtoWatchTriggerSnapshot,
 };
 
@@ -830,6 +839,116 @@ impl RuntimeControl for ControlPlaneGrpc {
                 message: evidence.message,
             },
         ))
+    }
+
+    async fn list_runtime_cache_entries(
+        &self,
+        request: tonic::Request<ListRuntimeCacheEntriesRequest>,
+    ) -> Result<tonic::Response<ListRuntimeCacheEntriesReply>, tonic::Status> {
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.into_inner().cache_dir);
+        let entries = zen_agent_app::list_managed_runtime_cache_entries(
+            &LocalRuntimeCacheLifecycle::new(),
+            zen_agent_app::ManagedRuntimeCacheLifecycleInput { config },
+        )
+        .await
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(ListRuntimeCacheEntriesReply {
+            entries: entries
+                .into_iter()
+                .map(map_runtime_cache_entry_snapshot)
+                .collect(),
+        }))
+    }
+
+    async fn inspect_runtime_cache_entry(
+        &self,
+        request: tonic::Request<InspectRuntimeCacheEntryRequest>,
+    ) -> Result<tonic::Response<InspectRuntimeCacheEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+        let entry = zen_agent_app::inspect_managed_runtime_cache_entry(
+            &LocalRuntimeCacheLifecycle::new(),
+            zen_agent_app::ManagedRuntimeCacheEntryInput {
+                config,
+                cache_key: request.cache_key,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(InspectRuntimeCacheEntryReply {
+            entry: Some(map_runtime_cache_entry_snapshot(entry)),
+        }))
+    }
+
+    async fn verify_runtime_cache_entry(
+        &self,
+        request: tonic::Request<VerifyRuntimeCacheEntryRequest>,
+    ) -> Result<tonic::Response<VerifyRuntimeCacheEntryReply>, tonic::Status> {
+        let request = request.into_inner();
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+        let entry = zen_agent_app::verify_managed_runtime_cache_entry(
+            &LocalRuntimeCacheLifecycle::new(),
+            zen_agent_app::ManagedRuntimeCacheEntryInput {
+                config,
+                cache_key: request.cache_key,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(VerifyRuntimeCacheEntryReply {
+            entry: Some(map_runtime_cache_entry_snapshot(entry)),
+        }))
+    }
+
+    async fn create_runtime_cache_prune_proposal(
+        &self,
+        request: tonic::Request<CreateRuntimeCachePruneProposalRequest>,
+    ) -> Result<tonic::Response<CreateRuntimeCachePruneProposalReply>, tonic::Status> {
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.into_inner().cache_dir);
+        let proposal = zen_agent_app::create_managed_runtime_cache_prune_proposal(
+            &LocalRuntimeCacheLifecycle::new(),
+            zen_agent_app::ManagedRuntimeCacheLifecycleInput { config },
+        )
+        .await
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(CreateRuntimeCachePruneProposalReply {
+            proposal: Some(map_runtime_cache_prune_proposal(proposal)),
+        }))
+    }
+
+    async fn apply_runtime_cache_cleanup(
+        &self,
+        request: tonic::Request<ApplyRuntimeCacheCleanupRequest>,
+    ) -> Result<tonic::Response<ApplyRuntimeCacheCleanupReply>, tonic::Status> {
+        let request = request.into_inner();
+        let mut config = ManagedRuntimeConfig::default();
+        config.auto_download_fallback = false;
+        config.cache_dir = optional_non_empty(request.cache_dir);
+        let proposal = request
+            .proposal
+            .ok_or_else(|| tonic::Status::invalid_argument("runtime cache proposal required"))
+            .and_then(runtime_cache_prune_proposal_from_proto)?;
+        let evidence = zen_agent_app::apply_managed_runtime_cache_cleanup(
+            &LocalRuntimeCacheLifecycle::new(),
+            zen_agent_app::ManagedRuntimeCacheCleanupInput {
+                config,
+                proposal,
+                apply: request.apply,
+            },
+        )
+        .await
+        .map_err(internal_error)?;
+        Ok(tonic::Response::new(ApplyRuntimeCacheCleanupReply {
+            evidence: Some(map_runtime_cache_cleanup_evidence(evidence)),
+        }))
     }
 }
 
@@ -5198,6 +5317,144 @@ fn map_runtime_source_policy_snapshot(
                 supported_platforms: rule.supported_platforms,
             })
             .collect(),
+    }
+}
+
+fn map_runtime_cache_entry_snapshot(
+    entry: RuntimeCacheEntrySnapshot,
+) -> ProtoRuntimeCacheEntrySnapshot {
+    ProtoRuntimeCacheEntrySnapshot {
+        runtime_kind: entry.runtime_kind.as_str().to_owned(),
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: entry.manifest_status.as_str().to_owned(),
+        verification_state: entry
+            .verification_state
+            .map(|state| state.as_str().to_owned()),
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: entry.reason_code.as_str().to_owned(),
+        operator_hint: entry.operator_hint,
+    }
+}
+
+fn map_runtime_cache_prune_proposal(
+    proposal: RuntimeCachePruneProposal,
+) -> RuntimeCachePruneProposalSnapshot {
+    RuntimeCachePruneProposalSnapshot {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(map_runtime_cache_entry_snapshot)
+            .collect(),
+        reason_code: proposal.reason_code.as_str().to_owned(),
+        requires_operator_intent: proposal.requires_operator_intent,
+    }
+}
+
+fn map_runtime_cache_cleanup_evidence(
+    evidence: RuntimeCacheCleanupEvidence,
+) -> RuntimeCacheCleanupEvidenceSnapshot {
+    RuntimeCacheCleanupEvidenceSnapshot {
+        proposal_id: evidence.proposal_id,
+        applied: evidence.applied,
+        deleted_cache_keys: evidence.deleted_cache_keys,
+        skipped_cache_keys: evidence.skipped_cache_keys,
+        reason_code: evidence.reason_code.as_str().to_owned(),
+        operator_hint: evidence.operator_hint,
+    }
+}
+
+fn runtime_cache_prune_proposal_from_proto(
+    proposal: RuntimeCachePruneProposalSnapshot,
+) -> Result<RuntimeCachePruneProposal, tonic::Status> {
+    Ok(RuntimeCachePruneProposal {
+        proposal_id: proposal.proposal_id,
+        dry_run: proposal.dry_run,
+        entries: proposal
+            .entries
+            .into_iter()
+            .map(runtime_cache_entry_from_proto)
+            .collect::<Result<Vec<_>, _>>()?,
+        reason_code: parse_runtime_cache_reason_code(&proposal.reason_code)?,
+        requires_operator_intent: proposal.requires_operator_intent,
+    })
+}
+
+fn runtime_cache_entry_from_proto(
+    entry: ProtoRuntimeCacheEntrySnapshot,
+) -> Result<RuntimeCacheEntrySnapshot, tonic::Status> {
+    Ok(RuntimeCacheEntrySnapshot {
+        runtime_kind: parse_managed_runtime_kind(&entry.runtime_kind).map_err(internal_error)?,
+        cache_key: entry.cache_key,
+        required_version: entry.required_version,
+        resolved_version: entry.resolved_version,
+        manifest_status: parse_runtime_cache_manifest_status(&entry.manifest_status)?,
+        verification_state: entry
+            .verification_state
+            .as_deref()
+            .map(parse_runtime_cache_verification_state)
+            .transpose()?,
+        checksum_state: entry.checksum_state,
+        source_label: entry.source_label,
+        path_label: entry.path_label,
+        reason_code: parse_runtime_cache_reason_code(&entry.reason_code)?,
+        operator_hint: entry.operator_hint,
+    })
+}
+
+fn parse_runtime_cache_manifest_status(
+    value: &str,
+) -> Result<RuntimeCacheManifestStatus, tonic::Status> {
+    match value {
+        "present" => Ok(RuntimeCacheManifestStatus::Present),
+        "missing" => Ok(RuntimeCacheManifestStatus::Missing),
+        "corrupt" => Ok(RuntimeCacheManifestStatus::Corrupt),
+        "incompatible" => Ok(RuntimeCacheManifestStatus::Incompatible),
+        _ => Err(tonic::Status::invalid_argument(
+            "unsupported runtime cache manifest status",
+        )),
+    }
+}
+
+fn parse_runtime_cache_verification_state(
+    value: &str,
+) -> Result<RuntimeCacheVerificationState, tonic::Status> {
+    match value {
+        "verified" => Ok(RuntimeCacheVerificationState::Verified),
+        "checksum_missing" => Ok(RuntimeCacheVerificationState::ChecksumMissing),
+        "checksum_mismatch" => Ok(RuntimeCacheVerificationState::ChecksumMismatch),
+        "version_mismatch" => Ok(RuntimeCacheVerificationState::VersionMismatch),
+        "executable_missing" => Ok(RuntimeCacheVerificationState::ExecutableMissing),
+        "manifest_corrupt" => Ok(RuntimeCacheVerificationState::ManifestCorrupt),
+        _ => Err(tonic::Status::invalid_argument(
+            "unsupported runtime cache verification state",
+        )),
+    }
+}
+
+fn parse_runtime_cache_reason_code(
+    value: &str,
+) -> Result<RuntimeCacheLifecycleReasonCode, tonic::Status> {
+    match value {
+        "runtime.cache.present" => Ok(RuntimeCacheLifecycleReasonCode::Present),
+        "runtime.cache.missing" => Ok(RuntimeCacheLifecycleReasonCode::Missing),
+        "runtime.cache.corrupt_manifest" => Ok(RuntimeCacheLifecycleReasonCode::CorruptManifest),
+        "runtime.cache.orphan" => Ok(RuntimeCacheLifecycleReasonCode::Orphan),
+        "runtime.cache.stale" => Ok(RuntimeCacheLifecycleReasonCode::Stale),
+        "runtime.cache.checksum_verified" => Ok(RuntimeCacheLifecycleReasonCode::ChecksumVerified),
+        "runtime.cache.checksum_mismatch" => Ok(RuntimeCacheLifecycleReasonCode::ChecksumMismatch),
+        "runtime.cache.cleanup_proposed" => Ok(RuntimeCacheLifecycleReasonCode::CleanupProposed),
+        "runtime.cache.cleanup_applied" => Ok(RuntimeCacheLifecycleReasonCode::CleanupApplied),
+        "runtime.cache.cleanup_rejected" => Ok(RuntimeCacheLifecycleReasonCode::CleanupRejected),
+        "runtime.cache.cleanup_noop" => Ok(RuntimeCacheLifecycleReasonCode::CleanupNoop),
+        _ => Err(tonic::Status::invalid_argument(
+            "unsupported runtime cache reason code",
+        )),
     }
 }
 

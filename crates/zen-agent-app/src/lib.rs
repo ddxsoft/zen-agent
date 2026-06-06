@@ -130,6 +130,12 @@ pub use readiness::managed_runtime_bootstrap::{
     run_managed_runtime_bootstrap_workflow, ManagedRuntimeBootstrapWorkflowInput,
     ManagedRuntimeBootstrapWorkflowOutput,
 };
+pub use readiness::managed_runtime_cache_lifecycle::{
+    apply_managed_runtime_cache_cleanup, create_managed_runtime_cache_prune_proposal,
+    inspect_managed_runtime_cache_entry, list_managed_runtime_cache_entries,
+    verify_managed_runtime_cache_entry, ManagedRuntimeCacheCleanupInput,
+    ManagedRuntimeCacheEntryInput, ManagedRuntimeCacheLifecycleInput,
+};
 pub use readiness::managed_runtime_status::{
     list_managed_runtime_statuses, ManagedRuntimeLatestBootstrapSummary, ManagedRuntimeStatusInput,
     ManagedRuntimeStatusSnapshot,

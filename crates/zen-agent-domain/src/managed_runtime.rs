@@ -402,6 +402,115 @@ pub struct DependencyPreparationProposal {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeCacheManifestStatus {
+    Present,
+    Missing,
+    Corrupt,
+    Incompatible,
+}
+
+impl RuntimeCacheManifestStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Present => "present",
+            Self::Missing => "missing",
+            Self::Corrupt => "corrupt",
+            Self::Incompatible => "incompatible",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeCacheVerificationState {
+    Verified,
+    ChecksumMissing,
+    ChecksumMismatch,
+    VersionMismatch,
+    ExecutableMissing,
+    ManifestCorrupt,
+}
+
+impl RuntimeCacheVerificationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::ChecksumMissing => "checksum_missing",
+            Self::ChecksumMismatch => "checksum_mismatch",
+            Self::VersionMismatch => "version_mismatch",
+            Self::ExecutableMissing => "executable_missing",
+            Self::ManifestCorrupt => "manifest_corrupt",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeCacheLifecycleReasonCode {
+    Present,
+    Missing,
+    CorruptManifest,
+    Orphan,
+    Stale,
+    ChecksumVerified,
+    ChecksumMismatch,
+    CleanupProposed,
+    CleanupApplied,
+    CleanupRejected,
+    CleanupNoop,
+}
+
+impl RuntimeCacheLifecycleReasonCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Present => "runtime.cache.present",
+            Self::Missing => "runtime.cache.missing",
+            Self::CorruptManifest => "runtime.cache.corrupt_manifest",
+            Self::Orphan => "runtime.cache.orphan",
+            Self::Stale => "runtime.cache.stale",
+            Self::ChecksumVerified => "runtime.cache.checksum_verified",
+            Self::ChecksumMismatch => "runtime.cache.checksum_mismatch",
+            Self::CleanupProposed => "runtime.cache.cleanup_proposed",
+            Self::CleanupApplied => "runtime.cache.cleanup_applied",
+            Self::CleanupRejected => "runtime.cache.cleanup_rejected",
+            Self::CleanupNoop => "runtime.cache.cleanup_noop",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeCacheEntrySnapshot {
+    pub runtime_kind: ManagedRuntimeKind,
+    pub cache_key: String,
+    pub required_version: String,
+    pub resolved_version: Option<String>,
+    pub manifest_status: RuntimeCacheManifestStatus,
+    pub verification_state: Option<RuntimeCacheVerificationState>,
+    pub checksum_state: Option<String>,
+    pub source_label: Option<String>,
+    pub path_label: String,
+    pub reason_code: RuntimeCacheLifecycleReasonCode,
+    pub operator_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeCachePruneProposal {
+    pub proposal_id: String,
+    pub dry_run: bool,
+    pub entries: Vec<RuntimeCacheEntrySnapshot>,
+    pub reason_code: RuntimeCacheLifecycleReasonCode,
+    pub requires_operator_intent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeCacheCleanupEvidence {
+    pub proposal_id: String,
+    pub applied: bool,
+    pub deleted_cache_keys: Vec<String>,
+    pub skipped_cache_keys: Vec<String>,
+    pub reason_code: RuntimeCacheLifecycleReasonCode,
+    pub operator_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuntimeSideEffectMode {
     None,
     Download,

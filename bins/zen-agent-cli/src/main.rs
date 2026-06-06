@@ -222,6 +222,10 @@ pub(crate) enum RuntimeCommand {
         #[command(subcommand)]
         command: RuntimeSourcePolicyCommand,
     },
+    Cache {
+        #[command(subcommand)]
+        command: RuntimeCacheCommand,
+    },
     Bootstrap {
         runtime_kind: String,
         #[arg(long = "download-source")]
@@ -236,6 +240,36 @@ pub(crate) enum RuntimeCommand {
 #[derive(Debug, Subcommand)]
 pub(crate) enum RuntimeSourcePolicyCommand {
     List,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum RuntimeCacheCommand {
+    List {
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
+    },
+    Inspect {
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
+        #[arg(long = "cache-key")]
+        cache_key: String,
+    },
+    Verify {
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
+        #[arg(long = "cache-key")]
+        cache_key: String,
+    },
+    Prune {
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
+    },
+    Cleanup {
+        #[arg(long = "cache-dir")]
+        cache_dir: Option<String>,
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2173,6 +2207,53 @@ async fn run_cli(cli: Cli) -> Result<()> {
                     print!(
                         "{}",
                         zen_agent_cli::run_runtime_source_policy_list_command(endpoint).await?
+                    );
+                }
+            },
+            RuntimeCommand::Cache { command } => match command {
+                RuntimeCacheCommand::List { cache_dir } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_cache_list_command(endpoint, cache_dir).await?
+                    );
+                }
+                RuntimeCacheCommand::Inspect {
+                    cache_dir,
+                    cache_key,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_cache_inspect_command(
+                            endpoint, cache_dir, cache_key,
+                        )
+                        .await?
+                    );
+                }
+                RuntimeCacheCommand::Verify {
+                    cache_dir,
+                    cache_key,
+                } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_cache_verify_command(
+                            endpoint, cache_dir, cache_key,
+                        )
+                        .await?
+                    );
+                }
+                RuntimeCacheCommand::Prune { cache_dir } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_cache_prune_command(endpoint, cache_dir).await?
+                    );
+                }
+                RuntimeCacheCommand::Cleanup { cache_dir, apply } => {
+                    print!(
+                        "{}",
+                        zen_agent_cli::run_runtime_cache_cleanup_command(
+                            endpoint, cache_dir, apply,
+                        )
+                        .await?
                     );
                 }
             },

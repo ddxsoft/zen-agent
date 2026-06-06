@@ -3621,6 +3621,98 @@ async fn grpc_dependency_preparation_is_proposal_only_and_run_disabled() -> Resu
 }
 
 #[tokio::test]
+async fn grpc_runtime_cache_lifecycle_is_service_owned_and_explicit_cleanup() -> Result<()> {
+    let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
+    let mut runtime = RuntimeControlClient::connect(endpoint).await?;
+    let cache_dir =
+        std::env::temp_dir().join(format!("zen-agent-grpc-cache-lifecycle-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(cache_dir.join("runtime-node/test-platform/20.x"))?;
+    std::fs::create_dir_all(cache_dir.join("runtime-node/test-platform/22.x"))?;
+
+    let listed = runtime
+        .list_runtime_cache_entries(zen_agent_proto::control::ListRuntimeCacheEntriesRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+        })
+        .await?
+        .into_inner();
+    assert_eq!(listed.entries.len(), 2);
+    assert!(listed
+        .entries
+        .iter()
+        .all(|entry| entry.path_label == "managed-cache"));
+
+    let inspected = runtime
+        .inspect_runtime_cache_entry(zen_agent_proto::control::InspectRuntimeCacheEntryRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+            cache_key: "runtime-node/test-platform/20.x".to_owned(),
+        })
+        .await?
+        .into_inner()
+        .entry
+        .expect("inspected cache entry");
+    assert_eq!(inspected.cache_key, "runtime-node/test-platform/20.x");
+
+    let proposal = runtime
+        .create_runtime_cache_prune_proposal(
+            zen_agent_proto::control::CreateRuntimeCachePruneProposalRequest {
+                cache_dir: cache_dir.to_string_lossy().to_string(),
+            },
+        )
+        .await?
+        .into_inner()
+        .proposal
+        .expect("cache prune proposal");
+    assert!(proposal.dry_run);
+    assert!(proposal.requires_operator_intent);
+
+    let noop = runtime
+        .apply_runtime_cache_cleanup(zen_agent_proto::control::ApplyRuntimeCacheCleanupRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+            apply: false,
+            proposal: Some(proposal.clone()),
+        })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("cleanup noop evidence");
+    assert!(!noop.applied);
+    assert_eq!(noop.reason_code, "runtime.cache.cleanup_noop");
+    assert!(cache_dir.join("runtime-node/test-platform/20.x").exists());
+
+    let applied = runtime
+        .apply_runtime_cache_cleanup(zen_agent_proto::control::ApplyRuntimeCacheCleanupRequest {
+            cache_dir: cache_dir.to_string_lossy().to_string(),
+            apply: true,
+            proposal: Some(
+                zen_agent_proto::control::RuntimeCachePruneProposalSnapshot {
+                    entries: proposal
+                        .entries
+                        .into_iter()
+                        .filter(|entry| entry.cache_key == "runtime-node/test-platform/20.x")
+                        .collect(),
+                    ..proposal
+                },
+            ),
+        })
+        .await?
+        .into_inner()
+        .evidence
+        .expect("cleanup applied evidence");
+    assert!(applied.applied);
+    assert_eq!(
+        applied.deleted_cache_keys,
+        vec!["runtime-node/test-platform/20.x"]
+    );
+    assert!(!cache_dir.join("runtime-node/test-platform/20.x").exists());
+    assert!(cache_dir.join("runtime-node/test-platform/22.x").exists());
+    assert!(!format!("{applied:?}").contains(&cache_dir.to_string_lossy().to_string()));
+
+    shutdown_tx.send(()).ok();
+    server_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn grpc_session_diagnostics_returns_latest_tool_outcome_contract() -> Result<()> {
     let (endpoint, shutdown_tx, server_task) = spawn_test_server().await?;
     let mut session_client = SessionControlClient::connect(endpoint.clone()).await?;

@@ -22,7 +22,8 @@ use crate::client::{
     DependencyPreparationSnapshot, DraftFollowUpResumeSnapshot, ExternalSourceTrustPolicySnapshot,
     FeishuCheckSnapshot, FollowUpTaskSnapshot, LearningIntentSnapshot,
     ManagedRuntimeStatusSnapshot, MemoryEvidenceSnapshot, ProfileFactSnapshot,
-    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeEventSnapshot,
+    ProviderProfileSnapshot, ProviderStatusSnapshot, RuntimeCacheCleanupEvidenceSnapshot,
+    RuntimeCacheEntrySnapshot, RuntimeCachePruneProposalSnapshot, RuntimeEventSnapshot,
     RuntimeSourcePolicySnapshot, ScheduleIntentSnapshot, ScheduleRunPreviewSnapshot,
     ScheduledAutomationRunSnapshot, ScheduledAutomationTickResult, SessionDiagnosticsSnapshot,
     SessionSnapshot, SessionTranscriptSnapshot, SkillCandidateSnapshot, SkillRegistryEntrySnapshot,
@@ -2390,6 +2391,70 @@ pub fn render_dependency_preparation_for_test(
         ));
     }
     lines.join("\n") + "\n"
+}
+
+pub fn render_runtime_cache_entries_for_test(entries: &[RuntimeCacheEntrySnapshot]) -> String {
+    if entries.is_empty() {
+        return "Runtime cache: none\n".to_owned();
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            format!(
+                concat!(
+                    "runtime cache {cache_key} kind={kind} required={required} resolved={resolved} ",
+                    "manifest={manifest} verification={verification} checksum={checksum} ",
+                    "source_label={source_label} path_label={path_label} reason={reason} hint={hint}"
+                ),
+                cache_key = entry.cache_key,
+                kind = entry.runtime_kind,
+                required = entry.required_version,
+                resolved = entry.resolved_version.as_deref().unwrap_or(""),
+                manifest = entry.manifest_status,
+                verification = entry.verification_state.as_deref().unwrap_or(""),
+                checksum = entry.checksum_state.as_deref().unwrap_or(""),
+                source_label = entry.source_label.as_deref().unwrap_or(""),
+                path_label = entry.path_label,
+                reason = entry.reason_code,
+                hint = entry.operator_hint.as_deref().unwrap_or(""),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+pub fn render_runtime_cache_prune_proposal_for_test(
+    proposal: &RuntimeCachePruneProposalSnapshot,
+) -> String {
+    let entries = proposal
+        .entries
+        .iter()
+        .map(|entry| entry.cache_key.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "runtime cache prune proposal={} dry_run={} reason={} requires_operator_intent={} entries={}\n",
+        proposal.proposal_id,
+        proposal.dry_run,
+        proposal.reason_code,
+        proposal.requires_operator_intent,
+        entries,
+    )
+}
+
+pub fn render_runtime_cache_cleanup_for_test(
+    evidence: &RuntimeCacheCleanupEvidenceSnapshot,
+) -> String {
+    format!(
+        "runtime cache cleanup proposal={} applied={} reason={} deleted={} skipped={} hint={}\n",
+        evidence.proposal_id,
+        evidence.applied,
+        evidence.reason_code,
+        evidence.deleted_cache_keys.join(","),
+        evidence.skipped_cache_keys.join(","),
+        evidence.operator_hint.as_deref().unwrap_or(""),
+    )
 }
 
 pub fn render_provider_profiles_for_test(

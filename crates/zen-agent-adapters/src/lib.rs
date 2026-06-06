@@ -37,7 +37,9 @@ pub use extensions::{
     NormalizedRemoteRegistryIndex, StaticExtensionCatalog,
 };
 pub use llm::{AnthropicCompatibleChatModel, OpenAiCompatibleChatModel, StubChatModel};
-pub use managed_runtime::{LocalRuntimeBootstrapper, LocalRuntimeResolver};
+pub use managed_runtime::{
+    LocalRuntimeBootstrapper, LocalRuntimeCacheLifecycle, LocalRuntimeResolver,
+};
 pub use mcp_catalog::{
     normalize_mcp_catalog, McpCatalogInput, NormalizedMcpCatalog, NormalizedMcpResource,
 };

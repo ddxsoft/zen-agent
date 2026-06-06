@@ -909,6 +909,70 @@ pub fn format_dependency_preparation_run_result(
     )
 }
 
+pub fn format_runtime_cache_entries(entries: &[client::RuntimeCacheEntrySnapshot]) -> String {
+    if entries.is_empty() {
+        return "runtime cache: none\n".to_owned();
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            format!(
+                concat!(
+                    "cache {cache_key} kind={kind} required={required} resolved={resolved} ",
+                    "manifest={manifest} verification={verification} checksum={checksum} ",
+                    "source_label={source_label} path_label={path_label} reason={reason} hint={hint}"
+                ),
+                cache_key = entry.cache_key,
+                kind = entry.runtime_kind,
+                required = entry.required_version,
+                resolved = entry.resolved_version.as_deref().unwrap_or(""),
+                manifest = entry.manifest_status,
+                verification = entry.verification_state.as_deref().unwrap_or(""),
+                checksum = entry.checksum_state.as_deref().unwrap_or(""),
+                source_label = entry.source_label.as_deref().unwrap_or(""),
+                path_label = entry.path_label,
+                reason = entry.reason_code,
+                hint = entry.operator_hint.as_deref().unwrap_or(""),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+pub fn format_runtime_cache_prune_proposal(
+    proposal: &client::RuntimeCachePruneProposalSnapshot,
+) -> String {
+    let entries = proposal
+        .entries
+        .iter()
+        .map(|entry| entry.cache_key.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "runtime cache prune proposal={} dry_run={} reason={} requires_operator_intent={} entries={}\n",
+        proposal.proposal_id,
+        proposal.dry_run,
+        proposal.reason_code,
+        proposal.requires_operator_intent,
+        entries,
+    )
+}
+
+pub fn format_runtime_cache_cleanup_evidence(
+    evidence: &client::RuntimeCacheCleanupEvidenceSnapshot,
+) -> String {
+    format!(
+        "runtime cache cleanup proposal={} applied={} reason={} deleted={} skipped={} hint={}\n",
+        evidence.proposal_id,
+        evidence.applied,
+        evidence.reason_code,
+        evidence.deleted_cache_keys.join(","),
+        evidence.skipped_cache_keys.join(","),
+        evidence.operator_hint.as_deref().unwrap_or(""),
+    )
+}
+
 pub fn format_provider_check(snapshot: &client::ProviderCheckEvidenceSnapshot) -> String {
     format!(
         concat!(
@@ -2194,6 +2258,52 @@ pub async fn run_runtime_bootstrap_command(
 pub async fn run_runtime_source_policy_list_command(endpoint: String) -> Result<String> {
     let policies = client::fetch_runtime_source_policies(endpoint).await?;
     Ok(format_runtime_source_policies(&policies))
+}
+
+pub async fn run_runtime_cache_list_command(
+    endpoint: String,
+    cache_dir: Option<String>,
+) -> Result<String> {
+    let entries = client::list_runtime_cache_entries(endpoint, cache_dir).await?;
+    Ok(format_runtime_cache_entries(&entries))
+}
+
+pub async fn run_runtime_cache_inspect_command(
+    endpoint: String,
+    cache_dir: Option<String>,
+    cache_key: String,
+) -> Result<String> {
+    let entry = client::inspect_runtime_cache_entry(endpoint, cache_dir, cache_key).await?;
+    Ok(format_runtime_cache_entries(&[entry]))
+}
+
+pub async fn run_runtime_cache_verify_command(
+    endpoint: String,
+    cache_dir: Option<String>,
+    cache_key: String,
+) -> Result<String> {
+    let entry = client::verify_runtime_cache_entry(endpoint, cache_dir, cache_key).await?;
+    Ok(format_runtime_cache_entries(&[entry]))
+}
+
+pub async fn run_runtime_cache_prune_command(
+    endpoint: String,
+    cache_dir: Option<String>,
+) -> Result<String> {
+    let proposal = client::create_runtime_cache_prune_proposal(endpoint, cache_dir).await?;
+    Ok(format_runtime_cache_prune_proposal(&proposal))
+}
+
+pub async fn run_runtime_cache_cleanup_command(
+    endpoint: String,
+    cache_dir: Option<String>,
+    apply: bool,
+) -> Result<String> {
+    let proposal =
+        client::create_runtime_cache_prune_proposal(endpoint.clone(), cache_dir.clone()).await?;
+    let evidence =
+        client::apply_runtime_cache_cleanup(endpoint, cache_dir, apply, proposal).await?;
+    Ok(format_runtime_cache_cleanup_evidence(&evidence))
 }
 
 pub async fn run_dependency_inspect_command(
