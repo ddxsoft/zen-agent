@@ -1805,6 +1805,12 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
                 latest_lifecycle_reason: String::new(),
                 recoverable: false,
                 rollback_posture: "none".to_owned(),
+                latest_runtime_kind: "node".to_owned(),
+                latest_runtime_source: "managed_cache".to_owned(),
+                latest_runtime_state: "ready".to_owned(),
+                latest_runtime_version: "20.11.1".to_owned(),
+                latest_runtime_path_label: "runtime://plugin.local.echo/node".to_owned(),
+                latest_runtime_reason_code: "runtime.resolution.ready".to_owned(),
             },
         ],
         mcp_runtime: Some(zen_agent_proto::control::McpRuntimeDiagnosticsSnapshot {
@@ -1873,6 +1879,18 @@ fn proto_exposes_m4_tool_diagnostics_contract() {
     assert_eq!(
         tool_diagnostics.executable_sources[0].normalized_tool_names,
         vec!["plugin.echo.run"]
+    );
+    assert_eq!(
+        tool_diagnostics.executable_sources[0].latest_runtime_kind,
+        "node"
+    );
+    assert_eq!(
+        tool_diagnostics.executable_sources[0].latest_runtime_source,
+        "managed_cache"
+    );
+    assert_eq!(
+        tool_diagnostics.executable_sources[0].latest_runtime_state,
+        "ready"
     );
     let mcp = tool_diagnostics.mcp_runtime.expect("mcp runtime");
     let server = &mcp.servers[0];

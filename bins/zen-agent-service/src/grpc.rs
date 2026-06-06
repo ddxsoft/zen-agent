@@ -5983,6 +5983,12 @@ fn map_tool_diagnostics_snapshot(
                 latest_lifecycle_reason: source.latest_lifecycle_reason.unwrap_or_default(),
                 recoverable: source.recoverable,
                 rollback_posture: source.rollback_posture,
+                latest_runtime_kind: source.latest_runtime_kind.unwrap_or_default(),
+                latest_runtime_source: source.latest_runtime_source.unwrap_or_default(),
+                latest_runtime_state: source.latest_runtime_state.unwrap_or_default(),
+                latest_runtime_version: source.latest_runtime_version.unwrap_or_default(),
+                latest_runtime_path_label: source.latest_runtime_path_label.unwrap_or_default(),
+                latest_runtime_reason_code: source.latest_runtime_reason_code.unwrap_or_default(),
             })
             .collect(),
         mcp_runtime: snapshot

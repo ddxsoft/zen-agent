@@ -3083,7 +3083,7 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
             ));
             lines.extend(tool_diagnostics.executable_sources.iter().map(|source| {
                 format!(
-                    "{} {} state={} lifecycle={} recoverable={} rollback={} latest_lifecycle={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={}",
+                    "{} {} state={} lifecycle={} recoverable={} rollback={} latest_lifecycle={} tools={} trust={} sandbox={} env_names={} config_keys={} next_action={} conflicts={} owners={} runtime={}",
                     source.source_id,
                     source.source_kind,
                     source.state,
@@ -3110,7 +3110,15 @@ fn format_tool_diagnostics(snapshot: &SessionDiagnosticsSnapshot) -> String {
                     source.required_config_keys.join(","),
                     source.next_action.as_deref().unwrap_or("none"),
                     source.conflict_tool_names.join(","),
-                    source.conflict_source_names.join(",")
+                    source.conflict_source_names.join(","),
+                    format_runtime_summary(
+                        &source.latest_runtime_kind,
+                        &source.latest_runtime_source,
+                        &source.latest_runtime_state,
+                        &source.latest_runtime_version,
+                        &source.latest_runtime_path_label,
+                        &source.latest_runtime_reason_code,
+                    )
                 )
             }));
         }

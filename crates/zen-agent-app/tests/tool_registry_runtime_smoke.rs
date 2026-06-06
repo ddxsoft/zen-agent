@@ -751,6 +751,81 @@ async fn runtime_plugin_diagnostics_explain_conflict_owners() -> Result<()> {
 }
 
 #[tokio::test]
+async fn plugin_executable_runtime_ready_is_model_visible_with_runtime_evidence() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_runtime_ready_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible.iter().any(|tool| {
+        tool.name == "plugin.runtime.echo.run"
+            && tool.backend.as_str() == "local_plugin_executable"
+            && tool.source.as_str() == "plugin"
+    }));
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let source = diagnostics
+        .executable_sources
+        .iter()
+        .find(|source| source.source_id == "plugin.runtime.echo")
+        .expect("runtime plugin source diagnostics");
+    assert_eq!(source.source_kind, "plugin.local");
+    assert_eq!(source.state, "catalog_visible");
+    assert_eq!(source.reason_code, "executable_source.catalog.visible");
+    assert_eq!(
+        source.normalized_tool_names,
+        vec!["plugin.runtime.echo.run"]
+    );
+    assert_eq!(source.latest_runtime_kind.as_deref(), Some("node"));
+    assert_eq!(
+        source.latest_runtime_source.as_deref(),
+        Some("managed_cache")
+    );
+    assert_eq!(source.latest_runtime_state.as_deref(), Some("ready"));
+    assert_eq!(
+        source.latest_runtime_reason_code.as_deref(),
+        Some("runtime.ready")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn plugin_executable_runtime_setup_needed_is_not_model_visible() -> Result<()> {
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_executable_catalog_for_test(
+        )
+        .await?;
+
+    let visible = service.list_visible_tools_for_model().await?;
+    assert!(visible
+        .iter()
+        .all(|tool| tool.name != "plugin.runtime.echo.run"));
+
+    let diagnostics = service.inspect_tool_diagnostics().await?;
+    let source = diagnostics
+        .executable_sources
+        .iter()
+        .find(|source| source.source_id == "plugin.runtime.echo")
+        .expect("runtime setup-needed plugin source diagnostics");
+    assert_eq!(source.source_kind, "plugin.local");
+    assert_eq!(source.state, "setup_needed");
+    assert_eq!(source.reason_code, "executable_source.runtime.setup_needed");
+    assert_eq!(
+        source.normalized_tool_names,
+        vec!["plugin.runtime.echo.run"]
+    );
+    assert_eq!(source.latest_runtime_kind.as_deref(), Some("node"));
+    assert_eq!(source.latest_runtime_source.as_deref(), Some("unresolved"));
+    assert_eq!(source.latest_runtime_state.as_deref(), Some("setup_needed"));
+    assert_eq!(
+        source.latest_runtime_reason_code.as_deref(),
+        Some("runtime.setup_needed")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn runtime_registry_hides_skill_executable_tool_until_explicit_enable() -> Result<()> {
     let service =
         zen_agent_app::build_sqlite_backed_app_service_with_skill_executable_catalog_for_test()

@@ -3,12 +3,13 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState, GatewayDescriptor,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, PluginDescriptor, RemoteCatalogEntryKind,
-    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillContextBlock, SkillDescriptor,
-    SkillPackageConditionSummary, SkillPackageDescriptor, SkillPackageFileViewDescriptor,
-    SkillPackageFormat, SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport,
-    SkillPackageScanVerdict, SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel,
-    ToolSource,
+    LocalExecutableToolManifestSnapshot, ManagedRuntimeKind, ManagedRuntimeReasonCode,
+    PluginDescriptor, RemoteCatalogEntryKind, RemoteRegistrySourceConfig, RemoteRegistryTransport,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, SkillContextBlock, SkillDescriptor, SkillPackageConditionSummary,
+    SkillPackageDescriptor, SkillPackageFileViewDescriptor, SkillPackageFormat,
+    SkillPackageMetadata, SkillPackageReadiness, SkillPackageScanReport, SkillPackageScanVerdict,
+    SkillPackageSource, SkillPackageSourceKind, ToolPermissionLevel, ToolSource,
 };
 use zen_agent_ports::{
     ExtensionCatalogPort, SkillPackageExportDescriptor, SkillPackageExportRequest,
@@ -24,6 +25,14 @@ pub struct StaticExtensionCatalog {
 }
 
 impl StaticExtensionCatalog {
+    pub fn with_local_executable_sources(
+        mut self,
+        local_executable_sources: Vec<LocalExecutableSourceSnapshot>,
+    ) -> Self {
+        self.local_executable_sources = local_executable_sources;
+        self
+    }
+
     pub fn for_p5_m1() -> Self {
         Self {
             gateways: vec![GatewayDescriptor::session_prompt_ingress(
@@ -153,6 +162,118 @@ impl StaticExtensionCatalog {
         tool.normalized_tool_name = "native.echo".to_owned();
         tool.tool_stable_id = "plugin.local.echo/native-echo-shadow".to_owned();
         catalog
+    }
+
+    pub fn for_v0_7_9_m1_runtime_declared_plugin_executable() -> Self {
+        Self::runtime_declared_plugin_executable(None)
+    }
+
+    pub fn for_v0_7_9_m1_runtime_ready_plugin_executable() -> Self {
+        Self::runtime_declared_plugin_executable(Some(RuntimeResolutionEvidence {
+            runtime_kind: ManagedRuntimeKind::Node,
+            required_version: "22.x".to_owned(),
+            resolved_version: Some("v22.11.0".to_owned()),
+            source: RuntimeResolutionSource::ManagedCache,
+            state: RuntimeResolutionState::Ready,
+            path_label: Some("managed-cache:node-v22.11.0".to_owned()),
+            cache_key: Some("node-v22.11.0".to_owned()),
+            checksum_state: Some("verified".to_owned()),
+            download_source_label: None,
+            reason_code: ManagedRuntimeReasonCode::RuntimeReady,
+            operator_hint: None,
+            side_effects: RuntimeSideEffectMode::None,
+        }))
+    }
+
+    pub fn for_v0_7_9_m1_runtime_setup_needed_plugin_executable() -> Self {
+        Self::runtime_declared_plugin_executable(Some(RuntimeResolutionEvidence {
+            runtime_kind: ManagedRuntimeKind::Node,
+            required_version: "22.x".to_owned(),
+            resolved_version: None,
+            source: RuntimeResolutionSource::Unresolved,
+            state: RuntimeResolutionState::SetupNeeded,
+            path_label: None,
+            cache_key: None,
+            checksum_state: None,
+            download_source_label: None,
+            reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+            operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+            side_effects: RuntimeSideEffectMode::None,
+        }))
+    }
+
+    fn runtime_declared_plugin_executable(
+        runtime_resolution: Option<RuntimeResolutionEvidence>,
+    ) -> Self {
+        let runtime_ready = runtime_resolution
+            .as_ref()
+            .is_none_or(|evidence| evidence.state == RuntimeResolutionState::Ready);
+        let source_state = if runtime_ready {
+            ExecutableSourceState::CatalogVisible
+        } else {
+            ExecutableSourceState::SetupNeeded
+        };
+        let reason_code = if runtime_ready {
+            ExecutableSourceReasonCode::CatalogVisible
+        } else {
+            ExecutableSourceReasonCode::RuntimeSetupNeeded
+        };
+        let manifest = LocalExecutableToolManifestSnapshot {
+            source_kind: ExecutableSourceKind::PluginLocal,
+            source_id: "plugin.runtime.echo".to_owned(),
+            source_version: "0.1.0".to_owned(),
+            tool_stable_id: "plugin.runtime.echo/run".to_owned(),
+            display_name: "Runtime Plugin Echo Run".to_owned(),
+            normalized_tool_name: "plugin.runtime.echo.run".to_owned(),
+            source: ToolSource::Plugin,
+            entrypoint: LocalExecutableEntrypointRef {
+                command: String::new(),
+                args: vec!["--json".to_owned()],
+                working_dir_ref: Some("plugin_root".to_owned()),
+                runtime_kind: Some(ManagedRuntimeKind::Node),
+                script_entrypoint: Some("bin/echo.js".to_owned()),
+                resolved_runtime_executable_path: runtime_resolution
+                    .as_ref()
+                    .filter(|evidence| evidence.state == RuntimeResolutionState::Ready)
+                    .map(|_| "runtime-node".to_owned()),
+            },
+            input_schema_version: "json_schema.v1".to_owned(),
+            output_contract_version: "tool_output.v1".to_owned(),
+            permission_level: ToolPermissionLevel::Execute,
+            toolset: "plugin.local".to_owned(),
+            required_sandbox_capabilities: vec!["local_process".to_owned()],
+            requires_approval_hint: true,
+            max_result_bytes: Some(8192),
+            timeout_ms: 3_000,
+            default_compaction_rule: "executable_text_summary".to_owned(),
+            concurrency_safe: false,
+            required_env_names: vec!["ECHO_TOKEN".to_owned()],
+            required_config_keys: vec!["echo.endpoint".to_owned()],
+            trust_policy_ref: Some("trust.plugin.runtime.echo".to_owned()),
+            state: source_state,
+            reason_code,
+            redaction_marker: "[REDACTED:plugin.runtime.echo]".to_owned(),
+            runtime_resolution,
+        };
+
+        Self {
+            local_executable_sources: vec![LocalExecutableSourceSnapshot {
+                source_kind: ExecutableSourceKind::PluginLocal,
+                source_id: "plugin.runtime.echo".to_owned(),
+                source_version: "0.1.0".to_owned(),
+                display_name: "Runtime Echo Plugin".to_owned(),
+                enabled: true,
+                state: source_state,
+                reason_code,
+                trust_policy_ref: Some("trust.plugin.runtime.echo".to_owned()),
+                required_sandbox_capabilities: vec!["local_process".to_owned()],
+                requires_approval_count: 1,
+                tool_count: 1,
+                tools: vec![manifest],
+                next_action: None,
+            }],
+            ..Self::for_p5_m1()
+        }
     }
 
     fn skill_package_from_static_skill(skill: SkillDescriptor) -> SkillPackageDescriptor {

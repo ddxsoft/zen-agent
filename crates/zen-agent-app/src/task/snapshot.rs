@@ -97,6 +97,12 @@ pub struct ExecutableSourceDiagnosticsSnapshot {
     pub latest_lifecycle_reason: Option<String>,
     pub recoverable: bool,
     pub rollback_posture: String,
+    pub latest_runtime_kind: Option<String>,
+    pub latest_runtime_source: Option<String>,
+    pub latest_runtime_state: Option<String>,
+    pub latest_runtime_version: Option<String>,
+    pub latest_runtime_path_label: Option<String>,
+    pub latest_runtime_reason_code: Option<String>,
     pub next_action: Option<String>,
 }
 

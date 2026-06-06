@@ -294,3 +294,83 @@ fn runtime_declared_local_executable_manifest_carries_redacted_runtime_evidence(
     assert!(!rendered.contains("C:\\Users"));
     assert!(!rendered.contains("/home/"));
 }
+
+#[test]
+fn plugin_runtime_declared_manifest_uses_same_runtime_contract_as_skill_and_mcp() {
+    use zen_agent_domain::{
+        ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
+        LocalExecutableEntrypointRef, LocalExecutableToolManifestSnapshot,
+    };
+
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::PluginLocal,
+        source_id: "plugin.runtime.echo".to_owned(),
+        source_version: "0.1.0".to_owned(),
+        tool_stable_id: "plugin.runtime.echo/run".to_owned(),
+        display_name: "Runtime Plugin Echo".to_owned(),
+        normalized_tool_name: "plugin.runtime.echo.run".to_owned(),
+        source: ToolSource::Plugin,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: String::new(),
+            args: vec!["--json".to_owned()],
+            working_dir_ref: Some("plugin_root".to_owned()),
+            runtime_kind: Some(ManagedRuntimeKind::Node),
+            script_entrypoint: Some("bin/echo.js".to_owned()),
+            resolved_runtime_executable_path: None,
+        },
+        input_schema_version: "json_schema.v1".to_owned(),
+        output_contract_version: "tool_output.v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "plugin.local".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes: Some(8192),
+        timeout_ms: 3_000,
+        default_compaction_rule: "executable_text_summary".to_owned(),
+        concurrency_safe: false,
+        required_env_names: Vec::new(),
+        required_config_keys: Vec::new(),
+        trust_policy_ref: Some("trust.plugin.runtime.echo".to_owned()),
+        state: ExecutableSourceState::SetupNeeded,
+        reason_code: ExecutableSourceReasonCode::RuntimeSetupNeeded,
+        redaction_marker: "[REDACTED:plugin.runtime.echo]".to_owned(),
+        runtime_resolution: Some(RuntimeResolutionEvidence {
+            runtime_kind: ManagedRuntimeKind::Node,
+            required_version: "22.x".to_owned(),
+            resolved_version: None,
+            source: RuntimeResolutionSource::Unresolved,
+            state: RuntimeResolutionState::SetupNeeded,
+            path_label: None,
+            cache_key: None,
+            checksum_state: None,
+            download_source_label: None,
+            reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+            operator_hint: Some("bootstrap node runtime".to_owned()),
+            side_effects: RuntimeSideEffectMode::None,
+        }),
+    };
+
+    assert_eq!(manifest.source_kind, ExecutableSourceKind::PluginLocal);
+    assert_eq!(manifest.source, ToolSource::Plugin);
+    assert_eq!(
+        manifest.entrypoint.runtime_kind,
+        Some(ManagedRuntimeKind::Node)
+    );
+    assert_eq!(
+        manifest.entrypoint.script_entrypoint.as_deref(),
+        Some("bin/echo.js")
+    );
+    assert_eq!(
+        manifest.reason_code.as_str(),
+        "executable_source.runtime.setup_needed"
+    );
+    assert_eq!(
+        manifest
+            .runtime_resolution
+            .as_ref()
+            .expect("runtime evidence")
+            .side_effects
+            .as_str(),
+        "none"
+    );
+}

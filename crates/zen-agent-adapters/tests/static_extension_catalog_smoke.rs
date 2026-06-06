@@ -1,8 +1,9 @@
 use anyhow::Result;
 use zen_agent_adapters::StaticExtensionCatalog;
 use zen_agent_domain::{
-    RemoteCatalogEntryKind, RemoteCatalogEntryState, RemoteRegistrySourceConfig,
-    RemoteRegistryTransport, SkillPackageFormat, SkillPackageScanVerdict, SkillPackageSourceKind,
+    ManagedRuntimeKind, RemoteCatalogEntryKind, RemoteCatalogEntryState,
+    RemoteRegistrySourceConfig, RemoteRegistryTransport, SkillPackageFormat,
+    SkillPackageScanVerdict, SkillPackageSourceKind,
 };
 use zen_agent_ports::ExtensionCatalogPort;
 
@@ -120,6 +121,42 @@ async fn local_plugin_manifest_projects_to_redaction_safe_tool_spec() -> Result<
     assert!(!tool.concurrency_safe);
     assert_eq!(tool.availability.as_str(), "available");
     assert!(!format!("{tool:?}").contains("SECRET_VALUE"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_plugin_executable_manifest_carries_runtime_metadata() -> Result<()> {
+    let catalog = StaticExtensionCatalog::for_v0_7_9_m1_runtime_declared_plugin_executable();
+    let sources = catalog.list_local_executable_sources().await?;
+
+    assert_eq!(sources.len(), 1);
+    let source = &sources[0];
+    assert_eq!(source.source_kind.as_str(), "plugin.local");
+    assert_eq!(source.source_id, "plugin.runtime.echo");
+    assert_eq!(source.state.as_str(), "catalog_visible");
+
+    let tool = &source.tools[0];
+    assert_eq!(tool.normalized_tool_name, "plugin.runtime.echo.run");
+    assert_eq!(tool.source.as_str(), "plugin");
+    assert_eq!(tool.entrypoint.command, "");
+    assert_eq!(tool.entrypoint.runtime_kind, Some(ManagedRuntimeKind::Node));
+    assert_eq!(
+        tool.entrypoint.script_entrypoint.as_deref(),
+        Some("bin/echo.js")
+    );
+    assert_eq!(tool.entrypoint.resolved_runtime_executable_path, None);
+    assert_eq!(tool.entrypoint.args, vec!["--json"]);
+    assert!(tool.runtime_resolution.is_none());
+
+    let command_only = StaticExtensionCatalog::for_v0_6_6_m2_local_plugin_executable()
+        .list_local_executable_sources()
+        .await?
+        .remove(0)
+        .tools
+        .remove(0);
+    assert_eq!(command_only.entrypoint.command, "echo-plugin");
+    assert_eq!(command_only.entrypoint.runtime_kind, None);
+    assert_eq!(command_only.entrypoint.script_entrypoint, None);
     Ok(())
 }
 

@@ -1,13 +1,16 @@
 use anyhow::Result;
 use zen_agent_adapters::{
+    local_plugin_executable_registry_source_from_snapshot,
     local_skill_executable_registry_source_from_snapshot, CompositeToolRegistry,
     LegacyCompatToolRegistry, StaticNativeToolRegistry, StaticToolRegistry, ToolRegistrySource,
 };
 use zen_agent_domain::{
     CoderToolKind, ExecutableSourceKind, ExecutableSourceReasonCode, ExecutableSourceState,
     LocalExecutableEntrypointRef, LocalExecutableSourceSnapshot,
-    LocalExecutableToolManifestSnapshot, ToolAvailability, ToolBackend, ToolCategory,
-    ToolInputSchema, ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
+    LocalExecutableToolManifestSnapshot, ManagedRuntimeKind, ManagedRuntimeReasonCode,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
+    RuntimeSideEffectMode, ToolAvailability, ToolBackend, ToolCategory, ToolInputSchema,
+    ToolPermissionLevel, ToolScope, ToolSource, ToolSpec,
 };
 use zen_agent_ports::{ToolRegistryPort, ToolSpecQuery};
 
@@ -767,4 +770,95 @@ async fn composite_registry_conflicts_hide_duplicate_skill_executable_tool() -> 
         .source_names
         .contains(&"skill.executable".to_owned()));
     Ok(())
+}
+
+#[tokio::test]
+async fn runtime_declared_plugin_registry_projects_setup_needed_availability() -> Result<()> {
+    let source = runtime_declared_plugin_source(ExecutableSourceState::SetupNeeded);
+    let registry_source =
+        local_plugin_executable_registry_source_from_snapshot(&source).expect("registry source");
+
+    assert_eq!(registry_source.source_name, "plugin.runtime.echo");
+    assert_eq!(registry_source.tools.len(), 1);
+    let tool = &registry_source.tools[0];
+    assert_eq!(tool.name, "plugin.runtime.echo.run");
+    assert_eq!(tool.backend, ToolBackend::LocalPluginExecutable);
+    assert_eq!(tool.source, ToolSource::Plugin);
+    assert_eq!(tool.availability, ToolAvailability::SetupNeeded);
+    Ok(())
+}
+
+fn runtime_declared_plugin_source(state: ExecutableSourceState) -> LocalExecutableSourceSnapshot {
+    let runtime_state = if state == ExecutableSourceState::CatalogVisible {
+        RuntimeResolutionState::Ready
+    } else {
+        RuntimeResolutionState::SetupNeeded
+    };
+    let manifest = LocalExecutableToolManifestSnapshot {
+        source_kind: ExecutableSourceKind::PluginLocal,
+        source_id: "plugin.runtime.echo".to_owned(),
+        source_version: "0.1.0".to_owned(),
+        tool_stable_id: "plugin.runtime.echo/run".to_owned(),
+        display_name: "Runtime Plugin Echo".to_owned(),
+        normalized_tool_name: "plugin.runtime.echo.run".to_owned(),
+        source: ToolSource::Plugin,
+        entrypoint: LocalExecutableEntrypointRef {
+            command: String::new(),
+            args: vec!["--json".to_owned()],
+            working_dir_ref: Some("plugin_root".to_owned()),
+            runtime_kind: Some(ManagedRuntimeKind::Node),
+            script_entrypoint: Some("bin/echo.js".to_owned()),
+            resolved_runtime_executable_path: None,
+        },
+        input_schema_version: "local_executable.input.v1".to_owned(),
+        output_contract_version: "local_executable.output.v1".to_owned(),
+        permission_level: ToolPermissionLevel::Execute,
+        toolset: "plugin.local".to_owned(),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_hint: true,
+        max_result_bytes: Some(8192),
+        timeout_ms: 3_000,
+        default_compaction_rule: "local_executable_summary".to_owned(),
+        concurrency_safe: true,
+        required_env_names: Vec::new(),
+        required_config_keys: Vec::new(),
+        trust_policy_ref: Some("trust.plugin.runtime.echo".to_owned()),
+        state,
+        reason_code: if state == ExecutableSourceState::CatalogVisible {
+            ExecutableSourceReasonCode::CatalogVisible
+        } else {
+            ExecutableSourceReasonCode::RuntimeSetupNeeded
+        },
+        redaction_marker: "[REDACTED:plugin.runtime.echo]".to_owned(),
+        runtime_resolution: Some(RuntimeResolutionEvidence {
+            runtime_kind: ManagedRuntimeKind::Node,
+            required_version: "22.x".to_owned(),
+            resolved_version: None,
+            source: RuntimeResolutionSource::Unresolved,
+            state: runtime_state,
+            path_label: None,
+            cache_key: None,
+            checksum_state: None,
+            download_source_label: None,
+            reason_code: ManagedRuntimeReasonCode::SetupNeeded,
+            operator_hint: Some("Run explicit managed runtime bootstrap.".to_owned()),
+            side_effects: RuntimeSideEffectMode::None,
+        }),
+    };
+
+    LocalExecutableSourceSnapshot {
+        source_kind: ExecutableSourceKind::PluginLocal,
+        source_id: "plugin.runtime.echo".to_owned(),
+        source_version: "0.1.0".to_owned(),
+        display_name: "Runtime plugin".to_owned(),
+        enabled: true,
+        state,
+        reason_code: manifest.reason_code,
+        trust_policy_ref: Some("trust.plugin.runtime.echo".to_owned()),
+        required_sandbox_capabilities: vec!["local_process".to_owned()],
+        requires_approval_count: 1,
+        tool_count: 1,
+        tools: vec![manifest],
+        next_action: None,
+    }
 }

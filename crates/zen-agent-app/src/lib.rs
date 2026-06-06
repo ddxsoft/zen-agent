@@ -31,9 +31,10 @@ use zen_agent_adapters::{
     local_skill_executable_registry_source_from_snapshot, normalize_mcp_catalog,
     BuiltinPromptInjectionGuard, BuiltinToolOutputCompactor, FakeMcpResourceContent,
     FakeMcpToolOutput, FileRemoteRegistryCatalog, FilesystemSkillCatalog,
-    LocalSkillExecutableToolExecutor, McpCatalogInput, McpStdioClient, NativeAndLegacyToolExecutor,
-    SqliteRuntimeStateStore, StaticCompatibilityCatalog, StaticExtensionCatalog,
-    StaticPersonalPolicyEvaluator, StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
+    LocalPluginExecutableToolExecutor, LocalSkillExecutableToolExecutor, McpCatalogInput,
+    McpStdioClient, NativeAndLegacyToolExecutor, SqliteRuntimeStateStore,
+    StaticCompatibilityCatalog, StaticExtensionCatalog, StaticPersonalPolicyEvaluator,
+    StaticSandboxProfileCatalog, StaticToolRegistry, StubChatModel,
 };
 use zen_agent_core::bootstrap_workspace;
 use zen_agent_domain::{
@@ -1096,6 +1097,24 @@ pub async fn build_sqlite_backed_app_service_with_conflicted_plugin_executable_c
     .await
 }
 
+pub async fn build_sqlite_backed_app_service_with_runtime_ready_plugin_executable_catalog_for_test(
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
+        StaticExtensionCatalog::for_v0_7_9_m1_runtime_ready_plugin_executable(),
+        "zen-agent-plugin-runtime-ready-registry",
+    )
+    .await
+}
+
+pub async fn build_sqlite_backed_app_service_with_runtime_setup_needed_plugin_executable_catalog_for_test(
+) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
+    build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
+        StaticExtensionCatalog::for_v0_7_9_m1_runtime_setup_needed_plugin_executable(),
+        "zen-agent-plugin-runtime-setup-needed-registry",
+    )
+    .await
+}
+
 pub async fn build_sqlite_backed_app_service_with_skill_executable_catalog_for_test(
 ) -> anyhow::Result<
     ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<StubChatModel, FilesystemSkillCatalog>,
@@ -1406,21 +1425,36 @@ Use this fixture only for bounded local executable smoke tests.
 }
 
 async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test(
-    extension_catalog: StaticExtensionCatalog,
+    mut extension_catalog: StaticExtensionCatalog,
     db_prefix: &str,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<StubChatModel>> {
     let workspace_root = unique_temp_workspace_root(db_prefix);
     std::fs::create_dir_all(&workspace_root)?;
+    let runtime_path = prepare_plugin_runtime_fixture_files(&workspace_root)?;
+    let mut executable_sources = extension_catalog.list_local_executable_sources().await?;
+    for source in &mut executable_sources {
+        for tool in &mut source.tools {
+            if tool.entrypoint.runtime_kind.is_some()
+                && tool
+                    .runtime_resolution
+                    .as_ref()
+                    .is_some_and(|evidence| evidence.state == RuntimeResolutionState::Ready)
+            {
+                tool.entrypoint.resolved_runtime_executable_path =
+                    Some(runtime_path.to_string_lossy().to_string());
+            }
+        }
+    }
+    extension_catalog = extension_catalog.with_local_executable_sources(executable_sources.clone());
     let db_path =
         std::env::temp_dir().join(format!("{db_prefix}-{}.sqlite3", uuid::Uuid::new_v4()));
     let database_url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
     let store = SqliteRuntimeStateStore::connect(&database_url).await?;
-    let plugin_sources = extension_catalog
-        .list_local_executable_sources()
-        .await?
+    let plugin_sources = executable_sources
         .iter()
         .filter_map(local_plugin_executable_registry_source_from_snapshot)
         .collect::<Vec<_>>();
+    let local_plugin_executor = LocalPluginExecutableToolExecutor::new(executable_sources);
 
     Ok(SessionRuntimeAppService::new(
         store.clone(),
@@ -1433,7 +1467,7 @@ async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test
         store.clone(),
         store.clone(),
         StaticToolRegistry::for_v0_6_6_m2_with_plugin_sources(plugin_sources),
-        NativeAndLegacyToolExecutor::for_p4_m3(),
+        NativeAndLegacyToolExecutor::for_p4_m3_with_local_plugin_executor(local_plugin_executor),
         BuiltinPromptInjectionGuard::default(),
         BuiltinToolOutputCompactor::default(),
         StubChatModel::default(),
@@ -1454,6 +1488,37 @@ async fn build_sqlite_backed_app_service_with_plugin_executable_catalog_for_test
     )
     .with_external_source_trust_policy_store(Arc::new(store.clone()))
     .with_executable_source_lifecycle_store(Arc::new(store.clone())))
+}
+
+fn prepare_plugin_runtime_fixture_files(
+    workspace_root: &std::path::Path,
+) -> anyhow::Result<PathBuf> {
+    let script_path = workspace_root.join("bin").join("echo.js");
+    std::fs::create_dir_all(script_path.parent().expect("plugin script parent"))?;
+    std::fs::write(&script_path, "console.log('plugin script fixture');")?;
+    let runtime_path = workspace_root.join(if cfg!(windows) {
+        "plugin-runtime.cmd"
+    } else {
+        "plugin-runtime.sh"
+    });
+    write_runtime_command_for_test(&runtime_path, "echo plugin runtime app ok")?;
+    Ok(runtime_path)
+}
+
+#[cfg(windows)]
+fn write_runtime_command_for_test(path: &std::path::Path, body: &str) -> anyhow::Result<()> {
+    std::fs::write(path, format!("@echo off\r\n{body}\r\n"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn write_runtime_command_for_test(path: &std::path::Path, body: &str) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(path, permissions)?;
+    Ok(())
 }
 
 pub async fn build_sqlite_backed_app_service_with_fake_mcp_runtime_for_test(

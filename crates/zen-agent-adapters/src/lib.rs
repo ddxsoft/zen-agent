@@ -71,12 +71,12 @@ pub use tools::{
     preview_native_fs_edit, preview_native_fs_patch, query_native_git_diff, query_native_git_log,
     query_native_git_show, query_native_git_status, BuiltinToolOutputCompactor,
     CompositeToolRegistry, LegacyCompatToolRegistry, LegacyToolCompatibilityExecutor,
-    LocalSkillExecutableToolExecutor, McpToolExecutor, NativeAndLegacyToolExecutor,
-    NativeFsEditApplyContext, NativeFsEditInput, NativeFsPatchApplyContext, NativeFsPatchInput,
-    NativeGitDiffInput, NativeGitLogInput, NativeGitShowInput, NativeGitStatusInput,
-    NativeToolExecutor, ParsedNativeFsPatch, PathSafetyClassification, ReadonlyGitQueryRecord,
-    ShellCommandClassification, StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor,
-    ToolRegistrySource,
+    LocalPluginExecutableToolExecutor, LocalSkillExecutableToolExecutor, McpToolExecutor,
+    NativeAndLegacyToolExecutor, NativeFsEditApplyContext, NativeFsEditInput,
+    NativeFsPatchApplyContext, NativeFsPatchInput, NativeGitDiffInput, NativeGitLogInput,
+    NativeGitShowInput, NativeGitStatusInput, NativeToolExecutor, ParsedNativeFsPatch,
+    PathSafetyClassification, ReadonlyGitQueryRecord, ShellCommandClassification,
+    StaticNativeToolRegistry, StaticToolRegistry, StubToolExecutor, ToolRegistrySource,
 };
 
 impl WorkspacePort for InMemoryWorkspacePort {

@@ -1226,6 +1226,12 @@ message ExecutableSourceDiagnosticsSnapshot {
   string latest_lifecycle_reason = 20;
   bool recoverable = 21;
   string rollback_posture = 22;
+  string latest_runtime_kind = 23;
+  string latest_runtime_source = 24;
+  string latest_runtime_state = 25;
+  string latest_runtime_version = 26;
+  string latest_runtime_path_label = 27;
+  string latest_runtime_reason_code = 28;
 }
 
 message ExecutableSourceLifecycleEvidence {

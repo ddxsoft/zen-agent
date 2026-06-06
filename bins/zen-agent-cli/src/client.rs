@@ -673,6 +673,12 @@ pub struct ExecutableSourceDiagnosticsSnapshot {
     pub latest_lifecycle_reason: String,
     pub recoverable: bool,
     pub rollback_posture: String,
+    pub latest_runtime_kind: String,
+    pub latest_runtime_source: String,
+    pub latest_runtime_state: String,
+    pub latest_runtime_version: String,
+    pub latest_runtime_path_label: String,
+    pub latest_runtime_reason_code: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5349,6 +5355,12 @@ fn map_executable_source_diagnostics_snapshot(
         latest_lifecycle_reason: source.latest_lifecycle_reason,
         recoverable: source.recoverable,
         rollback_posture: source.rollback_posture,
+        latest_runtime_kind: source.latest_runtime_kind,
+        latest_runtime_source: source.latest_runtime_source,
+        latest_runtime_state: source.latest_runtime_state,
+        latest_runtime_version: source.latest_runtime_version,
+        latest_runtime_path_label: source.latest_runtime_path_label,
+        latest_runtime_reason_code: source.latest_runtime_reason_code,
     }
 }
 

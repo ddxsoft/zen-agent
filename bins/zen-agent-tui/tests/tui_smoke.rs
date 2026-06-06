@@ -988,6 +988,12 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
                 latest_lifecycle_reason: String::new(),
                 recoverable: false,
                 rollback_posture: "none".to_owned(),
+                latest_runtime_kind: "node".to_owned(),
+                latest_runtime_source: "managed_cache".to_owned(),
+                latest_runtime_state: "ready".to_owned(),
+                latest_runtime_version: "20.11.1".to_owned(),
+                latest_runtime_path_label: "runtime://plugin.local.echo/node".to_owned(),
+                latest_runtime_reason_code: "runtime.resolution.ready".to_owned(),
             }],
             mcp_runtime: Some(zen_agent_tui::client::McpRuntimeDiagnosticsSnapshot {
                 configured_server_count: 1,
@@ -1069,6 +1075,9 @@ fn tui_session_diagnostics_renders_m4_tool_catalog() {
     assert!(tool_rendered.contains("trust.plugin.local.echo"));
     assert!(tool_rendered.contains("local_process"));
     assert!(tool_rendered.contains("ECHO_TOKEN"));
+    assert!(tool_rendered
+        .contains("runtime=kind:node source:managed_cache state:ready version:20.11.1"));
+    assert!(tool_rendered.contains("path_label:runtime://plugin.local.echo/node"));
     assert!(!tool_rendered.contains("SECRET_VALUE"));
 }
 
@@ -1227,6 +1236,12 @@ fn tui_renders_executable_lifecycle_snapshot() {
                 latest_lifecycle_reason: "manifest missing".to_owned(),
                 recoverable: true,
                 rollback_posture: "evidence_only".to_owned(),
+                latest_runtime_kind: String::new(),
+                latest_runtime_source: String::new(),
+                latest_runtime_state: String::new(),
+                latest_runtime_version: String::new(),
+                latest_runtime_path_label: String::new(),
+                latest_runtime_reason_code: String::new(),
             }],
             mcp_runtime: None,
         }),

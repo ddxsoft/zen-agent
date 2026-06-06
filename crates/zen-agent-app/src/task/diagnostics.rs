@@ -183,6 +183,10 @@ pub(crate) fn build_executable_source_diagnostics_snapshots(
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect::<Vec<_>>();
+            let latest_runtime = source
+                .tools
+                .iter()
+                .find_map(|tool| tool.runtime_resolution.as_ref());
 
             ExecutableSourceDiagnosticsSnapshot {
                 source_kind,
@@ -209,6 +213,18 @@ pub(crate) fn build_executable_source_diagnostics_snapshots(
                 rollback_posture: lifecycle
                     .map(|evidence| evidence.rollback_posture.clone())
                     .unwrap_or_else(|| "none".to_owned()),
+                latest_runtime_kind: latest_runtime
+                    .map(|runtime| runtime.runtime_kind.as_str().to_owned()),
+                latest_runtime_source: latest_runtime
+                    .map(|runtime| runtime.source.as_str().to_owned()),
+                latest_runtime_state: latest_runtime
+                    .map(|runtime| runtime.state.as_str().to_owned()),
+                latest_runtime_version: latest_runtime
+                    .and_then(|runtime| runtime.resolved_version.clone()),
+                latest_runtime_path_label: latest_runtime
+                    .and_then(|runtime| runtime.path_label.clone()),
+                latest_runtime_reason_code: latest_runtime
+                    .map(|runtime| runtime.reason_code.as_str().to_owned()),
                 next_action: lifecycle
                     .and_then(|evidence| evidence.next_action.clone())
                     .or(source.next_action),
