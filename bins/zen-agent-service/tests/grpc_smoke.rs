@@ -3430,7 +3430,9 @@ async fn grpc_managed_runtime_bootstrap_is_explicit_and_redacted() -> Result<()>
 
     assert!(reply.evidence_json.contains("\"runtime_kind\":\"node\""));
     assert!(reply.evidence_json.contains("\"side_effects\":\"none\""));
-    assert!(reply.evidence_json.contains("\"state\":\"download_failed\""));
+    assert!(reply
+        .evidence_json
+        .contains("\"state\":\"download_failed\""));
     assert_eq!(reply.source_policy_state.as_deref(), Some("blocked"));
     assert_eq!(
         reply.source_policy_reason_code.as_deref(),
@@ -3492,8 +3494,12 @@ async fn grpc_managed_runtime_status_is_service_owned_and_records_latest_bootstr
         })
         .await?
         .into_inner();
-    assert!(bootstrap.evidence_json.contains("\"side_effects\":\"none\""));
-    assert!(bootstrap.evidence_json.contains("\"state\":\"download_failed\""));
+    assert!(bootstrap
+        .evidence_json
+        .contains("\"side_effects\":\"none\""));
+    assert!(bootstrap
+        .evidence_json
+        .contains("\"state\":\"download_failed\""));
     assert_eq!(bootstrap.source_policy_state.as_deref(), Some("blocked"));
     assert_eq!(
         bootstrap.source_policy_reason_code.as_deref(),
