@@ -200,7 +200,10 @@ pub use session::workflow::compression::{
     build_session_memory_checkpoint_decision as build_session_memory_checkpoint_decision_for_test,
     checkpoint_record_from_decision as checkpoint_record_from_decision_for_test,
     checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
-    CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
+    deterministic_compaction_summary as deterministic_compaction_summary_for_test,
+    stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
+    CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
+    ReactiveRetryCompactionDecision,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{

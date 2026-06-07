@@ -58,6 +58,128 @@ impl CompressionLayer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionMode {
+    Deterministic,
+    LlmAssisted,
+    Fallback,
+}
+
+impl LlmCompactionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deterministic => "deterministic",
+            Self::LlmAssisted => "llm_assisted",
+            Self::Fallback => "fallback",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionFallbackPolicy {
+    Deterministic,
+    Reject,
+}
+
+impl LlmCompactionFallbackPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deterministic => "deterministic",
+            Self::Reject => "reject",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionAttemptState {
+    Disabled,
+    Prepared,
+    Succeeded,
+    FellBack,
+    Rejected,
+}
+
+impl LlmCompactionAttemptState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Prepared => "prepared",
+            Self::Succeeded => "succeeded",
+            Self::FellBack => "fell_back",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionValidationFailure {
+    EmptySummary,
+    OutputOversize,
+    UnsafeSecretLikeOutput,
+    ToolCallRequested,
+}
+
+impl LlmCompactionValidationFailure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EmptySummary => "empty_summary",
+            Self::OutputOversize => "output_oversize",
+            Self::UnsafeSecretLikeOutput => "unsafe_secret_like_output",
+            Self::ToolCallRequested => "tool_call_requested",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionPolicy {
+    pub enabled: bool,
+    pub mode: LlmCompactionMode,
+    pub max_input_units: u32,
+    pub max_output_units: u32,
+    pub timeout_ms: u64,
+    pub min_pressure_state: String,
+    pub fallback: LlmCompactionFallbackPolicy,
+}
+
+impl Default for LlmCompactionPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: LlmCompactionMode::Deterministic,
+            max_input_units: 4096,
+            max_output_units: 1024,
+            timeout_ms: 3_000,
+            min_pressure_state: "WARN".to_owned(),
+            fallback: LlmCompactionFallbackPolicy::Deterministic,
+        }
+    }
+}
+
+impl LlmCompactionPolicy {
+    pub fn validate(&self) -> Result<()> {
+        if self.max_input_units == 0 {
+            return Err(anyhow!("llm compaction max_input_units must be > 0"));
+        }
+        if self.max_output_units == 0 {
+            return Err(anyhow!("llm compaction max_output_units must be > 0"));
+        }
+        if self.max_output_units >= self.max_input_units {
+            return Err(anyhow!(
+                "llm compaction max_output_units must be < max_input_units"
+            ));
+        }
+        if self.timeout_ms == 0 {
+            return Err(anyhow!("llm compaction timeout_ms must be > 0"));
+        }
+        if self.min_pressure_state.trim().is_empty() {
+            return Err(anyhow!(
+                "llm compaction min_pressure_state must not be empty"
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionContextProjectionId(pub Uuid);
 

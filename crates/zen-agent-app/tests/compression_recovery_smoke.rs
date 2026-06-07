@@ -67,6 +67,151 @@ fn projection_and_recovery_sections_redact_raw_secret_like_values() {
     assert!(rendered.contains("[REDACTED]"));
 }
 
+#[test]
+fn compaction_summarizer_request_validates_source_range_and_unit_budget() -> Result<()> {
+    let request = zen_agent_app::CompactionSummarizerRequest {
+        layer: zen_agent_domain::CompressionLayer::Microcompact,
+        source_sequence_start: 2,
+        source_sequence_end: 8,
+        source_summaries: vec!["tool output was truncated".to_owned()],
+        retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+        dropped_policy: "drop_repeated_tool_noise".to_owned(),
+        max_input_units: 4096,
+        max_output_units: 1024,
+        provider_label: None,
+        model_label: None,
+    };
+    request.validate().expect("valid request");
+
+    let mut invalid_range = request.clone();
+    invalid_range.source_sequence_end = 1;
+    assert!(invalid_range
+        .validate()
+        .expect_err("range should fail")
+        .to_string()
+        .contains("source_sequence_end"));
+
+    let mut invalid_units = request;
+    invalid_units.max_output_units = invalid_units.max_input_units;
+    assert!(invalid_units
+        .validate()
+        .expect_err("unit budget should fail")
+        .to_string()
+        .contains("max_output_units"));
+    Ok(())
+}
+
+#[test]
+fn compaction_summarizer_result_rejects_empty_oversize_secret_and_tool_call_outputs() {
+    let valid = zen_agent_app::CompactionSummarizerResult {
+        mode: zen_agent_domain::LlmCompactionMode::LlmAssisted,
+        attempt_state: zen_agent_domain::LlmCompactionAttemptState::Succeeded,
+        summary_text: "LLM COMPACTION CHECKPOINT\n- retained bounded facts".to_owned(),
+        retained_fact_count: 2,
+        dropped_noise_count: 3,
+        input_units: 1000,
+        output_units: 120,
+        provider_label: Some("stub".to_owned()),
+        model_label: Some("stub-model".to_owned()),
+        fallback_reason: None,
+        validation_failure: None,
+        requested_tool_call: false,
+    };
+    valid.validate(200).expect("valid result");
+
+    let mut empty = valid.clone();
+    empty.summary_text.clear();
+    assert_eq!(
+        empty.validate(200).expect_err("empty summary").as_str(),
+        "empty_summary"
+    );
+
+    let mut oversize = valid.clone();
+    oversize.output_units = 201;
+    assert_eq!(
+        oversize.validate(200).expect_err("oversize").as_str(),
+        "output_oversize"
+    );
+
+    let mut secret = valid.clone();
+    secret.summary_text = "api_key=secret-value".to_owned();
+    assert_eq!(
+        secret.validate(200).expect_err("secret").as_str(),
+        "unsafe_secret_like_output"
+    );
+
+    let mut tool = valid;
+    tool.requested_tool_call = true;
+    assert_eq!(
+        tool.validate(200).expect_err("tool call").as_str(),
+        "tool_call_requested"
+    );
+}
+
+#[test]
+fn deterministic_compaction_summarizer_returns_bounded_fallback_result() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result = zen_agent_app::deterministic_compaction_summary_for_test(&request)?;
+
+    assert_eq!(result.mode.as_str(), "deterministic");
+    assert_eq!(result.attempt_state.as_str(), "succeeded");
+    assert!(result
+        .summary_text
+        .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+    assert!(result.summary_text.contains("retention_policy="));
+    assert!(result.output_units <= request.max_output_units);
+    assert_eq!(result.provider_label, None);
+    assert_eq!(result.model_label, None);
+    result
+        .validate(request.max_output_units)
+        .expect("deterministic summary should validate");
+    Ok(())
+}
+
+#[test]
+fn stub_llm_compaction_summarizer_returns_provider_evidence_when_enabled() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result = zen_agent_app::stub_llm_compaction_summary_for_test(
+        &request,
+        "LLM COMPACTION CHECKPOINT\n- retained decision facts",
+    )?;
+
+    assert_eq!(result.mode.as_str(), "llm_assisted");
+    assert_eq!(result.attempt_state.as_str(), "succeeded");
+    assert_eq!(result.provider_label.as_deref(), Some("stub"));
+    assert_eq!(result.model_label.as_deref(), Some("stub-llm-compactor"));
+    assert!(result.summary_text.contains("LLM COMPACTION CHECKPOINT"));
+    result
+        .validate(request.max_output_units)
+        .expect("stub LLM summary should validate");
+    Ok(())
+}
+
+#[test]
+fn stub_llm_compaction_summarizer_falls_back_to_deterministic_on_invalid_output() -> Result<()> {
+    let request = summarizer_request_for_test();
+    let result =
+        zen_agent_app::stub_llm_compaction_summary_for_test(&request, "secret=raw-secret-value")?;
+
+    assert_eq!(result.mode.as_str(), "fallback");
+    assert_eq!(result.attempt_state.as_str(), "fell_back");
+    assert_eq!(
+        result
+            .validation_failure
+            .expect("validation failure")
+            .as_str(),
+        "unsafe_secret_like_output"
+    );
+    assert_eq!(
+        result.fallback_reason.as_deref(),
+        Some("unsafe_secret_like_output")
+    );
+    assert!(result
+        .summary_text
+        .contains("DETERMINISTIC COMPACTION CHECKPOINT"));
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default)]
 struct EmptyProjectionStore;
 
@@ -195,6 +340,28 @@ async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> 
         .session_prompt_context
         .through_sequence_no
         .is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn default_llm_compaction_policy_does_not_change_prompt_compression_path() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let system = captured.first().expect("system message").content.as_str();
+    assert!(system.contains("COMPRESSED CONTEXT"));
+    assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
+    assert!(!system.contains("provider=stub"));
     Ok(())
 }
 
@@ -677,6 +844,24 @@ fn temp_sqlite_database_url(name: &str) -> String {
 fn sqlite_url_from_path(path: PathBuf) -> String {
     let normalized = path.to_string_lossy().replace('\\', "/");
     format!("sqlite://{normalized}")
+}
+
+fn summarizer_request_for_test() -> zen_agent_app::CompactionSummarizerRequest {
+    zen_agent_app::CompactionSummarizerRequest {
+        layer: zen_agent_domain::CompressionLayer::Microcompact,
+        source_sequence_start: 2,
+        source_sequence_end: 8,
+        source_summaries: vec![
+            "tool native.echo produced repeated diagnostic noise".to_owned(),
+            "operator decision: keep bounded facts".to_owned(),
+        ],
+        retention_policy: "retain_tool_outcomes_and_compaction_evidence".to_owned(),
+        dropped_policy: "drop_repeated_tool_noise".to_owned(),
+        max_input_units: 4096,
+        max_output_units: 1024,
+        provider_label: Some("stub".to_owned()),
+        model_label: Some("stub-llm-compactor".to_owned()),
+    }
 }
 
 fn unique_workspace(label: &str) -> Result<std::path::PathBuf> {

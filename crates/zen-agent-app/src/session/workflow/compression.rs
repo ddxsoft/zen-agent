@@ -1,7 +1,8 @@
 use anyhow::Result;
 use uuid::Uuid;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer, ModelMessage,
+    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer,
+    LlmCompactionAttemptState, LlmCompactionMode, LlmCompactionValidationFailure, ModelMessage,
     ReactiveRetryAttemptRecordedPayload, RuntimeEventKind, RuntimeEventRecord, SessionId,
     ToolCallCompletedPayload, UserPromptSubmittedPayload,
 };
@@ -23,6 +24,89 @@ pub struct CompressionWorkflowDecision {
     pub retention_policy: String,
     pub dropped_policy: String,
     pub summary_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionSummarizerRequest {
+    pub layer: CompressionLayer,
+    pub source_sequence_start: i64,
+    pub source_sequence_end: i64,
+    pub source_summaries: Vec<String>,
+    pub retention_policy: String,
+    pub dropped_policy: String,
+    pub max_input_units: u32,
+    pub max_output_units: u32,
+    pub provider_label: Option<String>,
+    pub model_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionSummarizerResult {
+    pub mode: LlmCompactionMode,
+    pub attempt_state: LlmCompactionAttemptState,
+    pub summary_text: String,
+    pub retained_fact_count: usize,
+    pub dropped_noise_count: usize,
+    pub input_units: u32,
+    pub output_units: u32,
+    pub provider_label: Option<String>,
+    pub model_label: Option<String>,
+    pub fallback_reason: Option<String>,
+    pub validation_failure: Option<LlmCompactionValidationFailure>,
+    pub requested_tool_call: bool,
+}
+
+impl CompactionSummarizerRequest {
+    pub fn validate(&self) -> Result<()> {
+        if self.source_sequence_start < 1 {
+            anyhow::bail!("compaction summarizer source_sequence_start must be >= 1");
+        }
+        if self.source_sequence_end < self.source_sequence_start {
+            anyhow::bail!(
+                "compaction summarizer source_sequence_end must be >= source_sequence_start"
+            );
+        }
+        if self.source_summaries.is_empty() {
+            anyhow::bail!("compaction summarizer source_summaries must not be empty");
+        }
+        if self.retention_policy.trim().is_empty() {
+            anyhow::bail!("compaction summarizer retention_policy must not be empty");
+        }
+        if self.dropped_policy.trim().is_empty() {
+            anyhow::bail!("compaction summarizer dropped_policy must not be empty");
+        }
+        if self.max_input_units == 0 {
+            anyhow::bail!("compaction summarizer max_input_units must be > 0");
+        }
+        if self.max_output_units == 0 {
+            anyhow::bail!("compaction summarizer max_output_units must be > 0");
+        }
+        if self.max_output_units >= self.max_input_units {
+            anyhow::bail!("compaction summarizer max_output_units must be < max_input_units");
+        }
+        Ok(())
+    }
+}
+
+impl CompactionSummarizerResult {
+    pub fn validate(
+        &self,
+        max_output_units: u32,
+    ) -> std::result::Result<(), LlmCompactionValidationFailure> {
+        if self.summary_text.trim().is_empty() {
+            return Err(LlmCompactionValidationFailure::EmptySummary);
+        }
+        if self.output_units > max_output_units {
+            return Err(LlmCompactionValidationFailure::OutputOversize);
+        }
+        if contains_secret_like_value(&self.summary_text) {
+            return Err(LlmCompactionValidationFailure::UnsafeSecretLikeOutput);
+        }
+        if self.requested_tool_call {
+            return Err(LlmCompactionValidationFailure::ToolCallRequested);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +136,92 @@ impl PreparedReactiveRetryCompaction {
             ..self.prepared_payload.clone()
         }
     }
+}
+
+pub fn deterministic_compaction_summary(
+    request: &CompactionSummarizerRequest,
+) -> Result<CompactionSummarizerResult> {
+    request.validate()?;
+    let summary_text = bounded_summary(format!(
+        "DETERMINISTIC COMPACTION CHECKPOINT\n- layer={}\n- source_range={}..{}\n- retention_policy={}\n- dropped_policy={}\n- source_summaries={}",
+        request.layer.as_str(),
+        request.source_sequence_start,
+        request.source_sequence_end,
+        sanitize_bounded_line(&request.retention_policy),
+        sanitize_bounded_line(&request.dropped_policy),
+        request
+            .source_summaries
+            .iter()
+            .map(|summary| sanitize_bounded_line(summary))
+            .collect::<Vec<_>>()
+            .join("; ")
+    ));
+    let output_units = estimate_text_units(&summary_text).min(request.max_output_units);
+    let result = CompactionSummarizerResult {
+        mode: LlmCompactionMode::Deterministic,
+        attempt_state: LlmCompactionAttemptState::Succeeded,
+        summary_text,
+        retained_fact_count: request.source_summaries.len().max(1),
+        dropped_noise_count: 1,
+        input_units: request.max_input_units,
+        output_units,
+        provider_label: None,
+        model_label: None,
+        fallback_reason: None,
+        validation_failure: None,
+        requested_tool_call: false,
+    };
+    result
+        .validate(request.max_output_units)
+        .map_err(|failure| {
+            anyhow::anyhow!(
+                "deterministic compaction summary failed validation: {}",
+                failure.as_str()
+            )
+        })?;
+    Ok(result)
+}
+
+pub fn stub_llm_compaction_summary(
+    request: &CompactionSummarizerRequest,
+    llm_output: &str,
+) -> Result<CompactionSummarizerResult> {
+    request.validate()?;
+    let mut llm_result = CompactionSummarizerResult {
+        mode: LlmCompactionMode::LlmAssisted,
+        attempt_state: LlmCompactionAttemptState::Succeeded,
+        summary_text: bounded_summary(llm_output.to_owned()),
+        retained_fact_count: request.source_summaries.len().max(1),
+        dropped_noise_count: 1,
+        input_units: request.max_input_units,
+        output_units: estimate_text_units(llm_output),
+        provider_label: Some(
+            request
+                .provider_label
+                .clone()
+                .unwrap_or_else(|| "stub".to_owned()),
+        ),
+        model_label: Some(
+            request
+                .model_label
+                .clone()
+                .unwrap_or_else(|| "stub-llm-compactor".to_owned()),
+        ),
+        fallback_reason: None,
+        validation_failure: None,
+        requested_tool_call: false,
+    };
+
+    if let Err(failure) = llm_result.validate(request.max_output_units) {
+        let mut fallback = deterministic_compaction_summary(request)?;
+        fallback.mode = LlmCompactionMode::Fallback;
+        fallback.attempt_state = LlmCompactionAttemptState::FellBack;
+        fallback.fallback_reason = Some(failure.as_str().to_owned());
+        fallback.validation_failure = Some(failure);
+        llm_result = fallback;
+    }
+
+    Ok(llm_result)
 }
 
 pub fn build_microcompact_decision(
@@ -362,6 +532,10 @@ fn estimate_model_message_units(messages: &[ModelMessage]) -> u32 {
         .max(1)
 }
 
+fn estimate_text_units(text: &str) -> u32 {
+    ((text.chars().count() + 3) / 4).max(1) as u32
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decision(
     layer: CompressionLayer,
@@ -436,6 +610,14 @@ fn sanitize_bounded_line(value: &str) -> String {
         .filter(|ch| !ch.is_control() || *ch == ' ')
         .take(256)
         .collect::<String>()
+}
+
+fn contains_secret_like_value(value: &str) -> bool {
+    let normalized = value.to_ascii_lowercase();
+    normalized.contains("sk-")
+        || normalized.contains("api_key=")
+        || normalized.contains("token=")
+        || normalized.contains("secret=")
 }
 
 fn collect_task_facts(text: &str, facts: &mut Vec<String>) {
