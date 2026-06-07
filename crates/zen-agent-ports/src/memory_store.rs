@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceQuery,
-    MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId, MemoryRecord, SessionId,
+    MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
+    MemoryRecallResult, MemoryRecord, SessionId,
 };
 
 #[async_trait]
@@ -11,6 +12,10 @@ pub trait MemoryStorePort: Send + Sync {
     async fn create_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn update_memory(&self, memory: MemoryRecord) -> Result<MemoryRecord>;
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>>;
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>>;
     async fn list_memories_for_context(
         &self,
         workspace_id: &str,
