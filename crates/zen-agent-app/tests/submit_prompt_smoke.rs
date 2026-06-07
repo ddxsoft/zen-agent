@@ -129,6 +129,21 @@ async fn context_service_builds_prompt_context_snapshot_for_active_session() -> 
         snapshot.prompt_trace.degraded_reason.as_deref(),
         Some("missing_provider_max_context_units")
     );
+    assert_eq!(
+        snapshot
+            .prompt_sections
+            .first()
+            .map(|item| item.kind.as_str()),
+        Some("workspace")
+    );
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .any(|item| item.kind == "recovery"));
+    assert!(snapshot
+        .prompt_sections
+        .iter()
+        .all(|item| item.rendered_bytes > 0));
     Ok(())
 }
 

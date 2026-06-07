@@ -7,10 +7,11 @@ use zen_agent_domain::{
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
+        prompt_sections::PromptSectionSnapshot,
         replay::SessionPromptContext,
         skill_context::SkillIndexEntry,
         submit_prompt::{
-            apply_prompt_pressure_input, assemble_turn_messages_with_trace,
+            apply_prompt_pressure_input, assemble_turn_messages_with_trace_and_sections,
             CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
         },
     },
@@ -35,6 +36,7 @@ pub struct PromptContextSnapshot {
     pub(crate) channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
     pub messages: Vec<ModelMessage>,
     pub prompt_trace: PromptAssemblyTrace,
+    pub prompt_sections: Vec<PromptSectionSnapshot>,
     pub recovery_note: String,
 }
 
@@ -65,29 +67,30 @@ pub(crate) fn build_prompt_context_snapshot(
     let replay_events = input.replay_events;
     let prompt_context = input.prompt_context;
     let recovery_note = input.recovery_note;
-    let (messages, mut prompt_trace) = assemble_turn_messages_with_trace(
-        input.workspace_id,
-        &input.memories,
-        &input.memory_evidence_chunks,
-        &input.profile_facts,
-        &input.skill_blocks,
-        &input.skill_index,
-        channel_evidence.as_ref(),
-        CompressionPromptContext {
-            compressed_context: prompt_context.compressed_block.as_deref(),
-            checkpoint_block: prompt_context.checkpoint_block.as_deref(),
-            checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
-            checkpoint_source_range: prompt_context.checkpoint_source_range,
-        },
-        &replay_events,
-        input.prompt_text,
-        prompt_context.compressed_block.is_some(),
-        prompt_context.through_sequence_no,
-        prompt_context.source_first_sequence_no,
-        prompt_context.source_last_sequence_no,
-        prompt_context.compression_reason.as_deref(),
-        recovery_note.clone(),
-    )?;
+    let (messages, mut prompt_trace, prompt_sections) =
+        assemble_turn_messages_with_trace_and_sections(
+            input.workspace_id,
+            &input.memories,
+            &input.memory_evidence_chunks,
+            &input.profile_facts,
+            &input.skill_blocks,
+            &input.skill_index,
+            channel_evidence.as_ref(),
+            CompressionPromptContext {
+                compressed_context: prompt_context.compressed_block.as_deref(),
+                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
+                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
+                checkpoint_source_range: prompt_context.checkpoint_source_range,
+            },
+            &replay_events,
+            input.prompt_text,
+            prompt_context.compressed_block.is_some(),
+            prompt_context.through_sequence_no,
+            prompt_context.source_first_sequence_no,
+            prompt_context.source_last_sequence_no,
+            prompt_context.compression_reason.as_deref(),
+            recovery_note.clone(),
+        )?;
     apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
 
@@ -108,6 +111,7 @@ pub(crate) fn build_prompt_context_snapshot(
         channel_evidence,
         messages,
         prompt_trace,
+        prompt_sections,
         recovery_note,
     })
 }

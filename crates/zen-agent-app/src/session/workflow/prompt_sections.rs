@@ -39,6 +39,19 @@ pub(crate) struct PromptSection {
     pub content: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptSectionSnapshot {
+    pub kind: String,
+    pub evidence_class: String,
+    pub rendered_bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComposedPromptSections {
+    pub system_message: String,
+    pub snapshots: Vec<PromptSectionSnapshot>,
+}
+
 pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub workspace_id: &'a str,
     pub memories: &'a [MemoryRecord],
@@ -80,13 +93,52 @@ pub struct RecoveryPromptInputs<'a> {
     pub replay_event_count: usize,
 }
 
-pub(crate) fn compose_prompt_sections(mut sections: Vec<PromptSection>) -> String {
+pub(crate) fn compose_prompt_sections(sections: Vec<PromptSection>) -> String {
+    compose_prompt_sections_with_metadata(sections).system_message
+}
+
+pub(crate) fn compose_prompt_sections_with_metadata(
+    mut sections: Vec<PromptSection>,
+) -> ComposedPromptSections {
     sections.sort_by_key(|section| section.kind);
-    sections
+    let sections = sections
         .into_iter()
         .filter(|section| !section.content.is_empty())
+        .collect::<Vec<_>>();
+    let snapshots = sections
+        .iter()
+        .map(|section| PromptSectionSnapshot {
+            kind: section.kind.as_str().to_owned(),
+            evidence_class: format!("{:?}", section.evidence_class).to_ascii_lowercase(),
+            rendered_bytes: section.content.len(),
+        })
+        .collect();
+    let system_message = sections
+        .into_iter()
         .map(|section| section.content)
-        .collect()
+        .collect();
+    ComposedPromptSections {
+        system_message,
+        snapshots,
+    }
+}
+
+impl PromptSectionKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::Memory => "memory",
+            Self::Profile => "profile",
+            Self::Skill => "skill",
+            Self::SkillIndex => "skill_index",
+            Self::ChannelEvidence => "channel_evidence",
+            Self::MemoryEvidence => "memory_evidence",
+            Self::Compression => "compression",
+            Self::Checkpoint => "checkpoint",
+            Self::SelfImprovementPolicy => "self_improvement_policy",
+            Self::Recovery => "recovery",
+        }
+    }
 }
 
 pub(crate) fn build_prompt_source_sections(

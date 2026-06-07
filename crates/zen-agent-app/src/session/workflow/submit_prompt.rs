@@ -12,7 +12,8 @@ use crate::{
     session::workflow::{
         prompt_sections::{
             build_prompt_projection_sections, build_prompt_source_sections,
-            compose_prompt_sections, PromptSourceSectionBuildInput,
+            compose_prompt_sections_with_metadata, PromptSectionSnapshot,
+            PromptSourceSectionBuildInput,
         },
         skill_context::SkillIndexEntry,
     },
@@ -104,7 +105,51 @@ pub fn assemble_turn_messages_with_trace(
     compression_reason: Option<&str>,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let (mut messages, mut trace) = assemble_replay_messages_with_trace(
+    let (messages, trace, _) = assemble_turn_messages_with_trace_and_sections(
+        workspace_id,
+        memories,
+        memory_evidence_chunks,
+        profile_facts,
+        skill_blocks,
+        skill_index,
+        channel_evidence,
+        compression_context,
+        replay_events,
+        new_prompt,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        recovery_note,
+    )?;
+    Ok((messages, trace))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_turn_messages_with_trace_and_sections(
+    workspace_id: &str,
+    memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
+    profile_facts: &[ProfileFact],
+    skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
+    compression_context: CompressionPromptContext<'_>,
+    replay_events: &[RuntimeEventRecord],
+    new_prompt: &str,
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    recovery_note: String,
+) -> Result<(
+    Vec<ModelMessage>,
+    PromptAssemblyTrace,
+    Vec<PromptSectionSnapshot>,
+)> {
+    let (mut messages, mut trace, sections) = assemble_replay_messages_with_trace_and_sections(
         workspace_id,
         memories,
         memory_evidence_chunks,
@@ -128,7 +173,7 @@ pub fn assemble_turn_messages_with_trace(
     trace.used_context_units = estimate_context_units(&messages);
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
-    Ok((messages, trace))
+    Ok((messages, trace, sections))
 }
 
 pub fn apply_prompt_pressure_input(
@@ -273,6 +318,54 @@ pub fn assemble_replay_messages_with_trace(
     replay_event_count: usize,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
+    let (messages, trace, _) = assemble_replay_messages_with_trace_and_sections(
+        workspace_id,
+        memories,
+        memory_evidence_chunks,
+        profile_facts,
+        skill_blocks,
+        skill_index,
+        channel_evidence,
+        compression_context,
+        replay_events,
+        used_compressed_projection,
+        projection_through_sequence_no,
+        source_first_sequence_no,
+        source_last_sequence_no,
+        compression_reason,
+        memory_count,
+        skill_block_count,
+        replay_event_count,
+        recovery_note,
+    )?;
+    Ok((messages, trace))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_replay_messages_with_trace_and_sections(
+    workspace_id: &str,
+    memories: &[MemoryRecord],
+    memory_evidence_chunks: &[MemoryEvidenceChunk],
+    profile_facts: &[ProfileFact],
+    skill_blocks: &[SkillContextBlock],
+    skill_index: &[SkillIndexEntry],
+    channel_evidence: Option<&ChannelPromptEvidenceSnapshot>,
+    compression_context: CompressionPromptContext<'_>,
+    replay_events: &[RuntimeEventRecord],
+    used_compressed_projection: bool,
+    projection_through_sequence_no: Option<i64>,
+    source_first_sequence_no: Option<i64>,
+    source_last_sequence_no: Option<i64>,
+    compression_reason: Option<&str>,
+    memory_count: usize,
+    skill_block_count: usize,
+    replay_event_count: usize,
+    recovery_note: String,
+) -> Result<(
+    Vec<ModelMessage>,
+    PromptAssemblyTrace,
+    Vec<PromptSectionSnapshot>,
+)> {
     let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
         workspace_id,
         memories,
@@ -301,7 +394,8 @@ pub fn assemble_replay_messages_with_trace(
             replay_event_count,
         },
     ));
-    let system = compose_prompt_sections(sections);
+    let composed = compose_prompt_sections_with_metadata(sections);
+    let system = composed.system_message;
 
     let mut messages = vec![ModelMessage::system(system)];
 
@@ -383,6 +477,7 @@ pub fn assemble_replay_messages_with_trace(
             profile_context_state: String::new(),
             recovery_note,
         },
+        composed.snapshots,
     ))
 }
 
