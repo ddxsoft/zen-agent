@@ -2264,9 +2264,8 @@ fn v0_7_9_release_closure_links_runtime_ecosystem_completion_limits_and_rollback
 
 #[test]
 fn v0_8_0_release_closure_links_context_orchestration_limits_and_rollback() {
-    let _design = read_workspace_file(
-        "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-design.md",
-    );
+    let _design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-design.md");
     let _milestones = read_workspace_file(
         "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-development-milestones.md",
     );
@@ -2276,15 +2275,12 @@ fn v0_8_0_release_closure_links_context_orchestration_limits_and_rollback() {
     let closure = read_workspace_file(
         "docs/architecture/v0.8/v0.8.0/2026-06-07-zen-agent-v0.8.0-release-closure.md",
     );
-    let operator = read_workspace_file(
-        "docs/operations/2026-06-07-zen-agent-v0.8.0-operator-guide.md",
-    );
-    let limitations = read_workspace_file(
-        "docs/operations/2026-06-07-zen-agent-v0.8.0-known-limitations.md",
-    );
-    let rollback = read_workspace_file(
-        "docs/operations/2026-06-07-zen-agent-v0.8.0-rollback-boundary.md",
-    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.0-rollback-boundary.md");
     let validation = read_workspace_file(
         "docs/operations/2026-06-07-zen-agent-v0.8.0-m4-release-validation-notes.md",
     );
