@@ -2314,6 +2314,86 @@ fn v0_8_0_release_closure_links_context_orchestration_limits_and_rollback() {
     assert!(matrix.contains("v0.8.0-M3-prompt-section-composition"));
 }
 
+#[test]
+fn v0_8_1_release_closure_links_memory_optimization_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.1/2026-06-07-zen-agent-v0.8.1-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.1-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m4-release-validation-notes.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m1-memory-recall-contract-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m2-sqlite-recall-and-prompt-integration-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.1-m3-write-sanitization-and-retrieval-diagnostics-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.1-M1", "V0.8.1-M2", "V0.8.1-M3", "V0.8.1-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("Memory Management Optimization"));
+    assert!(closure.contains("MemoryRecallQuery"));
+    assert!(closure.contains("recall_memories_for_context"));
+    assert!(closure.contains("SQLite keyword recall"));
+    assert!(closure.contains("write sanitization"));
+    assert!(closure.contains("recall diagnostics"));
+    assert!(closure.contains("does not claim v0.8.2 candidate readiness"));
+
+    assert!(operator.contains("## Interpret Recall State"));
+    assert!(operator.contains("## Interpret Recall Citations"));
+    assert!(operator.contains("## Inspect Write Sanitization Evidence"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Confirm Redaction Guarantees"));
+
+    assert!(limitations.contains("no embeddings"));
+    assert!(limitations.contains("no vector retrieval"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no LLM compaction"));
+    assert!(limitations.contains("no archivist"));
+    assert!(limitations.contains("no historical memory batch sanitization"));
+    assert!(limitations.contains("score is adapter-local"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("memory records"));
+    assert!(rollback.contains("memory evidence"));
+    assert!(rollback.contains("profile facts"));
+    assert!(rollback.contains("learning intents"));
+    assert!(rollback.contains("diagnostics"));
+    assert!(rollback.contains("must not delete historical memory"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("No-New-Leak Evidence"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.1"));
+    assert!(matrix.contains("v0.8.1-M4-release-closure"));
+    assert!(matrix.contains("2026-06-07-zen-agent-v0.8.1-release-closure.md"));
+    assert!(design.contains("Memory Management Optimization"));
+    assert!(milestones.contains("M4"));
+    assert!(milestones.contains("M4 Landing Status"));
+    assert!(milestones.contains("Full Serialized Workspace Regression"));
+    assert!(m1_notes.contains("MemoryRecallQuery"));
+    assert!(m2_notes.contains("SQLite"));
+    assert!(m3_notes.contains("write sanitization"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
