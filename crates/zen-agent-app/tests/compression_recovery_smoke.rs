@@ -31,6 +31,24 @@ fn prompt_sections_keep_projection_and_recovery_evidence_order() {
     assert!(compression < checkpoint && checkpoint < policy && policy < recovery);
 }
 
+#[test]
+fn prompt_section_metadata_classifies_truth_projection_and_evidence() {
+    let metadata = zen_agent_app::compose_prompt_section_metadata_for_test();
+    let class_of = |kind: &str| {
+        metadata
+            .iter()
+            .find(|item| item.kind == kind)
+            .map(|item| item.evidence_class.as_str())
+            .unwrap_or_else(|| panic!("missing section {kind}"))
+    };
+
+    assert_eq!(class_of("workspace"), "instruction");
+    assert_eq!(class_of("memory"), "source_record");
+    assert_eq!(class_of("compression"), "prompt_projection");
+    assert_eq!(class_of("checkpoint"), "audit_evidence");
+    assert_eq!(class_of("recovery"), "audit_evidence");
+}
+
 #[derive(Debug, Clone, Default)]
 struct EmptyProjectionStore;
 

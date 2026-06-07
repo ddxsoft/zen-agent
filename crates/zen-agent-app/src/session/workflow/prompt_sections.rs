@@ -24,7 +24,6 @@ pub(crate) enum PromptSectionKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum PromptSectionEvidenceClass {
     Instruction,
     SourceRecord,
@@ -109,7 +108,7 @@ pub(crate) fn compose_prompt_sections_with_metadata(
         .iter()
         .map(|section| PromptSectionSnapshot {
             kind: section.kind.as_str().to_owned(),
-            evidence_class: format!("{:?}", section.evidence_class).to_ascii_lowercase(),
+            evidence_class: section.evidence_class.as_str().to_owned(),
             rendered_bytes: section.content.len(),
         })
         .collect();
@@ -137,6 +136,17 @@ impl PromptSectionKind {
             Self::Checkpoint => "checkpoint",
             Self::SelfImprovementPolicy => "self_improvement_policy",
             Self::Recovery => "recovery",
+        }
+    }
+}
+
+impl PromptSectionEvidenceClass {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Instruction => "instruction",
+            Self::SourceRecord => "source_record",
+            Self::PromptProjection => "prompt_projection",
+            Self::AuditEvidence => "audit_evidence",
         }
     }
 }
@@ -413,6 +423,40 @@ pub fn compose_projection_sections_for_test(
             replay_event_count: 0,
         },
     ))
+}
+
+pub fn compose_prompt_section_metadata_for_test() -> Vec<PromptSectionSnapshot> {
+    let mut sections = vec![
+        PromptSection {
+            kind: PromptSectionKind::Workspace,
+            evidence_class: PromptSectionEvidenceClass::Instruction,
+            content: "workspace".to_owned(),
+        },
+        PromptSection {
+            kind: PromptSectionKind::Memory,
+            evidence_class: PromptSectionEvidenceClass::SourceRecord,
+            content: "memory".to_owned(),
+        },
+    ];
+    sections.extend(build_prompt_projection_sections(
+        CompressionPromptContext {
+            compressed_context: Some("compression"),
+            checkpoint_block: Some("checkpoint"),
+            checkpoint_layer: None,
+            checkpoint_source_range: None,
+        },
+        &RecoveryPromptInputs {
+            projection_source: "persisted",
+            projection_through_sequence_no: None,
+            source_first_sequence_no: None,
+            source_last_sequence_no: None,
+            compression_reason: None,
+            memory_count: 0,
+            skill_block_count: 0,
+            replay_event_count: 0,
+        },
+    ));
+    compose_prompt_sections_with_metadata(sections).snapshots
 }
 
 fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
