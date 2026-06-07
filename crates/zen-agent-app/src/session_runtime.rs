@@ -192,7 +192,8 @@ use crate::{
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
-        CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
+        build_prompt_pressure_trace_for_messages, CompressionPromptContext, PromptAssemblyTrace,
+        PromptPressureInput,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -1052,11 +1053,20 @@ where
         self.tool_registry.list_conflicts().await
     }
 
-    fn prompt_pressure_input(&self) -> PromptPressureInput {
+    fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
         let metadata = self.chat_model.capability_metadata();
+        let latest_usage = latest_provider_usage_payload(events);
         PromptPressureInput {
             provider_max_context_units: metadata.max_context_units,
-            latest_usage_total_tokens: None,
+            latest_usage_total_tokens: latest_usage.as_ref().and_then(|payload| {
+                payload.total_tokens.or_else(|| {
+                    match (payload.input_tokens, payload.output_tokens) {
+                        (Some(input), Some(output)) => Some(input.saturating_add(output)),
+                        _ => None,
+                    }
+                })
+            }),
+            latest_usage_summary: latest_usage.as_ref().map(format_provider_usage_calibration),
         }
     }
 
@@ -1103,6 +1113,10 @@ where
         note.push_str(&trace.pressure_source);
         note.push_str(" calibration_source=");
         note.push_str(&trace.calibration_source);
+        if let Some(calibration_note) = trace.calibration_note.as_deref() {
+            note.push(' ');
+            note.push_str(calibration_note);
+        }
         if let Some(reason) = trace.degraded_reason.as_deref() {
             note.push_str(" degraded_reason=");
             note.push_str(reason);
@@ -6357,6 +6371,7 @@ where
             }
         }
 
+        let pressure_input = self.prompt_pressure_input(&prompt_context.replay_events);
         let prompt_context_snapshot = self
             .build_prompt_context_snapshot_from_loaded_context(
                 &session,
@@ -6364,7 +6379,7 @@ where
                 &prompt_text,
                 &skill_resolution,
                 channel_evidence_snapshot,
-                self.prompt_pressure_input(),
+                pressure_input,
             )
             .await?;
         let PromptContextSnapshot {
@@ -6713,7 +6728,24 @@ where
         mut next_sequence_no: i64,
         prompt_mode: PromptExecutionMode,
     ) -> Result<SubmitPromptResult> {
-        for _ in 0..MAX_MODEL_TOOL_TURNS {
+        for turn_index in 0..MAX_MODEL_TOOL_TURNS {
+            if turn_index > 0 {
+                let events = self
+                    .runtime_event_store
+                    .list_session_events(&session.session_id)
+                    .await?;
+                let trace = build_prompt_pressure_trace_for_messages(
+                    &messages,
+                    self.prompt_pressure_input(&events),
+                );
+                self.emit_context_signal(
+                    &session.session_id,
+                    &mut next_sequence_no,
+                    &executing_task.task_id,
+                    &trace,
+                )
+                .await?;
+            }
             let metadata = self.chat_model.capability_metadata();
             let provider = metadata.provider.clone();
             let model = metadata.model.clone();
@@ -8503,6 +8535,15 @@ where
             latest_context_max_units: latest_context
                 .as_ref()
                 .map(|payload| payload.max_context_units),
+            latest_context_pressure_source: latest_context
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.pressure_source.clone())),
+            latest_context_calibration_source: latest_context
+                .as_ref()
+                .and_then(|payload| non_empty_string(payload.calibration_source.clone())),
+            latest_context_degraded_reason: latest_context
+                .as_ref()
+                .and_then(|payload| payload.degraded_reason.clone()),
             memory_recall_state,
             memory_recall_count,
             profile_context_state,
@@ -12874,6 +12915,17 @@ fn latest_provider_error_payload(
         })
 }
 
+fn latest_provider_usage_payload(
+    events: &[RuntimeEventRecord],
+) -> Option<ProviderUsageRecordedPayload> {
+    events.iter().rev().find_map(|event| {
+        if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
+            return None;
+        }
+        serde_json::from_str::<ProviderUsageRecordedPayload>(&event.payload_json).ok()
+    })
+}
+
 fn thinking_delta_count(events: &[RuntimeEventRecord]) -> u32 {
     events
         .iter()
@@ -12901,21 +12953,25 @@ fn thinking_event_summary(events: &[RuntimeEventRecord]) -> Option<String> {
 }
 
 fn provider_usage_summary(events: &[RuntimeEventRecord]) -> Option<String> {
-    events.iter().rev().find_map(|event| {
-        if event.event_kind != RuntimeEventKind::ProviderUsageRecorded {
-            return None;
-        }
-        let payload: ProviderUsageRecordedPayload =
-            serde_json::from_str(&event.payload_json).ok()?;
-        Some(format!(
+    latest_provider_usage_payload(events).map(|payload| {
+        format!(
             "{}/{} input={} output={} total={}",
             payload.provider,
             payload.model,
             option_u32_label(payload.input_tokens),
             option_u32_label(payload.output_tokens),
             option_u32_label(payload.total_tokens)
-        ))
+        )
     })
+}
+
+fn format_provider_usage_calibration(payload: &ProviderUsageRecordedPayload) -> String {
+    format!(
+        "provider={} model={} total={}",
+        payload.provider,
+        payload.model,
+        option_u32_label(payload.total_tokens)
+    )
 }
 
 fn provider_cost_summary(events: &[RuntimeEventRecord]) -> Option<String> {

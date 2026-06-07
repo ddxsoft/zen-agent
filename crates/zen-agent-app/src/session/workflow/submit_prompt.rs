@@ -24,6 +24,7 @@ pub struct PromptAssemblyTrace {
     pub pressure_state: String,
     pub pressure_source: String,
     pub calibration_source: String,
+    pub calibration_note: Option<String>,
     pub degraded_reason: Option<String>,
     pub memory_count: usize,
     pub profile_fact_count: usize,
@@ -35,10 +36,11 @@ pub struct PromptAssemblyTrace {
     pub recovery_note: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PromptPressureInput {
     pub provider_max_context_units: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
+    pub latest_usage_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,12 +207,41 @@ pub fn apply_prompt_pressure_input(
     } else {
         "none".to_owned()
     };
+    trace.calibration_note = pressure_input
+        .latest_usage_summary
+        .map(|summary| format!("latest_provider_usage {summary}"));
     trace.degraded_reason = pressure_input
         .provider_max_context_units
         .is_none()
         .then(|| "missing_provider_max_context_units".to_owned());
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
+}
+
+pub fn build_prompt_pressure_trace_for_messages(
+    messages: &[ModelMessage],
+    pressure_input: PromptPressureInput,
+) -> PromptAssemblyTrace {
+    let used_context_units = estimate_context_units(messages);
+    let mut trace = PromptAssemblyTrace {
+        used_context_units,
+        max_context_units: M3_DEFAULT_MAX_CONTEXT_UNITS,
+        pressure_state: classify_pressure_state(used_context_units, M3_DEFAULT_MAX_CONTEXT_UNITS),
+        pressure_source: "heuristic".to_owned(),
+        calibration_source: "none".to_owned(),
+        calibration_note: None,
+        degraded_reason: None,
+        memory_count: 0,
+        profile_fact_count: 0,
+        skill_block_count: 0,
+        replay_event_count: 0,
+        used_compressed_projection: false,
+        projection_through_sequence_no: None,
+        profile_context_state: String::new(),
+        recovery_note: "tool_loop_recheck".to_owned(),
+    };
+    apply_prompt_pressure_input(&mut trace, pressure_input);
+    trace
 }
 
 pub fn assemble_turn_messages_with_compression_context_for_test(
@@ -400,6 +431,7 @@ pub fn assemble_replay_messages_with_trace(
             ),
             pressure_source: "heuristic".to_owned(),
             calibration_source: "none".to_owned(),
+            calibration_note: None,
             degraded_reason: None,
             memory_count,
             profile_fact_count: profile_facts.len(),

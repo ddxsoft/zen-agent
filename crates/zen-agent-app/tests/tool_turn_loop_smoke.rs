@@ -47,6 +47,55 @@ async fn submit_prompt_executes_model_requested_tool_before_final_answer() -> Re
 }
 
 #[tokio::test]
+async fn tool_loop_rechecks_context_pressure_before_second_model_call() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "please use a tool to echo hello".to_owned(),
+        )
+        .await?;
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 1)
+        .await?;
+    let event_types = events
+        .iter()
+        .map(|event| event.event_kind.as_str())
+        .collect::<Vec<_>>();
+    let model_call_indices = event_types
+        .iter()
+        .enumerate()
+        .filter_map(|(index, kind)| (*kind == "ModelCallStarted").then_some(index))
+        .collect::<Vec<_>>();
+    assert!(model_call_indices.len() >= 2);
+    let first_model_call_index = model_call_indices[0];
+    let second_model_call_index = model_call_indices[1];
+    let recheck_index = events
+        .iter()
+        .enumerate()
+        .find(|(index, event)| {
+            *index > first_model_call_index
+                && *index < second_model_call_index
+                && event.event_kind == "ContextSignalEmitted"
+                && event.payload_json.contains("\"pressure_source\"")
+                && event.payload_json.contains("\"calibration_source\"")
+        })
+        .expect("tool loop context re-check")
+        .0;
+
+    assert!(recheck_index < second_model_call_index);
+    assert!(events[recheck_index]
+        .payload_json
+        .contains("\"pressure_source\":\"heuristic\""));
+    assert!(events[recheck_index]
+        .payload_json
+        .contains("\"max_context_units\":8000"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_requested_approval_returns_waiting_approval() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

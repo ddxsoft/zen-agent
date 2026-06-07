@@ -2216,6 +2216,87 @@ async fn provider_cost_unknown_evidence_does_not_charge_budget_or_fail_prompt() 
 }
 
 #[tokio::test]
+async fn context_pressure_uses_latest_provider_usage_as_post_call_calibration_evidence(
+) -> Result<()> {
+    let db_url = temp_db_url("provider-usage-calibration");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        ProviderUsageStreamingModel,
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "second calibrated turn".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .list_runtime_events_after(started.session_id.clone(), 0)
+        .await?;
+    let second_context = events
+        .iter()
+        .rev()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("latest context signal");
+
+    assert!(second_context
+        .payload_json
+        .contains("\"calibration_source\":\"latest_provider_usage\""));
+    assert!(second_context
+        .payload_json
+        .contains("latest_provider_usage"));
+    assert!(second_context.payload_json.contains("provider=cost-test"));
+    assert!(second_context.payload_json.contains("model=stream-model"));
+    assert!(second_context.payload_json.contains("total=18"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inspect_session_surfaces_context_pressure_source_and_calibration() -> Result<()> {
+    let db_url = temp_db_url("pressure-source-diagnostics");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        ProviderUsageStreamingModel,
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "first usage turn".to_owned())
+        .await?;
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "second calibrated turn".to_owned(),
+        )
+        .await?;
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 64).await?;
+
+    assert_eq!(
+        diagnostics.latest_context_pressure_source.as_deref(),
+        Some("estimate_provider_metadata")
+    );
+    assert_eq!(
+        diagnostics.latest_context_calibration_source.as_deref(),
+        Some("latest_provider_usage")
+    );
+    assert_eq!(diagnostics.latest_context_degraded_reason, None);
+    assert!(diagnostics.runtime_events.iter().any(|event| {
+        event.event_kind == "ContextSignalEmitted"
+            && event.payload_json.contains("\"pressure_source\"")
+            && event.payload_json.contains("\"calibration_source\"")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
 async fn readiness_reports_default_tool_visibility_counts() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
 
