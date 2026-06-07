@@ -895,6 +895,31 @@ fn tui_session_diagnostics_renders_compression_retry_surface() {
 }
 
 #[test]
+fn tui_session_diagnostics_renders_llm_compaction_operator_surface() {
+    let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
+        latest_checkpoint_id: Some("checkpoint-1".to_owned()),
+        latest_checkpoint_layer: Some("microcompact".to_owned()),
+        latest_checkpoint_source_sequence_start: Some(10),
+        latest_checkpoint_source_sequence_end: Some(42),
+        llm_compaction_active_mode: Some("llm_assisted".to_owned()),
+        llm_compaction_breaker_state: Some("closed".to_owned()),
+        latest_llm_compaction_attempt_layer: Some("microcompact".to_owned()),
+        latest_llm_compaction_attempt_state: Some("succeeded".to_owned()),
+        latest_llm_compaction_fallback_reason: Some("deterministic".to_owned()),
+        ..zen_agent_tui::client::SessionDiagnosticsSnapshot::empty_for_test()
+    };
+
+    let rendered = zen_agent_tui::ui::render_session_diagnostics_to_string(&snapshot, 260, 30);
+
+    assert!(rendered.contains("compression:"));
+    assert!(rendered.contains("source=10..42"));
+    assert!(rendered.contains("llm_mode=llm_assisted"));
+    assert!(rendered.contains("breaker=closed"));
+    assert!(rendered.contains("llm_attempt=succeeded:microcompact"));
+    assert!(rendered.contains("fallback=deterministic"));
+}
+
+#[test]
 fn tui_session_diagnostics_renders_streaming_provider_evidence() {
     let snapshot = zen_agent_tui::client::SessionDiagnosticsSnapshot {
         latest_thinking_delta_count: Some(2),

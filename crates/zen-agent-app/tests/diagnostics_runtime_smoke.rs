@@ -3610,6 +3610,8 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
         diagnostics.trigger_reason.as_deref(),
         Some("threshold_warn")
     );
+    assert_eq!(diagnostics.source_sequence_start, Some(1));
+    assert_eq!(diagnostics.source_sequence_end, Some(3));
     assert_eq!(diagnostics.checkpoint_gap, Some(6));
     assert!(diagnostics.microcompact_available);
     Ok(())

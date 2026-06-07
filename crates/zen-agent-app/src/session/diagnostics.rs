@@ -10,6 +10,8 @@ pub struct LatestCompactionCheckpointDiagnosticsSnapshot {
     pub checkpoint_id: Option<String>,
     pub layer: Option<String>,
     pub trigger_reason: Option<String>,
+    pub source_sequence_start: Option<i64>,
+    pub source_sequence_end: Option<i64>,
     pub checkpoint_gap: Option<i64>,
     pub microcompact_available: bool,
 }
@@ -145,6 +147,12 @@ where
         trigger_reason: checkpoint
             .as_ref()
             .map(|record| record.evidence.trigger_reason.clone()),
+        source_sequence_start: checkpoint
+            .as_ref()
+            .map(|record| record.evidence.source_sequence_start),
+        source_sequence_end: checkpoint
+            .as_ref()
+            .map(|record| record.evidence.source_sequence_end),
         checkpoint_gap,
         microcompact_available,
     })

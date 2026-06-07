@@ -2,19 +2,22 @@ use anyhow::Result;
 use async_trait::async_trait;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_adapters::{SqliteRuntimeStateStore, StubChatModel};
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    AssistantTurnCompletedPayload, CompactionCheckpointRecord, CompressionLayer,
-    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
-    LlmCompactionBreakerReason, LlmCompactionBreakerRecord, LlmCompactionBreakerState,
-    LlmCompactionMode, LlmCompactionPolicy, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SessionContextProjectionRecord, SessionId, ToolCallCompletedPayload,
+    AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
+    ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode,
+    LlmCompactionPolicy, ModelMessage, NormalizedProviderError, RuntimeEventId,
+    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
+    SessionLifecycleState, SessionRecord, ToolCallCompletedPayload,
     ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
-use zen_agent_ports::ContextProjectionStorePort;
+use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, SessionStorePort};
 
 #[test]
 fn prompt_sections_keep_projection_and_recovery_evidence_order() {
@@ -70,6 +73,27 @@ fn projection_and_recovery_sections_redact_raw_secret_like_values() {
         assert!(!rendered.contains(value));
     }
     assert!(rendered.contains("[REDACTED]"));
+}
+
+#[tokio::test]
+async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests() -> Result<()> {
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+
+    let app = zen_agent_app::build_sqlite_backed_app_service()
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let session = app.start_session().await?;
+
+    let diagnostics = app.inspect_session(session.session_id.clone(), 0, 20).await?;
+
+    assert_eq!(diagnostics.llm_compaction_policy_enabled, Some(true));
+    assert_eq!(
+        diagnostics.llm_compaction_configured_mode.as_deref(),
+        Some("llm_assisted")
+    );
+    Ok(())
 }
 
 #[test]
@@ -385,6 +409,188 @@ fn llm_compaction_breaker_opens_immediately_for_unsafe_and_cost_failures() -> Re
     Ok(())
 }
 
+#[tokio::test]
+async fn llm_compaction_orchestrator_records_stub_success_attempt() -> Result<()> {
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-success",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let summarizer =
+        zen_agent_app::StubLlmCompactionSummarizer::new("LLM COMPACTION CHECKPOINT\n- ok");
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &summarizer,
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now: OffsetDateTime::now_utc(),
+        },
+    )
+    .await?;
+
+    assert!(output.summary_text.contains("LLM COMPACTION CHECKPOINT"));
+    assert_eq!(output.mode, LlmCompactionMode::LlmAssisted);
+    assert!(output.attempt_id.is_some());
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::Succeeded);
+    assert_eq!(latest.layer, CompressionLayer::Microcompact);
+    let breaker = store
+        .get_llm_compaction_breaker(&session_id)
+        .await?
+        .expect("breaker");
+    assert_eq!(breaker.state, LlmCompactionBreakerState::Closed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_error(
+) -> Result<()> {
+    #[derive(Debug)]
+    struct FailingSummarizer;
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for FailingSummarizer {
+        async fn summarize(
+            &self,
+            _request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            anyhow::bail!("provider unavailable")
+        }
+    }
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-provider-error",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &FailingSummarizer,
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now: OffsetDateTime::now_utc(),
+        },
+    )
+    .await?;
+
+    assert_eq!(output.summary_text, "MICROCOMPACT CHECKPOINT");
+    assert_eq!(output.mode, LlmCompactionMode::Fallback);
+    assert_eq!(output.fallback_reason.as_deref(), Some("provider_unavailable"));
+    let latest = store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .expect("latest attempt");
+    assert_eq!(latest.result_state, LlmCompactionAttemptState::FellBack);
+    assert_eq!(
+        latest.breaker_reason,
+        Some(LlmCompactionBreakerReason::ProviderUnavailable)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_orchestrator_skips_summarizer_when_breaker_is_open() -> Result<()> {
+    #[derive(Debug)]
+    struct CountingSummarizer<'a>(&'a AtomicUsize);
+
+    #[async_trait]
+    impl zen_agent_app::LlmCompactionSummarizer for CountingSummarizer<'_> {
+        async fn summarize(
+            &self,
+            request: zen_agent_app::CompactionSummarizerRequest,
+        ) -> Result<zen_agent_app::CompactionSummarizerResult> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            zen_agent_app::stub_llm_compaction_summary_for_test(
+                &request,
+                "LLM COMPACTION CHECKPOINT",
+            )
+        }
+    }
+
+    let store = SqliteRuntimeStateStore::connect(&temp_sqlite_database_url(
+        "m3-llm-compaction-orchestrator-open",
+    ))
+    .await?;
+    let session_id = SessionId(Uuid::new_v4());
+    create_session_for_compaction_test(&store, session_id.clone()).await?;
+    let now = OffsetDateTime::now_utc();
+    store
+        .upsert_llm_compaction_breaker(LlmCompactionBreakerRecord {
+            session_id: session_id.clone(),
+            state: LlmCompactionBreakerState::Open,
+            reason: Some(LlmCompactionBreakerReason::ProviderUnavailable),
+            consecutive_failures: 3,
+            opened_at: Some(now),
+            half_open_probe_started_at: None,
+            latest_attempt_id: None,
+            updated_at: now,
+        })
+        .await?;
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let breaker_policy = LlmCompactionBreakerPolicy::default();
+    let calls = AtomicUsize::new(0);
+
+    let output = zen_agent_app::apply_llm_compaction_summary_for_test(
+        &store,
+        &CountingSummarizer(&calls),
+        zen_agent_app::ApplyLlmCompactionInput {
+            session_id: session_id.clone(),
+            decision_layer: CompressionLayer::Microcompact,
+            checkpoint_id: None,
+            deterministic_summary_text: "MICROCOMPACT CHECKPOINT".to_owned(),
+            summarizer_request: llm_compaction_request(),
+            policy: &policy,
+            breaker_policy: &breaker_policy,
+            provider_label: Some("stub".to_owned()),
+            model_label: Some("stub-llm-compactor".to_owned()),
+            now,
+        },
+    )
+    .await?;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(output.summary_text, "MICROCOMPACT CHECKPOINT");
+    assert_eq!(output.fallback_reason.as_deref(), Some("breaker_open"));
+    assert!(store
+        .get_latest_llm_compaction_attempt(&session_id)
+        .await?
+        .is_none());
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default)]
 struct EmptyProjectionStore;
 
@@ -535,6 +741,87 @@ async fn default_llm_compaction_policy_does_not_change_prompt_compression_path()
     assert!(system.contains("COMPRESSED CONTEXT"));
     assert!(!system.contains("LLM COMPACTION CHECKPOINT"));
     assert!(!system.contains("provider=stub"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_llm_compaction_uses_stub_summary_for_prompt_checkpoint() -> Result<()> {
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let service = zen_agent_app::build_memory_aware_test_service()
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id.clone(), "follow-up".to_owned())
+        .await?;
+
+    let system = captured.first().expect("system message").content.as_str();
+    assert!(system.contains("LLM COMPACTION CHECKPOINT"));
+    let diagnostics = service
+        .inspect_session(started.session_id.clone(), 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
+    assert_eq!(
+        diagnostics.llm_compaction_breaker_state.as_deref(),
+        Some("closed")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_llm_compaction_uses_stub_summary_for_reactive_retry() -> Result<()> {
+    let db_url = temp_sqlite_database_url("m3-reactive-retry-llm-compaction");
+    let model = PromptTooLongThenSuccessChatModel::default();
+    let mut policy = LlmCompactionPolicy::default();
+    policy.enabled = true;
+    policy.mode = LlmCompactionMode::LlmAssisted;
+    let service =
+        zen_agent_app::build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
+            &db_url,
+            unique_workspace("m3-reactive-retry-llm-compaction")?,
+            model.clone(),
+        )
+        .await?
+        .with_llm_compaction_policy_for_test(policy);
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "trigger retry".to_owned())
+        .await?;
+
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    let retry_system = requests[1]
+        .messages
+        .first()
+        .expect("retry system message")
+        .content
+        .as_str();
+    assert!(retry_system.contains("LLM COMPACTION CHECKPOINT"));
+    assert!(retry_system.contains("reactive_retry_compaction"));
+    let diagnostics = service
+        .inspect_session(started.session_id.clone(), 0, 20)
+        .await?;
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_layer.as_deref(),
+        Some("reactive_retry_compaction")
+    );
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state.as_deref(),
+        Some("succeeded")
+    );
     Ok(())
 }
 
@@ -1060,6 +1347,72 @@ fn summarizer_request_for_test() -> zen_agent_app::CompactionSummarizerRequest {
         max_output_units: 1024,
         provider_label: Some("stub".to_owned()),
         model_label: Some("stub-llm-compactor".to_owned()),
+    }
+}
+
+fn llm_compaction_request() -> zen_agent_app::CompactionSummarizerRequest {
+    summarizer_request_for_test()
+}
+
+async fn create_session_for_compaction_test(
+    store: &SqliteRuntimeStateStore,
+    session_id: SessionId,
+) -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    store
+        .create_session(SessionRecord {
+            session_id,
+            workspace_id: "workspace-test".to_owned(),
+            lifecycle_state: SessionLifecycleState::Idle,
+            created_at: now,
+            updated_at: now,
+        })
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default)]
+struct PromptTooLongThenSuccessChatModel {
+    calls: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<ChatCompletionRequest>>>,
+}
+
+impl PromptTooLongThenSuccessChatModel {
+    fn requests(&self) -> Vec<ChatCompletionRequest> {
+        self.requests
+            .lock()
+            .expect("test model requests mutex poisoned")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl ChatModelPort for PromptTooLongThenSuccessChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        self.requests
+            .lock()
+            .expect("test model requests mutex poisoned")
+            .push(request);
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        if call_index == 0 {
+            return Err(NormalizedProviderError::prompt_too_long(
+                "maximum context length exceeded",
+            )
+            .into());
+        }
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant("retry succeeded"),
+            },
+        })
+    }
+
+    fn provider_label(&self) -> String {
+        "stub".to_owned()
+    }
+
+    fn model_label(&self) -> String {
+        "stub-retry-model".to_owned()
     }
 }
 

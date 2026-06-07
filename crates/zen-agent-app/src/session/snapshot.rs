@@ -93,6 +93,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_checkpoint_id: Option<String>,
     pub latest_checkpoint_layer: Option<String>,
     pub latest_checkpoint_trigger_reason: Option<String>,
+    pub latest_checkpoint_source_sequence_start: Option<i64>,
+    pub latest_checkpoint_source_sequence_end: Option<i64>,
     pub latest_checkpoint_gap: Option<i64>,
     pub microcompact_available: Option<bool>,
     pub reactive_retry_available: Option<bool>,

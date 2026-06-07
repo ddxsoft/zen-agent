@@ -1962,6 +1962,25 @@ message GetSessionDiagnosticsReply {
   string latest_provider_cost_summary = 97;
   string latest_memory_recall_summary = 98;
   repeated MemoryRecallCitationSnapshot memory_recall_citations = 99;
+  int64 latest_checkpoint_source_sequence_start = 100;
+  int64 latest_checkpoint_source_sequence_end = 101;
+  bool llm_compaction_policy_enabled = 102;
+  string llm_compaction_configured_mode = 103;
+  string llm_compaction_active_mode = 104;
+  string llm_compaction_breaker_state = 105;
+  string llm_compaction_breaker_reason = 106;
+  uint32 llm_compaction_consecutive_failures = 107;
+  string latest_llm_compaction_attempt_id = 108;
+  string latest_llm_compaction_attempt_layer = 109;
+  string latest_llm_compaction_attempt_state = 110;
+  string latest_llm_compaction_provider = 111;
+  string latest_llm_compaction_model = 112;
+  uint32 latest_llm_compaction_input_units = 113;
+  uint32 latest_llm_compaction_output_units = 114;
+  string latest_llm_compaction_fallback_reason = 115;
+  string latest_llm_compaction_validation_failure = 116;
+  uint64 latest_llm_compaction_cost_micros = 117;
+  bool llm_compaction_deterministic_fallback_available = 118;
 }
 
 message MemoryRecallCitationSnapshot {

@@ -136,6 +136,15 @@ impl PreparedReactiveRetryCompaction {
             ..self.prepared_payload.clone()
         }
     }
+
+    pub fn replace_summary_text(&mut self, previous: &str, replacement: &str) {
+        if previous == replacement {
+            return;
+        }
+        if let Some(system_message) = self.retry_messages.first_mut() {
+            system_message.content = system_message.content.replace(previous, replacement);
+        }
+    }
 }
 
 pub fn deterministic_compaction_summary(

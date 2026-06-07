@@ -3102,11 +3102,33 @@ fn format_compression_retry_surface(snapshot: &SessionDiagnosticsSnapshot) -> St
     if let Some(layer) = snapshot.latest_checkpoint_layer.as_deref() {
         parts.push(format!("checkpoint={layer}"));
     }
+    if let (Some(start), Some(end)) = (
+        snapshot.latest_checkpoint_source_sequence_start,
+        snapshot.latest_checkpoint_source_sequence_end,
+    ) {
+        parts.push(format!("source={start}..{end}"));
+    }
     if let Some(gap) = snapshot.latest_checkpoint_gap {
         parts.push(format!("gap={gap}"));
     }
     if let Some(state) = snapshot.latest_retry_state.as_deref() {
         parts.push(format!("retry={state}"));
+    }
+    if let Some(mode) = snapshot.llm_compaction_active_mode.as_deref() {
+        parts.push(format!("llm_mode={mode}"));
+    }
+    if let Some(state) = snapshot.llm_compaction_breaker_state.as_deref() {
+        parts.push(format!("breaker={state}"));
+    }
+    if let Some(state) = snapshot.latest_llm_compaction_attempt_state.as_deref() {
+        let layer = snapshot
+            .latest_llm_compaction_attempt_layer
+            .as_deref()
+            .unwrap_or("-");
+        parts.push(format!("llm_attempt={state}:{layer}"));
+    }
+    if let Some(reason) = snapshot.latest_llm_compaction_fallback_reason.as_deref() {
+        parts.push(format!("fallback={reason}"));
     }
     parts.join(" ")
 }

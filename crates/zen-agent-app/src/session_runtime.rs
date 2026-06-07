@@ -22,7 +22,7 @@ use zen_agent_domain::{
     ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ChatModelStreamEvent, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
+    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
     DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
     DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
     ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
@@ -30,8 +30,9 @@ use zen_agent_domain::{
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
     HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
     LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionPolicy, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
+    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
     MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload,
     ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
@@ -188,7 +189,13 @@ use crate::{
         build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
         latest_reactive_retry_attempt_payload,
     },
-    session::workflow::compression::prepare_reactive_retry_compaction,
+    session::workflow::compression::{
+        prepare_reactive_retry_compaction, CompactionSummarizerRequest,
+        PreparedReactiveRetryCompaction,
+    },
+    session::workflow::llm_compaction_integration::{
+        apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
+    },
     session::workflow::prompt_sanitization::sanitize_diagnostic_note,
     session::workflow::replay::{
         load_or_rebuild_session_prompt_context, project_transcript, SessionPromptContext,
@@ -286,6 +293,17 @@ fn summarize_registry_index_url(index_url: &str) -> String {
         .filter(|label| !label.is_empty())
         .unwrap_or("registry-index")
         .to_owned()
+}
+
+fn compression_layer_from_str(value: &str) -> Option<CompressionLayer> {
+    match value {
+        "none" => Some(CompressionLayer::None),
+        "tool_output_compaction" => Some(CompressionLayer::ToolOutputCompaction),
+        "microcompact" => Some(CompressionLayer::Microcompact),
+        "session_memory_checkpoint" => Some(CompressionLayer::SessionMemoryCheckpoint),
+        "reactive_retry_compaction" => Some(CompressionLayer::ReactiveRetryCompaction),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -633,6 +651,21 @@ impl std::fmt::Debug for OptionalProviderCostEstimator {
 }
 
 #[derive(Debug, Clone)]
+pub struct LlmCompactionRuntimeConfig {
+    pub policy: LlmCompactionPolicy,
+    pub breaker_policy: LlmCompactionBreakerPolicy,
+}
+
+impl Default for LlmCompactionRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            policy: LlmCompactionPolicy::default(),
+            breaker_policy: LlmCompactionBreakerPolicy::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct SessionRuntimeAppService<
     S,
     E,
@@ -698,6 +731,7 @@ pub struct SessionRuntimeAppService<
     remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore,
     remote_registry_review_store: OptionalRemoteRegistryReviewStore,
     provider_cost_estimator: OptionalProviderCostEstimator,
+    llm_compaction: LlmCompactionRuntimeConfig,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -779,6 +813,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             remote_registry_evidence_store: OptionalRemoteRegistryEvidenceStore::default(),
             remote_registry_review_store: OptionalRemoteRegistryReviewStore::default(),
             provider_cost_estimator: OptionalProviderCostEstimator::default(),
+            llm_compaction: LlmCompactionRuntimeConfig::default(),
         }
     }
 
@@ -865,6 +900,11 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         estimator: impl Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync + 'static,
     ) -> Self {
         self.provider_cost_estimator = OptionalProviderCostEstimator(Some(Arc::new(estimator)));
+        self
+    }
+
+    pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
+        self.llm_compaction.policy = policy;
         self
     }
 
@@ -1364,7 +1404,7 @@ where
             )
             .await?;
         checks.push(build_prompt_context_readiness_check(prompt_input));
-        let llm_compaction_policy = LlmCompactionPolicy::default();
+        let llm_compaction_policy = self.llm_compaction.policy.clone();
         let llm_compaction_diagnostics = match session.as_ref() {
             Some(session) => {
                 build_llm_compaction_diagnostics(
@@ -6092,6 +6132,133 @@ where
         })
     }
 
+    async fn apply_optional_llm_compaction_to_prompt_context(
+        &self,
+        session: &SessionRecord,
+        prompt_context: &mut SessionPromptContext,
+    ) -> Result<()> {
+        if !self.llm_compaction.policy.enabled {
+            return Ok(());
+        }
+        let Some(deterministic_summary) = prompt_context.checkpoint_block.clone() else {
+            return Ok(());
+        };
+        let Some((source_sequence_start, source_sequence_end)) =
+            prompt_context.checkpoint_source_range
+        else {
+            return Ok(());
+        };
+        let layer = prompt_context
+            .checkpoint_layer
+            .as_deref()
+            .and_then(compression_layer_from_str)
+            .unwrap_or(CompressionLayer::SessionMemoryCheckpoint);
+        let latest_checkpoint = self
+            .context_projection_store
+            .get_latest_compaction_checkpoint(&session.session_id)
+            .await?;
+        let request = CompactionSummarizerRequest {
+            layer,
+            source_sequence_start,
+            source_sequence_end,
+            source_summaries: vec![deterministic_summary.clone()],
+            retention_policy: "retain_prompt_checkpoint_evidence".to_owned(),
+            dropped_policy: "drop_redundant_prompt_context".to_owned(),
+            max_input_units: self.llm_compaction.policy.max_input_units,
+            max_output_units: self.llm_compaction.policy.max_output_units,
+            provider_label: Some(self.chat_model.provider_label()),
+            model_label: Some(self.chat_model.model_label()),
+        };
+        let summarizer = StubLlmCompactionSummarizer::new(format!(
+            "LLM COMPACTION CHECKPOINT\n- layer={}\n- source_range={}..{}\n- source=stub",
+            layer.as_str(),
+            source_sequence_start,
+            source_sequence_end
+        ));
+        let output = apply_llm_compaction_summary(
+            &self.context_projection_store,
+            &summarizer,
+            ApplyLlmCompactionInput {
+                session_id: session.session_id.clone(),
+                decision_layer: layer,
+                checkpoint_id: latest_checkpoint
+                    .as_ref()
+                    .map(|checkpoint| checkpoint.evidence.checkpoint_id.clone()),
+                deterministic_summary_text: deterministic_summary,
+                summarizer_request: request,
+                policy: &self.llm_compaction.policy,
+                breaker_policy: &self.llm_compaction.breaker_policy,
+                provider_label: Some(self.chat_model.provider_label()),
+                model_label: Some(self.chat_model.model_label()),
+                now: OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+        prompt_context.checkpoint_block = Some(output.summary_text);
+        Ok(())
+    }
+
+    async fn apply_optional_llm_compaction_to_reactive_retry(
+        &self,
+        session: &SessionRecord,
+        prepared_retry: &mut PreparedReactiveRetryCompaction,
+    ) -> Result<()> {
+        if !self.llm_compaction.policy.enabled {
+            return Ok(());
+        }
+        let deterministic_summary = prepared_retry
+            .retry_messages
+            .first()
+            .and_then(|message| {
+                message
+                    .content
+                    .split("REACTIVE RETRY COMPACTION")
+                    .nth(1)
+                    .map(|suffix| format!("REACTIVE RETRY COMPACTION{suffix}"))
+            })
+            .unwrap_or_else(|| "REACTIVE RETRY COMPACTION".to_owned());
+        let source_sequence_start = prepared_retry
+            .checkpoint
+            .evidence
+            .source_sequence_start;
+        let source_sequence_end = prepared_retry.checkpoint.evidence.source_sequence_end;
+        let request = CompactionSummarizerRequest {
+            layer: CompressionLayer::ReactiveRetryCompaction,
+            source_sequence_start,
+            source_sequence_end,
+            source_summaries: vec![deterministic_summary.clone()],
+            retention_policy: "retain_checkpoint_context_for_single_retry".to_owned(),
+            dropped_policy: "drop_redundant_prompt_context_for_retry".to_owned(),
+            max_input_units: self.llm_compaction.policy.max_input_units,
+            max_output_units: self.llm_compaction.policy.max_output_units,
+            provider_label: Some(self.chat_model.provider_label()),
+            model_label: Some(self.chat_model.model_label()),
+        };
+        let summarizer = StubLlmCompactionSummarizer::new(format!(
+            "LLM COMPACTION CHECKPOINT\n- layer=reactive_retry_compaction\n- source_range={}..{}\n- source=stub",
+            source_sequence_start, source_sequence_end
+        ));
+        let output = apply_llm_compaction_summary(
+            &self.context_projection_store,
+            &summarizer,
+            ApplyLlmCompactionInput {
+                session_id: session.session_id.clone(),
+                decision_layer: CompressionLayer::ReactiveRetryCompaction,
+                checkpoint_id: Some(prepared_retry.checkpoint.evidence.checkpoint_id.clone()),
+                deterministic_summary_text: deterministic_summary.clone(),
+                summarizer_request: request,
+                policy: &self.llm_compaction.policy,
+                breaker_policy: &self.llm_compaction.breaker_policy,
+                provider_label: Some(self.chat_model.provider_label()),
+                model_label: Some(self.chat_model.model_label()),
+                now: OffsetDateTime::now_utc(),
+            },
+        )
+        .await?;
+        prepared_retry.replace_summary_text(&deterministic_summary, &output.summary_text);
+        Ok(())
+    }
+
     async fn submit_prompt_for_session(
         &self,
         session: SessionRecord,
@@ -6101,7 +6268,7 @@ where
         channel_evidence: Option<ChannelPromptEvidenceInput>,
         prompt_mode: PromptExecutionMode,
     ) -> Result<SubmitPromptResult> {
-        let prompt_context = load_or_rebuild_session_prompt_context(
+        let mut prompt_context = load_or_rebuild_session_prompt_context(
             &session.session_id,
             &session.workspace_id,
             &self.runtime_event_store,
@@ -6109,6 +6276,8 @@ where
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
+        self.apply_optional_llm_compaction_to_prompt_context(&session, &mut prompt_context)
+            .await?;
         let now = OffsetDateTime::now_utc();
         let created_task = self
             .task_store
@@ -6957,13 +7126,18 @@ where
                             .await
                             .ok()
                             .flatten();
-                        let prepared_retry = prepare_reactive_retry_compaction(
+                        let mut prepared_retry = prepare_reactive_retry_compaction(
                             session.session_id.clone(),
                             &executing_task.task_id.0.to_string(),
                             &normalized.message,
                             latest_checkpoint.as_ref(),
                             &messages,
                         )?;
+                        self.apply_optional_llm_compaction_to_reactive_retry(
+                            &session,
+                            &mut prepared_retry,
+                        )
+                        .await?;
                         let _ = self
                             .context_projection_store
                             .insert_compaction_checkpoint(prepared_retry.checkpoint.clone())
@@ -8452,7 +8626,7 @@ where
         let llm_compaction_diagnostics = build_llm_compaction_diagnostics(
             &self.context_projection_store,
             &session_id_value,
-            &LlmCompactionPolicy::default(),
+            &self.llm_compaction.policy,
         )
         .await?;
         let memory_recall_state = latest_context
@@ -8724,6 +8898,9 @@ where
             latest_checkpoint_id: latest_checkpoint_diagnostics.checkpoint_id,
             latest_checkpoint_layer: latest_checkpoint_diagnostics.layer,
             latest_checkpoint_trigger_reason: latest_checkpoint_diagnostics.trigger_reason,
+            latest_checkpoint_source_sequence_start: latest_checkpoint_diagnostics
+                .source_sequence_start,
+            latest_checkpoint_source_sequence_end: latest_checkpoint_diagnostics.source_sequence_end,
             latest_checkpoint_gap: latest_checkpoint_diagnostics.checkpoint_gap,
             microcompact_available: Some(latest_checkpoint_diagnostics.microcompact_available),
             reactive_retry_available: Some(latest_retry_attempt.is_some()),

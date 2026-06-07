@@ -4256,6 +4256,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_checkpoint_trigger_reason: snapshot
                 .latest_checkpoint_trigger_reason
                 .unwrap_or_default(),
+            latest_checkpoint_source_sequence_start: snapshot
+                .latest_checkpoint_source_sequence_start
+                .unwrap_or_default(),
+            latest_checkpoint_source_sequence_end: snapshot
+                .latest_checkpoint_source_sequence_end
+                .unwrap_or_default(),
             latest_checkpoint_gap: snapshot.latest_checkpoint_gap.unwrap_or_default(),
             microcompact_available: snapshot.microcompact_available.unwrap_or_default(),
             reactive_retry_available: snapshot.reactive_retry_available.unwrap_or_default(),
@@ -4277,6 +4283,55 @@ impl DiagnosticsControl for ControlPlaneGrpc {
                 .latest_provider_usage_summary
                 .unwrap_or_default(),
             latest_provider_cost_summary: snapshot.latest_provider_cost_summary.unwrap_or_default(),
+            llm_compaction_policy_enabled: snapshot
+                .llm_compaction_policy_enabled
+                .unwrap_or_default(),
+            llm_compaction_configured_mode: snapshot
+                .llm_compaction_configured_mode
+                .unwrap_or_default(),
+            llm_compaction_active_mode: snapshot
+                .llm_compaction_active_mode
+                .unwrap_or_default(),
+            llm_compaction_breaker_state: snapshot
+                .llm_compaction_breaker_state
+                .unwrap_or_default(),
+            llm_compaction_breaker_reason: snapshot
+                .llm_compaction_breaker_reason
+                .unwrap_or_default(),
+            llm_compaction_consecutive_failures: snapshot
+                .llm_compaction_consecutive_failures
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_id: snapshot
+                .latest_llm_compaction_attempt_id
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_layer: snapshot
+                .latest_llm_compaction_attempt_layer
+                .unwrap_or_default(),
+            latest_llm_compaction_attempt_state: snapshot
+                .latest_llm_compaction_attempt_state
+                .unwrap_or_default(),
+            latest_llm_compaction_provider: snapshot
+                .latest_llm_compaction_provider
+                .unwrap_or_default(),
+            latest_llm_compaction_model: snapshot.latest_llm_compaction_model.unwrap_or_default(),
+            latest_llm_compaction_input_units: snapshot
+                .latest_llm_compaction_input_units
+                .unwrap_or_default(),
+            latest_llm_compaction_output_units: snapshot
+                .latest_llm_compaction_output_units
+                .unwrap_or_default(),
+            latest_llm_compaction_fallback_reason: snapshot
+                .latest_llm_compaction_fallback_reason
+                .unwrap_or_default(),
+            latest_llm_compaction_validation_failure: snapshot
+                .latest_llm_compaction_validation_failure
+                .unwrap_or_default(),
+            latest_llm_compaction_cost_micros: snapshot
+                .latest_llm_compaction_cost_micros
+                .unwrap_or_default(),
+            llm_compaction_deterministic_fallback_available: snapshot
+                .llm_compaction_deterministic_fallback_available
+                .unwrap_or_default(),
         }))
     }
 

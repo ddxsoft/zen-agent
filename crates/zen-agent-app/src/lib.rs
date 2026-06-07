@@ -214,6 +214,11 @@ pub use session::workflow::llm_compaction_breaker::{
     run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,
     LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
 };
+pub use session::workflow::llm_compaction_integration::{
+    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test,
+    ApplyLlmCompactionInput, ApplyLlmCompactionOutput, DeterministicCompactionSummarizer,
+    LlmCompactionSummarizer, StubLlmCompactionSummarizer,
+};
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
     compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,

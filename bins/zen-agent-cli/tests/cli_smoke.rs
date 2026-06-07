@@ -1724,6 +1724,30 @@ fn cli_diagnostics_formats_compression_retry_surface() {
 }
 
 #[test]
+fn cli_diagnostics_formats_llm_compaction_operator_surface() {
+    let rendered =
+        zen_agent_cli::format_diagnostics(&zen_agent_cli::client::SessionDiagnosticsSnapshot {
+            latest_checkpoint_id: Some("checkpoint-1".to_owned()),
+            latest_checkpoint_layer: Some("microcompact".to_owned()),
+            latest_checkpoint_source_sequence_start: Some(10),
+            latest_checkpoint_source_sequence_end: Some(42),
+            llm_compaction_active_mode: Some("llm_assisted".to_owned()),
+            llm_compaction_breaker_state: Some("closed".to_owned()),
+            latest_llm_compaction_attempt_layer: Some("microcompact".to_owned()),
+            latest_llm_compaction_attempt_state: Some("succeeded".to_owned()),
+            latest_llm_compaction_fallback_reason: Some("deterministic".to_owned()),
+            ..zen_agent_cli::client::SessionDiagnosticsSnapshot::empty_for_test()
+        });
+
+    assert!(rendered.contains("compression:"));
+    assert!(rendered.contains("source=10..42"));
+    assert!(rendered.contains("llm_mode=llm_assisted"));
+    assert!(rendered.contains("breaker=closed"));
+    assert!(rendered.contains("llm_attempt=succeeded:microcompact"));
+    assert!(rendered.contains("fallback=deterministic"));
+}
+
+#[test]
 fn cli_status_formats_m4_tool_diagnostics() {
     let snapshot = zen_agent_cli::client::SessionDiagnosticsSnapshot {
         tool_diagnostics: Some(zen_agent_cli::client::ToolDiagnosticsSnapshot {

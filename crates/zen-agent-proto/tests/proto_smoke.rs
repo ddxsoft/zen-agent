@@ -1199,6 +1199,42 @@ fn proto_exposes_m3_compression_retry_diagnostics_contract() {
 }
 
 #[test]
+fn proto_exposes_v082_m3_llm_compaction_diagnostics_contract() {
+    let diagnostics = GetSessionDiagnosticsReply {
+        latest_checkpoint_id: "checkpoint-1".to_owned(),
+        latest_checkpoint_layer: "microcompact".to_owned(),
+        latest_checkpoint_source_sequence_start: 10,
+        latest_checkpoint_source_sequence_end: 42,
+        llm_compaction_policy_enabled: true,
+        llm_compaction_configured_mode: "llm_assisted".to_owned(),
+        llm_compaction_active_mode: "llm_assisted".to_owned(),
+        llm_compaction_breaker_state: "closed".to_owned(),
+        llm_compaction_breaker_reason: String::new(),
+        llm_compaction_consecutive_failures: 0,
+        latest_llm_compaction_attempt_id: "attempt-1".to_owned(),
+        latest_llm_compaction_attempt_layer: "microcompact".to_owned(),
+        latest_llm_compaction_attempt_state: "succeeded".to_owned(),
+        latest_llm_compaction_provider: "stub".to_owned(),
+        latest_llm_compaction_model: "stub-llm-compactor".to_owned(),
+        latest_llm_compaction_input_units: 100,
+        latest_llm_compaction_output_units: 40,
+        latest_llm_compaction_fallback_reason: String::new(),
+        latest_llm_compaction_validation_failure: String::new(),
+        latest_llm_compaction_cost_micros: 0,
+        llm_compaction_deterministic_fallback_available: true,
+        ..Default::default()
+    };
+
+    assert!(!zen_agent_proto::FILE_DESCRIPTOR_SET.is_empty());
+    assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, 10);
+    assert_eq!(
+        diagnostics.latest_llm_compaction_attempt_state,
+        "succeeded"
+    );
+    assert!(diagnostics.llm_compaction_deterministic_fallback_available);
+}
+
+#[test]
 fn proto_exposes_m4_latest_tool_outcome_diagnostics_contract() {
     let reply = GetSessionDiagnosticsReply {
         latest_tool_name: "native.fs.write".to_owned(),
