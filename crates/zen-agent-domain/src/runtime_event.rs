@@ -252,6 +252,12 @@ pub struct ContextSignalEmittedPayload {
     pub used_context_units: u32,
     pub max_context_units: u32,
     pub note: String,
+    #[serde(default)]
+    pub pressure_source: String,
+    #[serde(default)]
+    pub calibration_source: String,
+    #[serde(default)]
+    pub degraded_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

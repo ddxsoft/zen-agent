@@ -22,6 +22,9 @@ pub struct PromptAssemblyTrace {
     pub used_context_units: u32,
     pub max_context_units: u32,
     pub pressure_state: String,
+    pub pressure_source: String,
+    pub calibration_source: String,
+    pub degraded_reason: Option<String>,
     pub memory_count: usize,
     pub profile_fact_count: usize,
     pub skill_block_count: usize,
@@ -30,6 +33,12 @@ pub struct PromptAssemblyTrace {
     pub projection_through_sequence_no: Option<i64>,
     pub profile_context_state: String,
     pub recovery_note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PromptPressureInput {
+    pub provider_max_context_units: Option<u32>,
+    pub latest_usage_total_tokens: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +186,31 @@ pub fn assemble_turn_messages_with_trace(
     trace.pressure_state =
         classify_pressure_state(trace.used_context_units, trace.max_context_units);
     Ok((messages, trace))
+}
+
+pub fn apply_prompt_pressure_input(
+    trace: &mut PromptAssemblyTrace,
+    pressure_input: PromptPressureInput,
+) {
+    trace.max_context_units = pressure_input
+        .provider_max_context_units
+        .unwrap_or(M3_DEFAULT_MAX_CONTEXT_UNITS);
+    trace.pressure_source = if pressure_input.provider_max_context_units.is_some() {
+        "estimate_provider_metadata".to_owned()
+    } else {
+        "heuristic".to_owned()
+    };
+    trace.calibration_source = if pressure_input.latest_usage_total_tokens.is_some() {
+        "latest_provider_usage".to_owned()
+    } else {
+        "none".to_owned()
+    };
+    trace.degraded_reason = pressure_input
+        .provider_max_context_units
+        .is_none()
+        .then(|| "missing_provider_max_context_units".to_owned());
+    trace.pressure_state =
+        classify_pressure_state(trace.used_context_units, trace.max_context_units);
 }
 
 pub fn assemble_turn_messages_with_compression_context_for_test(
@@ -364,6 +398,9 @@ pub fn assemble_replay_messages_with_trace(
                 used_context_units,
                 M3_DEFAULT_MAX_CONTEXT_UNITS,
             ),
+            pressure_source: "heuristic".to_owned(),
+            calibration_source: "none".to_owned(),
+            degraded_reason: None,
             memory_count,
             profile_fact_count: profile_facts.len(),
             skill_block_count,

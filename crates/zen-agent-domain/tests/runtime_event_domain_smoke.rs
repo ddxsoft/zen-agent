@@ -71,6 +71,9 @@ fn assert_runtime_event_domain_smoke() {
         used_context_units: 0,
         max_context_units: 0,
         note: "context accounting not yet enabled".to_owned(),
+        pressure_source: "heuristic".to_owned(),
+        calibration_source: "none".to_owned(),
+        degraded_reason: None,
     };
     let tool_requested = ToolCallRequestedPayload {
         tool_call_id: "call-1".to_owned(),
@@ -180,12 +183,27 @@ fn context_pressure_payload_carries_non_placeholder_accounting() {
         max_context_units: 100,
         note: "context pressure WARN: 90/100 units; memory=2 projection=persisted replay_events=4"
             .to_owned(),
+        pressure_source: "estimate_provider_metadata".to_owned(),
+        calibration_source: "none".to_owned(),
+        degraded_reason: None,
     };
 
     assert_eq!(payload.pressure_state, "WARN");
     assert_eq!(payload.used_context_units, 90);
     assert_eq!(payload.max_context_units, 100);
     assert!(payload.note.contains("projection=persisted"));
+}
+
+#[test]
+fn context_signal_payload_defaults_pressure_source_fields() -> anyhow::Result<()> {
+    let payload: ContextSignalEmittedPayload = serde_json::from_str(
+        r#"{"task_id":"task-1","pressure_state":"OK","used_context_units":10,"max_context_units":8000,"note":"ok"}"#,
+    )?;
+
+    assert_eq!(payload.pressure_source, "");
+    assert_eq!(payload.calibration_source, "");
+    assert_eq!(payload.degraded_reason, None);
+    Ok(())
 }
 
 #[test]

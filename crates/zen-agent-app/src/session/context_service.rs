@@ -10,7 +10,8 @@ use crate::{
         replay::SessionPromptContext,
         skill_context::SkillIndexEntry,
         submit_prompt::{
-            assemble_turn_messages_with_trace, CompressionPromptContext, PromptAssemblyTrace,
+            apply_prompt_pressure_input, assemble_turn_messages_with_trace,
+            CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
         },
     },
 };
@@ -54,6 +55,7 @@ pub(crate) struct PromptContextBuildInput<'a> {
     pub replay_events: Vec<RuntimeEventRecord>,
     pub prompt_text: &'a str,
     pub recovery_note: String,
+    pub pressure_input: PromptPressureInput,
 }
 
 pub(crate) fn build_prompt_context_snapshot(
@@ -86,6 +88,7 @@ pub(crate) fn build_prompt_context_snapshot(
         prompt_context.compression_reason.as_deref(),
         recovery_note.clone(),
     )?;
+    apply_prompt_pressure_input(&mut prompt_trace, input.pressure_input);
     prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
 
     Ok(PromptContextSnapshot {

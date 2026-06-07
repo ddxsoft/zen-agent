@@ -72,6 +72,12 @@ async fn context_service_builds_prompt_context_snapshot_for_active_session() -> 
         snapshot.messages.last().map(|message| &message.role),
         Some(&ModelMessageRole::User)
     );
+    assert_eq!(snapshot.prompt_trace.pressure_source, "heuristic");
+    assert_eq!(snapshot.prompt_trace.calibration_source, "none");
+    assert_eq!(
+        snapshot.prompt_trace.degraded_reason.as_deref(),
+        Some("missing_provider_max_context_units")
+    );
     Ok(())
 }
 
@@ -114,6 +120,77 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
     assert!(context_event.payload_json.contains("memory=1"));
     assert!(context_event.payload_json.contains("memory_recall=ok"));
     assert!(context_event.payload_json.contains("profile_context="));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_uses_provider_metadata_for_pre_call_pressure_limit() -> Result<()> {
+    let db_url = temp_db_url("provider-pressure-metadata");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url_and_chat_model(
+        &db_url,
+        ProviderLimitedChatModel {
+            max_context_units: Some(4096),
+        },
+    )
+    .await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "hello provider limit".to_owned(),
+        )
+        .await?;
+
+    let events = service
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    let context = events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+
+    assert!(context.payload_json.contains("\"max_context_units\":4096"));
+    assert!(context
+        .payload_json
+        .contains("\"pressure_source\":\"estimate_provider_metadata\""));
+    assert!(context
+        .payload_json
+        .contains("\"calibration_source\":\"none\""));
+    assert!(!context
+        .payload_json
+        .contains("missing_provider_max_context_units"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_falls_back_to_heuristic_pressure_without_provider_limit() -> Result<()> {
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .submit_prompt(started.session_id.clone(), "hello fallback".to_owned())
+        .await?;
+
+    let events = service
+        .list_runtime_events_after(started.session_id, 1)
+        .await?;
+    let context = events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+
+    assert!(context.payload_json.contains("\"max_context_units\":8000"));
+    assert!(context
+        .payload_json
+        .contains("\"pressure_source\":\"heuristic\""));
+    assert!(context
+        .payload_json
+        .contains("\"calibration_source\":\"none\""));
+    assert!(context
+        .payload_json
+        .contains("\"degraded_reason\":\"missing_provider_max_context_units\""));
+    assert!(context.payload_json.contains("pressure_source=heuristic"));
     Ok(())
 }
 
@@ -199,6 +276,39 @@ async fn submit_prompt_consumes_real_streaming_text_thinking_and_usage_events() 
 #[tokio::test]
 async fn streaming_turn_loop_smoke() -> Result<()> {
     assert_submit_prompt_streaming_turn_loop().await
+}
+
+#[derive(Clone)]
+struct ProviderLimitedChatModel {
+    max_context_units: Option<u32>,
+}
+
+#[async_trait]
+impl ChatModelPort for ProviderLimitedChatModel {
+    async fn complete(&self, request: ChatCompletionRequest) -> Result<ChatCompletionResult> {
+        let prompt = request
+            .messages
+            .last()
+            .map(|message| message.content.clone())
+            .unwrap_or_default();
+        Ok(ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(format!("provider-limited: {prompt}")),
+            },
+        })
+    }
+
+    fn capability_metadata(&self) -> ChatModelCapabilityMetadata {
+        ChatModelCapabilityMetadata {
+            provider: "provider-limited".to_owned(),
+            model: "limited-model".to_owned(),
+            streaming_state: "fallback".to_owned(),
+            streaming_unsupported_reason: None,
+            tool_calls_state: "supported".to_owned(),
+            tool_calls_unsupported_reason: None,
+            max_context_units: self.max_context_units,
+        }
+    }
 }
 
 #[derive(Clone)]

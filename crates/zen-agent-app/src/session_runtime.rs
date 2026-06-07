@@ -192,7 +192,7 @@ use crate::{
     session::workflow::skill_context::load_skill_index_entries,
     session::workflow::submit_prompt::{
         assemble_replay_messages_with_trace, assemble_turn_messages_with_trace,
-        CompressionPromptContext, PromptAssemblyTrace,
+        CompressionPromptContext, PromptAssemblyTrace, PromptPressureInput,
     },
     shared::{
         hashes::{compute_channel_payload_hash, compute_payload_hash},
@@ -1052,6 +1052,14 @@ where
         self.tool_registry.list_conflicts().await
     }
 
+    fn prompt_pressure_input(&self) -> PromptPressureInput {
+        let metadata = self.chat_model.capability_metadata();
+        PromptPressureInput {
+            provider_max_context_units: metadata.max_context_units,
+            latest_usage_total_tokens: None,
+        }
+    }
+
     async fn emit_context_signal(
         &self,
         session_id: &SessionId,
@@ -1091,6 +1099,14 @@ where
             note.push_str(" recovery=");
             note.push_str(&trace.recovery_note);
         }
+        note.push_str(" pressure_source=");
+        note.push_str(&trace.pressure_source);
+        note.push_str(" calibration_source=");
+        note.push_str(&trace.calibration_source);
+        if let Some(reason) = trace.degraded_reason.as_deref() {
+            note.push_str(" degraded_reason=");
+            note.push_str(reason);
+        }
         self.append_runtime_event(
             session_id,
             next_sequence_no,
@@ -1101,6 +1117,9 @@ where
                 used_context_units: trace.used_context_units,
                 max_context_units: trace.max_context_units,
                 note,
+                pressure_source: trace.pressure_source.clone(),
+                calibration_source: trace.calibration_source.clone(),
+                degraded_reason: trace.degraded_reason.clone(),
             })?,
         )
         .await?;
@@ -6345,6 +6364,7 @@ where
                 &prompt_text,
                 &skill_resolution,
                 channel_evidence_snapshot,
+                self.prompt_pressure_input(),
             )
             .await?;
         let PromptContextSnapshot {
@@ -6400,6 +6420,7 @@ where
             prompt_text,
             skill_blocks,
             channel_evidence,
+            PromptPressureInput::default(),
         )
         .await
     }
@@ -6411,6 +6432,7 @@ where
         prompt_text: &str,
         skill_resolution: &SkillAttachmentResolution,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+        pressure_input: PromptPressureInput,
     ) -> Result<PromptContextSnapshot> {
         let skill_blocks = skill_resolution
             .attached
@@ -6423,6 +6445,7 @@ where
             prompt_text,
             skill_blocks,
             channel_evidence,
+            pressure_input,
         )
         .await
     }
@@ -6434,6 +6457,7 @@ where
         prompt_text: &str,
         skill_blocks: Vec<SkillContextBlock>,
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+        pressure_input: PromptPressureInput,
     ) -> Result<PromptContextSnapshot> {
         let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
             .memory_store
@@ -6514,6 +6538,7 @@ where
             replay_events,
             prompt_text,
             recovery_note,
+            pressure_input,
         })
     }
 
@@ -7975,6 +8000,17 @@ where
                     .map(|payload| payload.max_context_units)
                     .unwrap_or(8_000),
                 note,
+                pressure_source: latest_context
+                    .as_ref()
+                    .map(|payload| payload.pressure_source.clone())
+                    .unwrap_or_else(|| "heuristic".to_owned()),
+                calibration_source: latest_context
+                    .as_ref()
+                    .map(|payload| payload.calibration_source.clone())
+                    .unwrap_or_else(|| "none".to_owned()),
+                degraded_reason: latest_context
+                    .as_ref()
+                    .and_then(|payload| payload.degraded_reason.clone()),
             })?,
         )
         .await?;
