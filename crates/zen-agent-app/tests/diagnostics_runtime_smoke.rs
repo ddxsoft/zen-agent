@@ -3445,7 +3445,10 @@ async fn inspect_session_reports_m3_context_memory_compression_recovery_state() 
         .await?;
     for turn in 0..6 {
         service
-            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .submit_prompt(
+                started.session_id.clone(),
+                format!("turn-{turn}: use explicit recovery notes"),
+            )
             .await?;
     }
 
