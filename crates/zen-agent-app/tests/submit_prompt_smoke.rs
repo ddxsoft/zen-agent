@@ -6,6 +6,27 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
+#[test]
+fn prompt_sections_render_in_stable_contract_order() {
+    let rendered = zen_agent_app::compose_prompt_sections_for_test(vec![
+        ("recovery", "RECOVERY INPUTS"),
+        ("memory", "Known memory blocks:"),
+        (
+            "workspace",
+            "You are zen-agent operating in workspace `workspace-1`.",
+        ),
+        ("profile", "ACTIVE PROFILE FACTS"),
+    ]);
+
+    let workspace = rendered
+        .find("workspace `workspace-1`")
+        .expect("workspace");
+    let memory = rendered.find("Known memory blocks:").expect("memory");
+    let profile = rendered.find("ACTIVE PROFILE FACTS").expect("profile");
+    let recovery = rendered.find("RECOVERY INPUTS").expect("recovery");
+    assert!(workspace < memory && memory < profile && profile < recovery);
+}
+
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let started = service.start_session().await?;

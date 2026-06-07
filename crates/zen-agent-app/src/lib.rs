@@ -202,6 +202,7 @@ pub use session::workflow::compression::{
     CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
 };
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
+pub use session::workflow::prompt_sections::compose_prompt_sections_for_test;
 pub use session::workflow::submit_prompt::{
     assemble_turn_messages_with_compression_context_for_test, render_channel_prompt_evidence,
     CompressionPromptContext,
