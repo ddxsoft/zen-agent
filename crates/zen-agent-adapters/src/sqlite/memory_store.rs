@@ -6,7 +6,8 @@ use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryId, MemoryRecord, MemoryScope, SessionId, TaskId,
+    MemoryEvidenceSourceLink, MemoryId, MemoryRecallDegradedReason, MemoryRecallQuery,
+    MemoryRecallReason, MemoryRecallResult, MemoryRecord, MemoryScope, SessionId, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
@@ -92,6 +93,28 @@ impl MemoryStorePort for SqliteRuntimeStateStore {
         .await?;
 
         row.map(map_memory_row).transpose()
+    }
+
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        query.validate()?;
+        let records = self
+            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+            .await?;
+
+        Ok(records
+            .into_iter()
+            .take(query.limit)
+            .map(|record| MemoryRecallResult {
+                record,
+                score: 0,
+                reason: MemoryRecallReason::LegacyFallback,
+                matched_terms: Vec::new(),
+                degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
+            })
+            .collect())
     }
 
     async fn list_memories_for_context(

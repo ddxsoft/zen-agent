@@ -43,10 +43,11 @@ use zen_agent_domain::{
     ManagedRuntimeReasonCode, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceIngestBatch, MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState,
     MemoryEvidenceQuery, MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId,
+    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecord, PersonalBudgetLimit, ProfileFact, ProfileFactId, ProfileFactState,
-    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun,
-    StewardshipGoal, StewardshipGoalId, WatchTrigger, WatchTriggerId, WorkspaceId,
+    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState, RuntimeSideEffectMode,
+    ScheduleIntent, ScheduleIntentId, ScheduledAutomationRun, StewardshipGoal, StewardshipGoalId,
+    WatchTrigger, WatchTriggerId, WorkspaceId,
 };
 use zen_agent_domain::{RuntimeEventRecord, SessionId};
 use zen_agent_ports::{
@@ -341,6 +342,33 @@ impl MemoryStorePort for FaultInjectingMemoryStore {
 
     async fn get_memory(&self, memory_id: &MemoryId) -> Result<Option<MemoryRecord>> {
         self.inner.get_memory(memory_id).await
+    }
+
+    async fn recall_memories_for_context(
+        &self,
+        query: MemoryRecallQuery,
+    ) -> Result<Vec<MemoryRecallResult>> {
+        query.validate()?;
+        if self.fail_recall {
+            return Err(anyhow!("memory recall fault injected"));
+        }
+
+        let records = self
+            .inner
+            .list_memories_for_context(&query.workspace_id, query.session_id.as_ref())
+            .await?;
+
+        Ok(records
+            .into_iter()
+            .take(query.limit)
+            .map(|record| MemoryRecallResult {
+                record,
+                score: 0,
+                reason: MemoryRecallReason::LegacyFallback,
+                matched_terms: Vec::new(),
+                degraded_reason: Some(MemoryRecallDegradedReason::ScoreUnavailable),
+            })
+            .collect())
     }
 
     async fn list_memories_for_context(

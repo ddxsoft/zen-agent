@@ -7,8 +7,8 @@ use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryRecord, SessionId, SessionLifecycleState, SessionRecord,
-    TaskId,
+    MemoryEvidenceSourceLink, MemoryRecallQuery, MemoryRecord, MemoryScope, SessionId,
+    SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort};
 
@@ -76,6 +76,46 @@ async fn sqlite_store_rejects_invalid_scope_link_combinations() -> Result<()> {
         .expect_err("invalid memory should be rejected");
 
     assert!(err.to_string().contains("USER memory"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_contract_uses_legacy_bounded_fallback_in_m1() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-contract");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::UNIX_EPOCH;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    store
+        .create_memory(make_workspace_memory(
+            "default",
+            "output preference",
+            "Prefer concise implementation plans.",
+        ))
+        .await?;
+
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: "default".to_owned(),
+            session_id: Some(session.session_id.clone()),
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "concise plans".to_owned(),
+            limit: 1,
+            char_budget: 512,
+            min_score: None,
+            now,
+        })
+        .await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].reason.as_str(), "legacy_fallback");
+    assert_eq!(
+        results[0]
+            .degraded_reason
+            .expect("degraded reason")
+            .as_str(),
+        "score_unavailable"
+    );
     Ok(())
 }
 
