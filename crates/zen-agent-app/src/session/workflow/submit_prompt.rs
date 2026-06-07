@@ -5,12 +5,14 @@ use zen_agent_domain::{
     UserPromptSubmittedPayload,
 };
 
+pub use super::prompt_sections::{CompressionPromptContext, RecoveryPromptInputs};
+
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
         prompt_sections::{
-            build_prompt_source_sections, compose_prompt_sections, render_self_improvement_policy,
-            PromptSourceSectionBuildInput,
+            build_prompt_projection_sections, build_prompt_source_sections,
+            compose_prompt_sections, PromptSourceSectionBuildInput,
         },
         skill_context::SkillIndexEntry,
     },
@@ -44,37 +46,6 @@ pub struct PromptPressureInput {
     pub provider_max_context_units: Option<u32>,
     pub latest_usage_total_tokens: Option<u32>,
     pub latest_usage_summary: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CompressionPromptContext<'a> {
-    pub compressed_context: Option<&'a str>,
-    pub checkpoint_block: Option<&'a str>,
-    pub checkpoint_layer: Option<&'a str>,
-    pub checkpoint_source_range: Option<(i64, i64)>,
-}
-
-impl<'a> CompressionPromptContext<'a> {
-    pub fn compressed_only(compressed_context: Option<&'a str>) -> Self {
-        Self {
-            compressed_context,
-            checkpoint_block: None,
-            checkpoint_layer: None,
-            checkpoint_source_range: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryPromptInputs<'a> {
-    pub projection_source: &'a str,
-    pub projection_through_sequence_no: Option<i64>,
-    pub source_first_sequence_no: Option<i64>,
-    pub source_last_sequence_no: Option<i64>,
-    pub compression_reason: Option<&'a str>,
-    pub memory_count: usize,
-    pub skill_block_count: usize,
-    pub replay_event_count: usize,
 }
 
 #[allow(dead_code)]
@@ -302,39 +273,35 @@ pub fn assemble_replay_messages_with_trace(
     replay_event_count: usize,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let mut system = compose_prompt_sections(build_prompt_source_sections(
-        PromptSourceSectionBuildInput {
-            workspace_id,
-            memories,
-            memory_evidence_chunks,
-            profile_facts,
-            skill_blocks,
-            skill_index,
-            channel_evidence,
+    let mut sections = build_prompt_source_sections(PromptSourceSectionBuildInput {
+        workspace_id,
+        memories,
+        memory_evidence_chunks,
+        profile_facts,
+        skill_blocks,
+        skill_index,
+        channel_evidence,
+    });
+    sections.extend(build_prompt_projection_sections(
+        compression_context,
+        &RecoveryPromptInputs {
+            projection_source: if used_compressed_projection {
+                "persisted"
+            } else if compression_context.compressed_context.is_some() {
+                "rebuilt"
+            } else {
+                "none"
+            },
+            projection_through_sequence_no,
+            source_first_sequence_no,
+            source_last_sequence_no,
+            compression_reason,
+            memory_count,
+            skill_block_count,
+            replay_event_count,
         },
     ));
-    if let Some(block) = compression_context.compressed_context {
-        system.push_str("\n\n");
-        system.push_str(block);
-    }
-    system.push_str(&render_checkpoint_context(compression_context));
-    system.push_str(&render_self_improvement_policy());
-    system.push_str(&render_recovery_inputs(&RecoveryPromptInputs {
-        projection_source: if used_compressed_projection {
-            "persisted"
-        } else if compression_context.compressed_context.is_some() {
-            "rebuilt"
-        } else {
-            "none"
-        },
-        projection_through_sequence_no,
-        source_first_sequence_no,
-        source_last_sequence_no,
-        compression_reason,
-        memory_count,
-        skill_block_count,
-        replay_event_count,
-    }));
+    let system = compose_prompt_sections(sections);
 
     let mut messages = vec![ModelMessage::system(system)];
 
@@ -417,70 +384,6 @@ pub fn assemble_replay_messages_with_trace(
             recovery_note,
         },
     ))
-}
-
-fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
-    let Some(block) = context.checkpoint_block else {
-        return String::new();
-    };
-
-    let mut rendered = "COMPRESSION CHECKPOINT CONTEXT\n".to_owned();
-    if let Some(layer) = context.checkpoint_layer {
-        rendered.push_str(&format!("- layer={layer}\n"));
-    }
-    if let Some((first, last)) = context.checkpoint_source_range {
-        rendered.push_str(&format!("- source_range={first}..{last}\n"));
-    }
-    rendered.push_str(block);
-    format!("\n\n{}", bounded_prompt_block(rendered, 2 * 1024))
-}
-
-fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
-    if block.len() <= max_bytes {
-        return block;
-    }
-
-    let mut end = max_bytes;
-    while !block.is_char_boundary(end) {
-        end -= 1;
-    }
-    block[..end].to_owned()
-}
-
-fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {
-    match (
-        inputs.projection_through_sequence_no,
-        inputs.source_first_sequence_no,
-        inputs.source_last_sequence_no,
-        inputs.compression_reason,
-    ) {
-        (Some(through), Some(first), Some(last), Some(reason)) => format!(
-            "\n\nRECOVERY INPUTS\n- projection={} through={} source_range={}..{} reason={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
-            inputs.projection_source,
-            through,
-            first,
-            last,
-            reason,
-            inputs.memory_count,
-            inputs.skill_block_count,
-            inputs.replay_event_count
-        ),
-        (Some(through), _, _, _) => format!(
-            "\n\nRECOVERY INPUTS\n- projection={} through={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
-            inputs.projection_source,
-            through,
-            inputs.memory_count,
-            inputs.skill_block_count,
-            inputs.replay_event_count
-        ),
-        _ => format!(
-            "\n\nRECOVERY INPUTS\n- projection={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
-            inputs.projection_source,
-            inputs.memory_count,
-            inputs.skill_block_count,
-            inputs.replay_event_count
-        ),
-    }
 }
 
 fn estimate_context_units(messages: &[ModelMessage]) -> u32 {

@@ -1,3 +1,13 @@
+use zen_agent_domain::{MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock};
+
+use crate::{
+    channel::snapshot::ChannelPromptEvidenceSnapshot,
+    memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
+    session::workflow::skill_context::{
+        render_available_skill_index, render_skill_context, SkillIndexEntry,
+    },
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PromptSectionKind {
     Workspace,
@@ -37,6 +47,37 @@ pub(crate) struct PromptSourceSectionBuildInput<'a> {
     pub skill_blocks: &'a [SkillContextBlock],
     pub skill_index: &'a [SkillIndexEntry],
     pub channel_evidence: Option<&'a ChannelPromptEvidenceSnapshot>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompressionPromptContext<'a> {
+    pub compressed_context: Option<&'a str>,
+    pub checkpoint_block: Option<&'a str>,
+    pub checkpoint_layer: Option<&'a str>,
+    pub checkpoint_source_range: Option<(i64, i64)>,
+}
+
+impl<'a> CompressionPromptContext<'a> {
+    pub fn compressed_only(compressed_context: Option<&'a str>) -> Self {
+        Self {
+            compressed_context,
+            checkpoint_block: None,
+            checkpoint_layer: None,
+            checkpoint_source_range: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryPromptInputs<'a> {
+    pub projection_source: &'a str,
+    pub projection_through_sequence_no: Option<i64>,
+    pub source_first_sequence_no: Option<i64>,
+    pub source_last_sequence_no: Option<i64>,
+    pub compression_reason: Option<&'a str>,
+    pub memory_count: usize,
+    pub skill_block_count: usize,
+    pub replay_event_count: usize,
 }
 
 pub(crate) fn compose_prompt_sections(mut sections: Vec<PromptSection>) -> String {
@@ -84,6 +125,37 @@ pub(crate) fn build_prompt_source_sections(
             PromptSectionKind::MemoryEvidence,
             render_memory_evidence_summary(input.memory_evidence_chunks),
         ),
+    ]
+}
+
+pub(crate) fn build_prompt_projection_sections(
+    compression: CompressionPromptContext<'_>,
+    recovery: &RecoveryPromptInputs<'_>,
+) -> Vec<PromptSection> {
+    vec![
+        PromptSection {
+            kind: PromptSectionKind::Compression,
+            evidence_class: PromptSectionEvidenceClass::PromptProjection,
+            content: compression
+                .compressed_context
+                .map(|block| format!("\n\n{block}"))
+                .unwrap_or_default(),
+        },
+        PromptSection {
+            kind: PromptSectionKind::Checkpoint,
+            evidence_class: PromptSectionEvidenceClass::AuditEvidence,
+            content: render_checkpoint_context(compression),
+        },
+        PromptSection {
+            kind: PromptSectionKind::SelfImprovementPolicy,
+            evidence_class: PromptSectionEvidenceClass::Instruction,
+            content: render_self_improvement_policy(),
+        },
+        PromptSection {
+            kind: PromptSectionKind::Recovery,
+            evidence_class: PromptSectionEvidenceClass::AuditEvidence,
+            content: render_recovery_inputs(recovery),
+        },
     ]
 }
 
@@ -160,6 +232,70 @@ pub(crate) fn render_self_improvement_policy() -> String {
         .to_owned()
 }
 
+fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
+    let Some(block) = context.checkpoint_block else {
+        return String::new();
+    };
+
+    let mut rendered = "COMPRESSION CHECKPOINT CONTEXT\n".to_owned();
+    if let Some(layer) = context.checkpoint_layer {
+        rendered.push_str(&format!("- layer={layer}\n"));
+    }
+    if let Some((first, last)) = context.checkpoint_source_range {
+        rendered.push_str(&format!("- source_range={first}..{last}\n"));
+    }
+    rendered.push_str(block);
+    format!("\n\n{}", bounded_prompt_block(rendered, 2 * 1024))
+}
+
+fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
+    if block.len() <= max_bytes {
+        return block;
+    }
+
+    let mut end = max_bytes;
+    while !block.is_char_boundary(end) {
+        end -= 1;
+    }
+    block[..end].to_owned()
+}
+
+fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {
+    match (
+        inputs.projection_through_sequence_no,
+        inputs.source_first_sequence_no,
+        inputs.source_last_sequence_no,
+        inputs.compression_reason,
+    ) {
+        (Some(through), Some(first), Some(last), Some(reason)) => format!(
+            "\n\nRECOVERY INPUTS\n- projection={} through={} source_range={}..{} reason={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            through,
+            first,
+            last,
+            reason,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+        (Some(through), _, _, _) => format!(
+            "\n\nRECOVERY INPUTS\n- projection={} through={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            through,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+        _ => format!(
+            "\n\nRECOVERY INPUTS\n- projection={}\n- memory_blocks={}\n- skill_blocks={}\n- replay_events={}\n",
+            inputs.projection_source,
+            inputs.memory_count,
+            inputs.skill_block_count,
+            inputs.replay_event_count
+        ),
+    }
+}
+
 pub fn compose_prompt_sections_for_test(sections: Vec<(&str, &str)>) -> String {
     compose_prompt_sections(
         sections
@@ -203,6 +339,30 @@ pub fn compose_prompt_source_sections_for_test(
     ])
 }
 
+pub fn compose_projection_sections_for_test(
+    compressed_context: &str,
+    checkpoint_block: &str,
+) -> String {
+    compose_prompt_sections(build_prompt_projection_sections(
+        CompressionPromptContext {
+            compressed_context: Some(compressed_context),
+            checkpoint_block: Some(checkpoint_block),
+            checkpoint_layer: Some("session_memory"),
+            checkpoint_source_range: Some((1, 4)),
+        },
+        &RecoveryPromptInputs {
+            projection_source: "persisted",
+            projection_through_sequence_no: Some(4),
+            source_first_sequence_no: Some(1),
+            source_last_sequence_no: Some(4),
+            compression_reason: Some("test"),
+            memory_count: 0,
+            skill_block_count: 0,
+            replay_event_count: 0,
+        },
+    ))
+}
+
 fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
     match kind {
         "workspace" => PromptSectionKind::Workspace,
@@ -219,12 +379,3 @@ fn prompt_section_kind_for_test(kind: &str) -> PromptSectionKind {
         other => panic!("unknown prompt section kind `{other}`"),
     }
 }
-use zen_agent_domain::{MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillContextBlock};
-
-use crate::{
-    channel::snapshot::ChannelPromptEvidenceSnapshot,
-    memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
-    session::workflow::skill_context::{
-        render_available_skill_index, render_skill_context, SkillIndexEntry,
-    },
-};

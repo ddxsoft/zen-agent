@@ -11,6 +11,26 @@ use zen_agent_domain::{
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
+#[test]
+fn prompt_sections_keep_projection_and_recovery_evidence_order() {
+    let rendered = zen_agent_app::compose_projection_sections_for_test(
+        "COMPRESSED CONTEXT\nsummary",
+        "checkpoint summary",
+    );
+
+    let compression = rendered
+        .find("COMPRESSED CONTEXT")
+        .expect("compression section");
+    let checkpoint = rendered
+        .find("COMPRESSION CHECKPOINT CONTEXT")
+        .expect("checkpoint section");
+    let policy = rendered
+        .find("SELF-IMPROVEMENT POLICY")
+        .expect("policy section");
+    let recovery = rendered.find("RECOVERY INPUTS").expect("recovery section");
+    assert!(compression < checkpoint && checkpoint < policy && policy < recovery);
+}
+
 #[derive(Debug, Clone, Default)]
 struct EmptyProjectionStore;
 
