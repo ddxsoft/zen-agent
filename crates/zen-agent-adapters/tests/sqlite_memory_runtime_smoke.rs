@@ -220,6 +220,42 @@ async fn sqlite_memory_recall_preserves_current_session_memory_without_prompt_ma
 }
 
 #[tokio::test]
+async fn sqlite_memory_recall_applies_limit_and_min_score() -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-limit-min-score");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let strong = make_workspace_memory(
+        &session.workspace_id,
+        "Concise concise concise plan",
+        "concise implementation plan verification",
+    );
+    let weak = make_workspace_memory(&session.workspace_id, "Plan", "implementation");
+
+    store.create_memory(strong.clone()).await?;
+    store.create_memory(weak).await?;
+
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id.clone()),
+            scopes: vec![MemoryScope::Workspace],
+            prompt: "concise implementation plan verification".to_owned(),
+            limit: 1,
+            char_budget: 4096,
+            min_score: Some(20),
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].record.memory_id, strong.memory_id);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlite_memory_evidence_ingest_is_deterministic_and_dedupes_chunks() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-evidence-dedupe");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;

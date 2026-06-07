@@ -35,14 +35,11 @@ pub(crate) fn apply_memory_prompt_char_budget(
     let mut selected = Vec::new();
     for memory in memories {
         let cost = memory.title.chars().count() + memory.content.chars().count();
-        if used > 0 && used.saturating_add(cost) > char_budget {
+        if cost > char_budget || used.saturating_add(cost) > char_budget {
             continue;
         }
         used = used.saturating_add(cost);
         selected.push(memory);
-        if used >= char_budget {
-            break;
-        }
     }
     selected
 }
@@ -234,4 +231,27 @@ fn bounded_line(value: &str, max_chars: usize) -> String {
         return flattened;
     }
     flattened.chars().take(max_chars).collect::<String>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::OffsetDateTime;
+
+    fn make_memory_record_for_test(title: &str, content: impl Into<String>) -> MemoryRecord {
+        MemoryRecord::new_user(title.to_owned(), content.into(), OffsetDateTime::UNIX_EPOCH)
+    }
+
+    #[test]
+    fn apply_memory_prompt_char_budget_skips_oversized_memory_and_keeps_later_fit() {
+        let memories = vec![
+            make_memory_record_for_test("oversized", "x".repeat(5000)),
+            make_memory_record_for_test("short", "concise plan"),
+        ];
+
+        let selected = apply_memory_prompt_char_budget(memories, 64);
+
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].title, "short");
+    }
 }
