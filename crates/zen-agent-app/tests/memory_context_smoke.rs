@@ -38,6 +38,43 @@ async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_con
 }
 
 #[tokio::test]
+async fn context_service_gathers_existing_prompt_inputs_without_regression() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    service
+        .remember_user_memory("pref".to_owned(), "Prefer concise plans.".to_owned())
+        .await?;
+    service
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "repo".to_owned(),
+            "This repository is zen-agent.".to_owned(),
+        )
+        .await?;
+    service
+        .remember_session_memory(
+            started.session_id.clone(),
+            None,
+            "focus".to_owned(),
+            "Current milestone is v0.8.0-m1.".to_owned(),
+        )
+        .await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "hello")
+        .await?;
+
+    let system = &snapshot.messages[0].content;
+    assert!(system.contains("USER MEMORY"));
+    assert!(system.contains("WORKSPACE MEMORY"));
+    assert!(system.contains("SESSION MEMORY"));
+    assert_eq!(snapshot.memory_recall_state, "ok");
+    assert_eq!(snapshot.memory_recall_note, "used");
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_emits_memory_recall_and_context_pressure_trace() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;

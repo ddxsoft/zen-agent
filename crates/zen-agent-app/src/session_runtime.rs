@@ -86,6 +86,10 @@ pub use crate::learning::snapshot::{
 };
 pub use crate::memory::snapshot::{MemoryEvidenceSnapshot, MemorySnapshot};
 pub use crate::session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult};
+use crate::session::context_service::{
+    build_prompt_context_snapshot as build_prompt_context_snapshot_from_parts,
+    PromptContextBuildInput, PromptContextSnapshot,
+};
 pub use crate::session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
@@ -178,7 +182,9 @@ use crate::{
         latest_reactive_retry_attempt_payload,
     },
     session::workflow::compression::prepare_reactive_retry_compaction,
-    session::workflow::replay::{load_or_rebuild_session_prompt_context, project_transcript},
+    session::workflow::replay::{
+        load_or_rebuild_session_prompt_context, project_transcript, SessionPromptContext,
+    },
     session::workflow::skill_attachment::{
         build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
         SkillAttachmentPolicySource, SkillAttachmentResolution,
@@ -6012,48 +6018,6 @@ where
             &ContextCompressionPolicy::for_p4_m2(),
         )
         .await?;
-        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
-            .memory_store
-            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
-            .await
-        {
-            Ok(memories) if memories.is_empty() => (
-                memories,
-                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
-                None,
-                "no_memory_blocks".to_owned(),
-            ),
-            Ok(memories) => (
-                memories,
-                MemoryRuntimeState::Ok.as_note_str().to_owned(),
-                None,
-                "used".to_owned(),
-            ),
-            Err(error) => (
-                Vec::new(),
-                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
-                Some(classify_memory_error_category(&error.to_string())),
-                "fallback_without_memory".to_owned(),
-            ),
-        };
-        let (profile_facts, profile_context_state, profile_context_note) = match self
-            .profile_fact_store
-            .list_active_profile_facts_for_context(&session.workspace_id, 16)
-            .await
-        {
-            Ok(profile_facts) if profile_facts.is_empty() => (
-                profile_facts,
-                "skipped".to_owned(),
-                "no_profile_facts".to_owned(),
-            ),
-            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
-            Err(_) => (
-                Vec::new(),
-                "degraded".to_owned(),
-                "fallback_without_profile".to_owned(),
-            ),
-        };
-
         let now = OffsetDateTime::now_utc();
         let created_task = self
             .task_store
@@ -6374,57 +6338,20 @@ where
             }
         }
 
-        let skill_blocks: Vec<SkillContextBlock> = skill_resolution
-            .attached
-            .iter()
-            .flat_map(|attachment| attachment.blocks.clone())
-            .collect();
-        let skill_index = load_skill_index_entries(&self.extension_catalog).await;
-        let mut recovery_note = build_recovery_note(
-            &prompt_context,
-            &memory_recall_state,
-            memories.len(),
-            &memory_recall_note,
-            memory_recall_error,
-        );
-        recovery_note.push_str(" profile_context=");
-        recovery_note.push_str(&profile_context_state);
-        recovery_note.push_str(" profile_facts=");
-        recovery_note.push_str(&profile_facts.len().to_string());
-        recovery_note.push_str(" profile_context_note=");
-        recovery_note.push_str(&profile_context_note);
-        let replay_events = self
-            .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+        let prompt_context_snapshot = self
+            .build_prompt_context_snapshot_from_loaded_context(
+                &session,
+                prompt_context,
+                &prompt_text,
+                &skill_resolution,
+                channel_evidence_snapshot,
+            )
             .await?;
-        let memory_evidence_chunks = self
-            .retrieve_memory_evidence_for_prompt(&session, 8)
-            .await
-            .unwrap_or_default();
-        let (messages, prompt_trace) = assemble_turn_messages_with_trace(
-            &session.workspace_id,
-            &memories,
-            &memory_evidence_chunks,
-            &profile_facts,
-            &skill_blocks,
-            &skill_index,
-            channel_evidence_snapshot.as_ref(),
-            CompressionPromptContext {
-                compressed_context: prompt_context.compressed_block.as_deref(),
-                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
-                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
-                checkpoint_source_range: prompt_context.checkpoint_source_range,
-            },
-            &replay_events,
-            &prompt_text,
-            prompt_context.compressed_block.is_some(),
-            prompt_context.through_sequence_no,
-            prompt_context.source_first_sequence_no,
-            prompt_context.source_last_sequence_no,
-            prompt_context.compression_reason.as_deref(),
-            recovery_note,
-        )?;
-        let mut prompt_trace = prompt_trace;
-        prompt_trace.profile_context_state = profile_context_state.to_ascii_uppercase();
+        let PromptContextSnapshot {
+            messages,
+            prompt_trace,
+            ..
+        } = prompt_context_snapshot;
         self.emit_context_signal(
             &session.session_id,
             &mut next_sequence_no,
@@ -6450,6 +6377,158 @@ where
             prompt_mode,
         )
         .await
+    }
+
+    async fn build_prompt_context_snapshot(
+        &self,
+        session: &SessionRecord,
+        prompt_text: &str,
+        skill_blocks: Vec<SkillContextBlock>,
+        channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    ) -> Result<PromptContextSnapshot> {
+        let prompt_context = load_or_rebuild_session_prompt_context(
+            &session.session_id,
+            &session.workspace_id,
+            &self.runtime_event_store,
+            &self.context_projection_store,
+            &ContextCompressionPolicy::for_p4_m2(),
+        )
+        .await?;
+        self.build_prompt_context_snapshot_from_parts(
+            session,
+            prompt_context,
+            prompt_text,
+            skill_blocks,
+            channel_evidence,
+        )
+        .await
+    }
+
+    async fn build_prompt_context_snapshot_from_loaded_context(
+        &self,
+        session: &SessionRecord,
+        prompt_context: SessionPromptContext,
+        prompt_text: &str,
+        skill_resolution: &SkillAttachmentResolution,
+        channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    ) -> Result<PromptContextSnapshot> {
+        let skill_blocks = skill_resolution
+            .attached
+            .iter()
+            .flat_map(|attachment| attachment.blocks.clone())
+            .collect();
+        self.build_prompt_context_snapshot_from_parts(
+            session,
+            prompt_context,
+            prompt_text,
+            skill_blocks,
+            channel_evidence,
+        )
+        .await
+    }
+
+    async fn build_prompt_context_snapshot_from_parts(
+        &self,
+        session: &SessionRecord,
+        prompt_context: SessionPromptContext,
+        prompt_text: &str,
+        skill_blocks: Vec<SkillContextBlock>,
+        channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    ) -> Result<PromptContextSnapshot> {
+        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
+            .memory_store
+            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
+            .await
+        {
+            Ok(memories) if memories.is_empty() => (
+                memories,
+                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                None,
+                "no_memory_blocks".to_owned(),
+            ),
+            Ok(memories) => (
+                memories,
+                MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                None,
+                "used".to_owned(),
+            ),
+            Err(error) => (
+                Vec::new(),
+                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                Some(classify_memory_error_category(&error.to_string())),
+                "fallback_without_memory".to_owned(),
+            ),
+        };
+        let (profile_facts, profile_context_state, profile_context_note) = match self
+            .profile_fact_store
+            .list_active_profile_facts_for_context(&session.workspace_id, 16)
+            .await
+        {
+            Ok(profile_facts) if profile_facts.is_empty() => (
+                profile_facts,
+                "skipped".to_owned(),
+                "no_profile_facts".to_owned(),
+            ),
+            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
+            Err(_) => (
+                Vec::new(),
+                "degraded".to_owned(),
+                "fallback_without_profile".to_owned(),
+            ),
+        };
+        let skill_index = load_skill_index_entries(&self.extension_catalog).await;
+        let mut recovery_note = build_recovery_note(
+            &prompt_context,
+            &memory_recall_state,
+            memories.len(),
+            &memory_recall_note,
+            memory_recall_error,
+        );
+        recovery_note.push_str(" profile_context=");
+        recovery_note.push_str(&profile_context_state);
+        recovery_note.push_str(" profile_facts=");
+        recovery_note.push_str(&profile_facts.len().to_string());
+        recovery_note.push_str(" profile_context_note=");
+        recovery_note.push_str(&profile_context_note);
+        let replay_events = self
+            .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+            .await?;
+        let memory_evidence_chunks = self
+            .retrieve_memory_evidence_for_prompt(session, 8)
+            .await
+            .unwrap_or_default();
+        build_prompt_context_snapshot_from_parts(PromptContextBuildInput {
+            workspace_id: &session.workspace_id,
+            prompt_context,
+            memories,
+            memory_recall_state,
+            memory_recall_error,
+            memory_recall_note,
+            profile_facts,
+            profile_context_state,
+            profile_context_note,
+            memory_evidence_chunks,
+            skill_blocks,
+            skill_index,
+            channel_evidence,
+            replay_events,
+            prompt_text,
+            recovery_note,
+        })
+    }
+
+    pub async fn build_prompt_context_snapshot_for_test(
+        &self,
+        session_id: String,
+        prompt_text: &str,
+    ) -> Result<PromptContextSnapshot> {
+        let session = self
+            .session_store
+            .get_session(&SessionId(Uuid::parse_str(&session_id)?))
+            .await?
+            .ok_or_else(|| anyhow!("session not found"))?;
+        self.build_prompt_context_snapshot(&session, prompt_text, Vec::new(), None)
+            .await
     }
 
     async fn evaluate_prompt_guard_for_task(

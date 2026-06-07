@@ -118,6 +118,30 @@ impl ContextProjectionStorePort for FailingProjectionStore {
     }
 }
 
+#[tokio::test]
+async fn context_service_reuses_projection_and_preserves_recovery_metadata() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    for turn in 0..6 {
+        service
+            .submit_prompt(started.session_id.clone(), format!("turn-{turn}"))
+            .await?;
+    }
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "follow-up")
+        .await?;
+
+    assert!(snapshot.prompt_trace.used_compressed_projection);
+    assert!(snapshot.recovery_note.contains("projection="));
+    assert!(snapshot
+        .session_prompt_context
+        .through_sequence_no
+        .is_some());
+    Ok(())
+}
+
 #[async_trait]
 impl ContextProjectionStorePort for RebuildOnlySqliteProjectionStore {
     async fn upsert_latest_session_projection(

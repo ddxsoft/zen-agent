@@ -1,0 +1,110 @@
+use anyhow::Result;
+use zen_agent_domain::{
+    MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecord, ModelMessage, ProfileFact,
+    RuntimeEventRecord, SkillContextBlock,
+};
+
+use crate::{
+    channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::workflow::{
+        replay::SessionPromptContext,
+        skill_context::SkillIndexEntry,
+        submit_prompt::{
+            assemble_turn_messages_with_trace, CompressionPromptContext, PromptAssemblyTrace,
+        },
+    },
+};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PromptContextSnapshot {
+    pub workspace_id: String,
+    pub session_prompt_context: SessionPromptContext,
+    pub(crate) memories: Vec<MemoryRecord>,
+    pub memory_recall_state: String,
+    pub memory_recall_error: Option<MemoryFailureCategory>,
+    pub memory_recall_note: String,
+    pub(crate) profile_facts: Vec<ProfileFact>,
+    pub profile_context_state: String,
+    pub profile_context_note: String,
+    pub(crate) memory_evidence_chunks: Vec<MemoryEvidenceChunk>,
+    pub(crate) skill_blocks: Vec<SkillContextBlock>,
+    pub(crate) skill_index: Vec<SkillIndexEntry>,
+    pub(crate) replay_events: Vec<RuntimeEventRecord>,
+    pub(crate) channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    pub messages: Vec<ModelMessage>,
+    pub prompt_trace: PromptAssemblyTrace,
+    pub recovery_note: String,
+}
+
+pub(crate) struct PromptContextBuildInput<'a> {
+    pub workspace_id: &'a str,
+    pub prompt_context: SessionPromptContext,
+    pub memories: Vec<MemoryRecord>,
+    pub memory_recall_state: String,
+    pub memory_recall_error: Option<MemoryFailureCategory>,
+    pub memory_recall_note: String,
+    pub profile_facts: Vec<ProfileFact>,
+    pub profile_context_state: String,
+    pub profile_context_note: String,
+    pub memory_evidence_chunks: Vec<MemoryEvidenceChunk>,
+    pub skill_blocks: Vec<SkillContextBlock>,
+    pub skill_index: Vec<SkillIndexEntry>,
+    pub channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
+    pub replay_events: Vec<RuntimeEventRecord>,
+    pub prompt_text: &'a str,
+    pub recovery_note: String,
+}
+
+pub(crate) fn build_prompt_context_snapshot(
+    input: PromptContextBuildInput<'_>,
+) -> Result<PromptContextSnapshot> {
+    let channel_evidence = input.channel_evidence;
+    let replay_events = input.replay_events;
+    let prompt_context = input.prompt_context;
+    let recovery_note = input.recovery_note;
+    let (messages, mut prompt_trace) = assemble_turn_messages_with_trace(
+        input.workspace_id,
+        &input.memories,
+        &input.memory_evidence_chunks,
+        &input.profile_facts,
+        &input.skill_blocks,
+        &input.skill_index,
+        channel_evidence.as_ref(),
+        CompressionPromptContext {
+            compressed_context: prompt_context.compressed_block.as_deref(),
+            checkpoint_block: prompt_context.checkpoint_block.as_deref(),
+            checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
+            checkpoint_source_range: prompt_context.checkpoint_source_range,
+        },
+        &replay_events,
+        input.prompt_text,
+        prompt_context.compressed_block.is_some(),
+        prompt_context.through_sequence_no,
+        prompt_context.source_first_sequence_no,
+        prompt_context.source_last_sequence_no,
+        prompt_context.compression_reason.as_deref(),
+        recovery_note.clone(),
+    )?;
+    prompt_trace.profile_context_state = input.profile_context_state.to_ascii_uppercase();
+
+    Ok(PromptContextSnapshot {
+        workspace_id: input.workspace_id.to_owned(),
+        session_prompt_context: prompt_context,
+        memories: input.memories,
+        memory_recall_state: input.memory_recall_state,
+        memory_recall_error: input.memory_recall_error,
+        memory_recall_note: input.memory_recall_note,
+        profile_facts: input.profile_facts,
+        profile_context_state: input.profile_context_state,
+        profile_context_note: input.profile_context_note,
+        memory_evidence_chunks: input.memory_evidence_chunks,
+        skill_blocks: input.skill_blocks,
+        skill_index: input.skill_index,
+        replay_events,
+        channel_evidence,
+        messages,
+        prompt_trace,
+        recovery_note,
+    })
+}

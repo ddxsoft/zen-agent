@@ -1,4 +1,5 @@
 pub mod api;
+pub mod context_service;
 pub mod diagnostics;
 pub mod service;
 pub mod snapshot;

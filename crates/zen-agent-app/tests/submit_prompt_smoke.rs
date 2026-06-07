@@ -2,7 +2,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
-    ModelMessage,
+    ModelMessage, ModelMessageRole,
 };
 use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream};
 
@@ -53,6 +53,67 @@ async fn submit_prompt_rebuilds_history_from_runtime_events() -> Result<()> {
     assert_eq!(second.assistant_text, "stub-echo: second");
     assert!(second.runtime_event_count >= 13);
     assert_eq!(second.last_event_type.as_deref(), Some("TaskStateChanged"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn context_service_builds_prompt_context_snapshot_for_active_session() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let snapshot = service
+        .build_prompt_context_snapshot_for_test(started.session_id.clone(), "hello")
+        .await?;
+
+    assert_eq!(snapshot.workspace_id, started.workspace_id);
+    assert!(snapshot.prompt_trace.replay_event_count < usize::MAX);
+    assert!(snapshot.messages.len() >= 2);
+    assert_eq!(
+        snapshot.messages.last().map(|message| &message.role),
+        Some(&ModelMessageRole::User)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "repo".to_owned(),
+            "Context Service wiring should preserve memory recall.".to_owned(),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(
+            started.session_id.clone(),
+            "context-service-check".to_owned(),
+        )
+        .await?;
+
+    let user_prompt_count = captured
+        .iter()
+        .filter(|message| {
+            message.role == ModelMessageRole::User && message.content == "context-service-check"
+        })
+        .count();
+    assert_eq!(user_prompt_count, 1);
+    assert!(captured[0]
+        .content
+        .contains("Context Service wiring should preserve memory recall."));
+
+    let diagnostics = service.inspect_session(started.session_id, 0, 16).await?;
+    let context_event = diagnostics
+        .runtime_events
+        .iter()
+        .find(|event| event.event_kind == "ContextSignalEmitted")
+        .expect("context signal");
+    assert!(context_event.payload_json.contains("memory=1"));
+    assert!(context_event.payload_json.contains("memory_recall=ok"));
+    assert!(context_event.payload_json.contains("profile_context="));
     Ok(())
 }
 
