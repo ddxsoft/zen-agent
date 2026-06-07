@@ -3,7 +3,8 @@ use uuid::Uuid;
 use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceLifecycleState,
     MemoryEvidenceProvenance, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
+    MemoryFailureCategory, MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason,
+    MemoryRecallResult, MemoryRecord, MemoryRuntimeState, MemoryScope, SessionId, TaskId,
 };
 
 #[test]
@@ -150,6 +151,108 @@ fn score_above_100_is_rejected_for_memory_evidence() {
     .expect_err("score above 100 should fail");
 
     assert!(error.to_string().contains("score"));
+}
+
+#[test]
+fn memory_recall_contract_exposes_stable_reason_and_degraded_names() {
+    assert_eq!(MemoryRecallReason::TitleExact.as_str(), "title_exact");
+    assert_eq!(MemoryRecallReason::TitlePartial.as_str(), "title_partial");
+    assert_eq!(
+        MemoryRecallReason::ContentTermMatch.as_str(),
+        "content_term_match"
+    );
+    assert_eq!(MemoryRecallReason::ScopePriority.as_str(), "scope_priority");
+    assert_eq!(MemoryRecallReason::Recency.as_str(), "recency");
+    assert_eq!(MemoryRecallReason::LegacyFallback.as_str(), "legacy_fallback");
+
+    assert_eq!(
+        MemoryRecallDegradedReason::FtsUnavailable.as_str(),
+        "fts_unavailable"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::KeywordFallback.as_str(),
+        "keyword_fallback"
+    );
+    assert_eq!(MemoryRecallDegradedReason::EmptyQuery.as_str(), "empty_query");
+    assert_eq!(
+        MemoryRecallDegradedReason::StoreErrorFallback.as_str(),
+        "store_error_fallback"
+    );
+    assert_eq!(
+        MemoryRecallDegradedReason::ScoreUnavailable.as_str(),
+        "score_unavailable"
+    );
+}
+
+#[test]
+fn memory_recall_query_validates_required_budget_and_scope_fields() {
+    let query = MemoryRecallQuery {
+        workspace_id: "default".to_owned(),
+        session_id: None,
+        scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+        prompt: "remember concise plans".to_owned(),
+        limit: 8,
+        char_budget: 2048,
+        min_score: Some(10),
+        now: OffsetDateTime::UNIX_EPOCH,
+    };
+    query.validate().expect("valid recall query");
+
+    let mut missing_workspace = query.clone();
+    missing_workspace.workspace_id.clear();
+    assert!(missing_workspace
+        .validate()
+        .expect_err("empty workspace should fail")
+        .to_string()
+        .contains("workspace_id"));
+
+    let mut missing_scopes = query.clone();
+    missing_scopes.scopes.clear();
+    assert!(missing_scopes
+        .validate()
+        .expect_err("empty scopes should fail")
+        .to_string()
+        .contains("scopes"));
+
+    let mut missing_limit = query.clone();
+    missing_limit.limit = 0;
+    assert!(missing_limit
+        .validate()
+        .expect_err("zero limit should fail")
+        .to_string()
+        .contains("limit"));
+
+    let mut missing_budget = query;
+    missing_budget.char_budget = 0;
+    assert!(missing_budget
+        .validate()
+        .expect_err("zero char budget should fail")
+        .to_string()
+        .contains("char_budget"));
+}
+
+#[test]
+fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() {
+    let record = make_user_memory();
+    let result = MemoryRecallResult {
+        record: record.clone(),
+        score: 42,
+        reason: MemoryRecallReason::ContentTermMatch,
+        matched_terms: vec!["concise".to_owned(), "plans".to_owned()],
+        degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+    };
+
+    assert_eq!(result.record.memory_id, record.memory_id);
+    assert_eq!(result.score, 42);
+    assert_eq!(result.reason.as_str(), "content_term_match");
+    assert_eq!(result.matched_terms, vec!["concise", "plans"]);
+    assert_eq!(
+        result
+            .degraded_reason
+            .expect("degraded reason")
+            .as_str(),
+        "keyword_fallback"
+    );
 }
 
 #[test]

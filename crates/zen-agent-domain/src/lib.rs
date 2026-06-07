@@ -142,6 +142,7 @@ pub use memory::{
     MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
     MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryFailureCategory, MemoryId,
+    MemoryRecallDegradedReason, MemoryRecallQuery, MemoryRecallReason, MemoryRecallResult,
     MemoryRecord, MemoryRuntimeState, MemoryScope,
 };
 pub use policy::{

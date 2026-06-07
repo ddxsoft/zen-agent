@@ -170,6 +170,90 @@ impl MemoryRecord {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryRecallReason {
+    TitleExact,
+    TitlePartial,
+    ContentTermMatch,
+    ScopePriority,
+    Recency,
+    LegacyFallback,
+}
+
+impl MemoryRecallReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::TitleExact => "title_exact",
+            Self::TitlePartial => "title_partial",
+            Self::ContentTermMatch => "content_term_match",
+            Self::ScopePriority => "scope_priority",
+            Self::Recency => "recency",
+            Self::LegacyFallback => "legacy_fallback",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryRecallDegradedReason {
+    FtsUnavailable,
+    KeywordFallback,
+    EmptyQuery,
+    StoreErrorFallback,
+    ScoreUnavailable,
+}
+
+impl MemoryRecallDegradedReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::FtsUnavailable => "fts_unavailable",
+            Self::KeywordFallback => "keyword_fallback",
+            Self::EmptyQuery => "empty_query",
+            Self::StoreErrorFallback => "store_error_fallback",
+            Self::ScoreUnavailable => "score_unavailable",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallQuery {
+    pub workspace_id: String,
+    pub session_id: Option<SessionId>,
+    pub scopes: Vec<MemoryScope>,
+    pub prompt: String,
+    pub limit: usize,
+    pub char_budget: usize,
+    pub min_score: Option<u32>,
+    pub now: OffsetDateTime,
+}
+
+impl MemoryRecallQuery {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.workspace_id.trim().is_empty(),
+            "memory recall workspace_id is required"
+        );
+        ensure!(
+            !self.scopes.is_empty(),
+            "memory recall scopes must not be empty"
+        );
+        ensure!(self.limit > 0, "memory recall limit must be > 0");
+        ensure!(
+            self.char_budget > 0,
+            "memory recall char_budget must be > 0"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryRecallResult {
+    pub record: MemoryRecord,
+    pub score: u32,
+    pub reason: MemoryRecallReason,
+    pub matched_terms: Vec<String>,
+    pub degraded_reason: Option<MemoryRecallDegradedReason>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MemoryEvidenceChunkId(pub String);
 
