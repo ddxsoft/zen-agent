@@ -337,6 +337,48 @@ async fn memory_write_session_lookup_failure_remains_terminal() -> Result<()> {
 }
 
 #[tokio::test]
+async fn memory_create_redacts_secret_like_values_before_persistence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+
+    let stored = service
+        .memory()
+        .remember_user_memory(
+            "api_key=raw-title".to_owned(),
+            "Use sk-live-m3-secret token=raw-token secret=raw-secret".to_owned(),
+        )
+        .await?;
+
+    assert!(stored.title.contains("api_key=[REDACTED]"));
+    assert!(stored.content.contains("[REDACTED]"));
+    assert!(!stored.content.contains("sk-live-m3-secret"));
+    assert!(!stored.content.contains("raw-token"));
+    assert!(!stored.content.contains("raw-secret"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn memory_evidence_ingest_redacts_secret_like_values_before_persistence() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+
+    let evidence = service
+        .memory()
+        .ingest_memory_evidence_for_test(
+            started.session_id,
+            None,
+            "tool output token=raw-token sk-live-m3-secret".to_owned(),
+        )
+        .await?;
+
+    assert!(evidence.normalized_content.contains("[REDACTED]"));
+    assert!(!evidence.normalized_content.contains("raw-token"));
+    assert!(!evidence.normalized_content.contains("sk-live-m3-secret"));
+    assert_eq!(evidence.review_state, "ACCEPTED");
+    assert_eq!(evidence.lifecycle_state, "ADMITTED");
+    Ok(())
+}
+
+#[tokio::test]
 async fn tool_output_projection_ingests_admitted_bounded_memory_evidence() -> Result<()> {
     let service = zen_agent_app::build_memory_aware_test_service().await?;
     let started = service.start_session().await?;

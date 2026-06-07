@@ -153,6 +153,7 @@ use crate::{
     },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::{apply_memory_prompt_char_budget, CapturedMessagesPort},
+    memory::workflow::write::{admit_memory_record_write, sanitize_memory_write_text},
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
@@ -6748,7 +6749,8 @@ where
     ) -> Result<MemorySnapshot> {
         let now = OffsetDateTime::now_utc();
         let record = MemoryRecord::new_user(title, content, now);
-        let stored = self.memory_store.create_memory(record).await?;
+        let admission = admit_memory_record_write(record);
+        let stored = self.memory_store.create_memory(admission.record).await?;
         Ok(build_memory_snapshot(stored))
     }
 
@@ -7605,7 +7607,8 @@ where
     ) -> Result<MemorySnapshot> {
         let now = OffsetDateTime::now_utc();
         let record = MemoryRecord::new_workspace(workspace_id, title, content, now);
-        let stored = self.memory_store.create_memory(record).await?;
+        let admission = admit_memory_record_write(record);
+        let stored = self.memory_store.create_memory(admission.record).await?;
         Ok(build_memory_snapshot(stored))
     }
 
@@ -7634,7 +7637,8 @@ where
             content,
             now,
         );
-        let stored = self.memory_store.create_memory(record).await?;
+        let admission = admit_memory_record_write(record);
+        let stored = self.memory_store.create_memory(admission.record).await?;
         Ok(build_memory_snapshot(stored))
     }
 
@@ -7771,9 +7775,10 @@ where
         let link_goal_id = source_goal_id.clone();
         let derivation_session_id = source_session_id.clone();
         let derivation_task_id = source_task_id.clone();
+        let sanitized_source_text = sanitize_memory_write_text(source_text);
         let batch = build_memory_evidence_ingest_batch(
             workspace_id,
-            source_text,
+            &sanitized_source_text,
             source_kind,
             source_identity,
             source_session_id,
