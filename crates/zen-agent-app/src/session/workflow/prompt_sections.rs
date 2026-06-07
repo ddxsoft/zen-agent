@@ -3,8 +3,9 @@ use zen_agent_domain::{MemoryEvidenceChunk, MemoryRecord, ProfileFact, SkillCont
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
-    session::workflow::skill_context::{
-        render_available_skill_index, render_skill_context, SkillIndexEntry,
+    session::workflow::{
+        prompt_sanitization::sanitize_prompt_text,
+        skill_context::{render_available_skill_index, render_skill_context, SkillIndexEntry},
     },
 };
 
@@ -103,6 +104,13 @@ pub(crate) fn compose_prompt_sections_with_metadata(
     let sections = sections
         .into_iter()
         .filter(|section| !section.content.is_empty())
+        .map(|mut section| {
+            section.content = sanitize_prompt_text(&section.content);
+            if section.kind == PromptSectionKind::Checkpoint {
+                section.content = bounded_prompt_block(section.content, 2 * 1024);
+            }
+            section
+        })
         .collect::<Vec<_>>();
     let snapshots = sections
         .iter()
@@ -307,7 +315,7 @@ fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
         rendered.push_str(&format!("- source_range={first}..{last}\n"));
     }
     rendered.push_str(block);
-    format!("\n\n{}", bounded_prompt_block(rendered, 2 * 1024))
+    format!("\n\n{rendered}")
 }
 
 fn bounded_prompt_block(block: String, max_bytes: usize) -> String {

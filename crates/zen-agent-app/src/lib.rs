@@ -201,6 +201,7 @@ pub use session::workflow::compression::{
     checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
 };
+pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
     compose_projection_sections_for_test, compose_prompt_section_metadata_for_test,
     compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,

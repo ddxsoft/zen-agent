@@ -3,6 +3,34 @@ use uuid::Uuid;
 use zen_agent_app::CreateStewardshipGoalRequest;
 
 #[tokio::test]
+async fn prompt_sections_redact_raw_secret_like_values() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    let raw_values = [
+        "sk-live-m3-secret",
+        "api_key=m3-secret-value",
+        "token=m3-secret-value",
+        "secret=m3-secret-value",
+    ];
+    service
+        .remember_workspace_memory(
+            started.workspace_id.clone(),
+            "redaction".to_owned(),
+            raw_values.join(" "),
+        )
+        .await?;
+
+    let captured = service
+        .submit_prompt_and_capture_messages(started.session_id, "hello".to_owned())
+        .await?;
+    for value in raw_values {
+        assert!(!captured[0].content.contains(value));
+    }
+    assert!(captured[0].content.contains("[REDACTED]"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn submit_prompt_injects_user_workspace_and_session_memory_into_system_context() -> Result<()>
 {
     let service = zen_agent_app::build_memory_aware_test_service().await?;

@@ -36,6 +36,17 @@ use zen_agent_ports::{
     StewardshipStorePort,
 };
 
+#[test]
+fn context_diagnostics_do_not_expose_raw_secret_like_values() {
+    let note = zen_agent_app::sanitize_context_diagnostic_note_for_test(
+        "recovery=sk-live-m3-secret token=m3-secret-value",
+    );
+
+    assert!(!note.contains("sk-live-m3-secret"));
+    assert!(!note.contains("token=m3-secret-value"));
+    assert!(note.contains("[REDACTED]"));
+}
+
 use zen_agent_app::{
     build_basic_readiness_snapshot_for_test, BasicReadinessInput, ReadinessCheckSnapshot,
 };

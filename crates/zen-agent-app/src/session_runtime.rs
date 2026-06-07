@@ -182,6 +182,7 @@ use crate::{
         latest_reactive_retry_attempt_payload,
     },
     session::workflow::compression::prepare_reactive_retry_compaction,
+    session::workflow::prompt_sanitization::sanitize_diagnostic_note,
     session::workflow::replay::{
         load_or_rebuild_session_prompt_context, project_transcript, SessionPromptContext,
     },
@@ -1121,6 +1122,7 @@ where
             note.push_str(" degraded_reason=");
             note.push_str(reason);
         }
+        let note = sanitize_diagnostic_note(&note);
         self.append_runtime_event(
             session_id,
             next_sequence_no,
