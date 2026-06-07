@@ -163,7 +163,10 @@ fn memory_recall_contract_exposes_stable_reason_and_degraded_names() {
     );
     assert_eq!(MemoryRecallReason::ScopePriority.as_str(), "scope_priority");
     assert_eq!(MemoryRecallReason::Recency.as_str(), "recency");
-    assert_eq!(MemoryRecallReason::LegacyFallback.as_str(), "legacy_fallback");
+    assert_eq!(
+        MemoryRecallReason::LegacyFallback.as_str(),
+        "legacy_fallback"
+    );
 
     assert_eq!(
         MemoryRecallDegradedReason::FtsUnavailable.as_str(),
@@ -173,7 +176,10 @@ fn memory_recall_contract_exposes_stable_reason_and_degraded_names() {
         MemoryRecallDegradedReason::KeywordFallback.as_str(),
         "keyword_fallback"
     );
-    assert_eq!(MemoryRecallDegradedReason::EmptyQuery.as_str(), "empty_query");
+    assert_eq!(
+        MemoryRecallDegradedReason::EmptyQuery.as_str(),
+        "empty_query"
+    );
     assert_eq!(
         MemoryRecallDegradedReason::StoreErrorFallback.as_str(),
         "store_error_fallback"
@@ -247,10 +253,7 @@ fn memory_recall_result_carries_record_score_reason_terms_and_degraded_reason() 
     assert_eq!(result.reason.as_str(), "content_term_match");
     assert_eq!(result.matched_terms, vec!["concise", "plans"]);
     assert_eq!(
-        result
-            .degraded_reason
-            .expect("degraded reason")
-            .as_str(),
+        result.degraded_reason.expect("degraded reason").as_str(),
         "keyword_fallback"
     );
 }
