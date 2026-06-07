@@ -7,8 +7,8 @@ use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
     MemoryEvidenceLifecycleState, MemoryEvidenceProvenance, MemoryEvidenceQuery,
     MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState, MemoryEvidenceSourceKind,
-    MemoryEvidenceSourceLink, MemoryRecallQuery, MemoryRecord, MemoryScope, SessionId,
-    SessionLifecycleState, SessionRecord, TaskId,
+    MemoryEvidenceSourceLink, MemoryRecallQuery, MemoryRecallReason, MemoryRecord, MemoryScope,
+    SessionId, SessionLifecycleState, SessionRecord, TaskId,
 };
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, SessionStorePort};
 
@@ -80,7 +80,7 @@ async fn sqlite_store_rejects_invalid_scope_link_combinations() -> Result<()> {
 }
 
 #[tokio::test]
-async fn sqlite_memory_recall_contract_uses_legacy_bounded_fallback_in_m1() -> Result<()> {
+async fn sqlite_memory_recall_contract_returns_scored_bounded_results_in_m2() -> Result<()> {
     let db_url = temp_sqlite_database_url("memory-recall-contract");
     let store = SqliteRuntimeStateStore::connect(&db_url).await?;
     let now = OffsetDateTime::UNIX_EPOCH;
@@ -108,14 +108,114 @@ async fn sqlite_memory_recall_contract_uses_legacy_bounded_fallback_in_m1() -> R
         .await?;
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].reason.as_str(), "legacy_fallback");
-    assert_eq!(
-        results[0]
-            .degraded_reason
-            .expect("degraded reason")
-            .as_str(),
-        "score_unavailable"
+    assert_eq!(results[0].reason.as_str(), "content_term_match");
+    assert!(results[0].score > 0);
+    assert!(results[0].degraded_reason.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_ranks_keyword_matches_and_excludes_unmatched_cross_scope_memory(
+) -> Result<()> {
+    let db_url = temp_sqlite_database_url("memory-recall-keyword-matches");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    store.create_session(session.clone()).await?;
+
+    let user_memory = make_user_memory(
+        "Output preference",
+        "Prefer concise implementation plans with explicit verification steps.",
     );
+    let workspace_memory = make_workspace_memory(
+        &session.workspace_id,
+        "Runtime policy",
+        "Use service-owned context orchestration for prompt assembly.",
+    );
+    let unrelated_memory = make_workspace_memory(
+        &session.workspace_id,
+        "Travel note",
+        "Favorite city is Paris.",
+    );
+
+    store.create_memory(user_memory.clone()).await?;
+    store.create_memory(workspace_memory.clone()).await?;
+    store.create_memory(unrelated_memory.clone()).await?;
+
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id.clone()),
+            scopes: vec![MemoryScope::User, MemoryScope::Workspace],
+            prompt: "concise implementation plans".to_owned(),
+            limit: 4,
+            char_budget: 4096,
+            min_score: Some(1),
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    let ids = results
+        .iter()
+        .map(|result| result.record.memory_id.clone())
+        .collect::<Vec<_>>();
+    assert!(ids.contains(&user_memory.memory_id));
+    assert!(!ids.contains(&unrelated_memory.memory_id));
+    assert!(results.iter().all(|result| result.score > 0));
+    assert!(results
+        .iter()
+        .all(|result| result.degraded_reason.is_none()));
+    assert!(results.iter().any(|result| matches!(
+        result.reason,
+        MemoryRecallReason::TitlePartial | MemoryRecallReason::ContentTermMatch
+    )));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn sqlite_memory_recall_preserves_current_session_memory_without_prompt_match() -> Result<()>
+{
+    let db_url = temp_sqlite_database_url("memory-recall-session-preserved");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = make_idle_session();
+    let other_session = make_idle_session();
+    store.create_session(session.clone()).await?;
+    store.create_session(other_session.clone()).await?;
+
+    let current_memory = make_session_memory(
+        &session.workspace_id,
+        session.session_id.clone(),
+        "Current focus",
+        "The current conversation is preparing a release checklist.",
+    );
+    let other_memory = make_session_memory(
+        &other_session.workspace_id,
+        other_session.session_id.clone(),
+        "Other focus",
+        "Another session discussed unrelated rollout notes.",
+    );
+
+    store.create_memory(current_memory.clone()).await?;
+    store.create_memory(other_memory.clone()).await?;
+
+    let results = store
+        .recall_memories_for_context(MemoryRecallQuery {
+            workspace_id: session.workspace_id.clone(),
+            session_id: Some(session.session_id.clone()),
+            scopes: vec![MemoryScope::Session],
+            prompt: "totally unrelated prompt".to_owned(),
+            limit: 8,
+            char_budget: 4096,
+            min_score: Some(1),
+            now: OffsetDateTime::now_utc(),
+        })
+        .await?;
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].record.memory_id, current_memory.memory_id);
+    assert!(results[0].score > 0);
+    assert!(results[0].matched_terms.is_empty());
+
     Ok(())
 }
 
