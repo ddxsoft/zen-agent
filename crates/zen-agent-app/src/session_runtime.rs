@@ -32,29 +32,29 @@ use zen_agent_domain::{
     LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
     LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecord, MemoryRuntimeState,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, PolicyDecisionRecordedPayload,
-    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
-    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
-    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallQuery, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
+    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
+    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -152,7 +152,7 @@ use crate::{
         resource_read::{read_mcp_resource, ReadMcpResourceRequest},
     },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
-    memory::workflow::retrieval::CapturedMessagesPort,
+    memory::workflow::retrieval::{apply_memory_prompt_char_budget, CapturedMessagesPort},
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
         workflow::{
@@ -6478,21 +6478,52 @@ where
     ) -> Result<PromptContextSnapshot> {
         let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
             .memory_store
-            .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
+            .recall_memories_for_context(MemoryRecallQuery {
+                workspace_id: session.workspace_id.clone(),
+                session_id: Some(session.session_id.clone()),
+                scopes: vec![
+                    MemoryScope::Session,
+                    MemoryScope::User,
+                    MemoryScope::Workspace,
+                ],
+                prompt: prompt_text.to_owned(),
+                limit: 12,
+                char_budget: 4096,
+                min_score: Some(1),
+                now: OffsetDateTime::now_utc(),
+            })
             .await
         {
-            Ok(memories) if memories.is_empty() => (
-                memories,
+            Ok(results) if results.is_empty() => (
+                Vec::new(),
                 MemoryRuntimeState::Skipped.as_note_str().to_owned(),
                 None,
-                "no_memory_blocks".to_owned(),
+                "no_recall_matches".to_owned(),
             ),
-            Ok(memories) => (
-                memories,
-                MemoryRuntimeState::Ok.as_note_str().to_owned(),
-                None,
-                "used".to_owned(),
-            ),
+            Ok(results) => {
+                let memories = apply_memory_prompt_char_budget(
+                    results
+                        .into_iter()
+                        .map(|result| result.record)
+                        .collect::<Vec<_>>(),
+                    4096,
+                );
+                if memories.is_empty() {
+                    (
+                        memories,
+                        MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                        None,
+                        "no_recall_matches".to_owned(),
+                    )
+                } else {
+                    (
+                        memories,
+                        MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                        None,
+                        "used_selective".to_owned(),
+                    )
+                }
+            }
             Err(error) => (
                 Vec::new(),
                 MemoryRuntimeState::Degraded.as_note_str().to_owned(),

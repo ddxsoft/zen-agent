@@ -162,14 +162,15 @@ async fn submit_prompt_uses_context_service_snapshot_for_final_model_context() -
     let captured = service
         .submit_prompt_and_capture_messages(
             started.session_id.clone(),
-            "context-service-check".to_owned(),
+            "Check Context Service memory recall.".to_owned(),
         )
         .await?;
 
     let user_prompt_count = captured
         .iter()
         .filter(|message| {
-            message.role == ModelMessageRole::User && message.content == "context-service-check"
+            message.role == ModelMessageRole::User
+                && message.content == "Check Context Service memory recall."
         })
         .count();
     assert_eq!(user_prompt_count, 1);

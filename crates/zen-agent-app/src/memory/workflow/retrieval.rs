@@ -23,6 +23,30 @@ pub(crate) fn render_memory_context(memories: &[MemoryRecord]) -> String {
     rendered
 }
 
+pub(crate) fn apply_memory_prompt_char_budget(
+    memories: Vec<MemoryRecord>,
+    char_budget: usize,
+) -> Vec<MemoryRecord> {
+    if char_budget == 0 {
+        return Vec::new();
+    }
+
+    let mut used = 0usize;
+    let mut selected = Vec::new();
+    for memory in memories {
+        let cost = memory.title.chars().count() + memory.content.chars().count();
+        if used > 0 && used.saturating_add(cost) > char_budget {
+            continue;
+        }
+        used = used.saturating_add(cost);
+        selected.push(memory);
+        if used >= char_budget {
+            break;
+        }
+    }
+    selected
+}
+
 pub(crate) fn render_memory_evidence_summary(chunks: &[MemoryEvidenceChunk]) -> String {
     if chunks.is_empty() {
         return String::new();
