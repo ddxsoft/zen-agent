@@ -9609,7 +9609,7 @@ where
             .profile_fact_store
             .get_profile_fact_by_key(&profile_key)
             .await?;
-        let Some(fact) = derive_profile_fact_update(
+        let Some(mut fact) = derive_profile_fact_update(
             &task.workspace_id,
             existing,
             &experience,
@@ -9621,6 +9621,11 @@ where
                 "profile intent did not satisfy stable update rules",
             ));
         };
+        fact.value = sanitize_memory_write_text(&fact.value);
+        fact.explanation = sanitize_memory_write_text(&fact.explanation);
+        if let Some(disabled_reason) = fact.disabled_reason.as_mut() {
+            *disabled_reason = sanitize_memory_write_text(disabled_reason);
+        }
         let fact = self.profile_fact_store.upsert_profile_fact(fact).await?;
         Ok(LearningIntentRouteResult {
             target: LearningIntentRouteTarget::ProfileFact,
@@ -9653,6 +9658,8 @@ where
             LearningIntentRiskLabel::Medium => SkillCandidateRiskLabel::Medium,
             LearningIntentRiskLabel::High => SkillCandidateRiskLabel::High,
         };
+        let sanitized_route_note = sanitize_memory_write_text(route_note);
+        let sanitized_proposed_content = sanitize_memory_write_text(&intent.proposed_content);
         let now = OffsetDateTime::now_utc();
         let candidate = match existing {
             Some(candidate)
@@ -9677,8 +9684,13 @@ where
                 candidate.state = SkillCandidateState::NeedsReview;
                 candidate.risk_label = risk_label;
                 candidate.confidence = candidate.confidence.max(intent.confidence).min(95);
-                candidate.rationale =
-                    format!("Learning intent routed by {operator_id}: {route_note}");
+                candidate.rationale = sanitize_memory_write_text(&format!(
+                    "Learning intent routed by {operator_id}: {sanitized_route_note}"
+                ));
+                for block in &mut candidate.proposed_blocks {
+                    block.title = sanitize_memory_write_text(&block.title);
+                    block.content = sanitize_memory_write_text(&block.content);
+                }
                 candidate.updated_at = now;
                 candidate
             }
@@ -9686,10 +9698,12 @@ where
                 skill_candidate_id: SkillCandidateId(Uuid::new_v4()),
                 dedupe_key,
                 title: "Learning intent skill candidate".to_owned(),
-                rationale: format!("Learning intent routed by {operator_id}: {route_note}"),
+                rationale: sanitize_memory_write_text(&format!(
+                    "Learning intent routed by {operator_id}: {sanitized_route_note}"
+                )),
                 proposed_blocks: vec![SkillCandidateContentBlock {
-                    title: "Learning intent proposal".to_owned(),
-                    content: intent.proposed_content.clone(),
+                    title: sanitize_memory_write_text("Learning intent proposal"),
+                    content: sanitized_proposed_content,
                 }],
                 source_links,
                 risk_label,
@@ -9717,20 +9731,23 @@ where
             return Ok(());
         };
         let goal_id = StewardshipGoalId(Uuid::parse_str(source_goal_id)?);
+        let summary = sanitize_memory_write_text(&format!(
+            "Learning intent {} routed as {}",
+            intent.learning_intent_id.0,
+            intent
+                .route_result
+                .as_ref()
+                .map(|route| route.target.as_str())
+                .unwrap_or("UNKNOWN")
+        ));
+        let source_ref =
+            sanitize_memory_write_text(&format!("LEARNING_INTENT:{}", intent.learning_intent_id.0));
         self.record_goal_memory_link_idempotent(
             goal_id,
             GoalMemoryLinkKind::LearningIntent,
             intent.learning_intent_id.0,
-            format!(
-                "Learning intent {} routed as {}",
-                intent.learning_intent_id.0,
-                intent
-                    .route_result
-                    .as_ref()
-                    .map(|route| route.target.as_str())
-                    .unwrap_or("UNKNOWN")
-            ),
-            format!("LEARNING_INTENT:{}", intent.learning_intent_id.0),
+            summary,
+            source_ref,
             intent.confidence,
         )
         .await?;
