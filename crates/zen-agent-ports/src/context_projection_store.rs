@@ -1,8 +1,8 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, SessionContextProjectionRecord, SessionId,
-    ToolOutputContextProjectionRecord,
+    CompactionCheckpointRecord, LlmCompactionAttemptRecord, LlmCompactionBreakerRecord,
+    SessionContextProjectionRecord, SessionId, ToolOutputContextProjectionRecord,
 };
 
 #[async_trait]
@@ -36,4 +36,34 @@ pub trait ContextProjectionStorePort: Send + Sync {
         &self,
         session_id: &SessionId,
     ) -> Result<Option<CompactionCheckpointRecord>>;
+
+    async fn upsert_llm_compaction_breaker(
+        &self,
+        breaker: LlmCompactionBreakerRecord,
+    ) -> Result<LlmCompactionBreakerRecord> {
+        breaker.validate()?;
+        Ok(breaker)
+    }
+
+    async fn get_llm_compaction_breaker(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionBreakerRecord>> {
+        Ok(None)
+    }
+
+    async fn insert_llm_compaction_attempt(
+        &self,
+        attempt: LlmCompactionAttemptRecord,
+    ) -> Result<LlmCompactionAttemptRecord> {
+        attempt.validate()?;
+        Ok(attempt)
+    }
+
+    async fn get_latest_llm_compaction_attempt(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionAttemptRecord>> {
+        Ok(None)
+    }
 }

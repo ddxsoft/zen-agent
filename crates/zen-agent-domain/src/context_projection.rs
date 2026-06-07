@@ -180,6 +180,238 @@ impl LlmCompactionPolicy {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionBreakerState {
+    Closed,
+    Open,
+    HalfOpen,
+    OperatorDisabled,
+}
+
+impl LlmCompactionBreakerState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Open => "open",
+            Self::HalfOpen => "half_open",
+            Self::OperatorDisabled => "operator_disabled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LlmCompactionBreakerReason {
+    ProviderTimeout,
+    ProviderUnavailable,
+    ProviderAuthFailed,
+    ProviderPromptTooLong,
+    UnsafeOutput,
+    OutputOversize,
+    CostOverrun,
+    ConsecutiveFailures,
+    OperatorDisabled,
+}
+
+impl LlmCompactionBreakerReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProviderTimeout => "provider_timeout",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::ProviderAuthFailed => "provider_auth_failed",
+            Self::ProviderPromptTooLong => "provider_prompt_too_long",
+            Self::UnsafeOutput => "unsafe_output",
+            Self::OutputOversize => "output_oversize",
+            Self::CostOverrun => "cost_overrun",
+            Self::ConsecutiveFailures => "consecutive_failures",
+            Self::OperatorDisabled => "operator_disabled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionBreakerPolicy {
+    pub failure_threshold: u32,
+    pub open_cooldown_seconds: u64,
+    pub max_attempt_cost_micros: Option<u64>,
+}
+
+impl Default for LlmCompactionBreakerPolicy {
+    fn default() -> Self {
+        Self {
+            failure_threshold: 3,
+            open_cooldown_seconds: 60,
+            max_attempt_cost_micros: None,
+        }
+    }
+}
+
+impl LlmCompactionBreakerPolicy {
+    pub fn validate(&self) -> Result<()> {
+        if self.failure_threshold == 0 {
+            return Err(anyhow!(
+                "llm compaction breaker failure_threshold must be > 0"
+            ));
+        }
+        if self.open_cooldown_seconds == 0 {
+            return Err(anyhow!(
+                "llm compaction breaker open_cooldown_seconds must be > 0"
+            ));
+        }
+        if self.max_attempt_cost_micros == Some(0) {
+            return Err(anyhow!(
+                "llm compaction breaker max_attempt_cost_micros must be > 0"
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LlmCompactionAttemptId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionBreakerRecord {
+    pub session_id: SessionId,
+    pub state: LlmCompactionBreakerState,
+    pub reason: Option<LlmCompactionBreakerReason>,
+    pub consecutive_failures: u32,
+    pub opened_at: Option<OffsetDateTime>,
+    pub half_open_probe_started_at: Option<OffsetDateTime>,
+    pub latest_attempt_id: Option<LlmCompactionAttemptId>,
+    pub updated_at: OffsetDateTime,
+}
+
+impl LlmCompactionBreakerRecord {
+    pub fn new(session_id: SessionId, enabled: bool, now: OffsetDateTime) -> Self {
+        Self {
+            session_id,
+            state: if enabled {
+                LlmCompactionBreakerState::Closed
+            } else {
+                LlmCompactionBreakerState::OperatorDisabled
+            },
+            reason: (!enabled).then_some(LlmCompactionBreakerReason::OperatorDisabled),
+            consecutive_failures: 0,
+            opened_at: None,
+            half_open_probe_started_at: None,
+            latest_attempt_id: None,
+            updated_at: now,
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.state == LlmCompactionBreakerState::OperatorDisabled
+            && self.reason != Some(LlmCompactionBreakerReason::OperatorDisabled)
+        {
+            return Err(anyhow!(
+                "operator_disabled breaker must carry operator_disabled reason"
+            ));
+        }
+        if self.state == LlmCompactionBreakerState::Open && self.opened_at.is_none() {
+            return Err(anyhow!("open breaker must carry opened_at"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmCompactionAttemptRecord {
+    pub attempt_id: LlmCompactionAttemptId,
+    pub session_id: SessionId,
+    pub checkpoint_id: Option<CompactionCheckpointId>,
+    pub layer: CompressionLayer,
+    pub mode: LlmCompactionMode,
+    pub provider_label: Option<String>,
+    pub model_label: Option<String>,
+    pub input_units: u32,
+    pub output_units: u32,
+    pub result_state: LlmCompactionAttemptState,
+    pub fallback_reason: Option<String>,
+    pub validation_failure: Option<LlmCompactionValidationFailure>,
+    pub breaker_reason: Option<LlmCompactionBreakerReason>,
+    pub cost_micros: Option<u64>,
+    pub created_at: OffsetDateTime,
+}
+
+impl LlmCompactionAttemptRecord {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        session_id: SessionId,
+        layer: CompressionLayer,
+        mode: LlmCompactionMode,
+        provider_label: Option<String>,
+        model_label: Option<String>,
+        input_units: u32,
+        output_units: u32,
+        result_state: LlmCompactionAttemptState,
+        fallback_reason: Option<String>,
+        validation_failure: Option<LlmCompactionValidationFailure>,
+        breaker_reason: Option<LlmCompactionBreakerReason>,
+        cost_micros: Option<u64>,
+        checkpoint_id: Option<CompactionCheckpointId>,
+    ) -> Result<Self> {
+        let record = Self {
+            attempt_id: LlmCompactionAttemptId(Uuid::new_v4()),
+            session_id,
+            checkpoint_id,
+            layer,
+            mode,
+            provider_label,
+            model_label,
+            input_units,
+            output_units,
+            result_state,
+            fallback_reason,
+            validation_failure,
+            breaker_reason,
+            cost_micros,
+            created_at: OffsetDateTime::now_utc(),
+        };
+        record.validate()?;
+        Ok(record)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if self.input_units == 0 {
+            return Err(anyhow!("llm compaction attempt input_units must be > 0"));
+        }
+        if self.output_units > self.input_units {
+            return Err(anyhow!(
+                "llm compaction attempt output_units must be <= input_units"
+            ));
+        }
+        validate_attempt_label("provider_label", self.provider_label.as_deref())?;
+        validate_attempt_label("model_label", self.model_label.as_deref())?;
+        validate_attempt_label("fallback_reason", self.fallback_reason.as_deref())?;
+        Ok(())
+    }
+}
+
+fn validate_attempt_label(field: &str, value: Option<&str>) -> Result<()> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.trim().is_empty() {
+        return Err(anyhow!("llm compaction attempt {field} must not be empty"));
+    }
+    if value.chars().count() > 128 {
+        return Err(anyhow!(
+            "llm compaction attempt {field} must be at most 128 characters"
+        ));
+    }
+    let normalized = value.to_ascii_lowercase();
+    if normalized.contains("sk-")
+        || normalized.contains("api_key=")
+        || normalized.contains("token=")
+        || normalized.contains("secret=")
+    {
+        return Err(anyhow!(
+            "llm compaction attempt {field} contains secret-like content"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SessionContextProjectionId(pub Uuid);
 

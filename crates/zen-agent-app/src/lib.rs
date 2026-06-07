@@ -152,6 +152,7 @@ pub use readiness::workflow::{
     build_feishu_channel_readiness_check as build_feishu_channel_readiness_check_for_test,
     build_hook_lifecycle_readiness_check as build_hook_lifecycle_readiness_check_for_test,
     build_invalid_mcp_server_static_readiness_input as build_invalid_mcp_server_static_readiness_input_for_test,
+    build_llm_compaction_readiness_check as build_llm_compaction_readiness_check_for_test,
     build_local_executable_sources_readiness_check as build_local_executable_sources_readiness_check_for_test,
     build_local_plugin_executable_readiness_check as build_local_plugin_executable_readiness_check_for_test,
     build_managed_runtime_readiness_check as build_managed_runtime_readiness_check_for_test,
@@ -173,13 +174,14 @@ pub use readiness::workflow::{
     CoderToolPlaceholderReadinessInput, CoderToolReadinessInput, CredentialReadinessInput,
     CredentialReadinessReferenceInput, ExternalSourceTrustReadinessInput,
     ExternalSourceTrustReadinessSourceInput, FeishuChannelReadinessInput, HookReadinessInput,
-    LocalExecutableSourceReadinessInput, LocalExecutableSourcesReadinessInput,
-    ManagedRuntimeReadinessInput, McpServerStaticReadinessConfigInput,
-    McpServerStaticReadinessErrorInput, McpServerStaticReadinessInput, McpStaticReadinessInput,
-    PathReadinessInput, PolicySandboxBudgetReadinessInput, PromptContextReadinessInput,
-    ProviderProfileReadinessInput, ReadinessBuildInput, RegistryStaticReadinessInput,
-    RegistryStaticReadinessSourceInput, ShellReadinessInput, SkillLifecycleReadinessCheckInput,
-    SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+    LlmCompactionReadinessInput, LocalExecutableSourceReadinessInput,
+    LocalExecutableSourcesReadinessInput, ManagedRuntimeReadinessInput,
+    McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
+    McpServerStaticReadinessInput, McpStaticReadinessInput, PathReadinessInput,
+    PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderProfileReadinessInput,
+    ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+    ShellReadinessInput, SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
+    SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
 };
 pub use service_shell::{
     HealthSnapshot, ServiceShellAppService, SessionShellSnapshot, VersionSnapshot,
@@ -188,7 +190,8 @@ pub use session::api::{InterruptSessionResult, ResumeSessionResult, SubmitPrompt
 pub use session::context_service::PromptContextSnapshot;
 pub use session::diagnostics::{
     build_latest_compaction_checkpoint_diagnostics as build_latest_compaction_checkpoint_diagnostics_for_test,
-    LatestCompactionCheckpointDiagnosticsSnapshot,
+    build_llm_compaction_diagnostics as build_llm_compaction_diagnostics_for_test,
+    LatestCompactionCheckpointDiagnosticsSnapshot, LlmCompactionDiagnosticsSnapshot,
 };
 pub use session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
@@ -204,6 +207,12 @@ pub use session::workflow::compression::{
     stub_llm_compaction_summary as stub_llm_compaction_summary_for_test,
     CompactionSummarizerRequest, CompactionSummarizerResult, CompressionWorkflowDecision,
     ReactiveRetryCompactionDecision,
+};
+pub use session::workflow::llm_compaction_breaker::{
+    apply_llm_compaction_attempt as apply_llm_compaction_attempt_for_test,
+    plan_llm_compaction_attempt as plan_llm_compaction_attempt_for_test,
+    run_planned_llm_compaction_attempt as run_planned_llm_compaction_attempt_for_test,
+    LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{

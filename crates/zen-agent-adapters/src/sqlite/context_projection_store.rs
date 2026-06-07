@@ -4,7 +4,10 @@ use sqlx::Row;
 use uuid::Uuid;
 use zen_agent_domain::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
-    CompressionLayer, SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
+    CompressionLayer, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerReason, LlmCompactionBreakerRecord,
+    LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionValidationFailure,
+    SessionContextProjectionId, SessionContextProjectionRecord, SessionId,
     ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
 };
 use zen_agent_ports::ContextProjectionStorePort;
@@ -239,6 +242,138 @@ impl ContextProjectionStorePort for SqliteRuntimeStateStore {
 
         row.map(map_compaction_checkpoint_row).transpose()
     }
+
+    async fn upsert_llm_compaction_breaker(
+        &self,
+        breaker: LlmCompactionBreakerRecord,
+    ) -> Result<LlmCompactionBreakerRecord> {
+        breaker.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO llm_compaction_breakers (
+                session_id, state, reason, consecutive_failures, opened_at,
+                half_open_probe_started_at, latest_attempt_id, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            ON CONFLICT(session_id) DO UPDATE SET
+                state = excluded.state,
+                reason = excluded.reason,
+                consecutive_failures = excluded.consecutive_failures,
+                opened_at = excluded.opened_at,
+                half_open_probe_started_at = excluded.half_open_probe_started_at,
+                latest_attempt_id = excluded.latest_attempt_id,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(breaker.session_id.0.to_string())
+        .bind(breaker.state.as_str())
+        .bind(breaker.reason.map(|reason| reason.as_str().to_owned()))
+        .bind(i64::from(breaker.consecutive_failures))
+        .bind(breaker.opened_at.map(format_timestamp).transpose()?)
+        .bind(
+            breaker
+                .half_open_probe_started_at
+                .map(format_timestamp)
+                .transpose()?,
+        )
+        .bind(
+            breaker
+                .latest_attempt_id
+                .as_ref()
+                .map(|attempt_id| attempt_id.0.to_string()),
+        )
+        .bind(format_timestamp(breaker.updated_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(breaker)
+    }
+
+    async fn get_llm_compaction_breaker(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionBreakerRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT session_id, state, reason, consecutive_failures, opened_at,
+                   half_open_probe_started_at, latest_attempt_id, updated_at
+            FROM llm_compaction_breakers
+            WHERE session_id = ?1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_llm_compaction_breaker_row).transpose()
+    }
+
+    async fn insert_llm_compaction_attempt(
+        &self,
+        attempt: LlmCompactionAttemptRecord,
+    ) -> Result<LlmCompactionAttemptRecord> {
+        attempt.validate()?;
+        sqlx::query(
+            r#"
+            INSERT INTO llm_compaction_attempts (
+                attempt_id, session_id, checkpoint_id, layer, mode, provider_label,
+                model_label, input_units, output_units, result_state, fallback_reason,
+                validation_failure, breaker_reason, cost_micros, created_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            "#,
+        )
+        .bind(attempt.attempt_id.0.to_string())
+        .bind(attempt.session_id.0.to_string())
+        .bind(
+            attempt
+                .checkpoint_id
+                .as_ref()
+                .map(|checkpoint_id| checkpoint_id.0.to_string()),
+        )
+        .bind(attempt.layer.as_str())
+        .bind(attempt.mode.as_str())
+        .bind(attempt.provider_label.clone())
+        .bind(attempt.model_label.clone())
+        .bind(i64::from(attempt.input_units))
+        .bind(i64::from(attempt.output_units))
+        .bind(attempt.result_state.as_str())
+        .bind(attempt.fallback_reason.clone())
+        .bind(
+            attempt
+                .validation_failure
+                .map(|failure| failure.as_str().to_owned()),
+        )
+        .bind(
+            attempt
+                .breaker_reason
+                .map(|reason| reason.as_str().to_owned()),
+        )
+        .bind(attempt.cost_micros.map(i64::try_from).transpose()?)
+        .bind(format_timestamp(attempt.created_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(attempt)
+    }
+
+    async fn get_latest_llm_compaction_attempt(
+        &self,
+        session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionAttemptRecord>> {
+        let row = sqlx::query(
+            r#"
+            SELECT attempt_id, session_id, checkpoint_id, layer, mode, provider_label,
+                   model_label, input_units, output_units, result_state, fallback_reason,
+                   validation_failure, breaker_reason, cost_micros, created_at
+            FROM llm_compaction_attempts
+            WHERE session_id = ?1
+            ORDER BY created_at DESC, attempt_id DESC
+            LIMIT 1
+            "#,
+        )
+        .bind(session_id.0.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(map_llm_compaction_attempt_row).transpose()
+    }
 }
 
 fn map_projection_row(row: sqlx::sqlite::SqliteRow) -> Result<SessionContextProjectionRecord> {
@@ -319,5 +454,136 @@ fn parse_compression_layer(value: &str) -> Result<CompressionLayer> {
         "session_memory_checkpoint" => Ok(CompressionLayer::SessionMemoryCheckpoint),
         "reactive_retry_compaction" => Ok(CompressionLayer::ReactiveRetryCompaction),
         other => Err(anyhow::anyhow!("unknown compression layer: {other}")),
+    }
+}
+
+fn map_llm_compaction_breaker_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<LlmCompactionBreakerRecord> {
+    let consecutive_failures: i64 = row.get("consecutive_failures");
+    let record = LlmCompactionBreakerRecord {
+        session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        state: parse_llm_compaction_breaker_state(row.get::<&str, _>("state"))?,
+        reason: row
+            .get::<Option<&str>, _>("reason")
+            .map(parse_llm_compaction_breaker_reason)
+            .transpose()?,
+        consecutive_failures: u32::try_from(consecutive_failures)?,
+        opened_at: row
+            .get::<Option<&str>, _>("opened_at")
+            .map(parse_timestamp)
+            .transpose()?,
+        half_open_probe_started_at: row
+            .get::<Option<&str>, _>("half_open_probe_started_at")
+            .map(parse_timestamp)
+            .transpose()?,
+        latest_attempt_id: row
+            .get::<Option<&str>, _>("latest_attempt_id")
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(LlmCompactionAttemptId),
+        updated_at: parse_timestamp(row.get::<&str, _>("updated_at"))?,
+    };
+    record.validate()?;
+    Ok(record)
+}
+
+fn map_llm_compaction_attempt_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<LlmCompactionAttemptRecord> {
+    let input_units: i64 = row.get("input_units");
+    let output_units: i64 = row.get("output_units");
+    let cost_micros: Option<i64> = row.get("cost_micros");
+    let record = LlmCompactionAttemptRecord {
+        attempt_id: LlmCompactionAttemptId(Uuid::parse_str(row.get::<&str, _>("attempt_id"))?),
+        session_id: SessionId(Uuid::parse_str(row.get::<&str, _>("session_id"))?),
+        checkpoint_id: row
+            .get::<Option<&str>, _>("checkpoint_id")
+            .map(Uuid::parse_str)
+            .transpose()?
+            .map(CompactionCheckpointId),
+        layer: parse_compression_layer(row.get::<&str, _>("layer"))?,
+        mode: parse_llm_compaction_mode(row.get::<&str, _>("mode"))?,
+        provider_label: row.get("provider_label"),
+        model_label: row.get("model_label"),
+        input_units: u32::try_from(input_units)?,
+        output_units: u32::try_from(output_units)?,
+        result_state: parse_llm_compaction_attempt_state(row.get::<&str, _>("result_state"))?,
+        fallback_reason: row.get("fallback_reason"),
+        validation_failure: row
+            .get::<Option<&str>, _>("validation_failure")
+            .map(parse_llm_compaction_validation_failure)
+            .transpose()?,
+        breaker_reason: row
+            .get::<Option<&str>, _>("breaker_reason")
+            .map(parse_llm_compaction_breaker_reason)
+            .transpose()?,
+        cost_micros: cost_micros.map(u64::try_from).transpose()?,
+        created_at: parse_timestamp(row.get::<&str, _>("created_at"))?,
+    };
+    record.validate()?;
+    Ok(record)
+}
+
+fn parse_llm_compaction_breaker_state(value: &str) -> Result<LlmCompactionBreakerState> {
+    match value {
+        "closed" => Ok(LlmCompactionBreakerState::Closed),
+        "open" => Ok(LlmCompactionBreakerState::Open),
+        "half_open" => Ok(LlmCompactionBreakerState::HalfOpen),
+        "operator_disabled" => Ok(LlmCompactionBreakerState::OperatorDisabled),
+        other => Err(anyhow::anyhow!(
+            "unknown llm compaction breaker state: {other}"
+        )),
+    }
+}
+
+fn parse_llm_compaction_breaker_reason(value: &str) -> Result<LlmCompactionBreakerReason> {
+    match value {
+        "provider_timeout" => Ok(LlmCompactionBreakerReason::ProviderTimeout),
+        "provider_unavailable" => Ok(LlmCompactionBreakerReason::ProviderUnavailable),
+        "provider_auth_failed" => Ok(LlmCompactionBreakerReason::ProviderAuthFailed),
+        "provider_prompt_too_long" => Ok(LlmCompactionBreakerReason::ProviderPromptTooLong),
+        "unsafe_output" => Ok(LlmCompactionBreakerReason::UnsafeOutput),
+        "output_oversize" => Ok(LlmCompactionBreakerReason::OutputOversize),
+        "cost_overrun" => Ok(LlmCompactionBreakerReason::CostOverrun),
+        "consecutive_failures" => Ok(LlmCompactionBreakerReason::ConsecutiveFailures),
+        "operator_disabled" => Ok(LlmCompactionBreakerReason::OperatorDisabled),
+        other => Err(anyhow::anyhow!(
+            "unknown llm compaction breaker reason: {other}"
+        )),
+    }
+}
+
+fn parse_llm_compaction_mode(value: &str) -> Result<LlmCompactionMode> {
+    match value {
+        "deterministic" => Ok(LlmCompactionMode::Deterministic),
+        "llm_assisted" => Ok(LlmCompactionMode::LlmAssisted),
+        "fallback" => Ok(LlmCompactionMode::Fallback),
+        other => Err(anyhow::anyhow!("unknown llm compaction mode: {other}")),
+    }
+}
+
+fn parse_llm_compaction_attempt_state(value: &str) -> Result<LlmCompactionAttemptState> {
+    match value {
+        "disabled" => Ok(LlmCompactionAttemptState::Disabled),
+        "prepared" => Ok(LlmCompactionAttemptState::Prepared),
+        "succeeded" => Ok(LlmCompactionAttemptState::Succeeded),
+        "fell_back" => Ok(LlmCompactionAttemptState::FellBack),
+        "rejected" => Ok(LlmCompactionAttemptState::Rejected),
+        other => Err(anyhow::anyhow!(
+            "unknown llm compaction attempt state: {other}"
+        )),
+    }
+}
+
+fn parse_llm_compaction_validation_failure(value: &str) -> Result<LlmCompactionValidationFailure> {
+    match value {
+        "empty_summary" => Ok(LlmCompactionValidationFailure::EmptySummary),
+        "output_oversize" => Ok(LlmCompactionValidationFailure::OutputOversize),
+        "unsafe_secret_like_output" => Ok(LlmCompactionValidationFailure::UnsafeSecretLikeOutput),
+        "tool_call_requested" => Ok(LlmCompactionValidationFailure::ToolCallRequested),
+        other => Err(anyhow::anyhow!(
+            "unknown llm compaction validation failure: {other}"
+        )),
     }
 }

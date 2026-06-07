@@ -30,7 +30,7 @@ use zen_agent_domain::{
     GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
     HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
     LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
+    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionPolicy, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
     MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload,
@@ -165,25 +165,26 @@ use crate::{
             build_basic_readiness_snapshot, build_credential_readiness_check,
             build_ecosystem_readiness_check, build_external_source_trust_readiness_check,
             build_hook_lifecycle_readiness_check, build_invalid_mcp_server_static_readiness_input,
-            build_mcp_server_static_readiness_input, build_mcp_static_readiness_check,
-            build_path_readiness_check, build_policy_sandbox_budget_readiness_check,
-            build_prompt_context_readiness_check, build_provider_readiness_check,
-            build_readiness_snapshot, build_registry_static_readiness_check,
-            build_shell_readiness_check, build_skill_lifecycle_readiness_check,
-            build_skill_package_catalog_readiness_check, build_skill_readiness_check,
-            build_tool_readiness_check, BasicReadinessInput, CredentialReadinessInput,
-            CredentialReadinessReferenceInput, EcosystemReadinessInput,
+            build_llm_compaction_readiness_check, build_mcp_server_static_readiness_input,
+            build_mcp_static_readiness_check, build_path_readiness_check,
+            build_policy_sandbox_budget_readiness_check, build_prompt_context_readiness_check,
+            build_provider_readiness_check, build_readiness_snapshot,
+            build_registry_static_readiness_check, build_shell_readiness_check,
+            build_skill_lifecycle_readiness_check, build_skill_package_catalog_readiness_check,
+            build_skill_readiness_check, build_tool_readiness_check, BasicReadinessInput,
+            CredentialReadinessInput, CredentialReadinessReferenceInput, EcosystemReadinessInput,
             ExternalSourceTrustReadinessSourceInput, HookReadinessInput,
-            McpServerStaticReadinessConfigInput, McpServerStaticReadinessErrorInput,
-            McpStaticReadinessInput, PathReadinessInput, PolicySandboxBudgetReadinessInput,
-            PromptContextReadinessInput, ProviderReadinessInput, ReadinessBuildInput,
-            RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput, ShellReadinessInput,
-            SkillLifecycleReadinessCheckInput, SkillPackageReadinessCheckInput,
-            SkillReadinessInput, SkillReadinessSkip, ToolReadinessInput,
+            LlmCompactionReadinessInput, McpServerStaticReadinessConfigInput,
+            McpServerStaticReadinessErrorInput, McpStaticReadinessInput, PathReadinessInput,
+            PolicySandboxBudgetReadinessInput, PromptContextReadinessInput, ProviderReadinessInput,
+            ReadinessBuildInput, RegistryStaticReadinessInput, RegistryStaticReadinessSourceInput,
+            ShellReadinessInput, SkillLifecycleReadinessCheckInput,
+            SkillPackageReadinessCheckInput, SkillReadinessInput, SkillReadinessSkip,
+            ToolReadinessInput,
         },
     },
     session::diagnostics::{
-        build_latest_compaction_checkpoint_diagnostics,
+        build_latest_compaction_checkpoint_diagnostics, build_llm_compaction_diagnostics,
         build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
         latest_reactive_retry_attempt_payload,
     },
@@ -1244,6 +1245,9 @@ where
             .as_deref()
             .and_then(extract_readiness_requested_tool_name);
         let provider_metadata = self.chat_model.capability_metadata();
+        let llm_compaction_provider_capable = provider_metadata
+            .max_context_units
+            .is_some_and(|units| units > 0);
         let tool_prompt_requested = requested_tool_name.is_some();
         checks.push(build_provider_readiness_check(ProviderReadinessInput {
             provider: provider_metadata.provider,
@@ -1360,6 +1364,50 @@ where
             )
             .await?;
         checks.push(build_prompt_context_readiness_check(prompt_input));
+        let llm_compaction_policy = LlmCompactionPolicy::default();
+        let llm_compaction_diagnostics = match session.as_ref() {
+            Some(session) => {
+                build_llm_compaction_diagnostics(
+                    &self.context_projection_store,
+                    &session.session_id,
+                    &llm_compaction_policy,
+                )
+                .await?
+            }
+            None => crate::session::diagnostics::LlmCompactionDiagnosticsSnapshot {
+                policy_enabled: false,
+                configured_mode: llm_compaction_policy.mode.as_str().to_owned(),
+                active_mode: "deterministic".to_owned(),
+                breaker_state: "operator_disabled".to_owned(),
+                breaker_reason: Some("operator_disabled".to_owned()),
+                consecutive_failures: 0,
+                latest_attempt_id: None,
+                latest_attempt_layer: None,
+                latest_attempt_state: None,
+                latest_attempt_provider: None,
+                latest_attempt_model: None,
+                latest_attempt_input_units: None,
+                latest_attempt_output_units: None,
+                latest_attempt_fallback_reason: None,
+                latest_attempt_validation_failure: None,
+                latest_attempt_cost_micros: None,
+                deterministic_fallback_available: true,
+            },
+        };
+        checks.push(build_llm_compaction_readiness_check(
+            LlmCompactionReadinessInput {
+                policy_enabled: llm_compaction_diagnostics.policy_enabled,
+                configured_mode: llm_compaction_diagnostics.configured_mode,
+                provider_capable: llm_compaction_provider_capable,
+                breaker_state: llm_compaction_diagnostics.breaker_state,
+                breaker_reason: llm_compaction_diagnostics.breaker_reason,
+                consecutive_failures: llm_compaction_diagnostics.consecutive_failures,
+                latest_attempt_state: llm_compaction_diagnostics.latest_attempt_state,
+                latest_fallback_reason: llm_compaction_diagnostics.latest_attempt_fallback_reason,
+                deterministic_fallback_available: llm_compaction_diagnostics
+                    .deterministic_fallback_available,
+            },
+        ));
         let requested_tool = requested_tool_name.as_ref().and_then(|name| {
             tool_diagnostics
                 .tools
@@ -8401,6 +8449,12 @@ where
         )
         .await?;
         let latest_retry_attempt = latest_reactive_retry_attempt_payload(&all_runtime_events);
+        let llm_compaction_diagnostics = build_llm_compaction_diagnostics(
+            &self.context_projection_store,
+            &session_id_value,
+            &LlmCompactionPolicy::default(),
+        )
+        .await?;
         let memory_recall_state = latest_context
             .as_ref()
             .and_then(|payload| parse_note_token(&payload.note, "memory_recall="))
@@ -8688,6 +8742,42 @@ where
             latest_retry_input_units_after: latest_retry_attempt
                 .as_ref()
                 .map(|payload| payload.input_units_after),
+            llm_compaction_policy_enabled: Some(llm_compaction_diagnostics.policy_enabled),
+            llm_compaction_configured_mode: Some(
+                llm_compaction_diagnostics.configured_mode.clone(),
+            ),
+            llm_compaction_active_mode: Some(llm_compaction_diagnostics.active_mode.clone()),
+            llm_compaction_breaker_state: Some(llm_compaction_diagnostics.breaker_state.clone()),
+            llm_compaction_breaker_reason: llm_compaction_diagnostics.breaker_reason.clone(),
+            llm_compaction_consecutive_failures: Some(
+                llm_compaction_diagnostics.consecutive_failures,
+            ),
+            latest_llm_compaction_attempt_id: llm_compaction_diagnostics.latest_attempt_id.clone(),
+            latest_llm_compaction_attempt_layer: llm_compaction_diagnostics
+                .latest_attempt_layer
+                .clone(),
+            latest_llm_compaction_attempt_state: llm_compaction_diagnostics
+                .latest_attempt_state
+                .clone(),
+            latest_llm_compaction_provider: llm_compaction_diagnostics
+                .latest_attempt_provider
+                .clone(),
+            latest_llm_compaction_model: llm_compaction_diagnostics.latest_attempt_model.clone(),
+            latest_llm_compaction_input_units: llm_compaction_diagnostics
+                .latest_attempt_input_units,
+            latest_llm_compaction_output_units: llm_compaction_diagnostics
+                .latest_attempt_output_units,
+            latest_llm_compaction_fallback_reason: llm_compaction_diagnostics
+                .latest_attempt_fallback_reason
+                .clone(),
+            latest_llm_compaction_validation_failure: llm_compaction_diagnostics
+                .latest_attempt_validation_failure
+                .clone(),
+            latest_llm_compaction_cost_micros: llm_compaction_diagnostics
+                .latest_attempt_cost_micros,
+            llm_compaction_deterministic_fallback_available: Some(
+                llm_compaction_diagnostics.deterministic_fallback_available,
+            ),
             latest_provider_error_category: latest_provider_error_payload(&all_runtime_events)
                 .as_ref()
                 .map(|payload| payload.category.clone()),

@@ -68,11 +68,12 @@ pub use coder_tools::{
 pub use compatibility::{CompatibilityEntry, CompatibilityStatus};
 pub use context_projection::{
     CompactionCheckpointEvidence, CompactionCheckpointId, CompactionCheckpointRecord,
-    CompressionLayer, CompressionTriggerReason, LlmCompactionAttemptState,
-    LlmCompactionFallbackPolicy, LlmCompactionMode, LlmCompactionPolicy,
-    LlmCompactionValidationFailure, ProjectionLifecycleSource, SessionContextProjectionId,
-    SessionContextProjectionRecord, ToolOutputContextProjectionId,
-    ToolOutputContextProjectionRecord,
+    CompressionLayer, CompressionTriggerReason, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionFallbackPolicy,
+    LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure,
+    ProjectionLifecycleSource, SessionContextProjectionId, SessionContextProjectionRecord,
+    ToolOutputContextProjectionId, ToolOutputContextProjectionRecord,
 };
 pub use credential::{
     CredentialAuditEvent, CredentialId, CredentialKind, CredentialRedactionPolicy,

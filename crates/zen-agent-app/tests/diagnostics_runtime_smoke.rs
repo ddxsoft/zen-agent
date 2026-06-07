@@ -19,12 +19,14 @@ use zen_agent_domain::{
     FeishuCallbackEvidence, FeishuCallbackHandlerDisposition, FeishuChannelCheckEvidence,
     FeishuChannelConfig, FeishuChannelConfigId, FeishuChannelReadinessState,
     FeishuChannelReasonCode, HookActionKind, HookDefinition, HookDryRunMode, HookId,
-    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState, ManagedRuntimeConfig,
-    ManagedRuntimeKind, ManagedRuntimeReasonCode, ModelMessage, RuntimeBootstrapEvidence,
-    RuntimeResolutionEvidence, RuntimeResolutionSource, RuntimeResolutionState,
-    RuntimeSideEffectMode, SecretInjectionMode, SessionId, SessionLifecycleState, SessionRecord,
-    SourceDiagnosticsVisibility, SourceTransport, TaskGraphPropagationPolicy, TaskLifecycleState,
-    ToolPermissionLevel, TrustApprovalRequirement,
+    HookLifecycleEvent, HookName, HookSourceKind, HookState, HookTrustState,
+    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerReason,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
+    ManagedRuntimeConfig, ManagedRuntimeKind, ManagedRuntimeReasonCode, ModelMessage,
+    RuntimeBootstrapEvidence, RuntimeResolutionEvidence, RuntimeResolutionSource,
+    RuntimeResolutionState, RuntimeSideEffectMode, SecretInjectionMode, SessionId,
+    SessionLifecycleState, SessionRecord, SourceDiagnosticsVisibility, SourceTransport,
+    TaskGraphPropagationPolicy, TaskLifecycleState, ToolPermissionLevel, TrustApprovalRequirement,
 };
 use zen_agent_ports::{
     ChannelStorePort, ChatModelCapabilityMetadata, ChatModelPort, ChatModelStream,
@@ -79,6 +81,89 @@ fn readiness_snapshot_builder_aggregates_basic_ready_state() -> anyhow::Result<(
     assert_eq!(first_check.state, "ready");
     assert_eq!(first_check.reason_code, "readiness.foundation.ready");
     Ok(())
+}
+
+#[test]
+fn llm_compaction_readiness_reports_disabled_ready_capability_missing_and_fallback_only() {
+    let disabled = zen_agent_app::build_llm_compaction_readiness_check_for_test(
+        zen_agent_app::LlmCompactionReadinessInput {
+            policy_enabled: false,
+            configured_mode: "deterministic".to_owned(),
+            provider_capable: true,
+            breaker_state: "operator_disabled".to_owned(),
+            breaker_reason: Some("operator_disabled".to_owned()),
+            consecutive_failures: 0,
+            latest_attempt_state: None,
+            latest_fallback_reason: None,
+            deterministic_fallback_available: true,
+        },
+    );
+    assert_eq!(disabled.check_id, "prompt.llm_compaction");
+    assert_eq!(disabled.state, "ready");
+    assert_eq!(disabled.reason_code, "readiness.llm_compaction.disabled");
+
+    let ready = zen_agent_app::build_llm_compaction_readiness_check_for_test(
+        zen_agent_app::LlmCompactionReadinessInput {
+            policy_enabled: true,
+            configured_mode: "llm_assisted".to_owned(),
+            provider_capable: true,
+            breaker_state: "closed".to_owned(),
+            breaker_reason: None,
+            consecutive_failures: 0,
+            latest_attempt_state: Some("succeeded".to_owned()),
+            latest_fallback_reason: None,
+            deterministic_fallback_available: true,
+        },
+    );
+    assert_eq!(ready.state, "ready");
+    assert_eq!(ready.reason_code, "readiness.llm_compaction.ready");
+
+    let capability_missing = zen_agent_app::build_llm_compaction_readiness_check_for_test(
+        zen_agent_app::LlmCompactionReadinessInput {
+            provider_capable: false,
+            ..zen_agent_app::LlmCompactionReadinessInput {
+                policy_enabled: true,
+                configured_mode: "llm_assisted".to_owned(),
+                provider_capable: true,
+                breaker_state: "closed".to_owned(),
+                breaker_reason: None,
+                consecutive_failures: 0,
+                latest_attempt_state: None,
+                latest_fallback_reason: None,
+                deterministic_fallback_available: true,
+            }
+        },
+    );
+    assert_eq!(capability_missing.state, "warning");
+    assert_eq!(
+        capability_missing.reason_code,
+        "readiness.llm_compaction.provider_capability_missing"
+    );
+
+    let fallback_only = zen_agent_app::build_llm_compaction_readiness_check_for_test(
+        zen_agent_app::LlmCompactionReadinessInput {
+            policy_enabled: true,
+            configured_mode: "llm_assisted".to_owned(),
+            provider_capable: true,
+            breaker_state: "open".to_owned(),
+            breaker_reason: Some("provider_timeout".to_owned()),
+            consecutive_failures: 3,
+            latest_attempt_state: Some("fell_back".to_owned()),
+            latest_fallback_reason: Some("provider_timeout".to_owned()),
+            deterministic_fallback_available: true,
+        },
+    );
+    assert_eq!(fallback_only.state, "warning");
+    assert_eq!(
+        fallback_only.reason_code,
+        "readiness.llm_compaction.fallback_only"
+    );
+    assert!(fallback_only
+        .evidence_json
+        .contains("\"side_effects\":\"none\""));
+    assert!(!fallback_only
+        .evidence_json
+        .contains("raw provider response"));
 }
 
 #[tokio::test]
@@ -3527,6 +3612,133 @@ async fn compaction_checkpoint_diagnostics_projects_latest_checkpoint_summary() 
     );
     assert_eq!(diagnostics.checkpoint_gap, Some(6));
     assert!(diagnostics.microcompact_available);
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_compaction_diagnostics_projects_default_disabled_and_latest_fallback() -> Result<()> {
+    let db_url = temp_db_url("llm-compaction-diagnostics-builder");
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let session = SessionRecord {
+        session_id: SessionId(Uuid::new_v4()),
+        workspace_id: "default".to_owned(),
+        lifecycle_state: SessionLifecycleState::Idle,
+        created_at: OffsetDateTime::now_utc(),
+        updated_at: OffsetDateTime::now_utc(),
+    };
+    store.create_session(session.clone()).await?;
+
+    let disabled = zen_agent_app::build_llm_compaction_diagnostics_for_test(
+        &store,
+        &session.session_id,
+        &LlmCompactionPolicy::default(),
+    )
+    .await?;
+    assert!(!disabled.policy_enabled);
+    assert_eq!(disabled.active_mode, "deterministic");
+    assert_eq!(disabled.breaker_state, "operator_disabled");
+    assert!(disabled.deterministic_fallback_available);
+
+    let now = OffsetDateTime::now_utc();
+    let attempt = LlmCompactionAttemptRecord::new(
+        session.session_id.clone(),
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::Fallback,
+        Some("stub".to_owned()),
+        Some("stub-model".to_owned()),
+        1000,
+        100,
+        LlmCompactionAttemptState::FellBack,
+        Some("unsafe_output".to_owned()),
+        Some(zen_agent_domain::LlmCompactionValidationFailure::UnsafeSecretLikeOutput),
+        Some(LlmCompactionBreakerReason::UnsafeOutput),
+        Some(77),
+        None,
+    )?;
+    let mut breaker = LlmCompactionBreakerRecord::new(session.session_id.clone(), true, now);
+    breaker.state = LlmCompactionBreakerState::Open;
+    breaker.reason = Some(LlmCompactionBreakerReason::UnsafeOutput);
+    breaker.consecutive_failures = 1;
+    breaker.opened_at = Some(now);
+    breaker.latest_attempt_id = Some(attempt.attempt_id.clone());
+    store.insert_llm_compaction_attempt(attempt.clone()).await?;
+    store.upsert_llm_compaction_breaker(breaker).await?;
+
+    let mut enabled = LlmCompactionPolicy::default();
+    enabled.enabled = true;
+    enabled.mode = LlmCompactionMode::LlmAssisted;
+    let diagnostics = zen_agent_app::build_llm_compaction_diagnostics_for_test(
+        &store,
+        &session.session_id,
+        &enabled,
+    )
+    .await?;
+    assert_eq!(diagnostics.active_mode, "fallback");
+    assert_eq!(diagnostics.breaker_state, "open");
+    assert_eq!(diagnostics.breaker_reason.as_deref(), Some("unsafe_output"));
+    assert_eq!(
+        diagnostics.latest_attempt_id,
+        Some(attempt.attempt_id.0.to_string())
+    );
+    assert_eq!(diagnostics.latest_attempt_provider.as_deref(), Some("stub"));
+    assert_eq!(diagnostics.latest_attempt_cost_micros, Some(77));
+    let rendered = format!("{diagnostics:?}").to_ascii_lowercase();
+    assert!(!rendered.contains("raw provider response"));
+    assert!(!rendered.contains("raw transcript"));
+    assert!(!rendered.contains("api_key="));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_diagnostics_projects_persisted_llm_compaction_evidence() -> Result<()> {
+    let db_url = temp_db_url("llm-compaction-session-diagnostics");
+    let service = zen_agent_app::build_sqlite_backed_app_service_with_database_url(&db_url).await?;
+    let started = service.start_session().await?;
+    let session_id = SessionId(Uuid::parse_str(&started.session_id)?);
+    let store = SqliteRuntimeStateStore::connect(&db_url).await?;
+    let now = OffsetDateTime::now_utc();
+    let attempt = LlmCompactionAttemptRecord::new(
+        session_id.clone(),
+        CompressionLayer::ReactiveRetryCompaction,
+        LlmCompactionMode::Fallback,
+        Some("stub".to_owned()),
+        Some("stub-model".to_owned()),
+        800,
+        80,
+        LlmCompactionAttemptState::FellBack,
+        Some("provider_timeout".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ProviderTimeout),
+        None,
+        None,
+    )?;
+    let mut breaker = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    breaker.state = LlmCompactionBreakerState::Open;
+    breaker.reason = Some(LlmCompactionBreakerReason::ProviderTimeout);
+    breaker.consecutive_failures = 3;
+    breaker.opened_at = Some(now);
+    breaker.latest_attempt_id = Some(attempt.attempt_id.clone());
+    store.insert_llm_compaction_attempt(attempt).await?;
+    store.upsert_llm_compaction_breaker(breaker).await?;
+
+    let snapshot = service.inspect_session(started.session_id, 0, 16).await?;
+    assert_eq!(snapshot.llm_compaction_policy_enabled, Some(false));
+    assert_eq!(
+        snapshot.llm_compaction_breaker_state.as_deref(),
+        Some("open")
+    );
+    assert_eq!(
+        snapshot.latest_llm_compaction_attempt_state.as_deref(),
+        Some("fell_back")
+    );
+    assert_eq!(
+        snapshot.latest_llm_compaction_fallback_reason.as_deref(),
+        Some("provider_timeout")
+    );
+    assert_eq!(
+        snapshot.llm_compaction_deterministic_fallback_available,
+        Some(true)
+    );
     Ok(())
 }
 

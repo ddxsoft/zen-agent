@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    CompactionCheckpointRecord, CompressionLayer, SessionContextProjectionId,
+    CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerReason, LlmCompactionBreakerRecord,
+    LlmCompactionBreakerState, LlmCompactionMode, SessionContextProjectionId,
     SessionContextProjectionRecord, SessionId, ToolOutputCompactionEvidence,
     ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
 };
@@ -15,6 +17,8 @@ struct InMemoryProjectionStore {
     projection: Arc<Mutex<Option<SessionContextProjectionRecord>>>,
     tool_projection: Arc<Mutex<Option<ToolOutputContextProjectionRecord>>>,
     checkpoint: Arc<Mutex<Option<CompactionCheckpointRecord>>>,
+    breaker: Arc<Mutex<Option<LlmCompactionBreakerRecord>>>,
+    attempts: Arc<Mutex<Vec<LlmCompactionAttemptRecord>>>,
 }
 
 #[async_trait]
@@ -77,6 +81,44 @@ impl ContextProjectionStorePort for InMemoryProjectionStore {
             .lock()
             .expect("checkpoint lock poisoned")
             .clone())
+    }
+
+    async fn upsert_llm_compaction_breaker(
+        &self,
+        breaker: LlmCompactionBreakerRecord,
+    ) -> Result<LlmCompactionBreakerRecord> {
+        *self.breaker.lock().expect("breaker lock poisoned") = Some(breaker.clone());
+        Ok(breaker)
+    }
+
+    async fn get_llm_compaction_breaker(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionBreakerRecord>> {
+        Ok(self.breaker.lock().expect("breaker lock poisoned").clone())
+    }
+
+    async fn insert_llm_compaction_attempt(
+        &self,
+        attempt: LlmCompactionAttemptRecord,
+    ) -> Result<LlmCompactionAttemptRecord> {
+        self.attempts
+            .lock()
+            .expect("attempts lock poisoned")
+            .push(attempt.clone());
+        Ok(attempt)
+    }
+
+    async fn get_latest_llm_compaction_attempt(
+        &self,
+        _session_id: &SessionId,
+    ) -> Result<Option<LlmCompactionAttemptRecord>> {
+        Ok(self
+            .attempts
+            .lock()
+            .expect("attempts lock poisoned")
+            .last()
+            .cloned())
     }
 }
 
@@ -177,6 +219,72 @@ async fn projection_store_port_roundtrips_compaction_checkpoint() -> Result<()> 
     assert_eq!(
         loaded.evidence.source_projection_id.as_deref(),
         Some("projection-17")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn projection_store_port_roundtrips_llm_compaction_breaker_and_latest_attempt() -> Result<()>
+{
+    let store = InMemoryProjectionStore::default();
+    let session_id = SessionId(Uuid::from_u128(23));
+    let now = OffsetDateTime::now_utc();
+    let closed = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    store.upsert_llm_compaction_breaker(closed).await?;
+
+    let mut opened = LlmCompactionBreakerRecord::new(session_id.clone(), true, now);
+    opened.state = LlmCompactionBreakerState::Open;
+    opened.reason = Some(LlmCompactionBreakerReason::ConsecutiveFailures);
+    opened.consecutive_failures = 3;
+    opened.opened_at = Some(now);
+    store.upsert_llm_compaction_breaker(opened.clone()).await?;
+
+    let first = LlmCompactionAttemptRecord::new(
+        session_id.clone(),
+        CompressionLayer::Microcompact,
+        LlmCompactionMode::LlmAssisted,
+        Some("stub".to_owned()),
+        Some("model-a".to_owned()),
+        1000,
+        100,
+        LlmCompactionAttemptState::FellBack,
+        Some("provider_timeout".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ProviderTimeout),
+        None,
+        None,
+    )?;
+    let second = LlmCompactionAttemptRecord::new(
+        session_id.clone(),
+        CompressionLayer::ReactiveRetryCompaction,
+        LlmCompactionMode::Fallback,
+        Some("stub".to_owned()),
+        Some("model-a".to_owned()),
+        800,
+        80,
+        LlmCompactionAttemptState::FellBack,
+        Some("consecutive_failures".to_owned()),
+        None,
+        Some(LlmCompactionBreakerReason::ConsecutiveFailures),
+        None,
+        None,
+    )?;
+    store.insert_llm_compaction_attempt(first).await?;
+    store.insert_llm_compaction_attempt(second.clone()).await?;
+
+    assert_eq!(
+        store
+            .get_llm_compaction_breaker(&session_id)
+            .await?
+            .expect("breaker"),
+        opened
+    );
+    assert_eq!(
+        store
+            .get_latest_llm_compaction_attempt(&session_id)
+            .await?
+            .expect("latest attempt"),
+        second
     );
     Ok(())
 }

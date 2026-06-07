@@ -6,6 +6,7 @@ pub mod snapshot;
 
 pub mod workflow {
     pub mod compression;
+    pub mod llm_compaction_breaker;
     pub mod prompt_sanitization;
     pub mod prompt_sections;
     pub mod replay;
