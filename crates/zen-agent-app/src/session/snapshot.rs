@@ -1,3 +1,4 @@
+use crate::memory::diagnostics::MemoryRecallCitationSnapshot;
 use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, TaskRuntimeSnapshot, ToolDiagnosticsSnapshot,
 };
@@ -74,6 +75,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_degraded_reason: Option<String>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
+    pub latest_memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
     pub profile_context_state: Option<String>,
     pub profile_context_count: Option<u32>,
     pub active_skill_version_count: Option<u32>,

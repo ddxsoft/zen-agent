@@ -1,4 +1,5 @@
 use anyhow::Result;
+use zen_agent_domain::MemoryRecallCitationPayload;
 use zen_agent_domain::{
     AssistantTurnCompletedPayload, MemoryEvidenceChunk, MemoryRecord, ModelMessage, ProfileFact,
     RuntimeEventKind, RuntimeEventRecord, SkillContextBlock, ToolCallCompletedPayload,
@@ -40,6 +41,8 @@ pub struct PromptAssemblyTrace {
     pub projection_through_sequence_no: Option<i64>,
     pub profile_context_state: String,
     pub recovery_note: String,
+    pub memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -225,6 +228,8 @@ pub fn build_prompt_pressure_trace_for_messages(
         projection_through_sequence_no: None,
         profile_context_state: String::new(),
         recovery_note: "tool_loop_recheck".to_owned(),
+        memory_recall_summary: None,
+        memory_recall_citations: Vec::new(),
     };
     apply_prompt_pressure_input(&mut trace, pressure_input);
     trace
@@ -476,6 +481,8 @@ fn assemble_replay_messages_with_trace_and_sections(
             projection_through_sequence_no,
             profile_context_state: String::new(),
             recovery_note,
+            memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
         },
         composed.snapshots,
     ))

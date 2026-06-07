@@ -199,6 +199,17 @@ pub fn format_diagnostics(snapshot: &client::SessionDiagnosticsSnapshot) -> Stri
     lines.push(format!("skill context: {skill_context}"));
     lines.push(format!("learning intents: {learning_intents}"));
     lines.push(format!("memory recall: {memory_recall}"));
+    lines.push(format!(
+        "memory recall summary: {}",
+        snapshot
+            .latest_memory_recall_summary
+            .as_deref()
+            .unwrap_or("")
+    ));
+    lines.push(format!(
+        "memory recall citations: {}",
+        format_memory_recall_citations(&snapshot.memory_recall_citations)
+    ));
     lines.push(format!("memory write: {memory_write}"));
     lines.push(format!("recovery: {recovery}"));
     lines.push(format!("compression: {compression}"));
@@ -1108,6 +1119,30 @@ pub fn format_provider_profiles(
         ));
     }
     lines.join("\n")
+}
+
+fn format_memory_recall_citations(citations: &[client::MemoryRecallCitationSnapshot]) -> String {
+    citations
+        .iter()
+        .take(3)
+        .map(|citation| {
+            let terms = if citation.matched_terms.is_empty() {
+                "none".to_owned()
+            } else {
+                citation.matched_terms.join("|")
+            };
+            format!(
+                "{} scope={} score={} reason={} terms={} title={}",
+                citation.memory_id,
+                citation.scope,
+                citation.score,
+                citation.reason,
+                terms,
+                citation.title
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 pub fn format_external_source_trust_policies(

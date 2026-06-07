@@ -1667,6 +1667,20 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
         latest_context_max_units: Some(8000),
         memory_recall_state: Some("OK".to_owned()),
         memory_recall_count: Some(3),
+        latest_memory_recall_summary: Some(
+            "limit=12,char_budget=4096,rendered_chars=42,results=1,memory=memory-1,scope=USER,score=5,reason=content_term_match,terms=concise"
+                .to_owned(),
+        ),
+        memory_recall_citations: vec![zen_agent_cli::client::MemoryRecallCitationSnapshot {
+            memory_id: "memory-1".to_owned(),
+            scope: "USER".to_owned(),
+            score: 5,
+            reason: "content_term_match".to_owned(),
+            matched_terms: vec!["concise".to_owned()],
+            title: "Output preference".to_owned(),
+            updated_at: "2026-06-07T00:00:00Z".to_owned(),
+            degraded_reason: None,
+        }],
         memory_write_state: Some("DEGRADED".to_owned()),
         recovery_projection_state: Some("PERSISTED".to_owned()),
         latest_compression_summary: Some("threshold_exceeded through=17".to_owned()),
@@ -1683,6 +1697,10 @@ fn cli_status_formats_m3_context_memory_recovery_diagnostics() {
 
     assert!(rendered.contains("context: WARN 7200/8000"));
     assert!(rendered.contains("memory recall: OK 3"));
+    assert!(rendered.contains("memory recall summary: limit=12"));
+    assert!(rendered.contains(
+        "memory recall citations: memory-1 scope=USER score=5 reason=content_term_match terms=concise title=Output preference"
+    ));
     assert!(rendered.contains("memory write: DEGRADED"));
     assert!(rendered.contains("recovery: PERSISTED"));
     assert!(rendered.contains("latest_recovery_path: projection=PERSISTED memory_recall=OK"));

@@ -1,1 +1,143 @@
-// Memory diagnostics helpers will move here.
+use zen_agent_domain::{MemoryRecallCitationPayload, MemoryRecallResult};
+
+use crate::session::workflow::prompt_sanitization::sanitize_diagnostic_note;
+
+pub type MemoryRecallCitationSnapshot = MemoryRecallCitationPayload;
+
+pub(crate) fn select_memory_recall_results_for_prompt(
+    results: Vec<MemoryRecallResult>,
+    char_budget: usize,
+) -> Vec<MemoryRecallResult> {
+    if char_budget == 0 {
+        return Vec::new();
+    }
+
+    let mut used = 0usize;
+    let mut selected = Vec::new();
+    for result in results {
+        let cost = result.record.title.chars().count() + result.record.content.chars().count();
+        if cost > char_budget || used.saturating_add(cost) > char_budget {
+            continue;
+        }
+        used = used.saturating_add(cost);
+        selected.push(result);
+    }
+    selected
+}
+
+pub(crate) fn build_memory_recall_citations(
+    results: &[MemoryRecallResult],
+) -> Vec<MemoryRecallCitationPayload> {
+    results
+        .iter()
+        .map(|result| MemoryRecallCitationPayload {
+            memory_id: result.record.memory_id.0.to_string(),
+            scope: result.record.scope.as_str().to_owned(),
+            score: result.score,
+            reason: result.reason.as_str().to_owned(),
+            matched_terms: result
+                .matched_terms
+                .iter()
+                .map(|term| sanitize_compact_token(term))
+                .filter(|term| !term.is_empty())
+                .collect(),
+            title: sanitize_diagnostic_note(&result.record.title),
+            updated_at: result.record.updated_at.to_string(),
+            degraded_reason: result
+                .degraded_reason
+                .as_ref()
+                .map(|reason| reason.as_str().to_owned()),
+        })
+        .collect()
+}
+
+pub(crate) fn render_memory_recall_summary(
+    citations: &[MemoryRecallCitationPayload],
+    limit: usize,
+    char_budget: usize,
+    rendered_chars: usize,
+) -> Option<String> {
+    let first = citations.first()?;
+    let terms = if first.matched_terms.is_empty() {
+        "none".to_owned()
+    } else {
+        first.matched_terms.join("|")
+    };
+    let mut summary = format!(
+        "limit={limit},char_budget={char_budget},rendered_chars={rendered_chars},results={},memory={},scope={},score={},reason={},terms={terms}",
+        citations.len(),
+        first.memory_id,
+        first.scope,
+        first.score,
+        first.reason,
+    );
+    if let Some(degraded_reason) = first.degraded_reason.as_deref() {
+        summary.push_str(",degraded_reason=");
+        summary.push_str(degraded_reason);
+    }
+    Some(sanitize_diagnostic_note(&summary))
+}
+
+pub(crate) fn memory_records_rendered_chars(results: &[MemoryRecallResult]) -> usize {
+    results
+        .iter()
+        .map(|result| result.record.title.chars().count() + result.record.content.chars().count())
+        .sum()
+}
+
+fn sanitize_compact_token(value: &str) -> String {
+    sanitize_diagnostic_note(value)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::OffsetDateTime;
+    use zen_agent_domain::{
+        MemoryRecallDegradedReason, MemoryRecallReason, MemoryRecord, MemoryScope,
+    };
+
+    fn make_result(title: &str, content: impl Into<String>) -> MemoryRecallResult {
+        MemoryRecallResult {
+            record: MemoryRecord::new_user(
+                title.to_owned(),
+                content.into(),
+                OffsetDateTime::UNIX_EPOCH,
+            ),
+            score: 1,
+            reason: MemoryRecallReason::ContentTermMatch,
+            matched_terms: vec!["concise".to_owned()],
+            degraded_reason: Some(MemoryRecallDegradedReason::KeywordFallback),
+        }
+    }
+
+    #[test]
+    fn select_memory_recall_results_skips_oversized_memory_and_keeps_later_fit() {
+        let selected = select_memory_recall_results_for_prompt(
+            vec![
+                make_result("oversized", "x".repeat(5000)),
+                make_result("short", "concise plan"),
+            ],
+            64,
+        );
+
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].record.title, "short");
+    }
+
+    #[test]
+    fn render_memory_recall_summary_omits_memory_content() {
+        let mut result = make_result("Output preference", "Prefer concise plans token=raw");
+        result.record.scope = MemoryScope::User;
+        let citations = build_memory_recall_citations(&[result]);
+        let summary = render_memory_recall_summary(&citations, 12, 4096, 42).unwrap();
+
+        assert!(summary.contains("scope=USER"));
+        assert!(summary.contains("terms=concise"));
+        assert!(!summary.contains("Prefer concise plans"));
+        assert!(!summary.contains("raw"));
+    }
+}

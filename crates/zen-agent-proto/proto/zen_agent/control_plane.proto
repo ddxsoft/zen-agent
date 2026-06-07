@@ -1960,6 +1960,19 @@ message GetSessionDiagnosticsReply {
   string latest_thinking_event_summary = 95;
   string latest_provider_usage_summary = 96;
   string latest_provider_cost_summary = 97;
+  string latest_memory_recall_summary = 98;
+  repeated MemoryRecallCitationSnapshot memory_recall_citations = 99;
+}
+
+message MemoryRecallCitationSnapshot {
+  string memory_id = 1;
+  string scope = 2;
+  uint32 score = 3;
+  string reason = 4;
+  repeated string matched_terms = 5;
+  string title = 6;
+  string updated_at = 7;
+  optional string degraded_reason = 8;
 }
 
 message GetTaskDiagnosticsRequest {

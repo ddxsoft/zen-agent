@@ -40,13 +40,14 @@ use zen_agent_domain::{
     CredentialScope, DependencyManagerKind, DependencyPreparationDeclaration,
     DependencyPreparationProposal, DependencyPreparationReviewDecision, ExternalSourceId,
     ExternalSourceKind, ExternalSourceTrustPolicy, ExternalSourceTrustPolicyId,
-    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind, ModelMessage,
-    NormalizedProviderError, ProviderApiFormat, ProviderAuthSource, ProviderModelDescriptor,
-    ProviderProfile, ProviderProfileId, ProviderProfileName, ProviderProfileReadinessState,
-    RuntimeBootstrapEvidence, RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot,
-    RuntimeCacheLifecycleReasonCode, RuntimeCacheManifestStatus, RuntimeCachePruneProposal,
-    RuntimeCacheVerificationState, RuntimeResolutionEvidence, RuntimeSourcePolicy,
-    SecretInjectionMode, SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
+    ExternalSourceTrustReadinessState, ManagedRuntimeConfig, ManagedRuntimeKind,
+    MemoryRecallCitationPayload, ModelMessage, NormalizedProviderError, ProviderApiFormat,
+    ProviderAuthSource, ProviderModelDescriptor, ProviderProfile, ProviderProfileId,
+    ProviderProfileName, ProviderProfileReadinessState, RuntimeBootstrapEvidence,
+    RuntimeCacheCleanupEvidence, RuntimeCacheEntrySnapshot, RuntimeCacheLifecycleReasonCode,
+    RuntimeCacheManifestStatus, RuntimeCachePruneProposal, RuntimeCacheVerificationState,
+    RuntimeResolutionEvidence, RuntimeSourcePolicy, SecretInjectionMode,
+    SourceDiagnosticsVisibility, SourceTransport, ToolPermissionLevel,
 };
 use zen_agent_llm_bridge::{
     config::{provider_status_to_runtime_config, ZenAgentProviderStatusInput},
@@ -163,9 +164,9 @@ use zen_agent_proto::control::{
     ManualResumeFollowUpRequest, McpResourceReadOutcomeSnapshot, McpRuntimeDiagnosticsSnapshot,
     McpServerCheckEvidence, McpServerDiagnosticsSnapshot, McpServerOperatorSnapshot,
     McpToolInvokeOutcomeSnapshot, MemoryEvidenceChunkSnapshot, MemoryEvidenceProvenanceSnapshot,
-    ModelDescriptor, PauseRecurringTriggerReply, PauseRecurringTriggerRequest,
-    PollChannelTransportReply, PollChannelTransportRequest, PreviewScheduleReply,
-    PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
+    MemoryRecallCitationSnapshot, ModelDescriptor, PauseRecurringTriggerReply,
+    PauseRecurringTriggerRequest, PollChannelTransportReply, PollChannelTransportRequest,
+    PreviewScheduleReply, PreviewScheduleRequest, ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot, ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
     ProviderRouteSummary, ProviderStatusSnapshot,
     ReadinessCheckSnapshot as ProtoReadinessCheckSnapshot,
@@ -4132,6 +4133,12 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             latest_context_max_units: snapshot.latest_context_max_units.unwrap_or_default(),
             memory_recall_state: snapshot.memory_recall_state.unwrap_or_default(),
             memory_recall_count: snapshot.memory_recall_count.unwrap_or_default(),
+            latest_memory_recall_summary: snapshot.latest_memory_recall_summary.unwrap_or_default(),
+            memory_recall_citations: snapshot
+                .memory_recall_citations
+                .into_iter()
+                .map(map_memory_recall_citation_snapshot)
+                .collect(),
             memory_write_state: snapshot.memory_write_state.unwrap_or_default(),
             recovery_projection_state: snapshot.recovery_projection_state.unwrap_or_default(),
             latest_compression_summary: snapshot.latest_compression_summary.unwrap_or_default(),
@@ -6167,6 +6174,21 @@ fn map_budget_usage_snapshot(budget: zen_agent_app::BudgetUsageAppSnapshot) -> B
         session_id: budget.session_id,
         consumed_tool_units: budget.consumed_tool_units,
         max_tool_units: budget.max_tool_units,
+    }
+}
+
+fn map_memory_recall_citation_snapshot(
+    citation: MemoryRecallCitationPayload,
+) -> MemoryRecallCitationSnapshot {
+    MemoryRecallCitationSnapshot {
+        memory_id: citation.memory_id,
+        scope: citation.scope,
+        score: citation.score,
+        reason: citation.reason,
+        matched_terms: citation.matched_terms,
+        title: citation.title,
+        updated_at: citation.updated_at,
+        degraded_reason: citation.degraded_reason,
     }
 }
 

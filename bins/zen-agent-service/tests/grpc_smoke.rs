@@ -3268,6 +3268,8 @@ async fn grpc_session_diagnostics_reports_m3_recovery_state() -> Result<()> {
         .into_inner();
 
     assert_eq!(reply.memory_recall_state, "SKIPPED");
+    assert!(reply.latest_memory_recall_summary.is_empty());
+    assert!(reply.memory_recall_citations.is_empty());
     assert!(!reply.latest_context_pressure_state.is_empty());
     assert!(!reply.recovery_projection_state.is_empty());
     assert_eq!(

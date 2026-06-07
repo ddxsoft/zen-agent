@@ -32,29 +32,30 @@ use zen_agent_domain::{
     LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
     LearningIntentRouteTarget, LearningIntentSourceKind, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallQuery, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
-    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
+    MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
+    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
+    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
+    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
+    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
+    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
+    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -151,8 +152,12 @@ use crate::{
         operator::McpOperatorConfigCatalogInput,
         resource_read::{read_mcp_resource, ReadMcpResourceRequest},
     },
+    memory::diagnostics::{
+        build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
+        select_memory_recall_results_for_prompt,
+    },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
-    memory::workflow::retrieval::{apply_memory_prompt_char_budget, CapturedMessagesPort},
+    memory::workflow::retrieval::CapturedMessagesPort,
     memory::workflow::write::{admit_memory_record_write, sanitize_memory_write_text},
     readiness::{
         snapshot::{ReadinessRequest, ReadinessSnapshot},
@@ -1137,6 +1142,8 @@ where
                 pressure_source: trace.pressure_source.clone(),
                 calibration_source: trace.calibration_source.clone(),
                 degraded_reason: trace.degraded_reason.clone(),
+                memory_recall_summary: trace.memory_recall_summary.clone(),
+                memory_recall_citations: trace.memory_recall_citations.clone(),
             })?,
         )
         .await?;
@@ -6477,7 +6484,17 @@ where
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
     ) -> Result<PromptContextSnapshot> {
-        let (memories, memory_recall_state, memory_recall_error, memory_recall_note) = match self
+        const MEMORY_RECALL_LIMIT: usize = 12;
+        const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
+
+        let (
+            memories,
+            memory_recall_state,
+            memory_recall_error,
+            memory_recall_note,
+            memory_recall_summary,
+            memory_recall_citations,
+        ) = match self
             .memory_store
             .recall_memories_for_context(MemoryRecallQuery {
                 workspace_id: session.workspace_id.clone(),
@@ -6488,8 +6505,8 @@ where
                     MemoryScope::Workspace,
                 ],
                 prompt: prompt_text.to_owned(),
-                limit: 12,
-                char_budget: 4096,
+                limit: MEMORY_RECALL_LIMIT,
+                char_budget: MEMORY_RECALL_CHAR_BUDGET,
                 min_score: Some(1),
                 now: OffsetDateTime::now_utc(),
             })
@@ -6500,21 +6517,32 @@ where
                 MemoryRuntimeState::Skipped.as_note_str().to_owned(),
                 None,
                 "no_recall_matches".to_owned(),
+                None,
+                Vec::new(),
             ),
             Ok(results) => {
-                let memories = apply_memory_prompt_char_budget(
-                    results
-                        .into_iter()
-                        .map(|result| result.record)
-                        .collect::<Vec<_>>(),
-                    4096,
+                let selected_results =
+                    select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
+                let rendered_chars = memory_records_rendered_chars(&selected_results);
+                let memory_recall_citations = build_memory_recall_citations(&selected_results);
+                let memory_recall_summary = render_memory_recall_summary(
+                    &memory_recall_citations,
+                    MEMORY_RECALL_LIMIT,
+                    MEMORY_RECALL_CHAR_BUDGET,
+                    rendered_chars,
                 );
+                let memories = selected_results
+                    .into_iter()
+                    .map(|result| result.record)
+                    .collect::<Vec<_>>();
                 if memories.is_empty() {
                     (
                         memories,
                         MemoryRuntimeState::Skipped.as_note_str().to_owned(),
                         None,
                         "no_recall_matches".to_owned(),
+                        None,
+                        Vec::new(),
                     )
                 } else {
                     (
@@ -6522,6 +6550,8 @@ where
                         MemoryRuntimeState::Ok.as_note_str().to_owned(),
                         None,
                         "used_selective".to_owned(),
+                        memory_recall_summary,
+                        memory_recall_citations,
                     )
                 }
             }
@@ -6530,6 +6560,8 @@ where
                 MemoryRuntimeState::Degraded.as_note_str().to_owned(),
                 Some(classify_memory_error_category(&error.to_string())),
                 "fallback_without_memory".to_owned(),
+                None,
+                Vec::new(),
             ),
         };
         let (profile_facts, profile_context_state, profile_context_note) = match self
@@ -6557,6 +6589,10 @@ where
             &memory_recall_note,
             memory_recall_error,
         );
+        if let Some(summary) = memory_recall_summary.as_deref() {
+            recovery_note.push_str(" memory_recall_summary=");
+            recovery_note.push_str(summary);
+        }
         recovery_note.push_str(" profile_context=");
         recovery_note.push_str(&profile_context_state);
         recovery_note.push_str(" profile_facts=");
@@ -6577,6 +6613,8 @@ where
             memory_recall_state,
             memory_recall_error,
             memory_recall_note,
+            memory_recall_summary,
+            memory_recall_citations,
             profile_facts,
             profile_context_state,
             profile_context_note,
@@ -8081,6 +8119,13 @@ where
                 degraded_reason: latest_context
                     .as_ref()
                     .and_then(|payload| payload.degraded_reason.clone()),
+                memory_recall_summary: latest_context
+                    .as_ref()
+                    .and_then(|payload| payload.memory_recall_summary.clone()),
+                memory_recall_citations: latest_context
+                    .as_ref()
+                    .map(|payload| payload.memory_recall_citations.clone())
+                    .unwrap_or_default(),
             })?,
         )
         .await?;
@@ -8367,6 +8412,18 @@ where
                     .or_else(|| parse_note_token(&payload.note, "memory="))
             })
             .and_then(|value| value.parse::<u32>().ok());
+        let latest_memory_recall_summary = latest_context
+            .as_ref()
+            .and_then(|payload| {
+                payload.memory_recall_summary.clone().or_else(|| {
+                    parse_note_token(&payload.note, "memory_recall_summary=").map(str::to_owned)
+                })
+            })
+            .map(|summary| sanitize_diagnostic_note(&summary));
+        let memory_recall_citations = latest_context
+            .as_ref()
+            .map(|payload| sanitize_memory_recall_citations(&payload.memory_recall_citations))
+            .unwrap_or_default();
         let profile_context_state = latest_context
             .as_ref()
             .and_then(|payload| parse_note_token(&payload.note, "profile_context="))
@@ -8584,6 +8641,8 @@ where
                 .and_then(|payload| payload.degraded_reason.clone()),
             memory_recall_state,
             memory_recall_count,
+            latest_memory_recall_summary,
+            memory_recall_citations,
             profile_context_state,
             profile_context_count,
             active_skill_version_count: Some(active_skill_versions.len() as u32),
@@ -12909,6 +12968,31 @@ fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
     } else {
         MemoryFailureCategory::Unknown
     }
+}
+
+fn sanitize_memory_recall_citations(
+    citations: &[MemoryRecallCitationPayload],
+) -> Vec<MemoryRecallCitationPayload> {
+    citations
+        .iter()
+        .map(|citation| MemoryRecallCitationPayload {
+            memory_id: sanitize_diagnostic_note(&citation.memory_id),
+            scope: sanitize_diagnostic_note(&citation.scope),
+            score: citation.score,
+            reason: sanitize_diagnostic_note(&citation.reason),
+            matched_terms: citation
+                .matched_terms
+                .iter()
+                .map(|term| sanitize_diagnostic_note(term))
+                .collect(),
+            title: sanitize_diagnostic_note(&citation.title),
+            updated_at: sanitize_diagnostic_note(&citation.updated_at),
+            degraded_reason: citation
+                .degraded_reason
+                .as_ref()
+                .map(|reason| sanitize_diagnostic_note(reason)),
+        })
+        .collect()
 }
 
 fn normalize_provider_error(error: &anyhow::Error) -> zen_agent_domain::NormalizedProviderError {

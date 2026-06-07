@@ -256,6 +256,38 @@ async fn submit_prompt_with_unmatched_cross_scope_memory_skips_memory_without_bl
 }
 
 #[tokio::test]
+async fn memory_recall_diagnostics_explain_selected_memory_without_raw_content() -> Result<()> {
+    let service = zen_agent_app::build_memory_aware_test_service().await?;
+    let started = service.start_session().await?;
+    service
+        .remember_user_memory(
+            "Output preference".to_owned(),
+            "Prefer concise implementation plans token=raw-token".to_owned(),
+        )
+        .await?;
+
+    service
+        .submit_prompt(
+            started.session_id.clone(),
+            "Please use concise implementation plans.".to_owned(),
+        )
+        .await?;
+    let diagnostics = service.inspect_session(started.session_id, 0, 32).await?;
+
+    let summary = diagnostics
+        .latest_memory_recall_summary
+        .as_deref()
+        .expect("memory recall summary");
+    assert!(summary.contains("scope=USER"));
+    assert!(summary.contains("reason="));
+    assert!(summary.contains("score="));
+    assert!(summary.contains("terms=concise"));
+    assert!(!summary.contains("Prefer concise implementation plans"));
+    assert!(!summary.contains("raw-token"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn memory_recall_failure_does_not_block_current_turn() -> Result<()> {
     let service = zen_agent_app::build_memory_recall_failing_test_service().await?;
     let started = service.start_session().await?;

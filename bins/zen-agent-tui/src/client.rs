@@ -58,6 +58,7 @@ use zen_agent_proto::control::{
     McpToolInvokeOutcomeSnapshot as ProtoMcpToolInvokeOutcomeSnapshot,
     MemoryEvidenceChunkSnapshot as ProtoMemoryEvidenceChunkSnapshot,
     MemoryEvidenceProvenanceSnapshot as ProtoMemoryEvidenceProvenanceSnapshot,
+    MemoryRecallCitationSnapshot as ProtoMemoryRecallCitationSnapshot,
     ProfileFactSnapshot as ProtoProfileFactSnapshot,
     ProviderCheckEvidenceSnapshot as ProtoProviderCheckEvidenceSnapshot,
     ProviderProfileSnapshot as ProtoProviderProfileSnapshot,
@@ -538,6 +539,8 @@ pub struct SessionDiagnosticsSnapshot {
     pub latest_context_max_units: Option<u32>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
+    pub latest_memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
@@ -603,6 +606,18 @@ pub struct SessionDiagnosticsSnapshot {
     pub learning_degraded_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRecallCitationSnapshot {
+    pub memory_id: String,
+    pub scope: String,
+    pub score: u32,
+    pub reason: String,
+    pub matched_terms: Vec<String>,
+    pub title: String,
+    pub updated_at: String,
+    pub degraded_reason: Option<String>,
+}
+
 impl SessionDiagnosticsSnapshot {
     pub fn empty_for_test() -> Self {
         Self {
@@ -633,6 +648,8 @@ impl SessionDiagnosticsSnapshot {
             latest_context_max_units: None,
             memory_recall_state: None,
             memory_recall_count: None,
+            latest_memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
             memory_write_state: None,
             recovery_projection_state: None,
             latest_compression_summary: None,
@@ -1475,6 +1492,8 @@ pub struct ChatWorkflowSnapshot {
     pub latest_context_max_units: Option<u32>,
     pub memory_recall_state: Option<String>,
     pub memory_recall_count: Option<u32>,
+    pub latest_memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationSnapshot>,
     pub memory_write_state: Option<String>,
     pub recovery_projection_state: Option<String>,
     pub latest_compression_summary: Option<String>,
@@ -2007,6 +2026,12 @@ pub async fn fetch_session_diagnostics(
         latest_context_max_units: non_zero(reply.latest_context_max_units),
         memory_recall_state: non_empty(reply.memory_recall_state),
         memory_recall_count: non_zero(reply.memory_recall_count),
+        latest_memory_recall_summary: non_empty(reply.latest_memory_recall_summary),
+        memory_recall_citations: reply
+            .memory_recall_citations
+            .into_iter()
+            .map(map_memory_recall_citation_snapshot)
+            .collect(),
         memory_write_state: non_empty(reply.memory_write_state),
         recovery_projection_state: non_empty(reply.recovery_projection_state),
         latest_compression_summary: non_empty(reply.latest_compression_summary),
@@ -2479,6 +2504,8 @@ pub async fn fetch_chat_workflow_snapshot(
         latest_context_max_units: diagnostics.latest_context_max_units,
         memory_recall_state: diagnostics.memory_recall_state,
         memory_recall_count: diagnostics.memory_recall_count,
+        latest_memory_recall_summary: diagnostics.latest_memory_recall_summary,
+        memory_recall_citations: diagnostics.memory_recall_citations,
         memory_write_state: diagnostics.memory_write_state,
         recovery_projection_state: diagnostics.recovery_projection_state,
         latest_compression_summary: diagnostics.latest_compression_summary,
@@ -3639,6 +3666,21 @@ fn map_memory_evidence_provenance_snapshot(
         source_session_id: provenance.source_session_id,
         source_task_id: provenance.source_task_id,
         source_goal_id: provenance.source_goal_id,
+    }
+}
+
+fn map_memory_recall_citation_snapshot(
+    citation: ProtoMemoryRecallCitationSnapshot,
+) -> MemoryRecallCitationSnapshot {
+    MemoryRecallCitationSnapshot {
+        memory_id: citation.memory_id,
+        scope: citation.scope,
+        score: citation.score,
+        reason: citation.reason,
+        matched_terms: citation.matched_terms,
+        title: citation.title,
+        updated_at: citation.updated_at,
+        degraded_reason: citation.degraded_reason,
     }
 }
 
