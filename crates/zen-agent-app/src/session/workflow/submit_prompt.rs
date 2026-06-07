@@ -7,9 +7,12 @@ use zen_agent_domain::{
 
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
-    memory::workflow::retrieval::{render_memory_context, render_memory_evidence_summary},
-    session::workflow::skill_context::{
-        render_available_skill_index, render_skill_context, SkillIndexEntry,
+    session::workflow::{
+        prompt_sections::{
+            build_prompt_source_sections, compose_prompt_sections, render_self_improvement_policy,
+            PromptSourceSectionBuildInput,
+        },
+        skill_context::SkillIndexEntry,
     },
 };
 
@@ -72,39 +75,6 @@ pub struct RecoveryPromptInputs<'a> {
     pub memory_count: usize,
     pub skill_block_count: usize,
     pub replay_event_count: usize,
-}
-
-pub fn render_channel_prompt_evidence(evidence: Option<&ChannelPromptEvidenceSnapshot>) -> String {
-    let Some(evidence) = evidence else {
-        return String::new();
-    };
-
-    let mut lines = vec![
-        "CHANNEL SOURCE EVIDENCE".to_owned(),
-        format!(
-            "- adapter={} kind={} risk={}",
-            evidence.adapter_id, evidence.channel_kind, evidence.risk_class
-        ),
-        format!(
-            "- message={} thread={} user={}",
-            evidence.external_message_id, evidence.external_thread_id, evidence.external_user_id
-        ),
-        format!(
-            "- binding_state={} identity_binding={} thread_binding={}",
-            evidence.binding_state,
-            evidence.identity_binding_id.as_deref().unwrap_or(""),
-            evidence.thread_binding_id.as_deref().unwrap_or("")
-        ),
-        format!(
-            "- ingress_diagnostic={} source_ingress_event={}",
-            evidence.ingress_diagnostic_id.as_deref().unwrap_or(""),
-            evidence.source_ingress_event_id.as_deref().unwrap_or("")
-        ),
-    ];
-    if let Some(reason) = evidence.attachment_skipped_reason.as_deref() {
-        lines.push(format!("- attachment_skipped={reason}"));
-    }
-    format!("\n\n{}", lines.join("\n"))
 }
 
 #[allow(dead_code)]
@@ -332,13 +302,17 @@ pub fn assemble_replay_messages_with_trace(
     replay_event_count: usize,
     recovery_note: String,
 ) -> Result<(Vec<ModelMessage>, PromptAssemblyTrace)> {
-    let mut system = format!("You are zen-agent operating in workspace `{workspace_id}`.");
-    system.push_str(&render_memory_context(memories));
-    system.push_str(&render_profile_context(profile_facts));
-    system.push_str(&render_skill_context(skill_blocks));
-    system.push_str(&render_available_skill_index(skill_index));
-    system.push_str(&render_channel_prompt_evidence(channel_evidence));
-    system.push_str(&render_memory_evidence_summary(memory_evidence_chunks));
+    let mut system = compose_prompt_sections(build_prompt_source_sections(
+        PromptSourceSectionBuildInput {
+            workspace_id,
+            memories,
+            memory_evidence_chunks,
+            profile_facts,
+            skill_blocks,
+            skill_index,
+            channel_evidence,
+        },
+    ));
     if let Some(block) = compression_context.compressed_context {
         system.push_str("\n\n");
         system.push_str(block);
@@ -461,27 +435,6 @@ fn render_checkpoint_context(context: CompressionPromptContext<'_>) -> String {
     format!("\n\n{}", bounded_prompt_block(rendered, 2 * 1024))
 }
 
-fn render_profile_context(profile_facts: &[ProfileFact]) -> String {
-    if profile_facts.is_empty() {
-        return String::new();
-    }
-
-    let lines = profile_facts
-        .iter()
-        .map(|fact| {
-            format!(
-                "- [{}:{} confidence={}] {}",
-                fact.kind.as_str(),
-                fact.profile_key,
-                fact.confidence,
-                fact.value
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("\n\nACTIVE PROFILE FACTS\n{lines}")
-}
-
 fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
     if block.len() <= max_bytes {
         return block;
@@ -492,17 +445,6 @@ fn bounded_prompt_block(block: String, max_bytes: usize) -> String {
         end -= 1;
     }
     block[..end].to_owned()
-}
-
-fn render_self_improvement_policy() -> String {
-    "\n\nSELF-IMPROVEMENT POLICY\n\
-     - You may propose learning intents when durable user preferences, project constraints, reusable workflows, approval patterns, or stable task conclusions appear.\n\
-     - Allowed intent kinds: MEMORY_NOTE, PROFILE_FACT_UPDATE, SKILL_CANDIDATE, GOAL_LEARNING_SUMMARY, SCHEDULE_LEARNING_FEEDBACK, MEMORY_EVIDENCE_CHUNK.\n\
-     - A learning intent must include proposed content, confidence 0-100, risk label LOW/MEDIUM/HIGH, and source rationale.\n\
-     - Do not write profile facts, skills, schedules, files, or databases directly.\n\
-     - Do not activate skills, create recurring schedules, execute tools, send channel messages, or bypass operator review.\n\
-     - High-risk, low-confidence, prompt-guard-review, or weak-evidence intents require review.\n"
-        .to_owned()
 }
 
 fn render_recovery_inputs(inputs: &RecoveryPromptInputs<'_>) -> String {

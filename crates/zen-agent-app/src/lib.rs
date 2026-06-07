@@ -201,11 +201,13 @@ pub use session::workflow::compression::{
     checkpoint_record_from_reactive_retry_decision as checkpoint_record_from_reactive_retry_decision_for_test,
     CompressionWorkflowDecision, ReactiveRetryCompactionDecision,
 };
+pub use session::workflow::prompt_sections::{
+    compose_prompt_sections_for_test, compose_prompt_source_sections_for_test,
+    render_channel_prompt_evidence,
+};
 pub use session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext};
-pub use session::workflow::prompt_sections::compose_prompt_sections_for_test;
 pub use session::workflow::submit_prompt::{
-    assemble_turn_messages_with_compression_context_for_test, render_channel_prompt_evidence,
-    CompressionPromptContext,
+    assemble_turn_messages_with_compression_context_for_test, CompressionPromptContext,
 };
 pub use session_runtime::{
     ProviderCostEstimate, ProviderCostEstimateRequest, SessionRuntimeAppService,

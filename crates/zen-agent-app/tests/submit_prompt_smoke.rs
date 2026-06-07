@@ -18,13 +18,43 @@ fn prompt_sections_render_in_stable_contract_order() {
         ("profile", "ACTIVE PROFILE FACTS"),
     ]);
 
-    let workspace = rendered
-        .find("workspace `workspace-1`")
-        .expect("workspace");
+    let workspace = rendered.find("workspace `workspace-1`").expect("workspace");
     let memory = rendered.find("Known memory blocks:").expect("memory");
     let profile = rendered.find("ACTIVE PROFILE FACTS").expect("profile");
     let recovery = rendered.find("RECOVERY INPUTS").expect("recovery");
     assert!(workspace < memory && memory < profile && profile < recovery);
+}
+
+#[test]
+fn prompt_source_sections_render_in_stable_contract_order() {
+    let rendered = zen_agent_app::compose_prompt_source_sections_for_test(
+        "You are zen-agent operating in workspace `workspace-1`.",
+        "\n\nKnown memory blocks:\n- USER MEMORY | preference: concise",
+        "\n\nACTIVE PROFILE FACTS\n- preference",
+        "\n\nLoaded skill blocks:\n- skill.safe-execution",
+        "\n\nAVAILABLE SKILL INDEX\n- skill.safe-execution",
+        "\n\nCHANNEL SOURCE EVIDENCE\n- adapter=email.default",
+        "\n\nMEMORY EVIDENCE SUMMARY\n- source=SESSION",
+    );
+
+    let expected = [
+        "workspace `workspace-1`",
+        "Known memory blocks:",
+        "ACTIVE PROFILE FACTS",
+        "Loaded skill blocks:",
+        "AVAILABLE SKILL INDEX",
+        "CHANNEL SOURCE EVIDENCE",
+        "MEMORY EVIDENCE SUMMARY",
+    ];
+    let positions = expected
+        .iter()
+        .map(|needle| {
+            rendered
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing {needle}"))
+        })
+        .collect::<Vec<_>>();
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
 async fn assert_submit_prompt_streaming_turn_loop() -> Result<()> {
