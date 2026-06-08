@@ -11343,17 +11343,56 @@ where
         mut task_events: Vec<TaskEventRecord>,
         tool_prompt: ParsedToolPrompt,
     ) -> Result<SubmitPromptResult> {
-        match self
-            .execute_registered_tool_request(
-                session.clone(),
-                executing_task,
-                &mut task_events,
-                tool_prompt,
+        let fallback_session = session.clone();
+        let fallback_task = executing_task.clone();
+        let fallback_tool_prompt = tool_prompt.clone();
+        let outcome = self
+            .runtime_architecture
+            .execute_tool_call(ExecuteToolCallInput {
+                session: session.clone(),
+                task: executing_task,
+                tool_call: ModelToolCall {
+                    tool_call_id: Uuid::new_v4().to_string(),
+                    tool_name: tool_prompt.requested_tool_name,
+                    arguments_json: tool_prompt.input_json,
+                },
                 sequence_start,
-                "tool_prompt",
-            )
-            .await?
-        {
+            })
+            .await;
+        let outcome = match outcome {
+            Ok(outcome) => {
+                match &outcome {
+                    RegisteredToolCallAppOutcome::Executed(executed) => {
+                        task_events = self
+                            .task_event_store
+                            .list_task_events(&executed.task.task_id)
+                            .await?;
+                    }
+                    RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                        let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
+                        task_events = self.task_event_store.list_task_events(&task_id).await?;
+                    }
+                }
+                outcome
+            }
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("approval-required tool execution is migrated") =>
+            {
+                self.execute_registered_tool_request(
+                    fallback_session,
+                    fallback_task,
+                    &mut task_events,
+                    fallback_tool_prompt,
+                    sequence_start,
+                    "tool_prompt",
+                )
+                .await?
+            }
+            Err(error) => return Err(error),
+        };
+        match outcome {
             RegisteredToolCallAppOutcome::WaitingApproval(approval) => Ok(SubmitPromptResult {
                 session_id: session.session_id.0.to_string(),
                 lifecycle_state: session.lifecycle_state.as_str().to_owned(),
