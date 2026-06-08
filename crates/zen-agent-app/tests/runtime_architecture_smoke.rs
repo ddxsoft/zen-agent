@@ -157,9 +157,9 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         snapshot.dependency_counts,
         vec![
             ("session".to_owned(), 3),
-            ("turn".to_owned(), 4),
+            ("turn".to_owned(), 8),
             ("task".to_owned(), 4),
-            ("tool".to_owned(), 7),
+            ("tool".to_owned(), 11),
             ("memory".to_owned(), 2),
             ("learning".to_owned(), 5),
             ("channel".to_owned(), 2),
@@ -168,6 +168,19 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         ]
     );
     Ok(())
+}
+
+#[test]
+fn runtime_services_store_shareable_arc_handles() {
+    let source = app_source("app/composition.rs");
+    for handle in [
+        "pub session: Arc<SessionService>",
+        "pub turn: Arc<TurnService>",
+        "pub task: Arc<TaskService>",
+        "pub tool: Arc<ToolService>",
+    ] {
+        assert!(source.contains(handle), "missing shared handle: {handle}");
+    }
 }
 use std::{fs, path::PathBuf};
 

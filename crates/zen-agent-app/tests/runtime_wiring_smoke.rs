@@ -78,10 +78,13 @@ async fn compatibility_builders_are_mirrored_into_runtime_options() -> Result<()
             .replace('\\', "/")
     );
     let store = zen_agent_adapters::SqliteRuntimeStateStore::connect(&database_url).await?;
-    let service = zen_agent_app::build_sqlite_backed_app_service()
-        .await?
-        .with_hook_registry(Arc::new(store));
+    let service = zen_agent_app::build_sqlite_backed_app_service().await?;
+    let before = service.runtime_architecture_snapshot_for_test();
+    let service = service.with_hook_registry(Arc::new(store));
+    let after = service.runtime_architecture_snapshot_for_test();
 
     assert!(service.runtime_options_for_test().hook_registry_configured);
+    assert_eq!(before.dependency_identity, after.dependency_identity);
+    assert_ne!(before.topology_identity, after.topology_identity);
     Ok(())
 }

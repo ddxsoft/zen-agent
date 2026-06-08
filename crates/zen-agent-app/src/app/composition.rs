@@ -19,7 +19,7 @@ use zen_agent_ports::{
 use crate::{
     app::{
         coordinator::RuntimeCoordinator,
-        core_types::{ProviderCostEstimate, ProviderCostEstimateRequest},
+        core_types::ProviderCostEstimator,
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{ChannelService, ChannelServiceDeps},
@@ -37,9 +37,6 @@ use crate::{
     },
     mcp::operator::McpOperatorConfigCatalogInput,
 };
-
-pub(crate) type ProviderCostEstimator =
-    Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
@@ -126,18 +123,18 @@ pub(crate) struct RuntimeDependencyHandles {
 
 #[derive(Clone)]
 pub(crate) struct RuntimeServices {
-    pub session: SessionService,
-    pub turn: TurnService,
-    pub task: TaskService,
-    pub tool: ToolService,
-    pub memory: MemoryService,
-    pub learning: LearningService,
-    pub channel: ChannelService,
-    pub stewardship: StewardshipService,
-    pub autonomy: AutonomyService,
-    pub extensions: ExtensionService,
-    pub readiness: ReadinessService,
-    pub diagnostics: DiagnosticsService,
+    pub session: Arc<SessionService>,
+    pub turn: Arc<TurnService>,
+    pub task: Arc<TaskService>,
+    pub tool: Arc<ToolService>,
+    pub memory: Arc<MemoryService>,
+    pub learning: Arc<LearningService>,
+    pub channel: Arc<ChannelService>,
+    pub stewardship: Arc<StewardshipService>,
+    pub autonomy: Arc<AutonomyService>,
+    pub extensions: Arc<ExtensionService>,
+    pub readiness: Arc<ReadinessService>,
+    pub diagnostics: Arc<DiagnosticsService>,
 }
 
 impl RuntimeServices {
@@ -147,69 +144,90 @@ impl RuntimeServices {
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
     ) -> Self {
+        let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
+            memories: handles.memories.clone(),
+            evidence: handles.memory_evidence.clone(),
+        }));
+        let learning = Arc::new(LearningService::new(LearningServiceDeps {
+            experiences: handles.experiences.clone(),
+            learning_intents: handles.learning_intents.clone(),
+            profiles: handles.profiles.clone(),
+            skill_candidates: handles.skill_candidates.clone(),
+            skill_registry: handles.skill_registry.clone(),
+        }));
+        let channel = Arc::new(ChannelService::new(ChannelServiceDeps {
+            gateway_bindings: handles.gateway_bindings.clone(),
+            channels: handles.channels.clone(),
+        }));
+        let stewardship = Arc::new(StewardshipService::new(StewardshipServiceDeps {
+            stewardship: handles.stewardship.clone(),
+        }));
+        let autonomy = Arc::new(AutonomyService::new(AutonomyServiceDeps {
+            autonomy: handles.autonomy.clone(),
+        }));
+        let extensions = Arc::new(ExtensionService::new(ExtensionServiceDeps {
+            catalog: handles.extensions.clone(),
+            package_state: handles.skill_package_state.clone(),
+            mcp_client: options.mcp_client.clone(),
+            mcp_operator_store: options.mcp_operator_store.clone(),
+            remote_registry_catalog: options.remote_registry_catalog.clone(),
+            remote_registry_evidence: options.remote_registry_evidence_store.clone(),
+            remote_registry_review: options.remote_registry_review_store.clone(),
+        }));
+        let readiness = Arc::new(ReadinessService::new(ReadinessServiceDeps {
+            options: options.clone(),
+            workspace_root: workspace_root.clone(),
+            session_tool_budget_limit: session_tool_budget_limit.clone(),
+        }));
+        let diagnostics = Arc::new(DiagnosticsService::new(DiagnosticsServiceDeps));
+        let session = Arc::new(SessionService::new(SessionServiceDeps {
+            sessions: handles.sessions.clone(),
+            runtime_events: handles.runtime_events.clone(),
+            context_projections: handles.context_projections.clone(),
+        }));
+        let task = Arc::new(TaskService::new(TaskServiceDeps {
+            tasks: handles.tasks.clone(),
+            task_events: handles.task_events.clone(),
+            approvals: handles.approvals.clone(),
+            background_jobs: handles.background_jobs.clone(),
+        }));
+        let tool = Arc::new(ToolService::new(ToolServiceDeps {
+            registry: handles.tool_registry.clone(),
+            executor: handles.tool_executor.clone(),
+            tool_calls: handles.tool_calls.clone(),
+            policy: handles.policy.clone(),
+            sandbox_profiles: handles.sandbox_profiles.clone(),
+            budget: handles.budget.clone(),
+            output_compactor: handles.tool_output_compactor.clone(),
+            workspace_root,
+            local_approval_profile_id: "local".to_owned(),
+            session_tool_budget_limit,
+            observers: None,
+        }));
+        let turn = Arc::new(TurnService::new(TurnServiceDeps {
+            chat_model: handles.chat_model.clone(),
+            prompt_guard: handles.prompt_guard.clone(),
+            context_projections: handles.context_projections.clone(),
+            runtime_events: handles.runtime_events.clone(),
+            provider_cost_estimator: options.provider_cost_estimator.clone(),
+            llm_compaction_policy: options.llm_compaction_policy.clone(),
+            llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
+            observers: None,
+        }));
+
         Self {
-            session: SessionService::new(SessionServiceDeps {
-                sessions: handles.sessions.clone(),
-                runtime_events: handles.runtime_events.clone(),
-                context_projections: handles.context_projections.clone(),
-            }),
-            turn: TurnService::new(TurnServiceDeps {
-                chat_model: handles.chat_model.clone(),
-                prompt_guard: handles.prompt_guard.clone(),
-                context_projections: handles.context_projections.clone(),
-                runtime_events: handles.runtime_events.clone(),
-            }),
-            task: TaskService::new(TaskServiceDeps {
-                tasks: handles.tasks.clone(),
-                task_events: handles.task_events.clone(),
-                approvals: handles.approvals.clone(),
-                background_jobs: handles.background_jobs.clone(),
-            }),
-            tool: ToolService::new(ToolServiceDeps {
-                registry: handles.tool_registry.clone(),
-                executor: handles.tool_executor.clone(),
-                tool_calls: handles.tool_calls.clone(),
-                policy: handles.policy.clone(),
-                sandbox_profiles: handles.sandbox_profiles.clone(),
-                budget: handles.budget.clone(),
-                output_compactor: handles.tool_output_compactor.clone(),
-            }),
-            memory: MemoryService::new(MemoryServiceDeps {
-                memories: handles.memories.clone(),
-                evidence: handles.memory_evidence.clone(),
-            }),
-            learning: LearningService::new(LearningServiceDeps {
-                experiences: handles.experiences.clone(),
-                learning_intents: handles.learning_intents.clone(),
-                profiles: handles.profiles.clone(),
-                skill_candidates: handles.skill_candidates.clone(),
-                skill_registry: handles.skill_registry.clone(),
-            }),
-            channel: ChannelService::new(ChannelServiceDeps {
-                gateway_bindings: handles.gateway_bindings.clone(),
-                channels: handles.channels.clone(),
-            }),
-            stewardship: StewardshipService::new(StewardshipServiceDeps {
-                stewardship: handles.stewardship.clone(),
-            }),
-            autonomy: AutonomyService::new(AutonomyServiceDeps {
-                autonomy: handles.autonomy.clone(),
-            }),
-            extensions: ExtensionService::new(ExtensionServiceDeps {
-                catalog: handles.extensions.clone(),
-                package_state: handles.skill_package_state.clone(),
-                mcp_client: options.mcp_client.clone(),
-                mcp_operator_store: options.mcp_operator_store.clone(),
-                remote_registry_catalog: options.remote_registry_catalog.clone(),
-                remote_registry_evidence: options.remote_registry_evidence_store.clone(),
-                remote_registry_review: options.remote_registry_review_store.clone(),
-            }),
-            readiness: ReadinessService::new(ReadinessServiceDeps {
-                options: options.clone(),
-                workspace_root,
-                session_tool_budget_limit,
-            }),
-            diagnostics: DiagnosticsService::new(DiagnosticsServiceDeps),
+            session,
+            turn,
+            task,
+            tool,
+            memory,
+            learning,
+            channel,
+            stewardship,
+            autonomy,
+            extensions,
+            readiness,
+            diagnostics,
         }
     }
 
@@ -268,6 +286,7 @@ pub struct RuntimeArchitectureSnapshot {
     pub service_names: Vec<String>,
     pub dependency_counts: Vec<(String, usize)>,
     pub dependency_identity: String,
+    pub topology_identity: String,
     pub coordinator_initialized: bool,
     pub business_command_count: usize,
 }
@@ -275,6 +294,7 @@ pub struct RuntimeArchitectureSnapshot {
 #[derive(Clone)]
 pub(crate) struct RuntimeArchitecture {
     composition_id: Uuid,
+    topology_id: Uuid,
     handles: RuntimeDependencyHandles,
     services: Arc<RuntimeServices>,
     coordinator: RuntimeCoordinator,
@@ -299,6 +319,7 @@ impl RuntimeArchitecture {
         let coordinator = RuntimeCoordinator::new(services.clone());
         Self {
             composition_id: Uuid::new_v4(),
+            topology_id: Uuid::new_v4(),
             handles,
             services,
             coordinator,
@@ -328,6 +349,7 @@ impl RuntimeArchitecture {
                 .collect(),
             dependency_counts: self.services.dependency_counts(),
             dependency_identity: self.composition_id.to_string(),
+            topology_identity: self.topology_id.to_string(),
             coordinator_initialized: true,
             business_command_count: self.coordinator.business_command_count(),
         }
@@ -343,6 +365,7 @@ impl RuntimeArchitecture {
         self.coordinator = RuntimeCoordinator::new(services.clone());
         self.services = services;
         self.options = options;
+        self.topology_id = Uuid::new_v4();
     }
 
     pub(crate) fn update_options(&mut self, update: impl FnOnce(&mut RuntimeOptions)) {

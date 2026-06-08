@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
+use zen_agent_domain::{LlmCompactionBreakerPolicy, LlmCompactionPolicy};
 use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, PromptGuardPort, RuntimeEventStorePort,
 };
+
+use crate::app::{contracts::CoreRuntimeObservers, core_types::ProviderCostEstimator};
 
 #[derive(Clone)]
 pub(crate) struct TurnServiceDeps {
@@ -10,6 +13,10 @@ pub(crate) struct TurnServiceDeps {
     pub prompt_guard: Arc<dyn PromptGuardPort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    pub provider_cost_estimator: Option<ProviderCostEstimator>,
+    pub llm_compaction_policy: LlmCompactionPolicy,
+    pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
+    pub observers: Option<Arc<dyn CoreRuntimeObservers>>,
 }
 
 #[derive(Clone)]
@@ -32,7 +39,11 @@ impl TurnService {
             &self.deps.prompt_guard,
             &self.deps.context_projections,
             &self.deps.runtime_events,
+            &self.deps.provider_cost_estimator,
+            &self.deps.llm_compaction_policy,
+            &self.deps.llm_compaction_breaker_policy,
+            &self.deps.observers,
         );
-        4
+        8
     }
 }

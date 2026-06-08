@@ -1,11 +1,16 @@
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryRecord, ModelMessage, ModelToolCall, ProfileFact, SessionRecord,
     SkillContextBlock, TaskLifecycleState, TaskRecord,
 };
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
+
+pub(crate) type ProviderCostEstimator =
+    Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderCostEstimateRequest {

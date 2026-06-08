@@ -1,9 +1,12 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
+use zen_agent_domain::PersonalBudgetLimit;
 use zen_agent_ports::{
     BudgetLedgerPort, PolicyEvaluatorPort, SandboxProfileCatalogPort, ToolCallStorePort,
     ToolExecutorPort, ToolOutputCompactorPort, ToolRegistryPort,
 };
+
+use crate::app::contracts::CoreRuntimeObservers;
 
 #[derive(Clone)]
 pub(crate) struct ToolServiceDeps {
@@ -14,6 +17,10 @@ pub(crate) struct ToolServiceDeps {
     pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
     pub budget: Arc<dyn BudgetLedgerPort>,
     pub output_compactor: Arc<dyn ToolOutputCompactorPort>,
+    pub workspace_root: PathBuf,
+    pub local_approval_profile_id: String,
+    pub session_tool_budget_limit: PersonalBudgetLimit,
+    pub observers: Option<Arc<dyn CoreRuntimeObservers>>,
 }
 
 #[derive(Clone)]
@@ -39,7 +46,11 @@ impl ToolService {
             &self.deps.sandbox_profiles,
             &self.deps.budget,
             &self.deps.output_compactor,
+            &self.deps.workspace_root,
+            &self.deps.local_approval_profile_id,
+            &self.deps.session_tool_budget_limit,
+            &self.deps.observers,
         );
-        7
+        11
     }
 }
