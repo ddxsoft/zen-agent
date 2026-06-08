@@ -4,6 +4,7 @@ pub(crate) mod diagnostics;
 pub(crate) mod extensions;
 pub(crate) mod learning;
 pub(crate) mod memory;
+pub(crate) mod prompt_context;
 pub(crate) mod readiness;
 pub(crate) mod session;
 pub(crate) mod stewardship;

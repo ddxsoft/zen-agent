@@ -10,6 +10,7 @@ async fn runtime_architecture_registers_all_v0825_services() -> anyhow::Result<(
             "task",
             "tool",
             "memory",
+            "prompt_context",
             "learning",
             "channel",
             "stewardship",
@@ -40,6 +41,7 @@ fn new_runtime_services_do_not_depend_on_legacy_runtime_or_full_container() {
         "app/services/task.rs",
         "app/services/tool.rs",
         "app/services/memory.rs",
+        "app/services/prompt_context.rs",
         "app/services/learning.rs",
         "app/services/channel.rs",
         "app/services/stewardship.rs",
@@ -141,6 +143,29 @@ fn turn_service_has_bounded_prompt_context_sources_dependency() {
     assert!(
         composition.contains("context_sources: Some("),
         "RuntimeServices must wire a prompt context source provider into TurnService"
+    );
+}
+
+#[test]
+fn prompt_context_service_owns_read_only_profile_memory_sources() {
+    let source = app_source("app/services/prompt_context.rs");
+    for source_port in [
+        "MemoryStorePort",
+        "MemoryEvidenceStorePort",
+        "ProfileFactStorePort",
+    ] {
+        assert!(
+            source.contains(source_port),
+            "PromptContextService must own read-only source port: {source_port}"
+        );
+    }
+    assert!(
+        source.contains("list_active_profile_facts_for_context"),
+        "PromptContextService must load active profile facts for prompt context"
+    );
+    assert!(
+        source.contains("impl PromptContextSources for PromptContextService"),
+        "PromptContextService must implement the object-safe prompt context contract"
     );
 }
 
@@ -483,6 +508,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
             ("memory".to_owned(), 2),
+            ("prompt_context".to_owned(), 3),
             ("learning".to_owned(), 5),
             ("channel".to_owned(), 2),
             ("stewardship".to_owned(), 1),

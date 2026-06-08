@@ -31,6 +31,7 @@ use crate::{
             extensions::{ExtensionService, ExtensionServiceDeps},
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
+            prompt_context::{PromptContextService, PromptContextServiceDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
             session::{SessionService, SessionServiceDeps},
             stewardship::{StewardshipService, StewardshipServiceDeps},
@@ -143,6 +144,7 @@ pub(crate) struct RuntimeServices {
     pub task: Arc<TaskService>,
     pub tool: Arc<ToolService>,
     pub memory: Arc<MemoryService>,
+    pub prompt_context: Arc<PromptContextService>,
     pub learning: Arc<LearningService>,
     pub channel: Arc<ChannelService>,
     pub stewardship: Arc<StewardshipService>,
@@ -162,6 +164,11 @@ impl RuntimeServices {
         let memory = Arc::new(MemoryService::new(MemoryServiceDeps {
             memories: handles.memories.clone(),
             evidence: handles.memory_evidence.clone(),
+        }));
+        let prompt_context = Arc::new(PromptContextService::new(PromptContextServiceDeps {
+            memories: handles.memories.clone(),
+            evidence: handles.memory_evidence.clone(),
+            profiles: handles.profiles.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),
@@ -230,7 +237,7 @@ impl RuntimeServices {
             prompt_guard: handles.prompt_guard.clone(),
             context_projections: handles.context_projections.clone(),
             runtime_events: handles.runtime_events.clone(),
-            context_sources: Some(memory.clone()),
+            context_sources: Some(prompt_context.clone()),
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
             llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
@@ -243,6 +250,7 @@ impl RuntimeServices {
             task,
             tool,
             memory,
+            prompt_context,
             learning,
             channel,
             stewardship,
@@ -265,6 +273,7 @@ impl RuntimeServices {
             self.task.service_name(),
             self.tool.service_name(),
             self.memory.service_name(),
+            self.prompt_context.service_name(),
             self.learning.service_name(),
             self.channel.service_name(),
             self.stewardship.service_name(),
@@ -282,6 +291,10 @@ impl RuntimeServices {
             ("task".to_owned(), self.task.dependency_count()),
             ("tool".to_owned(), self.tool.dependency_count()),
             ("memory".to_owned(), self.memory.dependency_count()),
+            (
+                "prompt_context".to_owned(),
+                self.prompt_context.dependency_count(),
+            ),
             ("learning".to_owned(), self.learning.dependency_count()),
             ("channel".to_owned(), self.channel.dependency_count()),
             (
