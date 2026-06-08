@@ -157,14 +157,16 @@ where
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
-        self.runtime.list_task_tool_calls(task_id).await
+        self.architecture.list_task_tool_calls(task_id).await
     }
 
     pub async fn get_background_job(
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        self.architecture.get_background_job(background_job_id).await
+        self.architecture
+            .get_background_job(background_job_id)
+            .await
     }
 
     pub async fn list_task_background_jobs(

@@ -7,7 +7,7 @@ use uuid::Uuid;
 use zen_agent_domain::{
     BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ModelMessage, PersonalBudgetLimit,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
-    SandboxProfileSelectedPayload, TaskLifecycleState, TaskStateChangedPayload,
+    SandboxProfileSelectedPayload, TaskId, TaskLifecycleState, TaskStateChangedPayload,
     ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
     ToolCallRequestedPayload, ToolCallStartedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
@@ -26,15 +26,18 @@ use crate::{
             RegisteredToolExecutionOutcome, TaskTransitionInput, ToolCallExecutionOutcome,
         },
     },
-    task::workflow::{
-        tool_calls::{
-            tool_execution_failure_message, tool_failed_output_json,
-            tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
-            ParsedToolPrompt,
-        },
-        visible_tools::{
-            resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-            VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
+    task::{
+        snapshot::ToolCallSnapshot,
+        workflow::{
+            tool_calls::{
+                build_tool_call_snapshot, tool_execution_failure_message, tool_failed_output_json,
+                tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
+                ParsedToolPrompt,
+            },
+            visible_tools::{
+                resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
+                VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
+            },
         },
     },
 };
@@ -130,6 +133,21 @@ impl ToolService {
 
     pub(crate) async fn list_registry_conflicts(&self) -> Result<Vec<ToolRegistryConflict>> {
         self.deps.registry.list_conflicts().await
+    }
+
+    pub(crate) async fn list_task_tool_calls(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<ToolCallSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        Ok(self
+            .deps
+            .tool_calls
+            .list_task_tool_calls(&task_id)
+            .await?
+            .into_iter()
+            .map(build_tool_call_snapshot)
+            .collect())
     }
 
     async fn execute_model_requested_tool_call(

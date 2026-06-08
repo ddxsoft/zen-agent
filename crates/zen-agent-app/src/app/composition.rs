@@ -43,7 +43,7 @@ use crate::{
     task::api::SchedulerTickResult,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-        TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
+        TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
     },
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
@@ -592,6 +592,13 @@ impl RuntimeArchitecture {
         &self,
     ) -> anyhow::Result<Vec<ToolRegistryConflict>> {
         self.services.tool.list_registry_conflicts().await
+    }
+
+    pub(crate) async fn list_task_tool_calls(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<ToolCallSnapshot>> {
+        self.services.tool.list_task_tool_calls(task_id).await
     }
 
     pub(crate) async fn execute_tool_call(

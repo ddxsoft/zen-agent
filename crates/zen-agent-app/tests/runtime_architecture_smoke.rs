@@ -218,6 +218,7 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
         "self.runtime.list_session_tasks(",
         "self.runtime.list_task_events(",
         "self.runtime.list_task_events_after(",
+        "self.runtime.list_task_tool_calls(",
         "self.runtime.get_background_job(",
         "self.runtime.list_task_background_jobs(",
         "self.runtime.run_due_background_jobs_once(",
