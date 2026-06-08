@@ -13,7 +13,7 @@ use zen_agent_ports::{
     RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
     SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
     StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryPort,
+    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -208,6 +208,7 @@ impl RuntimeServices {
             workspace_root,
             local_approval_profile_id: "local".to_owned(),
             session_tool_budget_limit,
+            model_supports_tools: handles.chat_model.supports_tools(),
             observers: None,
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
@@ -440,6 +441,32 @@ impl RuntimeArchitecture {
             .task
             .transition_record(task, next, reason)
             .await
+    }
+
+    pub(crate) async fn list_registered_tools(
+        &self,
+        query: ToolSpecQuery,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.services.tool.list_registered_tools(query).await
+    }
+
+    pub(crate) async fn list_visible_tools_for_model(
+        &self,
+    ) -> anyhow::Result<Vec<zen_agent_domain::ToolSpec>> {
+        self.services.tool.list_visible_tools_for_model().await
+    }
+
+    pub(crate) async fn resolve_visible_tools_for_prompt_mode(
+        &self,
+        prompt_mode: crate::app::core_types::PromptExecutionMode,
+    ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
+        self.services.tool.resolve_visible_tools(prompt_mode).await
+    }
+
+    pub(crate) async fn list_tool_registry_conflicts(
+        &self,
+    ) -> anyhow::Result<Vec<ToolRegistryConflict>> {
+        self.services.tool.list_registry_conflicts().await
     }
 
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {

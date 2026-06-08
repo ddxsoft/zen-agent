@@ -266,10 +266,7 @@ use crate::{
             tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
             LatestToolOutcomeProjection, ParsedToolPrompt,
         },
-        visible_tools::{
-            resolve_visible_tools, runtime_visible_tool_sandbox_capabilities,
-            VisibleToolPromptMode, VisibleToolResolution, VisibleToolResolverContext,
-        },
+        visible_tools::VisibleToolResolution,
     },
 };
 
@@ -1045,14 +1042,13 @@ where
         &self,
         query: ToolSpecQuery,
     ) -> Result<Vec<zen_agent_domain::ToolSpec>> {
-        self.tool_registry.list_tools(query).await
+        self.runtime_architecture.list_registered_tools(query).await
     }
 
     pub async fn list_visible_tools_for_model(&self) -> Result<Vec<zen_agent_domain::ToolSpec>> {
-        Ok(self
-            .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
-            .await?
-            .visible_tools)
+        self.runtime_architecture
+            .list_visible_tools_for_model()
+            .await
     }
 
     pub async fn inspect_tool_diagnostics(&self) -> Result<ToolDiagnosticsSnapshot> {
@@ -1064,11 +1060,18 @@ where
         &self,
         mut mcp_evidence: McpRuntimeDiagnosticsInput,
     ) -> Result<ToolDiagnosticsSnapshot> {
-        let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
+        let registered_tools = self
+            .runtime_architecture
+            .list_registered_tools(ToolSpecQuery::all())
+            .await?;
         let visible_resolution = self
+            .runtime_architecture
             .resolve_visible_tools_for_prompt_mode(PromptExecutionMode::Normal)
             .await?;
-        let conflicts = self.tool_registry.list_conflicts().await?;
+        let conflicts = self
+            .runtime_architecture
+            .list_tool_registry_conflicts()
+            .await?;
         let executable_sources = self
             .extension_catalog
             .list_local_executable_sources()
@@ -1123,27 +1126,17 @@ where
         &self,
         prompt_mode: PromptExecutionMode,
     ) -> Result<VisibleToolResolution> {
-        let registered_tools = self.tool_registry.list_tools(ToolSpecQuery::all()).await?;
-        Ok(resolve_visible_tools(
-            registered_tools,
-            VisibleToolResolverContext {
-                prompt_mode: match prompt_mode {
-                    PromptExecutionMode::Normal => VisibleToolPromptMode::Normal,
-                    PromptExecutionMode::DraftOnlyNoTools => {
-                        VisibleToolPromptMode::DraftOnlyNoTools
-                    }
-                },
-                model_supports_tools: self.chat_model.supports_tools(),
-                sandbox_capabilities: runtime_visible_tool_sandbox_capabilities(),
-                ..VisibleToolResolverContext::default()
-            },
-        ))
+        self.runtime_architecture
+            .resolve_visible_tools_for_prompt_mode(prompt_mode)
+            .await
     }
 
     pub async fn list_tool_registry_conflicts(
         &self,
     ) -> Result<Vec<zen_agent_ports::ToolRegistryConflict>> {
-        self.tool_registry.list_conflicts().await
+        self.runtime_architecture
+            .list_tool_registry_conflicts()
+            .await
     }
 
     fn prompt_pressure_input(&self, events: &[RuntimeEventRecord]) -> PromptPressureInput {
