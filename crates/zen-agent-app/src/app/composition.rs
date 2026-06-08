@@ -40,7 +40,10 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
-    task::snapshot::{TaskEventDeltaSnapshot, TaskRuntimeSnapshot},
+    task::snapshot::{
+        ApprovalRequestSnapshot, RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot,
+        TaskRuntimeSnapshot,
+    },
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
 
@@ -445,6 +448,43 @@ impl RuntimeArchitecture {
         self.services
             .task
             .transition_record(task, next, reason)
+            .await
+    }
+
+    pub(crate) async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> anyhow::Result<Option<ApprovalRequestSnapshot>> {
+        self.services
+            .task
+            .get_approval_request(approval_request_id)
+            .await
+    }
+
+    pub(crate) async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> anyhow::Result<()> {
+        self.services
+            .task
+            .remember_approval_decision_for_test(pattern_key, note)
+            .await
+    }
+
+    pub(crate) async fn list_remembered_approvals(
+        &self,
+    ) -> anyhow::Result<Vec<RememberedApprovalDecisionSnapshot>> {
+        self.services.task.list_remembered_approvals().await
+    }
+
+    pub(crate) async fn revoke_remembered_approval(
+        &self,
+        remembered_approval_id: String,
+    ) -> anyhow::Result<bool> {
+        self.services
+            .task
+            .revoke_remembered_approval(remembered_approval_id)
             .await
     }
 

@@ -7,8 +7,9 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    RememberedApprovalDecision, RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind,
+    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
+    TaskTransitionedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, TaskEventStorePort, TaskStorePort,
@@ -23,7 +24,10 @@ use crate::{
         },
     },
     task::{
-        snapshot::{build_task_snapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot},
+        snapshot::{
+            build_task_snapshot, ApprovalRequestSnapshot, RememberedApprovalDecisionSnapshot,
+            TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
+        },
         workflow::approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
             build_operator_explanation, build_policy_approval_safety_context,
@@ -117,6 +121,74 @@ impl TaskService {
                 .list_task_events_after(&task_id, after_sequence_no)
                 .await?,
         )
+    }
+
+    pub(crate) async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> Result<Option<ApprovalRequestSnapshot>> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
+        let approval = self
+            .deps
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?;
+        Ok(approval.as_ref().map(build_approval_request_snapshot))
+    }
+
+    pub(crate) async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> Result<()> {
+        self.deps
+            .approvals
+            .remember_approval_decision(RememberedApprovalDecision {
+                remembered_approval_id: Uuid::new_v4().to_string(),
+                profile_id: self.deps.local_approval_profile_id.clone(),
+                pattern_key,
+                decision: "APPROVED".to_owned(),
+                note,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn list_remembered_approvals(
+        &self,
+    ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
+        self.deps
+            .approvals
+            .list_remembered_approval_decisions(&self.deps.local_approval_profile_id)
+            .await?
+            .into_iter()
+            .map(|decision| {
+                Ok(RememberedApprovalDecisionSnapshot {
+                    remembered_approval_id: decision.remembered_approval_id,
+                    profile_id: decision.profile_id,
+                    pattern_key: decision.pattern_key,
+                    decision: decision.decision,
+                    note: decision.note,
+                    created_at: decision
+                        .created_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) async fn revoke_remembered_approval(
+        &self,
+        remembered_approval_id: String,
+    ) -> Result<bool> {
+        self.deps
+            .approvals
+            .revoke_remembered_approval_decision(
+                &self.deps.local_approval_profile_id,
+                &remembered_approval_id,
+            )
+            .await
     }
 
     pub(crate) async fn transition_record(

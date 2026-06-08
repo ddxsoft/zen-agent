@@ -251,10 +251,7 @@ use crate::{
     },
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
-        approvals::{
-            build_approval_request_snapshot, parse_approval_prompt,
-            parse_policy_tool_approval_action,
-        },
+        approvals::{parse_approval_prompt, parse_policy_tool_approval_action},
         background_jobs::{
             build_background_job_snapshot, execute_deterministic_background_job,
             parse_background_echo_prompt, parse_background_unsupported_prompt,
@@ -10528,12 +10525,9 @@ where
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
-        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
-        let approval = self
-            .approval_request_store
-            .get_approval_request(&approval_request_id)
-            .await?;
-        Ok(approval.as_ref().map(build_approval_request_snapshot))
+        self.runtime_architecture
+            .get_approval_request(approval_request_id)
+            .await
     }
 
     pub async fn remember_approval_decision_for_test(
@@ -10541,44 +10535,20 @@ where
         pattern_key: String,
         note: String,
     ) -> Result<()> {
-        self.approval_request_store
-            .remember_approval_decision(RememberedApprovalDecision {
-                remembered_approval_id: Uuid::new_v4().to_string(),
-                profile_id: LOCAL_APPROVAL_PROFILE_ID.to_owned(),
-                pattern_key,
-                decision: "APPROVED".to_owned(),
-                note,
-                created_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        Ok(())
+        self.runtime_architecture
+            .remember_approval_decision_for_test(pattern_key, note)
+            .await
     }
 
     pub async fn list_remembered_approvals(
         &self,
     ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        let decisions = self
-            .approval_request_store
-            .list_remembered_approval_decisions(LOCAL_APPROVAL_PROFILE_ID)
-            .await?;
-        decisions
-            .into_iter()
-            .map(|decision| {
-                Ok(RememberedApprovalDecisionSnapshot {
-                    remembered_approval_id: decision.remembered_approval_id,
-                    profile_id: decision.profile_id,
-                    pattern_key: decision.pattern_key,
-                    decision: decision.decision,
-                    note: decision.note,
-                    created_at: format_rfc3339(decision.created_at)?,
-                })
-            })
-            .collect()
+        self.runtime_architecture.list_remembered_approvals().await
     }
 
     pub async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool> {
-        self.approval_request_store
-            .revoke_remembered_approval_decision(LOCAL_APPROVAL_PROFILE_ID, &remembered_approval_id)
+        self.runtime_architecture
+            .revoke_remembered_approval(remembered_approval_id)
             .await
     }
 
