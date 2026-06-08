@@ -36,7 +36,12 @@ use crate::{
         },
     },
     mcp::operator::McpOperatorConfigCatalogInput,
+    session::{
+        api::{InterruptSessionResult, ResumeSessionResult},
+        snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
+    },
 };
+use zen_agent_domain::SessionRecord;
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
@@ -336,6 +341,56 @@ impl RuntimeArchitecture {
 
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
         self.coordinator.service_names()
+    }
+
+    pub(crate) async fn start_session(&self) -> anyhow::Result<SessionRuntimeSnapshot> {
+        self.coordinator.start_session().await
+    }
+
+    pub(crate) async fn create_session_record(&self) -> anyhow::Result<SessionRecord> {
+        self.services.session.create_record().await
+    }
+
+    pub(crate) async fn interrupt_session(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<InterruptSessionResult> {
+        self.coordinator.interrupt_session(session_id).await
+    }
+
+    pub(crate) async fn resume_session(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<ResumeSessionResult> {
+        self.coordinator.resume_session(session_id).await
+    }
+
+    pub(crate) async fn get_session_transcript(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<SessionTranscriptSnapshot> {
+        self.coordinator.get_session_transcript(session_id).await
+    }
+
+    pub(crate) async fn list_runtime_events_after(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.coordinator
+            .list_runtime_events_after(session_id, after_sequence_no)
+            .await
+    }
+
+    pub(crate) async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.coordinator
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
     }
 
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {

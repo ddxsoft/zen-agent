@@ -23,12 +23,12 @@ async fn runtime_architecture_registers_all_v0825_services() -> anyhow::Result<(
 }
 
 #[tokio::test]
-async fn runtime_coordinator_is_initialized_without_business_commands() -> anyhow::Result<()> {
+async fn runtime_coordinator_registers_migrated_session_commands() -> anyhow::Result<()> {
     let service = zen_agent_app::build_sqlite_backed_app_service().await?;
     let snapshot = service.runtime_architecture_snapshot_for_test();
 
     assert!(snapshot.coordinator_initialized);
-    assert_eq!(snapshot.business_command_count, 0);
+    assert_eq!(snapshot.business_command_count, 6);
     Ok(())
 }
 

@@ -43,9 +43,8 @@ use zen_agent_domain::{
     SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
     ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
-    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
@@ -94,7 +93,7 @@ use crate::session::context_service::{
 };
 pub use crate::session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
-    SessionRuntimeSnapshot, SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+    SessionRuntimeSnapshot, SessionTranscriptSnapshot,
 };
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use crate::task::snapshot::{
@@ -197,6 +196,7 @@ use crate::{
         build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
         latest_reactive_retry_attempt_payload,
     },
+    session::snapshot::build_session_snapshot,
     session::workflow::compression::{
         prepare_reactive_retry_compaction, CompactionSummarizerRequest,
         PreparedReactiveRetryCompaction,
@@ -205,9 +205,7 @@ use crate::{
         apply_llm_compaction_summary, ApplyLlmCompactionInput, StubLlmCompactionSummarizer,
     },
     session::workflow::prompt_sanitization::sanitize_diagnostic_note,
-    session::workflow::replay::{
-        load_or_rebuild_session_prompt_context, project_transcript, SessionPromptContext,
-    },
+    session::workflow::replay::{load_or_rebuild_session_prompt_context, SessionPromptContext},
     session::workflow::skill_attachment::{
         build_skill_runtime_environment_from_tools, resolve_skill_attachments_with_environment,
         SkillAttachmentPolicySource, SkillAttachmentResolution,
@@ -1239,41 +1237,11 @@ where
     }
 
     pub async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
-        let persisted = self.create_session_record().await?;
-        let events = self
-            .runtime_event_store
-            .list_session_events(&persisted.session_id)
-            .await?;
-
-        Ok(build_session_snapshot(
-            &persisted, &events, None, None, None,
-        ))
+        self.runtime_architecture.start_session().await
     }
 
     async fn create_session_record(&self) -> Result<SessionRecord> {
-        let now = OffsetDateTime::now_utc();
-        let session = SessionRecord {
-            session_id: SessionId(Uuid::new_v4()),
-            workspace_id: build_bootstrap_workspace().0,
-            lifecycle_state: SessionLifecycleState::Idle,
-            created_at: now,
-            updated_at: now,
-        };
-
-        let persisted = self.session_store.create_session(session).await?;
-        let event = RuntimeEventRecord {
-            event_id: RuntimeEventId(Uuid::new_v4()),
-            session_id: persisted.session_id.clone(),
-            sequence_no: 1,
-            event_kind: RuntimeEventKind::SessionStarted,
-            payload_json: json!({
-                "session_id": persisted.session_id.0.to_string(),
-            })
-            .to_string(),
-            recorded_at: now,
-        };
-        self.runtime_event_store.append_event(event).await?;
-        Ok(persisted)
+        self.runtime_architecture.create_session_record().await
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
@@ -8399,110 +8367,22 @@ where
     }
 
     pub async fn interrupt_session(&self, session_id: String) -> Result<InterruptSessionResult> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(mut session) = self.session_store.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
-        let mut events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-
-        if session.lifecycle_state == SessionLifecycleState::Interrupted {
-            return Ok(build_interrupt_snapshot(&session, &events));
-        }
-
-        session.lifecycle_state = SessionLifecycleState::Interrupted;
-        session.updated_at = OffsetDateTime::now_utc();
-        let session = self.session_store.update_session(session).await?;
-        let event = self
-            .runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: events.len() as i64 + 1,
-                event_kind: RuntimeEventKind::SessionInterrupted,
-                payload_json: serde_json::to_string(&SessionInterruptedPayload {
-                    reason: "operator request".to_owned(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        events.push(event);
-
-        Ok(build_interrupt_snapshot(&session, &events))
+        self.runtime_architecture
+            .interrupt_session(session_id)
+            .await
     }
 
     pub async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(mut session) = self.session_store.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
-        let mut events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-
-        if session.lifecycle_state == SessionLifecycleState::Idle {
-            return Ok(build_interrupt_snapshot(&session, &events));
-        }
-
-        session.lifecycle_state = SessionLifecycleState::Idle;
-        session.updated_at = OffsetDateTime::now_utc();
-        let session = self.session_store.update_session(session).await?;
-        let event = self
-            .runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: events.len() as i64 + 1,
-                event_kind: RuntimeEventKind::SessionResumed,
-                payload_json: serde_json::to_string(&SessionResumedPayload {
-                    resumed_from: SessionLifecycleState::Interrupted.as_str().to_owned(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-        events.push(event);
-
-        Ok(build_interrupt_snapshot(&session, &events))
+        self.runtime_architecture.resume_session(session_id).await
     }
 
     pub async fn get_session_transcript(
         &self,
         session_id: String,
     ) -> Result<SessionTranscriptSnapshot> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
-            return Err(anyhow!("session not found"));
-        };
-        let events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-        let items = project_transcript(&events)?
-            .into_iter()
-            .map(|item| {
-                Ok(SessionTranscriptItemSnapshot {
-                    sequence_no: item.sequence_no,
-                    role: item.role.as_str().to_owned(),
-                    text: item.text,
-                    source_event_type: item.source_event_type,
-                    recorded_at: item
-                        .recorded_at
-                        .format(&time::format_description::well_known::Rfc3339)?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(SessionTranscriptSnapshot {
-            session_id: session.session_id.0.to_string(),
-            items,
-            runtime_event_count: events.len(),
-            last_event_type: events
-                .last()
-                .map(|event| event.event_kind.as_str().to_owned()),
-        })
+        self.runtime_architecture
+            .get_session_transcript(session_id)
+            .await
     }
 
     pub async fn list_runtime_events_after(
@@ -8510,7 +8390,8 @@ where
         session_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        self.list_runtime_events_after_bounded(session_id, after_sequence_no, usize::MAX)
+        self.runtime_architecture
+            .list_runtime_events_after(session_id, after_sequence_no)
             .await
     }
 
@@ -8520,32 +8401,9 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let session = self.session_store.get_session(&session_id).await?;
-        if session.is_none() {
-            return Err(anyhow!("session not found"));
-        }
-
-        let bounded_limit = limit.clamp(1, 512);
-
-        let events = self
-            .runtime_event_store
-            .list_session_events_after_bounded(&session_id, after_sequence_no, bounded_limit)
-            .await?;
-
-        events
-            .into_iter()
-            .map(|event| {
-                Ok(RuntimeEventDeltaSnapshot {
-                    sequence_no: event.sequence_no,
-                    event_kind: event.event_kind.as_str().to_owned(),
-                    payload_json: event.payload_json,
-                    recorded_at: event
-                        .recorded_at
-                        .format(&time::format_description::well_known::Rfc3339)?,
-                })
-            })
-            .collect()
+        self.runtime_architecture
+            .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
     }
 
     pub async fn get_session_budget_usage(
@@ -12674,35 +12532,6 @@ where
     }
 }
 
-fn build_session_snapshot(
-    session: &SessionRecord,
-    events: &[RuntimeEventRecord],
-    latest_task: Option<&TaskRecord>,
-    latest_approval: Option<&ApprovalRequestRecord>,
-    latest_background_job: Option<&BackgroundJobRecord>,
-) -> SessionRuntimeSnapshot {
-    SessionRuntimeSnapshot {
-        session_id: session.session_id.0.to_string(),
-        lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-        workspace_id: session.workspace_id.clone(),
-        runtime_event_count: events.len(),
-        last_event_type: events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned()),
-        latest_task_id: latest_task.map(|task| task.task_id.0.to_string()),
-        latest_task_lifecycle_state: latest_task
-            .map(|task| task.lifecycle_state.as_str().to_owned()),
-        latest_approval_request_id: latest_approval
-            .map(|approval| approval.approval_request_id.0.to_string()),
-        latest_approval_request_state: latest_approval
-            .map(|approval| approval.approval_state.as_str().to_owned()),
-        latest_background_job_id: latest_background_job
-            .map(|background_job| background_job.background_job_id.0.to_string()),
-        latest_background_job_state: latest_background_job
-            .map(|background_job| background_job.lifecycle_state.as_str().to_owned()),
-    }
-}
-
 fn build_channel_snapshot(channel: Channel) -> ChannelSnapshot {
     ChannelSnapshot {
         adapter_id: channel.adapter_id,
@@ -13131,21 +12960,6 @@ fn degraded_learning_route(
         target_id: None,
         status: "DEGRADED".to_owned(),
         degraded_reason: Some(reason.into()),
-    }
-}
-
-fn build_interrupt_snapshot(
-    session: &SessionRecord,
-    events: &[RuntimeEventRecord],
-) -> InterruptSessionResult {
-    InterruptSessionResult {
-        session_id: session.session_id.0.to_string(),
-        lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-        workspace_id: session.workspace_id.clone(),
-        runtime_event_count: events.len(),
-        last_event_type: events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned()),
     }
 }
 

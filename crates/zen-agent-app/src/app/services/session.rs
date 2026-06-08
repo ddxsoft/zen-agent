@@ -1,6 +1,28 @@
 use std::sync::Arc;
 
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use serde_json::json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+use zen_agent_domain::{
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload,
+};
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort};
+
+use crate::{
+    app::contracts::RuntimeEventJournal,
+    build_bootstrap_workspace,
+    session::{
+        api::{InterruptSessionResult, ResumeSessionResult},
+        snapshot::{
+            build_session_snapshot, RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot,
+            SessionTranscriptItemSnapshot, SessionTranscriptSnapshot,
+        },
+        workflow::{replay::project_transcript, resume_interrupt::build_interrupt_snapshot},
+    },
+};
 
 #[derive(Clone)]
 pub(crate) struct SessionServiceDeps {
@@ -30,5 +52,223 @@ impl SessionService {
             &self.deps.context_projections,
         );
         3
+    }
+
+    pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
+        let session = self.create_record().await?;
+        let events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session.session_id)
+            .await?;
+        Ok(build_session_snapshot(&session, &events, None, None, None))
+    }
+
+    pub(crate) async fn create_record(&self) -> Result<SessionRecord> {
+        let now = OffsetDateTime::now_utc();
+        let session = self
+            .deps
+            .sessions
+            .create_session(SessionRecord {
+                session_id: SessionId(Uuid::new_v4()),
+                workspace_id: build_bootstrap_workspace().0,
+                lifecycle_state: SessionLifecycleState::Idle,
+                created_at: now,
+                updated_at: now,
+            })
+            .await?;
+        self.deps
+            .runtime_events
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: 1,
+                event_kind: RuntimeEventKind::SessionStarted,
+                payload_json: json!({
+                    "session_id": session.session_id.0.to_string(),
+                })
+                .to_string(),
+                recorded_at: now,
+            })
+            .await?;
+        Ok(session)
+    }
+
+    pub(crate) async fn interrupt_session(
+        &self,
+        session_id: String,
+    ) -> Result<InterruptSessionResult> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(mut session) = self.deps.sessions.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let mut events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session_id)
+            .await?;
+        if session.lifecycle_state == SessionLifecycleState::Interrupted {
+            return Ok(build_interrupt_snapshot(&session, &events));
+        }
+        session.lifecycle_state = SessionLifecycleState::Interrupted;
+        session.updated_at = OffsetDateTime::now_utc();
+        let session = self.deps.sessions.update_session(session).await?;
+        let event = self
+            .deps
+            .runtime_events
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::SessionInterrupted,
+                payload_json: serde_json::to_string(&SessionInterruptedPayload {
+                    reason: "operator request".to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        events.push(event);
+        Ok(build_interrupt_snapshot(&session, &events))
+    }
+
+    pub(crate) async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(mut session) = self.deps.sessions.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let mut events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session_id)
+            .await?;
+        if session.lifecycle_state == SessionLifecycleState::Idle {
+            return Ok(build_interrupt_snapshot(&session, &events));
+        }
+        session.lifecycle_state = SessionLifecycleState::Idle;
+        session.updated_at = OffsetDateTime::now_utc();
+        let session = self.deps.sessions.update_session(session).await?;
+        let event = self
+            .deps
+            .runtime_events
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session.session_id.clone(),
+                sequence_no: events.len() as i64 + 1,
+                event_kind: RuntimeEventKind::SessionResumed,
+                payload_json: serde_json::to_string(&SessionResumedPayload {
+                    resumed_from: SessionLifecycleState::Interrupted.as_str().to_owned(),
+                })?,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        events.push(event);
+        Ok(build_interrupt_snapshot(&session, &events))
+    }
+
+    pub(crate) async fn get_session_transcript(
+        &self,
+        session_id: String,
+    ) -> Result<SessionTranscriptSnapshot> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.deps.sessions.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session_id)
+            .await?;
+        let items = project_transcript(&events)?
+            .into_iter()
+            .map(|item| {
+                Ok(SessionTranscriptItemSnapshot {
+                    sequence_no: item.sequence_no,
+                    role: item.role.as_str().to_owned(),
+                    text: item.text,
+                    source_event_type: item.source_event_type,
+                    recorded_at: item
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(SessionTranscriptSnapshot {
+            session_id: session.session_id.0.to_string(),
+            items,
+            runtime_event_count: events.len(),
+            last_event_type: events
+                .last()
+                .map(|event| event.event_kind.as_str().to_owned()),
+        })
+    }
+
+    pub(crate) async fn list_runtime_events_after(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        self.list_runtime_events_after_bounded(session_id, after_sequence_no, usize::MAX)
+            .await
+    }
+
+    pub(crate) async fn list_runtime_events_after_bounded(
+        &self,
+        session_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<Vec<RuntimeEventDeltaSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        if self.deps.sessions.get_session(&session_id).await?.is_none() {
+            return Err(anyhow!("session not found"));
+        }
+        self.deps
+            .runtime_events
+            .list_session_events_after_bounded(&session_id, after_sequence_no, limit.clamp(1, 512))
+            .await?
+            .into_iter()
+            .map(|event| {
+                Ok(RuntimeEventDeltaSnapshot {
+                    sequence_no: event.sequence_no,
+                    event_kind: event.event_kind.as_str().to_owned(),
+                    payload_json: event.payload_json,
+                    recorded_at: event
+                        .recorded_at
+                        .format(&time::format_description::well_known::Rfc3339)?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl RuntimeEventJournal for SessionService {
+    async fn append(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> Result<RuntimeEventRecord> {
+        let event = self
+            .deps
+            .runtime_events
+            .append_event(RuntimeEventRecord {
+                event_id: RuntimeEventId(Uuid::new_v4()),
+                session_id: session_id.clone(),
+                sequence_no: *next_sequence_no,
+                event_kind,
+                payload_json,
+                recorded_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        *next_sequence_no += 1;
+        Ok(event)
+    }
+
+    async fn list(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>> {
+        self.deps
+            .runtime_events
+            .list_session_events(session_id)
+            .await
     }
 }
