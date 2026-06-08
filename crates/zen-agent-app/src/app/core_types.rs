@@ -177,6 +177,7 @@ pub(crate) struct ApprovedToolContinuationPreparation {
 pub(crate) struct PromptContextSourceRequest {
     pub workspace_id: String,
     pub session_id: String,
+    pub active_goal_id: Option<String>,
     pub prompt_text: String,
 }
 

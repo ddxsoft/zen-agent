@@ -201,6 +201,10 @@ fn prompt_context_snapshot_uses_runtime_prompt_context_sources() {
         runtime.contains("prompt_context_sources.skill_blocks"),
         "lifecycle skill blocks must come from PromptContextSources"
     );
+    assert!(
+        runtime.contains("prompt_context_sources.memory_evidence"),
+        "prompt memory evidence must come from PromptContextSources"
+    );
 }
 
 #[test]

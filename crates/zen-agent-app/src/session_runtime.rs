@@ -6748,11 +6748,16 @@ where
                 Vec::new(),
             ),
         };
+        let active_goal_id = self
+            .active_goal_for_session(&session.session_id)
+            .await?
+            .map(|goal| goal.goal_id.0.to_string());
         let prompt_context_source_result = self
             .runtime_architecture
             .load_prompt_context(PromptContextSourceRequest {
                 workspace_id: session.workspace_id.clone(),
                 session_id: session.session_id.0.to_string(),
+                active_goal_id,
                 prompt_text: prompt_text.to_owned(),
             })
             .await;
@@ -6799,10 +6804,7 @@ where
         let replay_events = self
             .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
             .await?;
-        let memory_evidence_chunks = self
-            .retrieve_memory_evidence_for_prompt(session, 8)
-            .await
-            .unwrap_or_default();
+        let memory_evidence_chunks = prompt_context_sources.memory_evidence;
         build_prompt_context_snapshot_from_parts(PromptContextBuildInput {
             workspace_id: &session.workspace_id,
             prompt_context,

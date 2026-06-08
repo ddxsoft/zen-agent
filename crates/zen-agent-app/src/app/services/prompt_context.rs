@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -56,17 +56,11 @@ impl PromptContextSources for PromptContextService {
             .list_memories_for_context(&input.workspace_id, Some(&session_id))
             .await?;
         let memory_evidence = self
-            .deps
-            .evidence
-            .list_memory_evidence(MemoryEvidenceQuery {
-                workspace_id: input.workspace_id.clone(),
-                scope: MemoryEvidenceRetrievalScope::Session,
-                goal_id: None,
-                session_id: Some(session_id),
-                include_lifecycle_states: None,
-                include_review_states: None,
-                limit: 8,
-            })
+            .load_memory_evidence(
+                &input.workspace_id,
+                &session_id,
+                input.active_goal_id.as_deref(),
+            )
             .await?;
         let profile_facts = self
             .deps
@@ -89,6 +83,95 @@ impl PromptContextSources for PromptContextService {
             skill_blocks,
             ..PromptContextSourceData::default()
         })
+    }
+}
+
+impl PromptContextService {
+    async fn load_memory_evidence(
+        &self,
+        workspace_id: &str,
+        session_id: &SessionId,
+        active_goal_id: Option<&str>,
+    ) -> Result<Vec<zen_agent_domain::MemoryEvidenceChunk>> {
+        const MEMORY_EVIDENCE_LIMIT: usize = 8;
+
+        let mut chunks = Vec::new();
+        let mut seen_chunk_ids = HashSet::new();
+        if let Some(goal_id) = active_goal_id {
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Goal,
+                    goal_id: Some(goal_id.to_string()),
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: MEMORY_EVIDENCE_LIMIT as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        if chunks.len() < MEMORY_EVIDENCE_LIMIT {
+            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Session,
+                    goal_id: None,
+                    session_id: Some(session_id.clone()),
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: remaining as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        if active_goal_id.is_some() && chunks.len() < MEMORY_EVIDENCE_LIMIT {
+            let remaining = MEMORY_EVIDENCE_LIMIT - chunks.len();
+            self.append_memory_evidence_query_results(
+                &mut chunks,
+                &mut seen_chunk_ids,
+                MemoryEvidenceQuery {
+                    workspace_id: workspace_id.to_string(),
+                    scope: MemoryEvidenceRetrievalScope::Workspace,
+                    goal_id: None,
+                    session_id: None,
+                    include_lifecycle_states: None,
+                    include_review_states: None,
+                    limit: remaining as u32,
+                },
+                MEMORY_EVIDENCE_LIMIT,
+            )
+            .await?;
+        }
+
+        Ok(chunks)
+    }
+
+    async fn append_memory_evidence_query_results(
+        &self,
+        chunks: &mut Vec<zen_agent_domain::MemoryEvidenceChunk>,
+        seen_chunk_ids: &mut HashSet<zen_agent_domain::MemoryEvidenceChunkId>,
+        query: MemoryEvidenceQuery,
+        limit: usize,
+    ) -> Result<()> {
+        for chunk in self.deps.evidence.list_memory_evidence(query).await? {
+            if seen_chunk_ids.insert(chunk.chunk_id.clone()) {
+                chunks.push(chunk);
+            }
+            if chunks.len() >= limit {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -136,6 +219,7 @@ mod tests {
             PromptContextSourceRequest {
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
+                active_goal_id: None,
                 prompt_text: "update the runbook".to_string(),
             },
         )
@@ -170,6 +254,7 @@ mod tests {
             PromptContextSourceRequest {
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.clone().0.to_string(),
+                active_goal_id: None,
                 prompt_text: "summarize tool findings".to_string(),
             },
         )
@@ -192,6 +277,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prompt_context_sources_load_goal_session_workspace_memory_evidence_in_order(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let goal_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            Some(session_id.clone()),
+            Some("goal-1"),
+            "goal-event",
+            "Goal-scoped finding.",
+        )?;
+        let session_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            Some(session_id.clone()),
+            None,
+            "session-event",
+            "Session finding.",
+        )?;
+        let workspace_chunk = memory_evidence_chunk_with_identity(
+            "workspace-1",
+            None,
+            None,
+            "workspace-event",
+            "Workspace fallback finding.",
+        )?;
+        let evidence = Arc::new(FakeMemoryEvidenceStore::with_scoped_chunks(vec![
+            (MemoryEvidenceRetrievalScope::Goal, goal_chunk.clone()),
+            (MemoryEvidenceRetrievalScope::Session, session_chunk.clone()),
+            (
+                MemoryEvidenceRetrievalScope::Workspace,
+                workspace_chunk.clone(),
+            ),
+        ]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            Some(evidence.clone()),
+            None,
+            None,
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                active_goal_id: Some("goal-1".to_string()),
+                prompt_text: "use goal memory".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(
+            loaded.memory_evidence,
+            vec![goal_chunk, session_chunk, workspace_chunk]
+        );
+        assert_eq!(
+            evidence.queries.lock().expect("lock poisoned").as_slice(),
+            [
+                MemoryEvidenceRetrievalScope::Goal,
+                MemoryEvidenceRetrievalScope::Session,
+                MemoryEvidenceRetrievalScope::Workspace,
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prompt_context_sources_load_active_profile_facts_for_workspace() -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let expected_fact = profile_fact("workspace-1");
@@ -208,6 +359,7 @@ mod tests {
             PromptContextSourceRequest {
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
+                active_goal_id: None,
                 prompt_text: "apply workspace preference".to_string(),
             },
         )
@@ -247,6 +399,7 @@ mod tests {
             PromptContextSourceRequest {
                 workspace_id: "workspace-1".to_string(),
                 session_id: session_id.0.to_string(),
+                active_goal_id: None,
                 prompt_text: "update runbook".to_string(),
             },
         )
@@ -321,14 +474,29 @@ mod tests {
 
     struct FakeMemoryEvidenceStore {
         chunks: Vec<MemoryEvidenceChunk>,
+        scoped_chunks: Vec<(MemoryEvidenceRetrievalScope, MemoryEvidenceChunk)>,
         last_query: Mutex<Option<MemoryEvidenceQuery>>,
+        queries: Mutex<Vec<MemoryEvidenceRetrievalScope>>,
     }
 
     impl FakeMemoryEvidenceStore {
         fn new(chunks: Vec<MemoryEvidenceChunk>) -> Self {
             Self {
                 chunks,
+                scoped_chunks: Vec::new(),
                 last_query: Mutex::new(None),
+                queries: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn with_scoped_chunks(
+            scoped_chunks: Vec<(MemoryEvidenceRetrievalScope, MemoryEvidenceChunk)>,
+        ) -> Self {
+            Self {
+                chunks: Vec::new(),
+                scoped_chunks,
+                last_query: Mutex::new(None),
+                queries: Mutex::new(Vec::new()),
             }
         }
     }
@@ -365,8 +533,25 @@ mod tests {
             &self,
             query: MemoryEvidenceQuery,
         ) -> Result<Vec<MemoryEvidenceChunk>> {
+            self.queries
+                .lock()
+                .expect("lock poisoned")
+                .push(query.scope);
             *self.last_query.lock().expect("lock poisoned") = Some(query);
-            Ok(self.chunks.clone())
+            if self.scoped_chunks.is_empty() {
+                return Ok(self.chunks.clone());
+            }
+
+            let query = self.last_query.lock().expect("lock poisoned").clone();
+            let Some(query) = query else {
+                return Ok(Vec::new());
+            };
+            Ok(self
+                .scoped_chunks
+                .iter()
+                .filter(|(scope, _)| *scope == query.scope)
+                .map(|(_, chunk)| chunk.clone())
+                .collect())
         }
 
         async fn list_memory_evidence_source_links(
@@ -552,20 +737,36 @@ mod tests {
         workspace_id: &str,
         session_id: SessionId,
     ) -> Result<MemoryEvidenceChunk> {
+        memory_evidence_chunk_with_identity(
+            workspace_id,
+            Some(session_id),
+            None,
+            "runtime-event-1",
+            "Tool output included operation id op_123.",
+        )
+    }
+
+    fn memory_evidence_chunk_with_identity(
+        workspace_id: &str,
+        session_id: Option<SessionId>,
+        goal_id: Option<&str>,
+        source_identity: &str,
+        content: &str,
+    ) -> Result<MemoryEvidenceChunk> {
         let provenance = MemoryEvidenceProvenance {
             source_kind: MemoryEvidenceSourceKind::RuntimeEvent,
-            source_identity: "runtime-event-1".to_string(),
-            source_session_id: Some(session_id),
+            source_identity: source_identity.to_string(),
+            source_session_id: session_id,
             source_task_id: None,
-            source_goal_id: None,
+            source_goal_id: goal_id.map(str::to_owned),
             source_tool_call_id: None,
             source_channel_id: None,
-            source_runtime_event_id: Some("runtime-event-1".to_string()),
+            source_runtime_event_id: Some(source_identity.to_string()),
             captured_at: OffsetDateTime::UNIX_EPOCH,
             normalization_version: "test-v1".to_string(),
         };
         let chunk_id = MemoryEvidenceChunkId::from_content_address(
-            "Tool output included operation id op_123.",
+            content,
             provenance.source_kind.as_str(),
             &provenance.source_identity,
             0,
@@ -575,7 +776,7 @@ mod tests {
         MemoryEvidenceChunk::new(
             chunk_id,
             workspace_id,
-            "Tool output included operation id op_123.",
+            content,
             0,
             80,
             MemoryEvidenceLifecycleState::Admitted,
