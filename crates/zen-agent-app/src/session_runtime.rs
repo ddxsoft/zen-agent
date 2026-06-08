@@ -14,29 +14,28 @@ use zen_agent_domain::{
     AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
     AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
     AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BackgroundJobScheduledPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
-    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
-    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
-    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, CompressionLayer,
-    ContextSignalEmittedPayload, CredentialScope, DelegationScope, DelegationScopeId,
-    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
-    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory,
-    MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, ProfileFact, ProfileFactId,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel, ChannelBindingDecision,
+    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
+    DelegationScope, DelegationScopeId, DeliveryAttempt,
+    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
+    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
+    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
+    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
@@ -11433,65 +11432,15 @@ where
         payload_json: String,
         sequence_start: i64,
     ) -> Result<SubmitPromptResult> {
-        let now = OffsetDateTime::now_utc();
-        // Arm the job only after the scheduled runtime event is persisted, so the
-        // service scheduler cannot pick it up before the session event log records
-        // that the job was registered.
-        let background_job = self
-            .background_job_store
-            .create_background_job(BackgroundJobRecord {
-                background_job_id: BackgroundJobId(Uuid::new_v4()),
-                task_id: planned_task.task_id.clone(),
-                session_id: session.session_id.clone(),
+        self.runtime_architecture
+            .register_background_prompt(
+                session,
+                planned_task,
                 job_type,
                 payload_json,
-                due_at: now + Duration::minutes(5),
-                lifecycle_state: BackgroundJobLifecycleState::Pending,
-                output_json: None,
-                last_error: None,
-                created_at: now,
-                updated_at: now,
-                started_at: None,
-                finished_at: None,
-            })
-            .await?;
-        let scheduled_event = self
-            .runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start,
-                event_kind: RuntimeEventKind::BackgroundJobScheduled,
-                payload_json: serde_json::to_string(&BackgroundJobScheduledPayload {
-                    background_job_id: background_job.background_job_id.0.to_string(),
-                    task_id: planned_task.task_id.0.to_string(),
-                    job_type: background_job.job_type.clone(),
-                    due_at: format_rfc3339(background_job.due_at)?,
-                })?,
-                recorded_at: now,
-            })
-            .await?;
-        let mut armed_background_job = background_job.clone();
-        armed_background_job.due_at = now;
-        armed_background_job.updated_at = now;
-        let armed_background_job = self
-            .background_job_store
-            .update_background_job(armed_background_job)
-            .await?;
-        Ok(SubmitPromptResult {
-            session_id: session.session_id.0.to_string(),
-            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
-            workspace_id: session.workspace_id,
-            assistant_text: String::new(),
-            runtime_event_count: sequence_start as usize,
-            last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
-            task_id: planned_task.task_id.0.to_string(),
-            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
-            approval_request_id: None,
-            approval_request_state: None,
-            background_job_id: Some(armed_background_job.background_job_id.0.to_string()),
-            background_job_state: Some(armed_background_job.lifecycle_state.as_str().to_owned()),
-        })
+                sequence_start,
+            )
+            .await
     }
 
     async fn transition_task(

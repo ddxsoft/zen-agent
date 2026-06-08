@@ -3,16 +3,16 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use serde_json::json;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
-    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobStartedPayload,
-    RememberedApprovalDecision, RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind,
-    TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
-    TaskTransitionedPayload,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
+    BackgroundJobScheduledPayload, BackgroundJobStartedPayload, RememberedApprovalDecision,
+    RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, TaskEventStorePort, TaskStorePort,
@@ -26,6 +26,8 @@ use crate::{
             TaskTransitionInput,
         },
     },
+    session::api::SubmitPromptResult,
+    shared::time::format_rfc3339,
     task::{
         api::SchedulerTickResult,
         snapshot::{
@@ -338,6 +340,74 @@ impl TaskService {
             )
             .await?;
         self.build_runtime_snapshot(canceled).await
+    }
+
+    pub(crate) async fn register_background_prompt(
+        &self,
+        session: zen_agent_domain::SessionRecord,
+        planned_task: TaskRecord,
+        job_type: String,
+        payload_json: String,
+        sequence_start: i64,
+    ) -> Result<SubmitPromptResult> {
+        let now = OffsetDateTime::now_utc();
+        let background_job = self
+            .deps
+            .background_jobs
+            .create_background_job(BackgroundJobRecord {
+                background_job_id: BackgroundJobId(Uuid::new_v4()),
+                task_id: planned_task.task_id.clone(),
+                session_id: session.session_id.clone(),
+                job_type,
+                payload_json,
+                due_at: now + Duration::minutes(5),
+                lifecycle_state: BackgroundJobLifecycleState::Pending,
+                output_json: None,
+                last_error: None,
+                created_at: now,
+                updated_at: now,
+                started_at: None,
+                finished_at: None,
+            })
+            .await?;
+        let mut next_sequence_no = sequence_start;
+        let scheduled_event = self
+            .deps
+            .journal
+            .append(
+                &session.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::BackgroundJobScheduled,
+                serde_json::to_string(&BackgroundJobScheduledPayload {
+                    background_job_id: background_job.background_job_id.0.to_string(),
+                    task_id: planned_task.task_id.0.to_string(),
+                    job_type: background_job.job_type.clone(),
+                    due_at: format_rfc3339(background_job.due_at)?,
+                })?,
+            )
+            .await?;
+        let mut armed_background_job = background_job;
+        armed_background_job.due_at = now;
+        armed_background_job.updated_at = now;
+        let armed_background_job = self
+            .deps
+            .background_jobs
+            .update_background_job(armed_background_job)
+            .await?;
+        Ok(SubmitPromptResult {
+            session_id: session.session_id.0.to_string(),
+            lifecycle_state: session.lifecycle_state.as_str().to_owned(),
+            workspace_id: session.workspace_id,
+            assistant_text: String::new(),
+            runtime_event_count: sequence_start as usize,
+            last_event_type: Some(scheduled_event.event_kind.as_str().to_owned()),
+            task_id: planned_task.task_id.0.to_string(),
+            task_lifecycle_state: planned_task.lifecycle_state.as_str().to_owned(),
+            approval_request_id: None,
+            approval_request_state: None,
+            background_job_id: Some(armed_background_job.background_job_id.0.to_string()),
+            background_job_state: Some(armed_background_job.lifecycle_state.as_str().to_owned()),
+        })
     }
 
     async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {

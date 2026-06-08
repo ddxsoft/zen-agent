@@ -37,7 +37,7 @@ use crate::{
     },
     mcp::operator::McpOperatorConfigCatalogInput,
     session::{
-        api::{InterruptSessionResult, ResumeSessionResult},
+        api::{InterruptSessionResult, ResumeSessionResult, SubmitPromptResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
     task::api::SchedulerTickResult,
@@ -519,6 +519,26 @@ impl RuntimeArchitecture {
         note: String,
     ) -> anyhow::Result<TaskRuntimeSnapshot> {
         self.services.task.cancel_task(task_id, note).await
+    }
+
+    pub(crate) async fn register_background_prompt(
+        &self,
+        session: SessionRecord,
+        planned_task: TaskRecord,
+        job_type: String,
+        payload_json: String,
+        sequence_start: i64,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.services
+            .task
+            .register_background_prompt(
+                session,
+                planned_task,
+                job_type,
+                payload_json,
+                sequence_start,
+            )
+            .await
     }
 
     pub(crate) async fn list_registered_tools(
