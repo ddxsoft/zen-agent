@@ -32,13 +32,6 @@ use crate::{
 
 #[async_trait(?Send)]
 pub(crate) trait TaskApprovalResponder {
-    async fn respond_approval(
-        &self,
-        approval_request_id: String,
-        decision: String,
-        note: String,
-    ) -> Result<ApprovalResponseResult>;
-
     async fn respond_approval_with_options(
         &self,
         approval_request_id: String,
@@ -223,9 +216,13 @@ where
         decision: String,
         note: String,
     ) -> Result<ApprovalResponseResult> {
-        self.approval_responder
-            .respond_approval(approval_request_id, decision, note)
-            .await
+        self.respond_approval_with_options(
+            approval_request_id,
+            decision,
+            note,
+            RespondApprovalOptions::default(),
+        )
+        .await
     }
 
     pub async fn respond_approval_with_options(
@@ -291,15 +288,6 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    async fn respond_approval(
-        &self,
-        approval_request_id: String,
-        decision: String,
-        note: String,
-    ) -> Result<ApprovalResponseResult> {
-        SessionRuntimeAppService::respond_approval(self, approval_request_id, decision, note).await
-    }
-
     async fn respond_approval_with_options(
         &self,
         approval_request_id: String,

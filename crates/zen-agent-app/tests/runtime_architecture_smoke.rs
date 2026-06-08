@@ -281,6 +281,31 @@ fn task_diagnostics_are_routed_through_runtime_architecture() {
 }
 
 #[test]
+fn task_approval_bridge_only_exposes_with_options_execution() {
+    let source = app_source("task/service.rs");
+    let trait_start = source
+        .find("pub(crate) trait TaskApprovalResponder")
+        .expect("TaskApprovalResponder trait should exist");
+    let trait_end = source[trait_start..]
+        .find("#[derive(Clone, Copy)]")
+        .expect("TaskApprovalResponder trait should precede TaskAppService");
+    let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
+
+    assert!(
+        !approval_bridge_trait.contains("fn respond_approval("),
+        "TaskApprovalResponder must not bridge the default approval response helper"
+    );
+    assert!(
+        source.contains("RespondApprovalOptions::default()"),
+        "TaskAppService::respond_approval must delegate to with-options using default options"
+    );
+    assert!(
+        approval_bridge_trait.contains("fn respond_approval_with_options("),
+        "TaskApprovalResponder keeps the narrow complex approval execution bridge"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));
