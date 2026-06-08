@@ -152,6 +152,14 @@ fn turn_service_has_bounded_prompt_context_sources_dependency() {
         composition.contains("context_sources: Some("),
         "RuntimeServices must wire a prompt context source provider into TurnService"
     );
+    assert!(
+        composition.contains("async fn load_prompt_context"),
+        "RuntimeArchitecture must expose an internal prompt context loading entrypoint"
+    );
+    assert!(
+        composition.contains("self.services.turn.load_prompt_context(input).await"),
+        "RuntimeArchitecture prompt context loading must delegate through TurnService"
+    );
 }
 
 #[test]

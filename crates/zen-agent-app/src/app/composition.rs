@@ -23,7 +23,7 @@ use crate::{
     app::{
         contracts::RuntimeEventJournal,
         coordinator::RuntimeCoordinator,
-        core_types::ProviderCostEstimator,
+        core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{ChannelService, ChannelServiceDeps},
@@ -642,6 +642,14 @@ impl RuntimeArchitecture {
         prompt_mode: crate::app::core_types::PromptExecutionMode,
     ) -> anyhow::Result<crate::task::workflow::visible_tools::VisibleToolResolution> {
         self.services.tool.resolve_visible_tools(prompt_mode).await
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn load_prompt_context(
+        &self,
+        input: PromptContextSourceRequest,
+    ) -> anyhow::Result<PromptContextSourceData> {
+        self.services.turn.load_prompt_context(input).await
     }
 
     pub(crate) async fn list_tool_registry_conflicts(
