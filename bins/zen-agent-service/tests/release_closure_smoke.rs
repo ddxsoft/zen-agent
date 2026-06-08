@@ -2394,6 +2394,83 @@ fn v0_8_1_release_closure_links_memory_optimization_limits_and_rollback() {
     assert!(m3_notes.contains("write sanitization"));
 }
 
+#[test]
+fn v0_8_2_release_closure_links_llm_compaction_limits_and_rollback() {
+    let design =
+        read_workspace_file("docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-design.md");
+    let milestones = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-development-milestones.md",
+    );
+    let closure = read_workspace_file(
+        "docs/architecture/v0.8/v0.8.2/2026-06-07-zen-agent-v0.8.2-release-closure.md",
+    );
+    let operator =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-operator-guide.md");
+    let limitations =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-known-limitations.md");
+    let rollback =
+        read_workspace_file("docs/operations/2026-06-07-zen-agent-v0.8.2-rollback-boundary.md");
+    let validation = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m4-release-validation-notes.md",
+    );
+    let m1_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m1-llm-compaction-policy-and-summarizer-contract-notes.md",
+    );
+    let m2_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m2-circuit-breaker-and-diagnostics-foundation-notes.md",
+    );
+    let m3_notes = read_workspace_file(
+        "docs/operations/2026-06-07-zen-agent-v0.8.2-m3-prompt-integration-and-operator-surfaces-notes.md",
+    );
+    let matrix = read_workspace_file("docs/quality/test-coverage-matrix.md");
+
+    for milestone in ["V0.8.2-M1", "V0.8.2-M2", "V0.8.2-M3", "V0.8.2-M4"] {
+        assert!(closure.contains(milestone));
+    }
+    assert!(closure.contains("Optional LLM Compaction And Circuit Breaker"));
+    assert!(closure.contains("default disabled"));
+    assert!(closure.contains("deterministic fallback"));
+    assert!(closure.contains("service-owned breaker"));
+    assert!(closure.contains("append-only attempt evidence"));
+    assert!(closure.contains("does not claim vector/archivist/backend readiness"));
+
+    assert!(operator.contains("## Interpret LLM Compaction Policy"));
+    assert!(operator.contains("## Interpret Breaker State"));
+    assert!(operator.contains("## Interpret Fallback Reason"));
+    assert!(operator.contains("## Confirm Deterministic Fallback"));
+    assert!(operator.contains("## Confirm Thin Client Posture"));
+    assert!(operator.contains("## Roll Back Safely"));
+
+    assert!(limitations.contains("LLM compaction default disabled"));
+    assert!(limitations.contains("summary is not truth"));
+    assert!(limitations.contains("no embeddings"));
+    assert!(limitations.contains("no vector retrieval"));
+    assert!(limitations.contains("no memory tree"));
+    assert!(limitations.contains("no archivist"));
+    assert!(limitations.contains("no external memory backend"));
+    assert!(limitations.contains("no raw provider response diagnostics"));
+
+    assert!(rollback.contains("## Preserve During Rollback"));
+    assert!(rollback.contains("runtime events"));
+    assert!(rollback.contains("compaction checkpoints"));
+    assert!(rollback.contains("llm_compaction_breakers"));
+    assert!(rollback.contains("llm_compaction_attempts"));
+    assert!(rollback.contains("disable LLM compaction"));
+    assert!(rollback.contains("ignore additive diagnostics fields"));
+    assert!(rollback.contains("must not require vector or LLM infrastructure"));
+
+    assert!(validation.contains("Boundary Audit"));
+    assert!(validation.contains("No-New-Leak Evidence"));
+    assert!(validation.contains("Full Serialized Workspace Regression"));
+    assert!(matrix.contains("v0.8.2-M4-release-closure"));
+    assert!(design.contains("Optional LLM Compaction And Circuit Breaker"));
+    assert!(milestones.contains("M4"));
+    assert!(milestones.contains("M4 Landing Status"));
+    assert!(m1_notes.contains("LlmCompactionPolicy"));
+    assert!(m2_notes.contains("LlmCompactionBreakerState"));
+    assert!(m3_notes.contains("Prompt checkpoint context"));
+}
+
 async fn start_session(endpoint: String) -> Result<String> {
     let mut client = SessionControlClient::connect(endpoint).await?;
     let started = client
