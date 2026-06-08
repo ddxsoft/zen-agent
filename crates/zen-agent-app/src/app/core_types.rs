@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryRecord, ModelMessage, ModelToolCall, ProfileFact, SessionRecord,
-    SkillContextBlock, TaskLifecycleState, TaskRecord,
+    MemoryEvidenceChunk, MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact,
+    SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
 };
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
@@ -99,9 +99,31 @@ pub(crate) struct ExecuteToolCallInput {
     pub task: TaskRecord,
     pub tool_call: ModelToolCall,
     pub sequence_start: i64,
+    pub completion_mode: String,
 }
 
 pub(crate) type ToolCallExecutionOutcome = RegisteredToolCallAppOutcome;
+
+#[derive(Debug, Clone)]
+pub(crate) struct PolicyToolApprovalRequest {
+    pub session: SessionRecord,
+    pub task: TaskRecord,
+    pub tool_name: String,
+    pub input_json: String,
+    pub provider_tool_call_id: Option<String>,
+    pub policy_decision: PolicyDecision,
+    pub sequence_start: i64,
+    pub completion_mode: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PolicyToolApprovalOutcome {
+    RememberedApproved {
+        pattern_key: String,
+        next_sequence_no: i64,
+    },
+    WaitingApproval(ApprovalRequestSnapshot),
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {

@@ -196,6 +196,9 @@ impl RuntimeServices {
             task_events: handles.task_events.clone(),
             approvals: handles.approvals.clone(),
             background_jobs: handles.background_jobs.clone(),
+            journal: session.clone(),
+            workspace_root: workspace_root.clone(),
+            local_approval_profile_id: "local".to_owned(),
         }));
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
             registry: handles.tool_registry.clone(),

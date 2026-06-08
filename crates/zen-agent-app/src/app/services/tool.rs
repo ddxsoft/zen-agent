@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -21,8 +21,9 @@ use crate::{
     app::{
         contracts::{CoreRuntimeObservers, RuntimeEventJournal, TaskRuntime, ToolRuntime},
         core_types::{
-            ExecuteToolCallInput, PromptExecutionMode, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, TaskTransitionInput, ToolCallExecutionOutcome,
+            ExecuteToolCallInput, PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
+            PromptExecutionMode, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+            TaskTransitionInput, ToolCallExecutionOutcome,
         },
     },
     task::workflow::{
@@ -155,6 +156,7 @@ impl ToolService {
                 provider_tool_call_id: Some(input.tool_call.tool_call_id),
             },
             input.sequence_start,
+            input.completion_mode,
         )
         .await
     }
@@ -165,6 +167,7 @@ impl ToolService {
         executing_task: zen_agent_domain::TaskRecord,
         tool_prompt: ParsedToolPrompt,
         sequence_start: i64,
+        completion_mode: String,
     ) -> Result<RegisteredToolCallAppOutcome> {
         let registered_tool = self
             .deps
@@ -183,12 +186,6 @@ impl ToolService {
                 1,
             ))
             .await?;
-        if matches!(
-            policy_decision.outcome,
-            PolicyDecisionOutcome::RequireApproval
-        ) {
-            bail!("approval-required tool execution is migrated in v0.8.2.5-m2 task 8")
-        }
         let mut next_sequence_no = sequence_start;
         self.deps
             .journal
@@ -261,6 +258,49 @@ impl ToolService {
                 tool_prompt.requested_tool_name
             ));
         };
+
+        if matches!(
+            policy_decision.outcome,
+            PolicyDecisionOutcome::RequireApproval
+        ) {
+            return match self
+                .deps
+                .tasks
+                .request_policy_tool_approval(PolicyToolApprovalRequest {
+                    session: session.clone(),
+                    task: executing_task.clone(),
+                    tool_name: tool_prompt.requested_tool_name.clone(),
+                    input_json: tool_prompt.input_json.clone(),
+                    provider_tool_call_id: tool_prompt.provider_tool_call_id.clone(),
+                    policy_decision: policy_decision.clone(),
+                    sequence_start: next_sequence_no,
+                    completion_mode,
+                })
+                .await?
+            {
+                PolicyToolApprovalOutcome::RememberedApproved {
+                    pattern_key: _,
+                    next_sequence_no,
+                } => {
+                    let outcome = self
+                        .execute_allowed_tool_request(
+                            session,
+                            executing_task,
+                            tool_prompt,
+                            zen_agent_domain::PolicyDecision {
+                                outcome: PolicyDecisionOutcome::Allow,
+                                ..policy_decision
+                            },
+                            next_sequence_no,
+                        )
+                        .await?;
+                    Ok(RegisteredToolCallAppOutcome::Executed(outcome))
+                }
+                PolicyToolApprovalOutcome::WaitingApproval(approval) => {
+                    Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval))
+                }
+            };
+        }
 
         let outcome = self
             .execute_allowed_tool_request(

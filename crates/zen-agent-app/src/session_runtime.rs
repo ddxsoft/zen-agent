@@ -9,7 +9,6 @@ use zen_agent_adapters::{
 };
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
-    ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
     AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
@@ -36,15 +35,15 @@ use zen_agent_domain::{
     MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
     MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
     ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
-    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
+    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
+    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
+    SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
@@ -253,9 +252,8 @@ use crate::{
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
         approvals::{
-            build_approval_pattern_key, build_approval_request_snapshot,
-            build_operator_explanation, build_policy_approval_safety_context,
-            parse_approval_prompt, parse_policy_tool_approval_action,
+            build_approval_request_snapshot, parse_approval_prompt,
+            parse_policy_tool_approval_action,
         },
         background_jobs::{
             build_background_job_snapshot, execute_deterministic_background_job,
@@ -354,13 +352,9 @@ fn tool_metadata_for_event(tool: Option<&zen_agent_domain::ToolSpec>) -> ToolEve
 
 #[derive(Debug, Clone, Default)]
 struct ToolEventMetadata {
-    category: String,
-    scope: String,
     permission_level: String,
     toolset: String,
     source: String,
-    availability: String,
-    requires_approval_hint: bool,
     required_sandbox_capabilities: Vec<String>,
     default_compaction_rule: String,
 }
@@ -368,13 +362,9 @@ struct ToolEventMetadata {
 impl ToolEventMetadata {
     fn from_tool(tool: &zen_agent_domain::ToolSpec) -> Self {
         Self {
-            category: tool.category.as_str().to_owned(),
-            scope: tool.scope.as_str().to_owned(),
             permission_level: tool.permission_level.as_str().to_owned(),
             toolset: tool.toolset.clone(),
             source: tool.source.as_str().to_owned(),
-            availability: tool.availability.as_str().to_owned(),
-            requires_approval_hint: tool.requires_approval_hint,
             required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
             default_compaction_rule: tool.default_compaction_rule.clone(),
         }
@@ -7709,42 +7699,6 @@ where
         Ok(updated)
     }
 
-    async fn append_non_executed_tool_outcome(
-        &self,
-        session_id: &SessionId,
-        next_sequence_no: &mut i64,
-        task_id: &TaskId,
-        tool_name: String,
-        outcome: ToolRuntimeOutcome,
-        contract_kind: ToolRuntimeContractKind,
-        error: impl Into<String>,
-        message: impl Into<String>,
-        reason: impl Into<String>,
-    ) -> Result<()> {
-        self.append_runtime_event(
-            session_id,
-            next_sequence_no,
-            RuntimeEventKind::ToolCallCompleted,
-            serde_json::to_string(&ToolCallCompletedPayload {
-                tool_call_id: format!("{}-{}", contract_kind.as_str(), Uuid::new_v4()),
-                task_id: task_id.0.to_string(),
-                tool_name,
-                outcome: outcome.as_str().to_owned(),
-                output_json: tool_runtime_contract_output_json(
-                    contract_kind,
-                    error,
-                    message,
-                    reason,
-                    true,
-                ),
-            })?,
-        )
-        .await?;
-        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
-            .await;
-        Ok(())
-    }
-
     async fn execute_model_requested_tool_call(
         &self,
         session: SessionRecord,
@@ -7753,41 +7707,20 @@ where
         tool_call: ModelToolCall,
         sequence_start: i64,
     ) -> Result<RegisteredToolCallAppOutcome> {
-        let fallback_session = session.clone();
-        let fallback_task = executing_task.clone();
-        let fallback_tool_call = tool_call.clone();
-        let outcome = self
+        let mut outcome = self
             .runtime_architecture
             .execute_tool_call(ExecuteToolCallInput {
-                session,
+                session: session.clone(),
                 task: executing_task,
                 tool_call,
                 sequence_start,
+                completion_mode: "model_turn_loop".to_owned(),
             })
-            .await;
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            Err(error)
-                if error
-                    .to_string()
-                    .contains("approval-required tool execution is migrated") =>
-            {
-                self.execute_registered_tool_request(
-                    fallback_session,
-                    fallback_task,
-                    task_events,
-                    ParsedToolPrompt {
-                        requested_tool_name: fallback_tool_call.tool_name,
-                        input_json: fallback_tool_call.arguments_json,
-                        provider_tool_call_id: Some(fallback_tool_call.tool_call_id),
-                    },
-                    sequence_start,
-                    "model_turn_loop",
-                )
-                .await?
-            }
-            Err(error) => return Err(error),
-        };
+            .await?;
+        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
+            self.compact_executed_tool_outcome_for_replay(&session, executed)
+                .await?;
+        }
         match &outcome {
             RegisteredToolCallAppOutcome::Executed(executed) => {
                 *task_events = self
@@ -11134,206 +11067,6 @@ where
         })
     }
 
-    async fn execute_registered_tool_request(
-        &self,
-        session: SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        tool_prompt: ParsedToolPrompt,
-        sequence_start: i64,
-        completion_mode: &str,
-    ) -> Result<RegisteredToolCallAppOutcome> {
-        let registered_tool = self
-            .tool_registry
-            .get_tool(&tool_prompt.requested_tool_name)
-            .await?;
-        let tool_metadata = tool_metadata_for_event(registered_tool.as_ref());
-        let policy_decision = self
-            .policy_evaluator
-            .evaluate_tool_request(ToolPolicyRequest::for_tool(
-                session.workspace_id.clone(),
-                session.session_id.0.to_string(),
-                executing_task.task_id.0.to_string(),
-                tool_prompt.requested_tool_name.clone(),
-                1,
-            ))
-            .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start,
-                event_kind: RuntimeEventKind::PolicyDecisionRecorded,
-                payload_json: serde_json::to_string(&PolicyDecisionRecordedPayload {
-                    task_id: executing_task.task_id.0.to_string(),
-                    tool_name: tool_prompt.requested_tool_name.clone(),
-                    outcome: match policy_decision.outcome {
-                        PolicyDecisionOutcome::Allow => "ALLOW".to_owned(),
-                        PolicyDecisionOutcome::RequireApproval => "REQUIRE_APPROVAL".to_owned(),
-                        PolicyDecisionOutcome::Deny => "DENY".to_owned(),
-                    },
-                    reason: policy_decision.reason.clone(),
-                    tool_category: tool_metadata.category.clone(),
-                    tool_scope: tool_metadata.scope.clone(),
-                    tool_permission_level: tool_metadata.permission_level.clone(),
-                    tool_toolset: tool_metadata.toolset.clone(),
-                    tool_source: tool_metadata.source.clone(),
-                    tool_availability: tool_metadata.availability.clone(),
-                    requires_approval_hint: tool_metadata.requires_approval_hint,
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
-            .await?;
-
-        if matches!(policy_decision.outcome, PolicyDecisionOutcome::Deny) {
-            let mut next_sequence_no = sequence_start + 1;
-            self.append_non_executed_tool_outcome(
-                &session.session_id,
-                &mut next_sequence_no,
-                &executing_task.task_id,
-                tool_prompt.requested_tool_name.clone(),
-                ToolRuntimeOutcome::Rejected,
-                ToolRuntimeContractKind::PolicyRejected,
-                "policy rejected",
-                format!("policy rejected tool: {}", tool_prompt.requested_tool_name),
-                policy_decision.reason.clone(),
-            )
-            .await?;
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy rejected tool",
-                    task_events,
-                    &mut next_sequence_no,
-                )
-                .await;
-            return if tool_prompt.requested_tool_name == "echo" {
-                Err(anyhow!(policy_decision.reason))
-            } else {
-                Err(anyhow!(
-                    "policy rejected tool: {}",
-                    tool_prompt.requested_tool_name
-                ))
-            };
-        }
-
-        let Some(_tool_spec) = registered_tool else {
-            let _ = self
-                .transition_task(
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy allowed missing tool registration",
-                    task_events,
-                )
-                .await;
-            return Err(anyhow!(
-                "registered policy allowed unsupported tool: {}",
-                tool_prompt.requested_tool_name
-            ));
-        };
-
-        if matches!(
-            policy_decision.outcome,
-            PolicyDecisionOutcome::RequireApproval
-        ) {
-            let pattern_key = build_approval_pattern_key(
-                LOCAL_APPROVAL_PROFILE_ID,
-                &tool_prompt.requested_tool_name,
-                &policy_decision.sandbox_profile_name,
-                &tool_prompt.input_json,
-            );
-            let remembered = self
-                .approval_request_store
-                .find_remembered_approval_decision(LOCAL_APPROVAL_PROFILE_ID, &pattern_key)
-                .await?;
-            if remembered.len() == 1 && remembered[0].decision == "APPROVED" {
-                let mut next_sequence_no = sequence_start + 1;
-                self.append_runtime_event(
-                    &session.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::ApprovalRememberedDecisionApplied,
-                    serde_json::to_string(&ApprovalRememberedDecisionAppliedPayload {
-                        task_id: executing_task.task_id.0.to_string(),
-                        pattern_key,
-                        reason: "reused exact remembered approval".to_owned(),
-                    })?,
-                )
-                .await?;
-                let outcome = self
-                    .execute_allowed_tool_request(
-                        session,
-                        executing_task,
-                        task_events,
-                        tool_prompt,
-                        PolicyDecision {
-                            outcome: PolicyDecisionOutcome::Allow,
-                            ..policy_decision
-                        },
-                        next_sequence_no,
-                    )
-                    .await?;
-                return Ok(RegisteredToolCallAppOutcome::Executed(outcome));
-            }
-            if !remembered.is_empty() {
-                let mut next_sequence_no = sequence_start + 1;
-                let reason = if remembered.len() > 1 {
-                    "collision"
-                } else {
-                    "remembered decision not approved"
-                };
-                self.append_runtime_event(
-                    &session.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::ApprovalRememberedDecisionRejected,
-                    serde_json::to_string(&ApprovalRememberedDecisionRejectedPayload {
-                        task_id: executing_task.task_id.0.to_string(),
-                        pattern_key: pattern_key.clone(),
-                        reason: reason.to_owned(),
-                    })?,
-                )
-                .await?;
-                let approval = self
-                    .create_policy_tool_approval(
-                        &session,
-                        executing_task,
-                        task_events,
-                        &tool_prompt,
-                        &policy_decision,
-                        next_sequence_no,
-                        completion_mode,
-                    )
-                    .await?;
-                return Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval));
-            }
-            let approval = self
-                .create_policy_tool_approval(
-                    &session,
-                    executing_task,
-                    task_events,
-                    &tool_prompt,
-                    &policy_decision,
-                    sequence_start + 1,
-                    completion_mode,
-                )
-                .await?;
-            return Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval));
-        }
-
-        let outcome = self
-            .execute_allowed_tool_request(
-                session,
-                executing_task,
-                task_events,
-                tool_prompt,
-                policy_decision,
-                sequence_start + 1,
-            )
-            .await?;
-        Ok(RegisteredToolCallAppOutcome::Executed(outcome))
-    }
-
     async fn execute_tool_prompt(
         &self,
         session: SessionRecord,
@@ -11343,10 +11076,7 @@ where
         mut task_events: Vec<TaskEventRecord>,
         tool_prompt: ParsedToolPrompt,
     ) -> Result<SubmitPromptResult> {
-        let fallback_session = session.clone();
-        let fallback_task = executing_task.clone();
-        let fallback_tool_prompt = tool_prompt.clone();
-        let outcome = self
+        let mut outcome = self
             .runtime_architecture
             .execute_tool_call(ExecuteToolCallInput {
                 session: session.clone(),
@@ -11357,41 +11087,22 @@ where
                     arguments_json: tool_prompt.input_json,
                 },
                 sequence_start,
+                completion_mode: "tool_prompt".to_owned(),
             })
-            .await;
-        let outcome = match outcome {
-            Ok(outcome) => {
-                match &outcome {
-                    RegisteredToolCallAppOutcome::Executed(executed) => {
-                        task_events = self
-                            .task_event_store
-                            .list_task_events(&executed.task.task_id)
-                            .await?;
-                    }
-                    RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
-                        let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
-                        task_events = self.task_event_store.list_task_events(&task_id).await?;
-                    }
-                }
-                outcome
+            .await?;
+        if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
+            self.compact_executed_tool_outcome_for_replay(&session, executed)
+                .await?;
+        }
+        match &outcome {
+            RegisteredToolCallAppOutcome::Executed(executed) => {
+                task_events = self
+                    .task_event_store
+                    .list_task_events(&executed.task.task_id)
+                    .await?;
             }
-            Err(error)
-                if error
-                    .to_string()
-                    .contains("approval-required tool execution is migrated") =>
-            {
-                self.execute_registered_tool_request(
-                    fallback_session,
-                    fallback_task,
-                    &mut task_events,
-                    fallback_tool_prompt,
-                    sequence_start,
-                    "tool_prompt",
-                )
-                .await?
-            }
-            Err(error) => return Err(error),
-        };
+            RegisteredToolCallAppOutcome::WaitingApproval(_) => {}
+        }
         match outcome {
             RegisteredToolCallAppOutcome::WaitingApproval(approval) => Ok(SubmitPromptResult {
                 session_id: session.session_id.0.to_string(),
@@ -11439,120 +11150,33 @@ where
         }
     }
 
-    async fn create_policy_tool_approval(
+    async fn compact_executed_tool_outcome_for_replay(
         &self,
         session: &SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        tool_prompt: &ParsedToolPrompt,
-        policy_decision: &PolicyDecision,
-        approval_sequence_no: i64,
-        completion_mode: &str,
-    ) -> Result<ApprovalRequestSnapshot> {
-        let now = OffsetDateTime::now_utc();
-        let approval = self
-            .approval_request_store
-            .create_approval_request(ApprovalRequestRecord {
-                approval_request_id: ApprovalRequestId(Uuid::new_v4()),
-                task_id: executing_task.task_id.clone(),
-                session_id: session.session_id.clone(),
-                requested_action: serde_json::json!({
-                    "kind": "policy_tool_approval",
-                    "tool_name": tool_prompt.requested_tool_name,
-                    "input_json": tool_prompt.input_json,
-                    "estimated_tool_units": policy_decision.estimated_tool_units,
-                    "sandbox_profile_name": policy_decision.sandbox_profile_name,
-                    "completion_mode": completion_mode,
-                    "provider_tool_call_id": tool_prompt.provider_tool_call_id,
-                })
-                .to_string(),
-                reason: policy_decision.reason.clone(),
-                safety_context: Some(build_policy_approval_safety_context(
-                    LOCAL_APPROVAL_PROFILE_ID,
-                    &self.workspace_root,
-                    &tool_prompt.requested_tool_name,
-                    &tool_prompt.input_json,
-                    policy_decision,
-                )),
-                approval_pattern_key: Some(build_approval_pattern_key(
-                    LOCAL_APPROVAL_PROFILE_ID,
-                    &tool_prompt.requested_tool_name,
-                    &policy_decision.sandbox_profile_name,
-                    &tool_prompt.input_json,
-                )),
-                operator_explanation: Some(build_operator_explanation(
-                    &tool_prompt.requested_tool_name,
-                    &policy_decision.sandbox_profile_name,
-                )),
-                approval_state: ApprovalRequestState::Pending,
-                resolution_note: None,
-                created_at: now,
-                updated_at: now,
-                resolved_at: None,
-            })
-            .await?;
-        let mut next_sequence_no = approval_sequence_no;
-        let waiting_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                executing_task,
-                TaskLifecycleState::WaitingApproval,
-                "approval requested by policy",
-                task_events,
-                &mut next_sequence_no,
+        outcome: &mut RegisteredToolExecutionOutcome,
+    ) -> Result<()> {
+        let tool_call = self
+            .tool_call_store
+            .list_task_tool_calls(&outcome.task.task_id)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|tool_call| tool_call.output_json.is_some())
+            .ok_or_else(|| anyhow!("executed tool call not found"))?;
+        let original_output_json = tool_call
+            .output_json
+            .clone()
+            .unwrap_or_else(|| outcome.tool_result_message.content.clone());
+        let compacted_output_json = self
+            .compact_tool_output_for_replay(
+                session,
+                &outcome.task.task_id,
+                &tool_call,
+                &original_output_json,
             )
             .await?;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ApprovalRequired,
-            serde_json::to_string(&ApprovalRequiredPayload {
-                approval_request_id: approval.approval_request_id.0.to_string(),
-                task_id: waiting_task.task_id.0.to_string(),
-                requested_action: approval.requested_action.clone(),
-                reason: approval.reason.clone(),
-                command: approval
-                    .safety_context
-                    .as_ref()
-                    .and_then(|context| context.command.clone()),
-                path: approval
-                    .safety_context
-                    .as_ref()
-                    .and_then(|context| context.path.clone()),
-                workspace_root: approval
-                    .safety_context
-                    .as_ref()
-                    .and_then(|context| context.workspace_root.clone()),
-                sandbox_profile_name: approval
-                    .safety_context
-                    .as_ref()
-                    .map(|context| context.sandbox_profile_name.clone())
-                    .unwrap_or_default(),
-                estimated_tool_units: approval
-                    .safety_context
-                    .as_ref()
-                    .map(|context| context.estimated_tool_units)
-                    .unwrap_or_default(),
-                risk_reason: approval
-                    .safety_context
-                    .as_ref()
-                    .map(|context| context.risk_reason.clone())
-                    .unwrap_or_else(|| approval.reason.clone()),
-                pattern_key: approval
-                    .safety_context
-                    .as_ref()
-                    .map(|context| context.pattern_key.clone())
-                    .unwrap_or_default(),
-                operator_explanation: approval
-                    .safety_context
-                    .as_ref()
-                    .map(|context| context.operator_explanation.clone())
-                    .unwrap_or_default(),
-            })?,
-        )
-        .await?;
-
-        Ok(build_approval_request_snapshot(&approval))
+        outcome.tool_result_message.content = compacted_output_json;
+        Ok(())
     }
 
     async fn execute_allowed_tool_request(
