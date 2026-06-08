@@ -245,6 +245,9 @@ use crate::{
         reject_schedule_intent_snapshot,
     },
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
+    task::diagnostics::{
+        build_latest_stuck_reason, latest_channel_prompt_evidence, latest_draft_follow_up_resume,
+    },
     task::workflow::{
         approvals::parse_approval_prompt,
         background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
@@ -10344,48 +10347,9 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot> {
-        let task = self
-            .get_task(task_id.clone())
-            .await?
-            .ok_or_else(|| anyhow!("task not found"))?;
-        let session_id = SessionId(Uuid::parse_str(&task.session_id)?);
-        let latest_approval = match task.latest_approval_request_id.clone() {
-            Some(approval_id) => self.get_approval_request(approval_id).await?,
-            None => None,
-        };
-        let background_jobs = self.list_task_background_jobs(task_id.clone()).await?;
-        let tool_calls = self.list_task_tool_calls(task_id.clone()).await?;
-        let task_events = self
-            .list_task_events_after(task_id, after_sequence_no)
-            .await?
-            .into_iter()
-            .take(limit)
-            .collect();
-        let session_runtime_events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-        let channel_prompt_evidence =
-            latest_channel_prompt_evidence(&session_runtime_events, Some(&task.task_id));
-        let draft_follow_up_resume =
-            latest_draft_follow_up_resume(&session_runtime_events, Some(&task.task_id));
-        let latest_failure_chain = build_task_latest_failure_chain(&task, &tool_calls);
-        let latest_stuck_reason =
-            build_latest_stuck_reason(latest_approval.as_ref(), Some(&task), None);
-
-        Ok(TaskDiagnosticsSnapshot {
-            task,
-            latest_approval,
-            background_jobs,
-            tool_calls,
-            task_events,
-            channel_prompt_evidence,
-            draft_follow_up_resume,
-            latest_failure_chain,
-            latest_stuck_reason,
-            latest_recovery_path: None,
-            latest_replay_rebuild_source: None,
-        })
+        self.runtime_architecture
+            .inspect_task(task_id, after_sequence_no, limit)
+            .await
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
@@ -11958,72 +11922,6 @@ fn option_u64_label(value: Option<u64>) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-fn latest_channel_prompt_evidence(
-    events: &[RuntimeEventRecord],
-    task_id: Option<&str>,
-) -> Option<ChannelPromptEvidenceSnapshot> {
-    events.iter().rev().find_map(|event| {
-        if event.event_kind != RuntimeEventKind::ChannelPromptEvidenceRecorded {
-            return None;
-        }
-        let payload: ChannelPromptEvidenceRecordedPayload =
-            serde_json::from_str(&event.payload_json).ok()?;
-        if task_id.is_some_and(|expected| payload.task_id != expected) {
-            return None;
-        }
-        Some(ChannelPromptEvidenceSnapshot {
-            task_id: payload.task_id,
-            adapter_id: payload.adapter_id,
-            channel_kind: payload.channel_kind,
-            risk_class: payload.risk_class,
-            external_message_id: payload.external_message_id,
-            external_thread_id: payload.external_thread_id,
-            external_user_id: payload.external_user_id,
-            identity_binding_id: payload.identity_binding_id,
-            thread_binding_id: payload.thread_binding_id,
-            binding_state: payload.binding_state,
-            attachment_skipped_reason: payload.attachment_skipped_reason,
-            ingress_diagnostic_id: payload.ingress_diagnostic_id,
-            source_ingress_event_id: payload.source_ingress_event_id,
-        })
-    })
-}
-
-fn latest_draft_follow_up_resume(
-    events: &[RuntimeEventRecord],
-    draft_task_id: Option<&str>,
-) -> Option<DraftFollowUpResumeSnapshot> {
-    events
-        .iter()
-        .rev()
-        .find_map(|event| match event.event_kind {
-            RuntimeEventKind::DraftFollowUpResumeCreated => {
-                let payload: DraftFollowUpResumeCreatedPayload =
-                    serde_json::from_str(&event.payload_json).ok()?;
-                if draft_task_id.is_some_and(|expected| payload.draft_task_id != expected) {
-                    return None;
-                }
-                Some(DraftFollowUpResumeSnapshot {
-                    follow_up_task_id: payload.follow_up_task_id,
-                    goal_id: payload.goal_id,
-                    source_session_id: payload.source_session_id,
-                    draft_task_id: payload.draft_task_id,
-                    status: "DRAFT_CREATED".to_owned(),
-                    autonomy_decision_kind: payload.autonomy_decision_kind,
-                    blocked_reason: String::new(),
-                    delegation_scope_id: payload.delegation_scope_id.unwrap_or_default(),
-                    channel_adapter_id: payload.channel_adapter_id.unwrap_or_default(),
-                    external_thread_id: payload.external_thread_id.unwrap_or_default(),
-                    source_channel_message_id: payload
-                        .source_channel_message_id
-                        .unwrap_or_default(),
-                    trigger_evidence: payload.trigger_evidence,
-                })
-            }
-            _ => None,
-        })
-}
-
 fn build_draft_resume_prompt(
     goal: &StewardshipGoal,
     follow_up: &FollowUpTask,
@@ -12155,52 +12053,6 @@ fn format_latest_tool_failure_segment(tool: &LatestToolOutcomeProjection) -> Str
         "latest tool: {} outcome={}{}",
         tool.tool_name, tool.outcome, contract
     )
-}
-
-fn build_task_latest_failure_chain(
-    task: &TaskRuntimeSnapshot,
-    tool_calls: &[ToolCallSnapshot],
-) -> Option<String> {
-    tool_calls
-        .iter()
-        .rev()
-        .find(|call| call.lifecycle_state == "FAILED")
-        .map(|call| {
-            format!(
-                "latest_failure_chain: latest tool: {} outcome=FAILED",
-                call.tool_name
-            )
-        })
-        .or_else(|| {
-            (task.lifecycle_state == "FAILED")
-                .then(|| "latest_failure_chain: task_state=FAILED".to_owned())
-        })
-}
-
-fn build_latest_stuck_reason(
-    latest_approval: Option<&ApprovalRequestSnapshot>,
-    latest_task: Option<&TaskRuntimeSnapshot>,
-    latest_background_job: Option<&BackgroundJobSnapshot>,
-) -> Option<String> {
-    if let Some(approval) = latest_approval.filter(|approval| approval.approval_state == "PENDING")
-    {
-        return Some(format!(
-            "latest_stuck_reason: waiting_approval approval_state={}",
-            approval.approval_state
-        ));
-    }
-    if let Some(job) = latest_background_job
-        .filter(|job| matches!(job.lifecycle_state.as_str(), "SCHEDULED" | "RUNNING"))
-    {
-        return Some(format!(
-            "latest_stuck_reason: background_job job_state={}",
-            job.lifecycle_state
-        ));
-    }
-    latest_task.and_then(|task| match task.lifecycle_state.as_str() {
-        "CANCELED" => Some("latest_stuck_reason: task_state=CANCELED".to_owned()),
-        _ => None,
-    })
 }
 
 fn build_latest_recovery_path(

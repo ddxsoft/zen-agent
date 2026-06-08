@@ -257,6 +257,30 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
 }
 
 #[test]
+fn task_diagnostics_are_routed_through_runtime_architecture() {
+    let task_facade = app_source("task/service.rs");
+    assert!(
+        task_facade.contains("self.architecture")
+            && task_facade.contains(".inspect_task(task_id, after_sequence_no, limit)"),
+        "TaskAppService::inspect_task must route through RuntimeArchitecture"
+    );
+    assert!(
+        !task_facade.contains("trait TaskDiagnosticsReader"),
+        "TaskAppService must not keep a diagnostics compatibility bridge"
+    );
+    assert!(
+        !task_facade.contains("diagnostics_reader: &'a dyn TaskDiagnosticsReader"),
+        "TaskAppService must not store a diagnostics compatibility bridge"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("pub(crate) async fn inspect_task("),
+        "RuntimeArchitecture must own task diagnostics composition"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));

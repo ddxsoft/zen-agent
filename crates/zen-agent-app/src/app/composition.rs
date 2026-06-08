@@ -1,7 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
+use anyhow::anyhow;
 use uuid::Uuid;
-use zen_agent_domain::{LlmCompactionBreakerPolicy, LlmCompactionPolicy, PersonalBudgetLimit};
+use zen_agent_domain::{
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, PersonalBudgetLimit, SessionId,
+};
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
@@ -18,6 +21,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
+        contracts::RuntimeEventJournal,
         coordinator::RuntimeCoordinator,
         core_types::ProviderCostEstimator,
         services::{
@@ -41,9 +45,10 @@ use crate::{
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
     task::api::SchedulerTickResult,
+    task::diagnostics::build_task_diagnostics_snapshot,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
-        TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
+        TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
     },
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
@@ -438,6 +443,42 @@ impl RuntimeArchitecture {
             .task
             .list_task_events_after(task_id, after_sequence_no)
             .await
+    }
+
+    pub(crate) async fn inspect_task(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<TaskDiagnosticsSnapshot> {
+        let task = self
+            .get_task(task_id.clone())
+            .await?
+            .ok_or_else(|| anyhow!("task not found"))?;
+        let session_id = SessionId(Uuid::parse_str(&task.session_id)?);
+        let latest_approval = match task.latest_approval_request_id.clone() {
+            Some(approval_id) => self.get_approval_request(approval_id).await?,
+            None => None,
+        };
+        let background_jobs = self.list_task_background_jobs(task_id.clone()).await?;
+        let tool_calls = self.list_task_tool_calls(task_id.clone()).await?;
+        let task_events = self
+            .list_task_events_after(task_id, after_sequence_no)
+            .await?
+            .into_iter()
+            .take(limit)
+            .collect();
+        let session_runtime_events =
+            RuntimeEventJournal::list(&*self.services.session, &session_id).await?;
+
+        Ok(build_task_diagnostics_snapshot(
+            task,
+            latest_approval,
+            background_jobs,
+            tool_calls,
+            task_events,
+            &session_runtime_events,
+        ))
     }
 
     pub(crate) async fn transition_task_record(

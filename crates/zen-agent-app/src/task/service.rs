@@ -48,23 +48,12 @@ pub(crate) trait TaskApprovalResponder {
     ) -> Result<ApprovalResponseResult>;
 }
 
-#[async_trait(?Send)]
-pub(crate) trait TaskDiagnosticsReader {
-    async fn inspect_task(
-        &self,
-        task_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<TaskDiagnosticsSnapshot>;
-}
-
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
     architecture: &'a RuntimeArchitecture,
     task_store: &'a T,
     approval_responder: &'a dyn TaskApprovalResponder,
-    diagnostics_reader: &'a dyn TaskDiagnosticsReader,
     _phantom: PhantomData<(
         S,
         E,
@@ -120,13 +109,11 @@ where
         architecture: &'a RuntimeArchitecture,
         task_store: &'a T,
         approval_responder: &'a dyn TaskApprovalResponder,
-        diagnostics_reader: &'a dyn TaskDiagnosticsReader,
     ) -> Self {
         Self {
             architecture,
             task_store,
             approval_responder,
-            diagnostics_reader,
             _phantom: PhantomData,
         }
     }
@@ -163,7 +150,7 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot> {
-        self.diagnostics_reader
+        self.architecture
             .inspect_task(task_id, after_sequence_no, limit)
             .await
     }
@@ -328,66 +315,6 @@ where
             options,
         )
         .await
-    }
-}
-
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> TaskDiagnosticsReader
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn inspect_task(
-        &self,
-        task_id: String,
-        after_sequence_no: i64,
-        limit: usize,
-    ) -> Result<TaskDiagnosticsSnapshot> {
-        SessionRuntimeAppService::inspect_task(self, task_id, after_sequence_no, limit).await
     }
 }
 
@@ -625,11 +552,6 @@ where
         &self,
     ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     {
-        TaskAppService::new(
-            self.runtime_architecture_ref(),
-            self.task_store_ref(),
-            self,
-            self,
-        )
+        TaskAppService::new(self.runtime_architecture_ref(), self.task_store_ref(), self)
     }
 }
