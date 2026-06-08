@@ -329,7 +329,7 @@ where
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult> {
-        SessionRuntimeAppService::continue_approved_tool_response(self, resolution).await
+        SessionRuntimeAppService::legacy_continue_approved_tool_response(self, resolution).await
     }
 }
 
@@ -387,7 +387,7 @@ where
         &self,
         task: zen_agent_domain::TaskRecord,
     ) -> Result<()> {
-        SessionRuntimeAppService::observe_terminal_approval_task(self, task).await
+        SessionRuntimeAppService::legacy_observe_terminal_approval_task(self, task).await
     }
 }
 

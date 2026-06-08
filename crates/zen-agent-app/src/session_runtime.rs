@@ -10500,7 +10500,9 @@ where
             .await?;
 
         if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
-            return self.continue_approved_tool_response(resolution).await;
+            return self
+                .legacy_continue_approved_tool_response(resolution)
+                .await;
         }
 
         let task = self
@@ -10508,7 +10510,8 @@ where
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
         if is_terminal_task_state(&task.lifecycle_state) {
-            self.observe_terminal_approval_task(task.clone()).await?;
+            self.legacy_observe_terminal_approval_task(task.clone())
+                .await?;
         }
 
         Ok(ApprovalResponseResult {
@@ -10519,7 +10522,7 @@ where
         })
     }
 
-    pub(crate) async fn continue_approved_tool_response(
+    pub(crate) async fn legacy_continue_approved_tool_response(
         &self,
         resolution: crate::app::core_types::ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult> {
@@ -10708,7 +10711,10 @@ where
         })
     }
 
-    pub(crate) async fn observe_terminal_approval_task(&self, task: TaskRecord) -> Result<()> {
+    pub(crate) async fn legacy_observe_terminal_approval_task(
+        &self,
+        task: TaskRecord,
+    ) -> Result<()> {
         if is_terminal_task_state(&task.lifecycle_state) {
             self.fire_task_outcome_watch_triggers(
                 &task.task_id,

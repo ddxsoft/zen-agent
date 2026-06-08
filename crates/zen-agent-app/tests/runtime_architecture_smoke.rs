@@ -356,6 +356,37 @@ fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
 }
 
 #[test]
+fn remaining_session_runtime_task_bridges_are_marked_legacy() {
+    let task_source = app_source("task/service.rs");
+    let runtime_source = app_source("session_runtime.rs");
+
+    assert!(
+        task_source.contains("legacy_continue_approved_tool_response"),
+        "approved tool continuation bridge must call a legacy-named compatibility runtime helper"
+    );
+    assert!(
+        task_source.contains("legacy_observe_terminal_approval_task"),
+        "terminal observer bridge must call a legacy-named compatibility runtime helper"
+    );
+    assert!(
+        runtime_source.contains("pub(crate) async fn legacy_continue_approved_tool_response"),
+        "compatibility runtime approved-tool continuation helper must be explicitly legacy-named"
+    );
+    assert!(
+        runtime_source.contains("pub(crate) async fn legacy_observe_terminal_approval_task"),
+        "compatibility runtime terminal observer helper must be explicitly legacy-named"
+    );
+    assert!(
+        !runtime_source.contains("pub(crate) async fn continue_approved_tool_response"),
+        "compatibility runtime must not expose target-style approved continuation naming"
+    );
+    assert!(
+        !runtime_source.contains("pub(crate) async fn observe_terminal_approval_task"),
+        "compatibility runtime must not expose target-style terminal observer naming"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));
