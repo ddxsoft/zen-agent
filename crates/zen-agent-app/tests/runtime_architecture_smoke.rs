@@ -243,12 +243,21 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
         "TaskAppService must hold the narrow task store reference for graph methods"
     );
     assert!(
-        source.contains("trait TaskApprovalResponder"),
-        "TaskAppService must use a narrow approval responder compatibility bridge"
+        source.contains("trait ApprovedToolContinuationRunner"),
+        "TaskAppService must use a narrowly named approved tool continuation bridge"
     );
     assert!(
-        source.contains("approval_responder: &'a dyn TaskApprovalResponder"),
-        "TaskAppService must not retain the concrete compatibility runtime for approval responses"
+        source
+            .contains("approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner"),
+        "TaskAppService must name the remaining approval bridge by its actual continuation role"
+    );
+    assert!(
+        !source.contains("TaskApprovalResponder"),
+        "TaskAppService must not retain broad approval responder naming"
+    );
+    assert!(
+        !source.contains("approval_responder"),
+        "TaskAppService must not retain broad approval responder field naming"
     );
     assert!(
         !source.contains("runtime: &'a SessionRuntimeAppService"),
@@ -284,11 +293,11 @@ fn task_diagnostics_are_routed_through_runtime_architecture() {
 fn task_approval_bridge_only_exposes_with_options_execution() {
     let source = app_source("task/service.rs");
     let trait_start = source
-        .find("pub(crate) trait TaskApprovalResponder")
-        .expect("TaskApprovalResponder trait should exist");
+        .find("pub(crate) trait ApprovedToolContinuationRunner")
+        .expect("ApprovedToolContinuationRunner trait should exist");
     let trait_end = source[trait_start..]
         .find("pub(crate) trait TaskTerminalObserver")
-        .expect("TaskApprovalResponder trait should precede TaskTerminalObserver");
+        .expect("ApprovedToolContinuationRunner trait should precede TaskTerminalObserver");
     let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
 
     assert!(
@@ -309,24 +318,24 @@ fn task_approval_bridge_only_exposes_with_options_execution() {
 fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
     let source = app_source("task/service.rs");
     let trait_start = source
-        .find("pub(crate) trait TaskApprovalResponder")
-        .expect("TaskApprovalResponder trait should exist");
+        .find("pub(crate) trait ApprovedToolContinuationRunner")
+        .expect("ApprovedToolContinuationRunner trait should exist");
     let trait_end = source[trait_start..]
         .find("pub(crate) trait TaskTerminalObserver")
-        .expect("TaskApprovalResponder trait should precede TaskTerminalObserver");
+        .expect("ApprovedToolContinuationRunner trait should precede TaskTerminalObserver");
     let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
 
     assert!(
         !approval_bridge_trait.contains("respond_approval_with_options"),
-        "TaskApprovalResponder must not bridge the full approval response API"
+        "ApprovedToolContinuationRunner must not bridge the full approval response API"
     );
     assert!(
         approval_bridge_trait.contains("continue_approved_tool_response"),
-        "TaskApprovalResponder should only bridge approved tool continuation execution"
+        "ApprovedToolContinuationRunner should only bridge approved tool continuation execution"
     );
     assert!(
         !approval_bridge_trait.contains("observe_terminal_approval_task"),
-        "TaskApprovalResponder must not own terminal side-effect observation"
+        "ApprovedToolContinuationRunner must not own terminal side-effect observation"
     );
     assert!(
         source.contains("trait TaskTerminalObserver"),

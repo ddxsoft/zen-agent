@@ -34,7 +34,7 @@ use crate::{
 };
 
 #[async_trait(?Send)]
-pub(crate) trait TaskApprovalResponder {
+pub(crate) trait ApprovedToolContinuationRunner {
     async fn continue_approved_tool_response(
         &self,
         resolution: ApprovalResponseResolution,
@@ -54,7 +54,7 @@ pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K
 {
     architecture: &'a RuntimeArchitecture,
     task_store: &'a T,
-    approval_responder: &'a dyn TaskApprovalResponder,
+    approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
     terminal_observer: &'a dyn TaskTerminalObserver,
     _phantom: PhantomData<(
         S,
@@ -110,13 +110,13 @@ where
     pub(crate) fn new(
         architecture: &'a RuntimeArchitecture,
         task_store: &'a T,
-        approval_responder: &'a dyn TaskApprovalResponder,
+        approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
         terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
         Self {
             architecture,
             task_store,
-            approval_responder,
+            approved_tool_continuation_runner,
             terminal_observer,
             _phantom: PhantomData,
         }
@@ -255,7 +255,7 @@ where
 
         if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
             return self
-                .approval_responder
+                .approved_tool_continuation_runner
                 .continue_approved_tool_response(resolution)
                 .await;
         }
@@ -275,7 +275,8 @@ where
 }
 
 #[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> TaskApprovalResponder
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    ApprovedToolContinuationRunner
     for SessionRuntimeAppService<
         S,
         E,
