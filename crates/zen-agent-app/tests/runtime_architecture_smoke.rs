@@ -387,6 +387,40 @@ fn remaining_session_runtime_task_bridges_are_marked_legacy() {
 }
 
 #[test]
+fn task8_remaining_legacy_bridges_are_explicitly_task9_task10_blocked() {
+    let runtime_source = app_source("session_runtime.rs");
+    let continuation_start = runtime_source
+        .find("pub(crate) async fn legacy_continue_approved_tool_response")
+        .expect("legacy approved continuation bridge should remain explicit");
+    let terminal_start = runtime_source
+        .find("pub(crate) async fn legacy_observe_terminal_approval_task")
+        .expect("legacy terminal observer bridge should remain explicit");
+    let continuation_body = &runtime_source[continuation_start..terminal_start];
+    assert!(
+        continuation_body.contains("Task 9/10 blocked"),
+        "legacy approved continuation bridge must carry an explicit Task 9/10 blocked marker"
+    );
+
+    for task9_or_task10_dependency in [
+        "load_or_rebuild_session_prompt_context",
+        "build_replay_events_with_compacted_tool_outputs",
+        "emit_context_signal",
+        "execute_model_turn_loop",
+        "persist_assistant_turn_and_complete_task",
+    ] {
+        assert!(
+            continuation_body.contains(task9_or_task10_dependency),
+            "legacy approved continuation bridge must document its Task 9/10 dependency: {task9_or_task10_dependency}"
+        );
+    }
+    assert!(
+        runtime_source.contains("Task 9/10 blocked: terminal observer side effects")
+            && runtime_source.contains("project_terminal_experience_for_task"),
+        "legacy terminal observer bridge depends on observer side effects that Task 9/10 must route through CoreRuntimeObservers"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));

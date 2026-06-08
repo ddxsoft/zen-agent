@@ -10526,6 +10526,8 @@ where
         &self,
         resolution: crate::app::core_types::ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult> {
+        // Task 9/10 blocked: this approved-tool continuation still rebuilds prompt context
+        // and re-enters the model turn loop, so Task 8 must leave it as an explicit legacy bridge.
         let Some(action) = resolution.policy_tool_action.clone() else {
             return Err(anyhow!(
                 "approved response does not require tool continuation"
@@ -10715,6 +10717,7 @@ where
         &self,
         task: TaskRecord,
     ) -> Result<()> {
+        // Task 9/10 blocked: terminal observer side effects still live on the compatibility runtime.
         if is_terminal_task_state(&task.lifecycle_state) {
             self.fire_task_outcome_watch_triggers(
                 &task.task_id,
