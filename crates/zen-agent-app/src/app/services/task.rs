@@ -2,11 +2,14 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
+    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobStartedPayload,
     RememberedApprovalDecision, RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind,
     TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
     TaskTransitionedPayload,
@@ -24,13 +27,17 @@ use crate::{
         },
     },
     task::{
+        api::SchedulerTickResult,
         snapshot::{
-            build_task_snapshot, ApprovalRequestSnapshot, RememberedApprovalDecisionSnapshot,
-            TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
+            build_task_snapshot, ApprovalRequestSnapshot, BackgroundJobSnapshot,
+            RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
         },
         workflow::approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
             build_operator_explanation, build_policy_approval_safety_context,
+        },
+        workflow::background_jobs::{
+            build_background_job_snapshot, execute_deterministic_background_job,
         },
     },
 };
@@ -189,6 +196,181 @@ impl TaskService {
                 &remembered_approval_id,
             )
             .await
+    }
+
+    pub(crate) async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> Result<Option<BackgroundJobSnapshot>> {
+        let background_job_id = BackgroundJobId(Uuid::parse_str(&background_job_id)?);
+        let job = self
+            .deps
+            .background_jobs
+            .get_background_job(&background_job_id)
+            .await?;
+        job.as_ref().map(build_background_job_snapshot).transpose()
+    }
+
+    pub(crate) async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<BackgroundJobSnapshot>> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        self.deps
+            .background_jobs
+            .list_task_background_jobs(&task_id)
+            .await?
+            .into_iter()
+            .map(|job| build_background_job_snapshot(&job))
+            .collect()
+    }
+
+    pub(crate) async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult> {
+        let runnable_jobs = self
+            .deps
+            .background_jobs
+            .list_runnable_background_jobs(now, 100)
+            .await?;
+        let mut executed_job_count = 0;
+        let mut failed_job_count = 0;
+        for job in runnable_jobs {
+            executed_job_count += 1;
+            if self.execute_background_job(job).await? {
+                failed_job_count += 1;
+            }
+        }
+        Ok(SchedulerTickResult {
+            executed_job_count,
+            failed_job_count,
+        })
+    }
+
+    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {
+        let task = self
+            .deps
+            .tasks
+            .get_task(&job.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for background job"))?;
+        let mut next_sequence_no = self.deps.journal.list(&job.session_id).await?.len() as i64 + 1;
+
+        let mut running_job = job;
+        running_job.lifecycle_state = BackgroundJobLifecycleState::Running;
+        running_job.updated_at = OffsetDateTime::now_utc();
+        running_job.started_at = Some(running_job.updated_at);
+        let running_job = self
+            .deps
+            .background_jobs
+            .update_background_job(running_job)
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &running_job.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::BackgroundJobStarted,
+                serde_json::to_string(&BackgroundJobStartedPayload {
+                    background_job_id: running_job.background_job_id.0.to_string(),
+                    task_id: running_job.task_id.0.to_string(),
+                    job_type: running_job.job_type.clone(),
+                })?,
+            )
+            .await?;
+        let executing_task = self
+            .transition_record_and_runtime_event(
+                &running_job.session_id,
+                task,
+                TaskLifecycleState::Executing,
+                "background job started",
+                &mut next_sequence_no,
+            )
+            .await?;
+
+        match execute_deterministic_background_job(&running_job) {
+            Ok((assistant_text, output_json)) => {
+                self.deps
+                    .journal
+                    .append(
+                        &running_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::AssistantTurnCompleted,
+                        serde_json::to_string(&AssistantTurnCompletedPayload { assistant_text })?,
+                    )
+                    .await?;
+                self.transition_record_and_runtime_event(
+                    &running_job.session_id,
+                    executing_task,
+                    TaskLifecycleState::Completed,
+                    "background job completed",
+                    &mut next_sequence_no,
+                )
+                .await?;
+                let mut succeeded_job = running_job;
+                succeeded_job.lifecycle_state = BackgroundJobLifecycleState::Succeeded;
+                succeeded_job.output_json = Some(output_json.clone());
+                succeeded_job.last_error = None;
+                succeeded_job.updated_at = OffsetDateTime::now_utc();
+                succeeded_job.finished_at = Some(succeeded_job.updated_at);
+                let succeeded_job = self
+                    .deps
+                    .background_jobs
+                    .update_background_job(succeeded_job)
+                    .await?;
+                self.deps
+                    .journal
+                    .append(
+                        &succeeded_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::BackgroundJobCompleted,
+                        serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: succeeded_job.background_job_id.0.to_string(),
+                            outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
+                            output_json,
+                        })?,
+                    )
+                    .await?;
+                Ok(false)
+            }
+            Err(error) => {
+                let error_message = error.to_string();
+                self.transition_record_and_runtime_event(
+                    &running_job.session_id,
+                    executing_task,
+                    TaskLifecycleState::Failed,
+                    "background job failed",
+                    &mut next_sequence_no,
+                )
+                .await?;
+                let mut failed_job = running_job;
+                failed_job.lifecycle_state = BackgroundJobLifecycleState::Failed;
+                failed_job.last_error = Some(error_message.clone());
+                failed_job.output_json = None;
+                failed_job.updated_at = OffsetDateTime::now_utc();
+                failed_job.finished_at = Some(failed_job.updated_at);
+                let failed_job = self
+                    .deps
+                    .background_jobs
+                    .update_background_job(failed_job)
+                    .await?;
+                self.deps
+                    .journal
+                    .append(
+                        &failed_job.session_id,
+                        &mut next_sequence_no,
+                        RuntimeEventKind::BackgroundJobCompleted,
+                        serde_json::to_string(&BackgroundJobCompletedPayload {
+                            background_job_id: failed_job.background_job_id.0.to_string(),
+                            outcome: failed_job.lifecycle_state.as_str().to_owned(),
+                            output_json: json!({ "error": error_message }).to_string(),
+                        })?,
+                    )
+                    .await?;
+                Ok(true)
+            }
+        }
     }
 
     pub(crate) async fn transition_record(

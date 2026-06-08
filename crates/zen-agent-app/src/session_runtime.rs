@@ -13,30 +13,30 @@ use zen_agent_domain::{
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
     AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
     AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
-    AutonomyLevel, BackgroundJobCompletedPayload, BackgroundJobId, BackgroundJobLifecycleState,
-    BackgroundJobRecord, BackgroundJobScheduledPayload, BackgroundJobStartedPayload,
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel, ChannelBindingDecision,
-    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
-    DelegationScope, DelegationScopeId, DeliveryAttempt,
-    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
-    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
-    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
-    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
+    BackgroundJobScheduledPayload, BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload,
+    Channel, ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
+    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, CompressionLayer,
+    ContextSignalEmittedPayload, CredentialScope, DelegationScope, DelegationScopeId,
+    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
+    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
+    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
+    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory,
+    MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome, ProfileFact, ProfileFactId,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
@@ -252,10 +252,7 @@ use crate::{
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
         approvals::{parse_approval_prompt, parse_policy_tool_approval_action},
-        background_jobs::{
-            build_background_job_snapshot, execute_deterministic_background_job,
-            parse_background_echo_prompt, parse_background_unsupported_prompt,
-        },
+        background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
             tool_execution_failure_message, tool_failed_output_json,
@@ -10475,50 +10472,27 @@ where
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        let background_job_id = BackgroundJobId(Uuid::parse_str(&background_job_id)?);
-        let job = self
-            .background_job_store
-            .get_background_job(&background_job_id)
-            .await?;
-        job.as_ref().map(build_background_job_snapshot).transpose()
+        self.runtime_architecture
+            .get_background_job(background_job_id)
+            .await
     }
 
     pub async fn list_task_background_jobs(
         &self,
         task_id: String,
     ) -> Result<Vec<BackgroundJobSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let jobs = self
-            .background_job_store
-            .list_task_background_jobs(&task_id)
-            .await?;
-        jobs.into_iter()
-            .map(|job| build_background_job_snapshot(&job))
-            .collect()
+        self.runtime_architecture
+            .list_task_background_jobs(task_id)
+            .await
     }
 
     pub async fn run_due_background_jobs_once(
         &self,
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
-        let runnable_jobs = self
-            .background_job_store
-            .list_runnable_background_jobs(now, 100)
-            .await?;
-        let mut executed_job_count = 0;
-        let mut failed_job_count = 0;
-
-        for job in runnable_jobs {
-            executed_job_count += 1;
-            if self.execute_background_job(job).await? {
-                failed_job_count += 1;
-            }
-        }
-
-        Ok(SchedulerTickResult {
-            executed_job_count,
-            failed_job_count,
-        })
+        self.runtime_architecture
+            .run_due_background_jobs_once(now)
+            .await
     }
 
     pub async fn get_approval_request(
@@ -11604,138 +11578,6 @@ where
             background_job_id: Some(armed_background_job.background_job_id.0.to_string()),
             background_job_state: Some(armed_background_job.lifecycle_state.as_str().to_owned()),
         })
-    }
-
-    async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {
-        let Some(task) = self.task_store.get_task(&job.task_id).await? else {
-            return Err(anyhow!("task not found for background job"));
-        };
-
-        let mut task_events = self
-            .task_event_store
-            .list_task_events(&task.task_id)
-            .await?;
-        let mut next_sequence_no = self
-            .runtime_event_store
-            .list_session_events(&job.session_id)
-            .await?
-            .len() as i64
-            + 1;
-
-        let mut running_job = job;
-        running_job.lifecycle_state = BackgroundJobLifecycleState::Running;
-        running_job.updated_at = OffsetDateTime::now_utc();
-        running_job.started_at = Some(running_job.updated_at);
-        let running_job = self
-            .background_job_store
-            .update_background_job(running_job)
-            .await?;
-        self.append_runtime_event(
-            &running_job.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::BackgroundJobStarted,
-            serde_json::to_string(&BackgroundJobStartedPayload {
-                background_job_id: running_job.background_job_id.0.to_string(),
-                task_id: running_job.task_id.0.to_string(),
-                job_type: running_job.job_type.clone(),
-            })?,
-        )
-        .await?;
-
-        let executing_task = self
-            .transition_task_and_record_runtime_event(
-                &running_job.session_id,
-                task,
-                TaskLifecycleState::Executing,
-                "background job started",
-                &mut task_events,
-                &mut next_sequence_no,
-            )
-            .await?;
-
-        let failed = match execute_deterministic_background_job(&running_job) {
-            Ok((assistant_text, output_json)) => {
-                self.append_runtime_event(
-                    &running_job.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::AssistantTurnCompleted,
-                    serde_json::to_string(&AssistantTurnCompletedPayload { assistant_text })?,
-                )
-                .await?;
-
-                self.transition_task_and_record_runtime_event(
-                    &running_job.session_id,
-                    executing_task,
-                    TaskLifecycleState::Completed,
-                    "background job completed",
-                    &mut task_events,
-                    &mut next_sequence_no,
-                )
-                .await?;
-
-                let mut succeeded_job = running_job;
-                succeeded_job.lifecycle_state = BackgroundJobLifecycleState::Succeeded;
-                succeeded_job.output_json = Some(output_json.clone());
-                succeeded_job.last_error = None;
-                succeeded_job.updated_at = OffsetDateTime::now_utc();
-                succeeded_job.finished_at = Some(succeeded_job.updated_at);
-                let succeeded_job = self
-                    .background_job_store
-                    .update_background_job(succeeded_job)
-                    .await?;
-
-                self.append_runtime_event(
-                    &succeeded_job.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::BackgroundJobCompleted,
-                    serde_json::to_string(&BackgroundJobCompletedPayload {
-                        background_job_id: succeeded_job.background_job_id.0.to_string(),
-                        outcome: succeeded_job.lifecycle_state.as_str().to_owned(),
-                        output_json,
-                    })?,
-                )
-                .await?;
-                false
-            }
-            Err(error) => {
-                let error_message = error.to_string();
-                self.transition_task_and_record_runtime_event(
-                    &running_job.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "background job failed",
-                    &mut task_events,
-                    &mut next_sequence_no,
-                )
-                .await?;
-
-                let mut failed_job = running_job;
-                failed_job.lifecycle_state = BackgroundJobLifecycleState::Failed;
-                failed_job.last_error = Some(error_message.clone());
-                failed_job.output_json = None;
-                failed_job.updated_at = OffsetDateTime::now_utc();
-                failed_job.finished_at = Some(failed_job.updated_at);
-                let failed_job = self
-                    .background_job_store
-                    .update_background_job(failed_job)
-                    .await?;
-
-                self.append_runtime_event(
-                    &failed_job.session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::BackgroundJobCompleted,
-                    serde_json::to_string(&BackgroundJobCompletedPayload {
-                        background_job_id: failed_job.background_job_id.0.to_string(),
-                        outcome: failed_job.lifecycle_state.as_str().to_owned(),
-                        output_json: json!({ "error": error_message }).to_string(),
-                    })?,
-                )
-                .await?;
-                true
-            }
-        };
-
-        Ok(failed)
     }
 
     async fn transition_task(

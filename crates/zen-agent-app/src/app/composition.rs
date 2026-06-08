@@ -40,9 +40,10 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
+    task::api::SchedulerTickResult,
     task::snapshot::{
-        ApprovalRequestSnapshot, RememberedApprovalDecisionSnapshot, TaskEventDeltaSnapshot,
-        TaskRuntimeSnapshot,
+        ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
+        TaskEventDeltaSnapshot, TaskRuntimeSnapshot,
     },
 };
 use zen_agent_domain::{SessionRecord, TaskRecord};
@@ -486,6 +487,30 @@ impl RuntimeArchitecture {
             .task
             .revoke_remembered_approval(remembered_approval_id)
             .await
+    }
+
+    pub(crate) async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> anyhow::Result<Option<BackgroundJobSnapshot>> {
+        self.services
+            .task
+            .get_background_job(background_job_id)
+            .await
+    }
+
+    pub(crate) async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<BackgroundJobSnapshot>> {
+        self.services.task.list_task_background_jobs(task_id).await
+    }
+
+    pub(crate) async fn run_due_background_jobs_once(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<SchedulerTickResult> {
+        self.services.task.run_due_background_jobs_once(now).await
     }
 
     pub(crate) async fn list_registered_tools(
