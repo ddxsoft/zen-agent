@@ -138,6 +138,14 @@ fn turn_service_has_bounded_prompt_context_sources_dependency() {
         !turn_service.contains("SessionRuntimeAppService"),
         "TurnService must not read prompt context through compatibility runtime"
     );
+    assert!(
+        turn_service.contains("load_prompt_context"),
+        "TurnService must expose a bounded prompt context loading entrypoint"
+    );
+    assert!(
+        turn_service.contains(".load(input).await"),
+        "TurnService must consume PromptContextSources instead of only wiring it"
+    );
 
     let composition = app_source("app/composition.rs");
     assert!(

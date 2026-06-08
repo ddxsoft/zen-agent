@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use anyhow::Result;
 use zen_agent_domain::{LlmCompactionBreakerPolicy, LlmCompactionPolicy};
 use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, PromptGuardPort, RuntimeEventStorePort,
@@ -7,7 +8,7 @@ use zen_agent_ports::{
 
 use crate::app::{
     contracts::{CoreRuntimeObservers, PromptContextSources},
-    core_types::ProviderCostEstimator,
+    core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
 };
 
 #[derive(Clone)]
@@ -50,5 +51,17 @@ impl TurnService {
             &self.deps.observers,
         );
         9
+    }
+
+    #[allow(dead_code)]
+    pub(crate) async fn load_prompt_context(
+        &self,
+        input: PromptContextSourceRequest,
+    ) -> Result<PromptContextSourceData> {
+        let Some(context_sources) = self.deps.context_sources.as_ref() else {
+            return Ok(PromptContextSourceData::default());
+        };
+
+        context_sources.load(input).await
     }
 }
