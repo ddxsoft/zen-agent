@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use uuid::Uuid;
-use zen_agent_domain::SessionId;
+use zen_agent_domain::{MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, SessionId};
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
 
 use crate::app::{
@@ -46,9 +46,23 @@ impl PromptContextSources for MemoryService {
             .memories
             .list_memories_for_context(&input.workspace_id, Some(&session_id))
             .await?;
+        let memory_evidence = self
+            .deps
+            .evidence
+            .list_memory_evidence(MemoryEvidenceQuery {
+                workspace_id: input.workspace_id,
+                scope: MemoryEvidenceRetrievalScope::Session,
+                goal_id: None,
+                session_id: Some(session_id),
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: 8,
+            })
+            .await?;
 
         Ok(PromptContextSourceData {
             memories,
+            memory_evidence,
             ..PromptContextSourceData::default()
         })
     }
@@ -64,8 +78,9 @@ mod tests {
     use uuid::Uuid;
     use zen_agent_domain::{
         MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceIngestBatch,
-        MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceQuery,
-        MemoryEvidenceReviewState, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
+        MemoryEvidenceIngestReceipt, MemoryEvidenceLifecycleState, MemoryEvidenceProvenance,
+        MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
+        MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
         MemoryRecallResult, MemoryRecord, SessionId,
     };
     use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
@@ -87,7 +102,7 @@ mod tests {
         let memories = Arc::new(FakeMemoryStore::new(vec![expected_memory.clone()]));
         let service = MemoryService::new(MemoryServiceDeps {
             memories: memories.clone(),
-            evidence: Arc::new(FakeMemoryEvidenceStore),
+            evidence: Arc::new(FakeMemoryEvidenceStore::default()),
         });
 
         let loaded = <MemoryService as PromptContextSources>::load(
@@ -108,6 +123,42 @@ mod tests {
                 .expect("lock poisoned")
                 .as_ref(),
             Some(&("workspace-1".to_string(), Some(session_id)))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_loads_session_memory_evidence() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_chunk = memory_evidence_chunk("workspace-1", session_id.clone())?;
+        let evidence = Arc::new(FakeMemoryEvidenceStore::new(vec![expected_chunk.clone()]));
+        let service = MemoryService::new(MemoryServiceDeps {
+            memories: Arc::new(FakeMemoryStore::new(Vec::new())),
+            evidence: evidence.clone(),
+        });
+
+        let loaded = <MemoryService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                prompt_text: "summarize tool findings".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memory_evidence, vec![expected_chunk]);
+        assert_eq!(
+            evidence.last_query.lock().expect("lock poisoned").as_ref(),
+            Some(&MemoryEvidenceQuery {
+                workspace_id: "workspace-1".to_string(),
+                scope: MemoryEvidenceRetrievalScope::Session,
+                goal_id: None,
+                session_id: Some(session_id),
+                include_lifecycle_states: None,
+                include_review_states: None,
+                limit: 8,
+            })
         );
         Ok(())
     }
@@ -158,7 +209,25 @@ mod tests {
         }
     }
 
-    struct FakeMemoryEvidenceStore;
+    struct FakeMemoryEvidenceStore {
+        chunks: Vec<MemoryEvidenceChunk>,
+        last_query: Mutex<Option<MemoryEvidenceQuery>>,
+    }
+
+    impl FakeMemoryEvidenceStore {
+        fn new(chunks: Vec<MemoryEvidenceChunk>) -> Self {
+            Self {
+                chunks,
+                last_query: Mutex::new(None),
+            }
+        }
+    }
+
+    impl Default for FakeMemoryEvidenceStore {
+        fn default() -> Self {
+            Self::new(Vec::new())
+        }
+    }
 
     #[async_trait]
     impl MemoryEvidenceStorePort for FakeMemoryEvidenceStore {
@@ -184,9 +253,10 @@ mod tests {
 
         async fn list_memory_evidence(
             &self,
-            _query: MemoryEvidenceQuery,
+            query: MemoryEvidenceQuery,
         ) -> Result<Vec<MemoryEvidenceChunk>> {
-            Ok(Vec::new())
+            *self.last_query.lock().expect("lock poisoned") = Some(query);
+            Ok(self.chunks.clone())
         }
 
         async fn list_memory_evidence_source_links(
@@ -205,5 +275,42 @@ mod tests {
         ) -> Result<Option<MemoryEvidenceChunk>> {
             Ok(None)
         }
+    }
+
+    fn memory_evidence_chunk(
+        workspace_id: &str,
+        session_id: SessionId,
+    ) -> Result<MemoryEvidenceChunk> {
+        let provenance = MemoryEvidenceProvenance {
+            source_kind: MemoryEvidenceSourceKind::RuntimeEvent,
+            source_identity: "runtime-event-1".to_string(),
+            source_session_id: Some(session_id),
+            source_task_id: None,
+            source_goal_id: None,
+            source_tool_call_id: None,
+            source_channel_id: None,
+            source_runtime_event_id: Some("runtime-event-1".to_string()),
+            captured_at: OffsetDateTime::UNIX_EPOCH,
+            normalization_version: "test-v1".to_string(),
+        };
+        let chunk_id = MemoryEvidenceChunkId::from_content_address(
+            "Tool output included operation id op_123.",
+            provenance.source_kind.as_str(),
+            &provenance.source_identity,
+            0,
+            &provenance.normalization_version,
+        );
+
+        MemoryEvidenceChunk::new(
+            chunk_id,
+            workspace_id,
+            "Tool output included operation id op_123.",
+            0,
+            80,
+            MemoryEvidenceLifecycleState::Admitted,
+            MemoryEvidenceReviewState::Accepted,
+            provenance,
+            OffsetDateTime::UNIX_EPOCH,
+        )
     }
 }
