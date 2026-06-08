@@ -242,6 +242,18 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
         source.contains("task_store: &'a T"),
         "TaskAppService must hold the narrow task store reference for graph methods"
     );
+    assert!(
+        source.contains("trait TaskApprovalResponder"),
+        "TaskAppService must use a narrow approval responder compatibility bridge"
+    );
+    assert!(
+        source.contains("approval_responder: &'a dyn TaskApprovalResponder"),
+        "TaskAppService must not retain the concrete compatibility runtime for approval responses"
+    );
+    assert!(
+        !source.contains("runtime: &'a SessionRuntimeAppService"),
+        "TaskAppService must not store the concrete compatibility runtime"
+    );
 }
 
 #[test]
