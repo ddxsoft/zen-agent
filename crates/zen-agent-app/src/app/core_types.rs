@@ -138,6 +138,36 @@ pub(crate) enum PolicyToolApprovalOutcome {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ApprovalResponseResolutionInput {
+    pub approval_request_id: String,
+    pub decision: String,
+    pub note: String,
+    pub remember_for_profile: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ApprovalResponseResolution {
+    pub approval_request_id: String,
+    pub approval_state: String,
+    pub task: TaskRecord,
+    pub session_id: zen_agent_domain::SessionId,
+    pub requested_action: String,
+    pub resolution_note: String,
+    pub policy_tool_action: Option<ApprovalPolicyToolAction>,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ApprovalPolicyToolAction {
+    pub tool_name: String,
+    pub input_json: String,
+    pub estimated_tool_units: u32,
+    pub sandbox_profile_name: String,
+    pub completion_mode: String,
+    pub provider_tool_call_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {
     pub workspace_id: String,
     pub session_id: String,

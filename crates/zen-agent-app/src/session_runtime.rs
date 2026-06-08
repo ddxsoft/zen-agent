@@ -10,38 +10,37 @@ use zen_agent_adapters::{
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
-    AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
-    AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
-    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, Channel,
-    ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
-    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
-    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
-    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
-    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, CompressionLayer,
-    ContextSignalEmittedPayload, CredentialScope, DelegationScope, DelegationScopeId,
-    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
-    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory,
-    MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope,
-    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
-    PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
-    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
-    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord, SkillCandidate,
-    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    ApprovalSafetyContext, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
+    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind,
+    AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, BackgroundJobId,
+    BackgroundJobLifecycleState, BackgroundJobRecord, Channel, ChannelBindingDecision,
+    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
+    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
+    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
+    DelegationScope, DelegationScopeId, DeliveryAttempt,
+    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
+    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
+    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
+    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact,
+    ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
+    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
+    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
@@ -102,9 +101,9 @@ use crate::{
         RuntimeOptionsSnapshot,
     },
     app::core_types::{
-        ApprovedToolContinuationInput, ChannelPromptEvidenceInput, ExecuteToolCallInput,
-        GatewayIngressContext, PromptExecutionMode, RegisteredToolCallAppOutcome,
-        RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
+        ApprovalResponseResolutionInput, ApprovedToolContinuationInput, ChannelPromptEvidenceInput,
+        ExecuteToolCallInput, GatewayIngressContext, PromptExecutionMode,
+        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -247,7 +246,7 @@ use crate::{
     },
     task::diagnostics::build_tool_diagnostics_snapshot_with_runtime_evidence,
     task::workflow::{
-        approvals::{parse_approval_prompt, parse_policy_tool_approval_action},
+        approvals::parse_approval_prompt,
         background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
@@ -331,7 +330,6 @@ struct LatestBudgetToolMetadataProjection {
     default_compaction_rule: Option<String>,
 }
 
-const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
 const MAX_MODEL_TOOL_TURNS: usize = 4;
@@ -10523,81 +10521,26 @@ where
         note: String,
         options: RespondApprovalOptions,
     ) -> Result<ApprovalResponseResult> {
-        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&approval_request_id)?);
-        let Some(mut approval) = self
-            .approval_request_store
-            .get_approval_request(&approval_request_id)
-            .await?
-        else {
-            return Err(anyhow!("approval request not found"));
-        };
-        if approval.approval_state != ApprovalRequestState::Pending {
-            return Err(anyhow!("approval request already resolved"));
-        }
-
-        let Some(task) = self.task_store.get_task(&approval.task_id).await? else {
-            return Err(anyhow!("task not found for approval request"));
-        };
-        let session_id = approval.session_id.clone();
-        let next_sequence_no = self
-            .runtime_event_store
-            .list_session_events(&session_id)
+        let resolution = self
+            .runtime_architecture
+            .resolve_approval_response(ApprovalResponseResolutionInput {
+                approval_request_id,
+                decision,
+                note: note.clone(),
+                remember_for_profile: options.remember_for_profile,
+            })
             .await?;
-        let mut next_sequence_no = next_sequence_no.len() as i64 + 1;
+        let session_id = resolution.session_id.clone();
+        let mut next_sequence_no = resolution.next_sequence_no;
+        let task = resolution.task.clone();
         let mut task_events = self
             .task_event_store
             .list_task_events(&task.task_id)
             .await?;
-        let now = OffsetDateTime::now_utc();
 
-        let normalized_decision = decision.to_ascii_lowercase();
-        approval.approval_state = match normalized_decision.as_str() {
-            "approve" => ApprovalRequestState::Approved,
-            "deny" => ApprovalRequestState::Denied,
-            _ => return Err(anyhow!("unsupported approval decision")),
-        };
-        approval.resolution_note = Some(note.clone());
-        approval.updated_at = now;
-        approval.resolved_at = Some(now);
-        let approval = self
-            .approval_request_store
-            .update_approval_request(approval)
-            .await?;
-
-        if matches!(approval.approval_state, ApprovalRequestState::Approved)
-            && options.remember_for_profile
-        {
-            if let Some(pattern_key) = approval.approval_pattern_key.clone() {
-                self.approval_request_store
-                    .remember_approval_decision(RememberedApprovalDecision {
-                        remembered_approval_id: Uuid::new_v4().to_string(),
-                        profile_id: LOCAL_APPROVAL_PROFILE_ID.to_owned(),
-                        pattern_key,
-                        decision: "APPROVED".to_owned(),
-                        note: approval.resolution_note.clone().unwrap_or_default(),
-                        created_at: now,
-                    })
-                    .await?;
-            }
-        }
-
-        self.append_runtime_event(
-            &session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ApprovalResolved,
-            serde_json::to_string(&ApprovalResolvedPayload {
-                approval_request_id: approval.approval_request_id.0.to_string(),
-                task_id: task.task_id.0.to_string(),
-                decision: approval.approval_state.as_str().to_owned(),
-                note,
-            })?,
-        )
-        .await?;
-
-        let task = match approval.approval_state {
-            ApprovalRequestState::Approved => {
-                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)?
-                {
+        let task = match resolution.approval_state.as_str() {
+            "APPROVED" => {
+                if let Some(action) = resolution.policy_tool_action.clone() {
                     let tool_name = action.tool_name.clone();
                     let input_json = action.input_json.clone();
                     let planned = self
@@ -10817,7 +10760,7 @@ where
                         serde_json::to_string(&AssistantTurnCompletedPayload {
                             assistant_text: format!(
                                 "stub-approval-approved: {}",
-                                approval.requested_action
+                                resolution.requested_action
                             ),
                         })?,
                     )
@@ -10833,15 +10776,14 @@ where
                     .await?
                 }
             }
-            ApprovalRequestState::Denied => {
-                if let Some(action) = parse_policy_tool_approval_action(&approval.requested_action)?
-                {
+            "DENIED" => {
+                if let Some(action) = resolution.policy_tool_action.clone() {
                     self.append_runtime_event(
                         &session_id,
                         &mut next_sequence_no,
                         RuntimeEventKind::ToolCallCompleted,
                         serde_json::to_string(&ToolCallCompletedPayload {
-                            tool_call_id: format!("denied-{}", approval.approval_request_id.0),
+                            tool_call_id: format!("denied-{}", resolution.approval_request_id),
                             task_id: task.task_id.0.to_string(),
                             tool_name: action.tool_name,
                             outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
@@ -10849,7 +10791,7 @@ where
                                 ToolRuntimeContractKind::ApprovalDenied,
                                 "approval denied",
                                 "approval denied; tool not executed",
-                                approval.resolution_note.clone().unwrap_or_default(),
+                                resolution.resolution_note.clone(),
                                 true,
                             ),
                         })?,
@@ -10863,7 +10805,7 @@ where
                     serde_json::to_string(&AssistantTurnCompletedPayload {
                         assistant_text: format!(
                             "stub-approval-denied: {}",
-                            approval.requested_action
+                            resolution.requested_action
                         ),
                     })?,
                 )
@@ -10878,12 +10820,12 @@ where
                 )
                 .await?
             }
-            ApprovalRequestState::Pending => unreachable!(),
+            _ => unreachable!(),
         };
 
         Ok(ApprovalResponseResult {
-            approval_request_id: approval.approval_request_id.0.to_string(),
-            approval_state: approval.approval_state.as_str().to_owned(),
+            approval_request_id: resolution.approval_request_id,
+            approval_state: resolution.approval_state,
             task_id: task.task_id.0.to_string(),
             task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
         })

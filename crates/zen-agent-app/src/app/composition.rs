@@ -521,6 +521,13 @@ impl RuntimeArchitecture {
         self.services.task.cancel_task(task_id, note).await
     }
 
+    pub(crate) async fn resolve_approval_response(
+        &self,
+        input: crate::app::core_types::ApprovalResponseResolutionInput,
+    ) -> anyhow::Result<crate::app::core_types::ApprovalResponseResolution> {
+        self.services.task.resolve_approval_response(input).await
+    }
+
     pub(crate) async fn register_background_prompt(
         &self,
         session: SessionRecord,

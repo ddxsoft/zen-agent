@@ -141,6 +141,25 @@ fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
 }
 
 #[test]
+fn approval_response_resolution_is_owned_by_task_service() {
+    let task_service = app_source("app/services/task.rs");
+    assert!(
+        task_service.contains("resolve_approval_response"),
+        "approval response resolution must be implemented in TaskService"
+    );
+    assert!(
+        task_service.contains("ApprovalResponseResolution"),
+        "TaskService must return a narrow approval response resolution DTO"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        runtime.contains("resolve_approval_response"),
+        "compatibility runtime must use TaskService for approval response state changes"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));

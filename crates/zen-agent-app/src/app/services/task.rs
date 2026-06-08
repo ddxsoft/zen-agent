@@ -22,6 +22,7 @@ use crate::{
     app::{
         contracts::{RuntimeEventJournal, TaskRuntime},
         core_types::{
+            ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
             PolicyToolApprovalOutcome, PolicyToolApprovalRequest, TaskExecutionState,
             TaskTransitionInput,
         },
@@ -37,6 +38,7 @@ use crate::{
         workflow::approvals::{
             build_approval_pattern_key, build_approval_request_snapshot,
             build_operator_explanation, build_policy_approval_safety_context,
+            parse_policy_tool_approval_action,
         },
         workflow::background_jobs::{
             build_background_job_snapshot, execute_deterministic_background_job,
@@ -198,6 +200,101 @@ impl TaskService {
                 &remembered_approval_id,
             )
             .await
+    }
+
+    pub(crate) async fn resolve_approval_response(
+        &self,
+        input: ApprovalResponseResolutionInput,
+    ) -> Result<ApprovalResponseResolution> {
+        let approval_request_id = ApprovalRequestId(Uuid::parse_str(&input.approval_request_id)?);
+        let Some(mut approval) = self
+            .deps
+            .approvals
+            .get_approval_request(&approval_request_id)
+            .await?
+        else {
+            return Err(anyhow!("approval request not found"));
+        };
+        if approval.approval_state != ApprovalRequestState::Pending {
+            return Err(anyhow!("approval request already resolved"));
+        }
+
+        let task = self
+            .deps
+            .tasks
+            .get_task(&approval.task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found for approval request"))?;
+        let session_id = approval.session_id.clone();
+        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+
+        let now = OffsetDateTime::now_utc();
+        let normalized_decision = input.decision.to_ascii_lowercase();
+        approval.approval_state = match normalized_decision.as_str() {
+            "approve" => ApprovalRequestState::Approved,
+            "deny" => ApprovalRequestState::Denied,
+            _ => return Err(anyhow!("unsupported approval decision")),
+        };
+        approval.resolution_note = Some(input.note.clone());
+        approval.updated_at = now;
+        approval.resolved_at = Some(now);
+        let approval = self
+            .deps
+            .approvals
+            .update_approval_request(approval)
+            .await?;
+
+        if approval.approval_state == ApprovalRequestState::Approved && input.remember_for_profile {
+            if let Some(pattern_key) = approval.approval_pattern_key.clone() {
+                self.deps
+                    .approvals
+                    .remember_approval_decision(RememberedApprovalDecision {
+                        remembered_approval_id: Uuid::new_v4().to_string(),
+                        profile_id: self.deps.local_approval_profile_id.clone(),
+                        pattern_key,
+                        decision: "APPROVED".to_owned(),
+                        note: approval.resolution_note.clone().unwrap_or_default(),
+                        created_at: now,
+                    })
+                    .await?;
+            }
+        }
+
+        self.deps
+            .journal
+            .append(
+                &session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::ApprovalResolved,
+                serde_json::to_string(&ApprovalResolvedPayload {
+                    approval_request_id: approval.approval_request_id.0.to_string(),
+                    task_id: task.task_id.0.to_string(),
+                    decision: approval.approval_state.as_str().to_owned(),
+                    note: input.note.clone(),
+                })?,
+            )
+            .await?;
+
+        let policy_tool_action = parse_policy_tool_approval_action(&approval.requested_action)?
+            .map(|action| ApprovalPolicyToolAction {
+                tool_name: action.tool_name,
+                input_json: action.input_json,
+                estimated_tool_units: action.estimated_tool_units,
+                sandbox_profile_name: action.sandbox_profile_name,
+                completion_mode: action.completion_mode,
+                provider_tool_call_id: action.provider_tool_call_id,
+            });
+
+        Ok(ApprovalResponseResolution {
+            approval_request_id: approval.approval_request_id.0.to_string(),
+            approval_state: approval.approval_state.as_str().to_owned(),
+            task,
+            session_id,
+            requested_action: approval.requested_action,
+            resolution_note: approval.resolution_note.unwrap_or_default(),
+            policy_tool_action,
+            next_sequence_no,
+        })
     }
 
     pub(crate) async fn get_background_job(
