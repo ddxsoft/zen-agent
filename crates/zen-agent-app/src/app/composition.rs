@@ -169,6 +169,7 @@ impl RuntimeServices {
             memories: handles.memories.clone(),
             evidence: handles.memory_evidence.clone(),
             profiles: handles.profiles.clone(),
+            skill_registry: handles.skill_registry.clone(),
         }));
         let learning = Arc::new(LearningService::new(LearningServiceDeps {
             experiences: handles.experiences.clone(),

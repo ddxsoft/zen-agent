@@ -4,7 +4,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, SessionId};
-use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort};
+use zen_agent_ports::{
+    MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+};
 
 use crate::app::{
     contracts::PromptContextSources,
@@ -16,6 +18,7 @@ pub(crate) struct PromptContextServiceDeps {
     pub memories: Arc<dyn MemoryStorePort>,
     pub evidence: Arc<dyn MemoryEvidenceStorePort>,
     pub profiles: Arc<dyn ProfileFactStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
 }
 
 #[derive(Clone)]
@@ -37,8 +40,9 @@ impl PromptContextService {
             &self.deps.memories,
             &self.deps.evidence,
             &self.deps.profiles,
+            &self.deps.skill_registry,
         );
-        3
+        4
     }
 }
 
@@ -69,11 +73,20 @@ impl PromptContextSources for PromptContextService {
             .profiles
             .list_active_profile_facts_for_context(&input.workspace_id, 16)
             .await?;
+        let skill_blocks = self
+            .deps
+            .skill_registry
+            .list_active_skill_versions()
+            .await?
+            .into_iter()
+            .flat_map(|version| version.context_blocks)
+            .collect();
 
         Ok(PromptContextSourceData {
             memories,
             memory_evidence,
             profile_facts,
+            skill_blocks,
             ..PromptContextSourceData::default()
         })
     }
@@ -93,9 +106,13 @@ mod tests {
         MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceReviewState,
         MemoryEvidenceSourceKind, MemoryEvidenceSourceLink, MemoryId, MemoryRecallQuery,
         MemoryRecallResult, MemoryRecord, ProfileFact, ProfileFactId, ProfileFactKind,
-        ProfileFactScope, ProfileFactState, SessionId,
+        ProfileFactScope, ProfileFactState, SessionId, SkillContextBlock, SkillRegistryEntry,
+        SkillRegistryEntryId, SkillRegistryEntryState, SkillVersion, SkillVersionEffectiveness,
+        SkillVersionId, SkillVersionRolloutState,
     };
-    use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort};
+    use zen_agent_ports::{
+        MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
+    };
 
     use super::{PromptContextService, PromptContextServiceDeps};
     use crate::app::{contracts::PromptContextSources, core_types::PromptContextSourceRequest};
@@ -112,7 +129,7 @@ mod tests {
             OffsetDateTime::UNIX_EPOCH,
         );
         let memories = Arc::new(FakeMemoryStore::new(vec![expected_memory.clone()]));
-        let service = prompt_context_service(memories.clone(), None, None);
+        let service = prompt_context_service(memories.clone(), None, None, None);
 
         let loaded = <PromptContextService as PromptContextSources>::load(
             &service,
@@ -144,6 +161,7 @@ mod tests {
         let service = prompt_context_service(
             Arc::new(FakeMemoryStore::default()),
             Some(evidence.clone()),
+            None,
             None,
         );
 
@@ -182,6 +200,7 @@ mod tests {
             Arc::new(FakeMemoryStore::default()),
             None,
             Some(profiles.clone()),
+            None,
         );
 
         let loaded = <PromptContextService as PromptContextSources>::load(
@@ -206,15 +225,50 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn prompt_context_sources_load_active_skill_version_blocks() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_block = SkillContextBlock::new(
+            "runbook updater",
+            "Use concise operation-focused runbook updates.",
+        );
+        let skills = Arc::new(FakeSkillRegistryStore::new(vec![skill_version(vec![
+            expected_block.clone(),
+        ])]));
+        let service = prompt_context_service(
+            Arc::new(FakeMemoryStore::default()),
+            None,
+            None,
+            Some(skills.clone()),
+        );
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                prompt_text: "update runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.skill_blocks, vec![expected_block]);
+        assert_eq!(*skills.list_active_calls.lock().expect("lock poisoned"), 1);
+        Ok(())
+    }
+
     fn prompt_context_service(
         memories: Arc<FakeMemoryStore>,
         evidence: Option<Arc<FakeMemoryEvidenceStore>>,
         profiles: Option<Arc<FakeProfileFactStore>>,
+        skill_registry: Option<Arc<FakeSkillRegistryStore>>,
     ) -> PromptContextService {
         PromptContextService::new(PromptContextServiceDeps {
             memories,
             evidence: evidence.unwrap_or_else(|| Arc::new(FakeMemoryEvidenceStore::default())),
             profiles: profiles.unwrap_or_else(|| Arc::new(FakeProfileFactStore::default())),
+            skill_registry: skill_registry
+                .unwrap_or_else(|| Arc::new(FakeSkillRegistryStore::default())),
         })
     }
 
@@ -396,6 +450,104 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct FakeSkillRegistryStore {
+        active_versions: Vec<SkillVersion>,
+        list_active_calls: Mutex<u32>,
+    }
+
+    impl FakeSkillRegistryStore {
+        fn new(active_versions: Vec<SkillVersion>) -> Self {
+            Self {
+                active_versions,
+                list_active_calls: Mutex::new(0),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SkillRegistryStorePort for FakeSkillRegistryStore {
+        async fn upsert_skill_registry_entry(
+            &self,
+            entry: SkillRegistryEntry,
+        ) -> Result<SkillRegistryEntry> {
+            Ok(entry)
+        }
+
+        async fn create_skill_version(&self, version: SkillVersion) -> Result<SkillVersion> {
+            Ok(version)
+        }
+
+        async fn get_skill_registry_entry(
+            &self,
+            _id: &SkillRegistryEntryId,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn get_skill_registry_entry_by_stable_name(
+            &self,
+            _stable_name: &str,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn get_skill_version(&self, _id: &SkillVersionId) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn list_skill_registry_entries(
+            &self,
+            _state: Option<SkillRegistryEntryState>,
+            _limit: usize,
+        ) -> Result<Vec<SkillRegistryEntry>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_skill_versions(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+        ) -> Result<Vec<SkillVersion>> {
+            Ok(Vec::new())
+        }
+
+        async fn list_active_skill_versions(&self) -> Result<Vec<SkillVersion>> {
+            *self.list_active_calls.lock().expect("lock poisoned") += 1;
+            Ok(self.active_versions.clone())
+        }
+
+        async fn set_active_skill_version(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+            _version_id: &SkillVersionId,
+        ) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn set_skill_registry_entry_state(
+            &self,
+            _entry_id: &SkillRegistryEntryId,
+            _state: SkillRegistryEntryState,
+        ) -> Result<Option<SkillRegistryEntry>> {
+            Ok(None)
+        }
+
+        async fn mark_skill_version_rolled_back(
+            &self,
+            _from_version_id: &SkillVersionId,
+            _to_version_id: &SkillVersionId,
+        ) -> Result<Option<SkillVersion>> {
+            Ok(None)
+        }
+
+        async fn update_skill_version_effectiveness(
+            &self,
+            version: SkillVersion,
+        ) -> Result<SkillVersion> {
+            Ok(version)
+        }
+    }
+
     fn memory_evidence_chunk(
         workspace_id: &str,
         session_id: SessionId,
@@ -448,6 +600,24 @@ mod tests {
             source_experience_ids: vec![ExperienceRecordId(Uuid::new_v4())],
             disabled_reason: None,
             reset_at: None,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            updated_at: OffsetDateTime::UNIX_EPOCH,
+        }
+    }
+
+    fn skill_version(context_blocks: Vec<SkillContextBlock>) -> SkillVersion {
+        SkillVersion {
+            skill_version_id: SkillVersionId(Uuid::new_v4()),
+            skill_registry_entry_id: SkillRegistryEntryId(Uuid::new_v4()),
+            version: 1,
+            source_candidate_id: None,
+            content_hash: "hash-1".to_string(),
+            context_blocks,
+            rollout_state: SkillVersionRolloutState::Active,
+            rollback_target_version_id: None,
+            operator_note: "activate for tests".to_string(),
+            filesystem_provenance: None,
+            effectiveness: SkillVersionEffectiveness::default(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             updated_at: OffsetDateTime::UNIX_EPOCH,
         }

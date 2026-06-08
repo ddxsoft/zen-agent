@@ -153,6 +153,7 @@ fn prompt_context_service_owns_read_only_profile_memory_sources() {
         "MemoryStorePort",
         "MemoryEvidenceStorePort",
         "ProfileFactStorePort",
+        "SkillRegistryStorePort",
     ] {
         assert!(
             source.contains(source_port),
@@ -508,7 +509,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
             ("memory".to_owned(), 2),
-            ("prompt_context".to_owned(), 3),
+            ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 5),
             ("channel".to_owned(), 2),
             ("stewardship".to_owned(), 1),
