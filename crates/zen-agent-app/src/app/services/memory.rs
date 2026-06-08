@@ -1,6 +1,13 @@
 use std::sync::Arc;
 
+use anyhow::Result;
+use async_trait::async_trait;
 use zen_agent_ports::{MemoryEvidenceStorePort, MemoryStorePort};
+
+use crate::app::{
+    contracts::PromptContextSources,
+    core_types::{PromptContextSourceData, PromptContextSourceRequest},
+};
 
 #[derive(Clone)]
 pub(crate) struct MemoryServiceDeps {
@@ -25,5 +32,12 @@ impl MemoryService {
     pub(crate) fn dependency_count(&self) -> usize {
         let _ = (&self.deps.memories, &self.deps.evidence);
         2
+    }
+}
+
+#[async_trait]
+impl PromptContextSources for MemoryService {
+    async fn load(&self, _input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
+        Ok(PromptContextSourceData::default())
     }
 }

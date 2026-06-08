@@ -122,6 +122,29 @@ fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
 }
 
 #[test]
+fn turn_service_has_bounded_prompt_context_sources_dependency() {
+    let turn_service = app_source("app/services/turn.rs");
+    assert!(
+        turn_service.contains("PromptContextSources"),
+        "TurnService must depend on the bounded read-only prompt context source contract"
+    );
+    assert!(
+        turn_service.contains("context_sources: Option<Arc<dyn PromptContextSources>>"),
+        "TurnServiceDeps must carry prompt context sources as an object-safe boundary"
+    );
+    assert!(
+        !turn_service.contains("SessionRuntimeAppService"),
+        "TurnService must not read prompt context through compatibility runtime"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("context_sources: Some("),
+        "RuntimeServices must wire a prompt context source provider into TurnService"
+    );
+}
+
+#[test]
 fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
     let contracts = app_source("app/contracts.rs");
     assert!(
@@ -456,7 +479,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
         snapshot.dependency_counts,
         vec![
             ("session".to_owned(), 3),
-            ("turn".to_owned(), 8),
+            ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
             ("memory".to_owned(), 2),

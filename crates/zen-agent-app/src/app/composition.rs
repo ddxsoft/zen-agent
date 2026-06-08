@@ -230,6 +230,7 @@ impl RuntimeServices {
             prompt_guard: handles.prompt_guard.clone(),
             context_projections: handles.context_projections.clone(),
             runtime_events: handles.runtime_events.clone(),
+            context_sources: Some(memory.clone()),
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
             llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),

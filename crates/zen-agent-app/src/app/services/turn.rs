@@ -5,7 +5,10 @@ use zen_agent_ports::{
     ChatModelPort, ContextProjectionStorePort, PromptGuardPort, RuntimeEventStorePort,
 };
 
-use crate::app::{contracts::CoreRuntimeObservers, core_types::ProviderCostEstimator};
+use crate::app::{
+    contracts::{CoreRuntimeObservers, PromptContextSources},
+    core_types::ProviderCostEstimator,
+};
 
 #[derive(Clone)]
 pub(crate) struct TurnServiceDeps {
@@ -13,6 +16,7 @@ pub(crate) struct TurnServiceDeps {
     pub prompt_guard: Arc<dyn PromptGuardPort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    pub context_sources: Option<Arc<dyn PromptContextSources>>,
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
@@ -39,11 +43,12 @@ impl TurnService {
             &self.deps.prompt_guard,
             &self.deps.context_projections,
             &self.deps.runtime_events,
+            &self.deps.context_sources,
             &self.deps.provider_cost_estimator,
             &self.deps.llm_compaction_policy,
             &self.deps.llm_compaction_breaker_policy,
             &self.deps.observers,
         );
-        8
+        9
     }
 }
