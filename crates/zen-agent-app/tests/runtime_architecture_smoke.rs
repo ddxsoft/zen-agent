@@ -159,7 +159,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("session".to_owned(), 3),
             ("turn".to_owned(), 8),
             ("task".to_owned(), 4),
-            ("tool".to_owned(), 12),
+            ("tool".to_owned(), 14),
             ("memory".to_owned(), 2),
             ("learning".to_owned(), 5),
             ("channel".to_owned(), 2),

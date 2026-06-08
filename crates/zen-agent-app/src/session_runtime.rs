@@ -75,6 +75,7 @@ use zen_agent_ports::{
     ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
+use crate::app::core_types::ExecuteToolCallInput;
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use crate::channel::api::GatewaySubmitPromptResult;
 pub use crate::extensions::snapshot::{
@@ -7752,116 +7753,54 @@ where
         tool_call: ModelToolCall,
         sequence_start: i64,
     ) -> Result<RegisteredToolCallAppOutcome> {
-        if tool_call.tool_name.trim().is_empty() {
-            let _ = self
-                .persist_invalid_model_tool_call(
-                    session,
-                    executing_task,
+        let fallback_session = session.clone();
+        let fallback_task = executing_task.clone();
+        let fallback_tool_call = tool_call.clone();
+        let outcome = self
+            .runtime_architecture
+            .execute_tool_call(ExecuteToolCallInput {
+                session,
+                task: executing_task,
+                tool_call,
+                sequence_start,
+            })
+            .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error)
+                if error
+                    .to_string()
+                    .contains("approval-required tool execution is migrated") =>
+            {
+                self.execute_registered_tool_request(
+                    fallback_session,
+                    fallback_task,
                     task_events,
-                    tool_call,
+                    ParsedToolPrompt {
+                        requested_tool_name: fallback_tool_call.tool_name,
+                        input_json: fallback_tool_call.arguments_json,
+                        provider_tool_call_id: Some(fallback_tool_call.tool_call_id),
+                    },
                     sequence_start,
-                    "model requested invalid tool call: missing tool name",
+                    "model_turn_loop",
                 )
-                .await?;
-            return Err(anyhow!(
-                "model requested invalid tool call: missing tool name"
-            ));
+                .await?
+            }
+            Err(error) => return Err(error),
+        };
+        match &outcome {
+            RegisteredToolCallAppOutcome::Executed(executed) => {
+                *task_events = self
+                    .task_event_store
+                    .list_task_events(&executed.task.task_id)
+                    .await?;
+            }
+            RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
+                let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
+                *task_events = self.task_event_store.list_task_events(&task_id).await?;
+            }
         }
-
-        self.execute_registered_tool_request(
-            session,
-            executing_task,
-            task_events,
-            ParsedToolPrompt {
-                requested_tool_name: tool_call.tool_name,
-                input_json: tool_call.arguments_json,
-                provider_tool_call_id: Some(tool_call.tool_call_id),
-            },
-            sequence_start,
-            "model_turn_loop",
-        )
-        .await
-    }
-
-    async fn persist_invalid_model_tool_call(
-        &self,
-        session: SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        tool_call: ModelToolCall,
-        sequence_start: i64,
-        error_message: &str,
-    ) -> Result<()> {
-        let now = OffsetDateTime::now_utc();
-        let mut stored_tool_call = self
-            .tool_call_store
-            .create_tool_call(ToolCallRecord {
-                tool_call_id: ToolCallId(Uuid::new_v4()),
-                task_id: executing_task.task_id.clone(),
-                session_id: session.session_id.clone(),
-                tool_name: tool_call.tool_name,
-                input_json: tool_call.arguments_json,
-                lifecycle_state: ToolCallLifecycleState::Requested,
-                output_json: None,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        let waiting_task = self
-            .transition_task(
-                executing_task,
-                TaskLifecycleState::WaitingTool,
-                "tool requested",
-                task_events,
-            )
-            .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start,
-                event_kind: RuntimeEventKind::ToolCallRequested,
-                payload_json: serde_json::to_string(&ToolCallRequestedPayload {
-                    tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: stored_tool_call.tool_name.clone(),
-                })?,
-                recorded_at: now,
-            })
-            .await?;
-
-        stored_tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
-        stored_tool_call.output_json = Some(json!({ "error": error_message }).to_string());
-        stored_tool_call.updated_at = OffsetDateTime::now_utc();
-        let stored_tool_call = self
-            .tool_call_store
-            .update_tool_call(stored_tool_call)
-            .await?;
-        self.runtime_event_store
-            .append_event(RuntimeEventRecord {
-                event_id: RuntimeEventId(Uuid::new_v4()),
-                session_id: session.session_id.clone(),
-                sequence_no: sequence_start + 1,
-                event_kind: RuntimeEventKind::ToolCallCompleted,
-                payload_json: serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: stored_tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: stored_tool_call.tool_name.clone(),
-                    outcome: stored_tool_call.lifecycle_state.as_str().to_owned(),
-                    output_json: stored_tool_call.output_json.clone().unwrap_or_default(),
-                })?,
-                recorded_at: stored_tool_call.updated_at,
-            })
-            .await?;
-        let _ = self
-            .transition_task(
-                waiting_task,
-                TaskLifecycleState::Failed,
-                "invalid model tool call",
-                task_events,
-            )
-            .await?;
-        Ok(())
+        Ok(outcome)
     }
 
     pub async fn remember_workspace_memory(

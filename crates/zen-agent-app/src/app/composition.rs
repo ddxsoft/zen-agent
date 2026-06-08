@@ -209,6 +209,8 @@ impl RuntimeServices {
             local_approval_profile_id: "local".to_owned(),
             session_tool_budget_limit,
             model_supports_tools: handles.chat_model.supports_tools(),
+            journal: session.clone(),
+            tasks: task.clone(),
             observers: None,
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
@@ -467,6 +469,17 @@ impl RuntimeArchitecture {
         &self,
     ) -> anyhow::Result<Vec<ToolRegistryConflict>> {
         self.services.tool.list_registry_conflicts().await
+    }
+
+    pub(crate) async fn execute_tool_call(
+        &self,
+        input: crate::app::core_types::ExecuteToolCallInput,
+    ) -> anyhow::Result<crate::app::core_types::ToolCallExecutionOutcome> {
+        <crate::app::services::tool::ToolService as crate::app::contracts::ToolRuntime>::execute(
+            &*self.services.tool,
+            input,
+        )
+        .await
     }
 
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {
