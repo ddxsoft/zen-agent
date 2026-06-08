@@ -2,8 +2,11 @@ use std::{collections::HashSet, sync::Arc};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use uuid::Uuid;
-use zen_agent_domain::{MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, SessionId};
+use zen_agent_domain::{
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryRecallQuery, MemoryScope, SessionId,
+};
 use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
 };
@@ -53,8 +56,24 @@ impl PromptContextSources for PromptContextService {
         let memories = self
             .deps
             .memories
-            .list_memories_for_context(&input.workspace_id, Some(&session_id))
-            .await?;
+            .recall_memories_for_context(MemoryRecallQuery {
+                workspace_id: input.workspace_id.clone(),
+                session_id: Some(session_id.clone()),
+                scopes: vec![
+                    MemoryScope::Session,
+                    MemoryScope::User,
+                    MemoryScope::Workspace,
+                ],
+                prompt: input.prompt_text.clone(),
+                limit: 12,
+                char_budget: 4096,
+                min_score: Some(1),
+                now: OffsetDateTime::now_utc(),
+            })
+            .await?
+            .into_iter()
+            .map(|result| result.record)
+            .collect();
         let memory_evidence = self
             .load_memory_evidence(
                 &input.workspace_id,
@@ -211,7 +230,15 @@ mod tests {
             "Always cite operation ids in runbook updates.".to_string(),
             OffsetDateTime::UNIX_EPOCH,
         );
-        let memories = Arc::new(FakeMemoryStore::new(vec![expected_memory.clone()]));
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
         let service = prompt_context_service(memories.clone(), None, None, None);
 
         let loaded = <PromptContextService as PromptContextSources>::load(
@@ -228,12 +255,62 @@ mod tests {
         assert_eq!(loaded.memories, vec![expected_memory]);
         assert_eq!(
             memories
-                .last_request
+                .last_recall_query
                 .lock()
                 .expect("lock poisoned")
-                .as_ref(),
-            Some(&("workspace-1".to_string(), Some(session_id)))
+                .as_ref()
+                .map(|query| (&query.workspace_id, &query.session_id)),
+            Some((&"workspace-1".to_string(), &Some(session_id)))
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_use_selective_memory_recall() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_memory = MemoryRecord::new_session(
+            "workspace-1".to_string(),
+            session_id.clone(),
+            None,
+            "project convention".to_string(),
+            "Always cite operation ids in runbook updates.".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
+        let service = prompt_context_service(memories.clone(), None, None, None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.clone().0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memories, vec![expected_memory]);
+        let query = memories
+            .last_recall_query
+            .lock()
+            .expect("lock poisoned")
+            .clone()
+            .expect("recall query");
+        assert_eq!(query.workspace_id, "workspace-1");
+        assert_eq!(query.session_id, Some(session_id));
+        assert_eq!(query.prompt, "update the runbook");
+        assert_eq!(query.limit, 12);
+        assert_eq!(query.char_budget, 4096);
+        assert_eq!(query.min_score, Some(1));
         Ok(())
     }
 
@@ -428,14 +505,18 @@ mod tests {
     #[derive(Default)]
     struct FakeMemoryStore {
         memories: Vec<MemoryRecord>,
+        recall_results: Vec<MemoryRecallResult>,
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
+        last_recall_query: Mutex<Option<MemoryRecallQuery>>,
     }
 
     impl FakeMemoryStore {
-        fn new(memories: Vec<MemoryRecord>) -> Self {
+        fn with_recall_results(recall_results: Vec<MemoryRecallResult>) -> Self {
             Self {
-                memories,
+                memories: Vec::new(),
+                recall_results,
                 last_request: Mutex::new(None),
+                last_recall_query: Mutex::new(None),
             }
         }
     }
@@ -456,9 +537,10 @@ mod tests {
 
         async fn recall_memories_for_context(
             &self,
-            _query: MemoryRecallQuery,
+            query: MemoryRecallQuery,
         ) -> Result<Vec<MemoryRecallResult>> {
-            Ok(Vec::new())
+            *self.last_recall_query.lock().expect("lock poisoned") = Some(query);
+            Ok(self.recall_results.clone())
         }
 
         async fn list_memories_for_context(
