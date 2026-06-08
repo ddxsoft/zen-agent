@@ -1,0 +1,85 @@
+#![allow(dead_code)]
+
+use anyhow::Result;
+use async_trait::async_trait;
+use zen_agent_domain::{
+    RuntimeEventKind, RuntimeEventRecord, SessionId, SessionRecord, TaskRecord,
+};
+
+use super::core_types::{
+    ExecuteToolCallInput, PromptContextSourceData, PromptContextSourceRequest, PromptExecutionMode,
+    TaskExecutionState, TaskTransitionInput, ToolCallExecutionOutcome,
+};
+use crate::task::workflow::visible_tools::VisibleToolResolution;
+
+#[async_trait]
+pub(crate) trait RuntimeEventJournal: Send + Sync {
+    async fn append(
+        &self,
+        session_id: &SessionId,
+        next_sequence_no: &mut i64,
+        event_kind: RuntimeEventKind,
+        payload_json: String,
+    ) -> Result<RuntimeEventRecord>;
+
+    async fn list(&self, session_id: &SessionId) -> Result<Vec<RuntimeEventRecord>>;
+}
+
+#[async_trait]
+pub(crate) trait TaskRuntime: Send + Sync {
+    async fn create_prompt_task(
+        &self,
+        session: &SessionRecord,
+        prompt_text: String,
+    ) -> Result<TaskExecutionState>;
+
+    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
+}
+
+#[async_trait]
+pub(crate) trait ToolRuntime: Send + Sync {
+    async fn visible_tools(&self, mode: PromptExecutionMode) -> Result<VisibleToolResolution>;
+
+    async fn execute(&self, input: ExecuteToolCallInput) -> Result<ToolCallExecutionOutcome>;
+}
+
+#[async_trait]
+pub(crate) trait PromptContextSources: Send + Sync {
+    async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData>;
+}
+
+#[async_trait]
+pub(crate) trait CoreRuntimeObservers: Send + Sync {
+    async fn user_prompt_submitted(&self);
+
+    async fn assistant_turn_completed(&self);
+
+    async fn post_tool_use(&self);
+
+    async fn compaction_checkpoint(&self);
+
+    async fn task_terminal(&self, task: &TaskRecord) -> Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{
+        CoreRuntimeObservers, PromptContextSources, RuntimeEventJournal, TaskRuntime, ToolRuntime,
+    };
+
+    #[test]
+    fn core_runtime_contracts_are_object_safe() {
+        fn accepts_contracts(
+            _journal: Option<Arc<dyn RuntimeEventJournal>>,
+            _tasks: Option<Arc<dyn TaskRuntime>>,
+            _tools: Option<Arc<dyn ToolRuntime>>,
+            _context: Option<Arc<dyn PromptContextSources>>,
+            _observers: Option<Arc<dyn CoreRuntimeObservers>>,
+        ) {
+        }
+
+        accepts_contracts(None, None, None, None, None);
+    }
+}

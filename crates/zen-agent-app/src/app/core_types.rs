@@ -1,0 +1,114 @@
+#![allow(dead_code)]
+
+use zen_agent_domain::{
+    MemoryEvidenceChunk, MemoryRecord, ModelMessage, ModelToolCall, ProfileFact, SessionRecord,
+    SkillContextBlock, TaskLifecycleState, TaskRecord,
+};
+
+use crate::task::snapshot::ApprovalRequestSnapshot;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCostEstimateRequest {
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderCostEstimate {
+    pub currency: String,
+    pub input_microunits: Option<u64>,
+    pub output_microunits: Option<u64>,
+    pub total_microunits: Option<u64>,
+    pub state: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ToolExecutionAppOutcome {
+    pub task: TaskRecord,
+    pub assistant_text: String,
+    pub runtime_event_count: usize,
+    pub last_event_type: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RegisteredToolExecutionOutcome {
+    pub task: TaskRecord,
+    pub tool_result_message: ModelMessage,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum RegisteredToolCallAppOutcome {
+    Executed(RegisteredToolExecutionOutcome),
+    WaitingApproval(ApprovalRequestSnapshot),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct GatewayIngressContext {
+    pub gateway_name: String,
+    pub external_thread_id: String,
+    pub binding_state: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ChannelPromptEvidenceInput {
+    pub adapter_id: String,
+    pub channel_kind: String,
+    pub risk_class: String,
+    pub external_message_id: String,
+    pub external_thread_id: String,
+    pub external_user_id: String,
+    pub identity_binding_id: Option<String>,
+    pub thread_binding_id: Option<String>,
+    pub binding_state: String,
+    pub attachment_skipped_reason: Option<String>,
+    pub ingress_diagnostic_id: Option<String>,
+    pub source_ingress_event_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptExecutionMode {
+    Normal,
+    DraftOnlyNoTools,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TaskExecutionState {
+    pub task: TaskRecord,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TaskTransitionInput {
+    pub task: TaskRecord,
+    pub next: TaskLifecycleState,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExecuteToolCallInput {
+    pub session: SessionRecord,
+    pub task: TaskRecord,
+    pub tool_call: ModelToolCall,
+    pub sequence_start: i64,
+}
+
+pub(crate) type ToolCallExecutionOutcome = RegisteredToolCallAppOutcome;
+
+#[derive(Debug, Clone)]
+pub(crate) struct PromptContextSourceRequest {
+    pub workspace_id: String,
+    pub session_id: String,
+    pub prompt_text: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PromptContextSourceData {
+    pub memories: Vec<MemoryRecord>,
+    pub memory_evidence: Vec<MemoryEvidenceChunk>,
+    pub profile_facts: Vec<ProfileFact>,
+    pub skill_blocks: Vec<SkillContextBlock>,
+}

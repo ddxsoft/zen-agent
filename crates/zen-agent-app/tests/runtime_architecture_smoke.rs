@@ -105,6 +105,30 @@ fn core_services_do_not_reference_compatibility_runtime() {
     }
 }
 
+#[test]
+fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
+    let source = app_source("app/contracts.rs");
+    for contract in [
+        "trait RuntimeEventJournal: Send + Sync",
+        "trait TaskRuntime: Send + Sync",
+        "trait ToolRuntime: Send + Sync",
+        "trait PromptContextSources: Send + Sync",
+        "trait CoreRuntimeObservers: Send + Sync",
+    ] {
+        assert!(source.contains(contract), "missing contract: {contract}");
+    }
+    assert!(!source.contains("SessionRuntimeAppService"));
+    assert!(!source.contains("RuntimeDependencyHandles"));
+}
+
+#[test]
+fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
+    let source = app_source("app/core_types.rs");
+    assert!(!source.contains("StorePort"));
+    assert!(!source.contains("SessionRuntimeAppService"));
+    assert!(!source.contains("RuntimeDependencyHandles"));
+}
+
 #[ignore = "enabled after M2 coordinator switch removes legacy core method bodies"]
 #[test]
 fn legacy_core_runtime_method_bodies_are_removed_after_m2() {

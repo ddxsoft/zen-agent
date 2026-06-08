@@ -76,6 +76,7 @@ use zen_agent_ports::{
     ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
+pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use crate::channel::api::GatewaySubmitPromptResult;
 pub use crate::extensions::snapshot::{
     ExtensionsCatalogSnapshot, GatewaySnapshot, PluginSnapshot, SkillSnapshot,
@@ -105,6 +106,10 @@ use crate::{
     app::composition::{
         RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
         RuntimeOptionsSnapshot,
+    },
+    app::core_types::{
+        ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode,
+        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -347,21 +352,6 @@ struct LatestBudgetToolMetadataProjection {
 const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
 
-#[derive(Debug, Clone)]
-struct ToolExecutionAppOutcome {
-    task: TaskRecord,
-    assistant_text: String,
-    runtime_event_count: usize,
-    last_event_type: String,
-}
-
-#[derive(Debug, Clone)]
-struct RegisteredToolExecutionOutcome {
-    task: TaskRecord,
-    tool_result_message: ModelMessage,
-    next_sequence_no: i64,
-}
-
 fn tool_metadata_for_event(tool: Option<&zen_agent_domain::ToolSpec>) -> ToolEventMetadata {
     tool.map(ToolEventMetadata::from_tool).unwrap_or_default()
 }
@@ -395,42 +385,7 @@ impl ToolEventMetadata {
     }
 }
 
-#[derive(Debug, Clone)]
-enum RegisteredToolCallAppOutcome {
-    Executed(RegisteredToolExecutionOutcome),
-    WaitingApproval(ApprovalRequestSnapshot),
-}
-
 const MAX_MODEL_TOOL_TURNS: usize = 4;
-
-#[derive(Debug, Clone)]
-struct GatewayIngressContext {
-    gateway_name: String,
-    external_thread_id: String,
-    binding_state: String,
-}
-
-#[derive(Debug, Clone)]
-struct ChannelPromptEvidenceInput {
-    adapter_id: String,
-    channel_kind: String,
-    risk_class: String,
-    external_message_id: String,
-    external_thread_id: String,
-    external_user_id: String,
-    identity_binding_id: Option<String>,
-    thread_binding_id: Option<String>,
-    binding_state: String,
-    attachment_skipped_reason: Option<String>,
-    ingress_diagnostic_id: Option<String>,
-    source_ingress_event_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PromptExecutionMode {
-    Normal,
-    DraftOnlyNoTools,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FollowUpTriggerEvidence {
@@ -617,25 +572,6 @@ impl std::fmt::Debug for OptionalRemoteRegistryReviewStore {
             .field(&self.0.as_ref().map(|_| "configured"))
             .finish()
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderCostEstimateRequest {
-    pub provider: String,
-    pub model: String,
-    pub input_tokens: Option<u32>,
-    pub output_tokens: Option<u32>,
-    pub total_tokens: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderCostEstimate {
-    pub currency: String,
-    pub input_microunits: Option<u64>,
-    pub output_microunits: Option<u64>,
-    pub total_microunits: Option<u64>,
-    pub state: String,
-    pub reason: String,
 }
 
 type ProviderCostEstimator =

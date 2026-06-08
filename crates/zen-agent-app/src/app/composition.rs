@@ -19,6 +19,7 @@ use zen_agent_ports::{
 use crate::{
     app::{
         coordinator::RuntimeCoordinator,
+        core_types::{ProviderCostEstimate, ProviderCostEstimateRequest},
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{ChannelService, ChannelServiceDeps},
@@ -35,7 +36,6 @@ use crate::{
         },
     },
     mcp::operator::McpOperatorConfigCatalogInput,
-    session_runtime::{ProviderCostEstimate, ProviderCostEstimateRequest},
 };
 
 pub(crate) type ProviderCostEstimator =
