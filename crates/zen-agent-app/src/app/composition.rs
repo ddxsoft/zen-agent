@@ -578,6 +578,17 @@ impl RuntimeArchitecture {
         .await
     }
 
+    pub(crate) async fn execute_approved_tool_call(
+        &self,
+        input: crate::app::core_types::ApprovedToolContinuationInput,
+    ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionOutcome> {
+        <crate::app::services::tool::ToolService as crate::app::contracts::ToolRuntime>::execute_approved(
+            &*self.services.tool,
+            input,
+        )
+        .await
+    }
+
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {
         RuntimeArchitectureSnapshot {
             service_count: self.services.service_names().len(),

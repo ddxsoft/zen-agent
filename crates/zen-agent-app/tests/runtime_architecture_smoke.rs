@@ -122,6 +122,25 @@ fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
 }
 
 #[test]
+fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
+    let contracts = app_source("app/contracts.rs");
+    assert!(
+        contracts.contains("execute_approved"),
+        "approved tool continuation must go through ToolRuntime"
+    );
+    assert!(
+        contracts.contains("ApprovedToolContinuationInput"),
+        "approved continuation input must be a shared core DTO"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("async fn execute_allowed_tool_request"),
+        "compatibility runtime must not retain approved tool execution implementation"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));

@@ -102,6 +102,18 @@ pub(crate) struct ExecuteToolCallInput {
     pub completion_mode: String,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ApprovedToolContinuationInput {
+    pub session: SessionRecord,
+    pub task: TaskRecord,
+    pub tool_name: String,
+    pub input_json: String,
+    pub provider_tool_call_id: Option<String>,
+    pub sandbox_profile_name: String,
+    pub estimated_tool_units: u32,
+    pub sequence_start: i64,
+}
+
 pub(crate) type ToolCallExecutionOutcome = RegisteredToolCallAppOutcome;
 
 #[derive(Debug, Clone)]

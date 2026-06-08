@@ -7,9 +7,10 @@ use zen_agent_domain::{
 };
 
 use super::core_types::{
-    ExecuteToolCallInput, PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
-    PromptContextSourceData, PromptContextSourceRequest, PromptExecutionMode, TaskExecutionState,
-    TaskTransitionInput, ToolCallExecutionOutcome,
+    ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
+    PolicyToolApprovalRequest, PromptContextSourceData, PromptContextSourceRequest,
+    PromptExecutionMode, RegisteredToolExecutionOutcome, TaskExecutionState, TaskTransitionInput,
+    ToolCallExecutionOutcome,
 };
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
@@ -47,6 +48,11 @@ pub(crate) trait ToolRuntime: Send + Sync {
     async fn visible_tools(&self, mode: PromptExecutionMode) -> Result<VisibleToolResolution>;
 
     async fn execute(&self, input: ExecuteToolCallInput) -> Result<ToolCallExecutionOutcome>;
+
+    async fn execute_approved(
+        &self,
+        input: ApprovedToolContinuationInput,
+    ) -> Result<RegisteredToolExecutionOutcome>;
 }
 
 #[async_trait]

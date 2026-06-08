@@ -21,9 +21,9 @@ use crate::{
     app::{
         contracts::{CoreRuntimeObservers, RuntimeEventJournal, TaskRuntime, ToolRuntime},
         core_types::{
-            ExecuteToolCallInput, PolicyToolApprovalOutcome, PolicyToolApprovalRequest,
-            PromptExecutionMode, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
-            TaskTransitionInput, ToolCallExecutionOutcome,
+            ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
+            PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
+            RegisteredToolExecutionOutcome, TaskTransitionInput, ToolCallExecutionOutcome,
         },
     },
     task::workflow::{
@@ -795,6 +795,33 @@ impl ToolRuntime for ToolService {
 
     async fn execute(&self, input: ExecuteToolCallInput) -> Result<ToolCallExecutionOutcome> {
         self.execute_model_requested_tool_call(input).await
+    }
+
+    async fn execute_approved(
+        &self,
+        input: ApprovedToolContinuationInput,
+    ) -> Result<RegisteredToolExecutionOutcome> {
+        let policy_decision = zen_agent_domain::PolicyDecision {
+            tool_name: input.tool_name.clone(),
+            outcome: PolicyDecisionOutcome::Allow,
+            reason: "approval granted".to_owned(),
+            sandbox_profile_name: input.sandbox_profile_name,
+            estimated_tool_units: input.estimated_tool_units,
+            risk_reason: None,
+            approval_pattern_key: None,
+        };
+        self.execute_allowed_tool_request(
+            input.session,
+            input.task,
+            ParsedToolPrompt {
+                requested_tool_name: input.tool_name,
+                input_json: input.input_json,
+                provider_tool_call_id: input.provider_tool_call_id,
+            },
+            policy_decision,
+            input.sequence_start,
+        )
+        .await
     }
 }
 

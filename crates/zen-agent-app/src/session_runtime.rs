@@ -13,31 +13,30 @@ use zen_agent_domain::{
     ApprovalResolvedPayload, ApprovalSafetyContext, AssistantDeltaPayload,
     AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload, AutonomyActionKind,
     AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision, AutonomyDecisionKind,
-    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord,
-    BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, Channel, ChannelBindingDecision,
-    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
-    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
-    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
-    DelegationScope, DelegationScopeId, DeliveryAttempt,
-    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
-    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
-    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
-    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
-    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
-    ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
+    AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, Channel,
+    ChannelBindingDecision, ChannelBindingDecisionId, ChannelCapability, ChannelId,
+    ChannelIdentityBinding, ChannelIdentityBindingId, ChannelIdentityBindingState,
+    ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelPromptEvidenceRecordedPayload, ChannelRiskClass, ChannelState, ChannelThreadBinding,
+    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
+    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, CompressionLayer,
+    ContextSignalEmittedPayload, CredentialScope, DelegationScope, DelegationScopeId,
+    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
+    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
+    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
+    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
+    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
+    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
+    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
+    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
+    MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind, MemoryFailureCategory,
+    MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
     ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
     ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
     ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
@@ -48,11 +47,10 @@ use zen_agent_domain::{
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
     SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
-    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -68,12 +66,10 @@ use zen_agent_ports::{
     RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
     SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
     SkillPackageExportRequest, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort,
-    ToolExecutionContext, ToolExecutionRequest, ToolExecutorPort, ToolOutputCompactionRequest,
-    ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactionRequest, ToolOutputCompactorPort, ToolRegistryPort, ToolSpecQuery,
 };
 
-use crate::app::core_types::ExecuteToolCallInput;
 pub use crate::app::core_types::{ProviderCostEstimate, ProviderCostEstimateRequest};
 pub use crate::channel::api::GatewaySubmitPromptResult;
 pub use crate::extensions::snapshot::{
@@ -106,8 +102,9 @@ use crate::{
         RuntimeOptionsSnapshot,
     },
     app::core_types::{
-        ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode,
-        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
+        ApprovedToolContinuationInput, ChannelPromptEvidenceInput, ExecuteToolCallInput,
+        GatewayIngressContext, PromptExecutionMode, RegisteredToolCallAppOutcome,
+        RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
     },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -254,9 +251,7 @@ use crate::{
         background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
-            tool_execution_failure_message, tool_failed_output_json,
-            tool_failed_output_json_with_evidence, tool_runtime_contract_output_json,
-            LatestToolOutcomeProjection, ParsedToolPrompt,
+            tool_runtime_contract_output_json, LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::VisibleToolResolution,
     },
@@ -338,31 +333,6 @@ struct LatestBudgetToolMetadataProjection {
 
 const LOCAL_APPROVAL_PROFILE_ID: &str = "local";
 const MEMORY_EVIDENCE_DERIVATION_JOB_SCHEMA_VERSION: &str = "v0.5.3-m3-job-v1";
-
-fn tool_metadata_for_event(tool: Option<&zen_agent_domain::ToolSpec>) -> ToolEventMetadata {
-    tool.map(ToolEventMetadata::from_tool).unwrap_or_default()
-}
-
-#[derive(Debug, Clone, Default)]
-struct ToolEventMetadata {
-    permission_level: String,
-    toolset: String,
-    source: String,
-    required_sandbox_capabilities: Vec<String>,
-    default_compaction_rule: String,
-}
-
-impl ToolEventMetadata {
-    fn from_tool(tool: &zen_agent_domain::ToolSpec) -> Self {
-        Self {
-            permission_level: tool.permission_level.as_str().to_owned(),
-            toolset: tool.toolset.clone(),
-            source: tool.source.as_str().to_owned(),
-            required_sandbox_capabilities: tool.required_sandbox_capabilities.clone(),
-            default_compaction_rule: tool.default_compaction_rule.clone(),
-        }
-    }
-}
 
 const MAX_MODEL_TOOL_TURNS: usize = 4;
 
@@ -618,12 +588,14 @@ pub struct SessionRuntimeAppService<
     memory_store: N,
     context_projection_store: P,
     tool_registry: R,
+    #[allow(dead_code)]
     tool_executor: X,
     prompt_guard: BuiltinPromptInjectionGuard,
     tool_output_compactor: BuiltinToolOutputCompactor,
     chat_model: M,
     policy_evaluator: Y,
     budget_ledger: Z,
+    #[allow(dead_code)]
     sandbox_profile_catalog: Q,
     extension_catalog: K,
     experience_record_store: H,
@@ -10651,27 +10623,20 @@ where
                     let Some(session) = self.session_store.get_session(&session_id).await? else {
                         return Err(anyhow!("session not found"));
                     };
-                    let outcome = self
-                        .execute_allowed_tool_request(
-                            session,
-                            executing,
-                            &mut task_events,
-                            ParsedToolPrompt {
-                                requested_tool_name: tool_name.clone(),
-                                input_json,
-                                provider_tool_call_id: action.provider_tool_call_id.clone(),
-                            },
-                            PolicyDecision {
-                                tool_name,
-                                outcome: PolicyDecisionOutcome::Allow,
-                                reason: "approval granted".to_owned(),
-                                sandbox_profile_name: action.sandbox_profile_name,
-                                estimated_tool_units: action.estimated_tool_units,
-                                risk_reason: None,
-                                approval_pattern_key: None,
-                            },
-                            next_sequence_no,
-                        )
+                    let mut outcome = self
+                        .runtime_architecture
+                        .execute_approved_tool_call(ApprovedToolContinuationInput {
+                            session: session.clone(),
+                            task: executing,
+                            tool_name,
+                            input_json,
+                            provider_tool_call_id: action.provider_tool_call_id.clone(),
+                            sandbox_profile_name: action.sandbox_profile_name,
+                            estimated_tool_units: action.estimated_tool_units,
+                            sequence_start: next_sequence_no,
+                        })
+                        .await?;
+                    self.compact_executed_tool_outcome_for_replay(&session, &mut outcome)
                         .await?;
                     if action.completion_mode == "model_turn_loop" {
                         next_sequence_no = outcome.next_sequence_no;
@@ -11034,318 +10999,6 @@ where
             .await?;
         outcome.tool_result_message.content = compacted_output_json;
         Ok(())
-    }
-
-    async fn execute_allowed_tool_request(
-        &self,
-        session: SessionRecord,
-        executing_task: TaskRecord,
-        task_events: &mut Vec<TaskEventRecord>,
-        tool_prompt: ParsedToolPrompt,
-        policy_decision: PolicyDecision,
-        sequence_start: i64,
-    ) -> Result<RegisteredToolExecutionOutcome> {
-        let mut next_sequence_no = sequence_start;
-        let consumed_before = self
-            .budget_ledger
-            .get_budget_usage(BudgetUsageQuery::session(&session.session_id.0.to_string()))
-            .await?
-            .consumed_tool_units;
-        if !self
-            .session_tool_budget_limit
-            .allows(consumed_before, policy_decision.estimated_tool_units)
-        {
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "tool budget exceeded",
-                    task_events,
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow!("budget exceeded for session"));
-        }
-
-        let Some(tool_spec) = self
-            .tool_registry
-            .get_tool(&tool_prompt.requested_tool_name)
-            .await?
-        else {
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy allowed missing tool registration",
-                    task_events,
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow!(
-                "registered policy allowed unsupported tool: {}",
-                tool_prompt.requested_tool_name
-            ));
-        };
-        let tool_metadata = tool_metadata_for_event(Some(&tool_spec));
-
-        let sandbox_profile = self
-            .sandbox_profile_catalog
-            .get_sandbox_profile(&policy_decision.sandbox_profile_name)
-            .await?;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::SandboxProfileSelected,
-            serde_json::to_string(&SandboxProfileSelectedPayload {
-                task_id: executing_task.task_id.0.to_string(),
-                tool_name: tool_prompt.requested_tool_name.clone(),
-                sandbox_profile_name: sandbox_profile.name.clone(),
-                required_sandbox_capabilities: tool_metadata.required_sandbox_capabilities.clone(),
-                tool_permission_level: tool_metadata.permission_level.clone(),
-                tool_toolset: tool_metadata.toolset.clone(),
-            })?,
-        )
-        .await?;
-
-        let now = OffsetDateTime::now_utc();
-        let mut tool_call = self
-            .tool_call_store
-            .create_tool_call(ToolCallRecord {
-                tool_call_id: ToolCallId(Uuid::new_v4()),
-                task_id: executing_task.task_id.clone(),
-                session_id: session.session_id.clone(),
-                tool_name: tool_prompt.requested_tool_name,
-                input_json: tool_prompt.input_json,
-                lifecycle_state: ToolCallLifecycleState::Requested,
-                output_json: None,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
-        let waiting_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                executing_task,
-                TaskLifecycleState::WaitingTool,
-                "tool requested",
-                task_events,
-                &mut next_sequence_no,
-            )
-            .await?;
-        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PreToolUse)
-            .await;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ToolCallRequested,
-            serde_json::to_string(&ToolCallRequestedPayload {
-                tool_call_id: tool_call.tool_call_id.0.to_string(),
-                task_id: waiting_task.task_id.0.to_string(),
-                tool_name: tool_call.tool_name.clone(),
-            })?,
-        )
-        .await?;
-
-        tool_call.lifecycle_state = ToolCallLifecycleState::Running;
-        tool_call.updated_at = OffsetDateTime::now_utc();
-        tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ToolCallStarted,
-            serde_json::to_string(&ToolCallStartedPayload {
-                tool_call_id: tool_call.tool_call_id.0.to_string(),
-                task_id: waiting_task.task_id.0.to_string(),
-                tool_name: tool_call.tool_name.clone(),
-            })?,
-        )
-        .await?;
-
-        let execution = match self
-            .tool_executor
-            .execute_tool(ToolExecutionRequest {
-                tool_name: tool_call.tool_name.clone(),
-                input_json: tool_call.input_json.clone(),
-                context: ToolExecutionContext {
-                    workspace_id: session.workspace_id.clone(),
-                    session_id: session.session_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    workspace_root: self.workspace_root.clone(),
-                    sandbox_profile,
-                },
-                backend: Some(tool_spec.backend.clone()),
-            })
-            .await
-        {
-            Ok(execution) => execution,
-            Err(error) => {
-                tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
-                tool_call.output_json = Some(tool_failed_output_json(error.to_string()));
-                tool_call.updated_at = OffsetDateTime::now_utc();
-                let failed_tool_call = match self.tool_call_store.update_tool_call(tool_call).await
-                {
-                    Ok(record) => record,
-                    Err(_) => {
-                        let _ = self
-                            .transition_task_and_record_runtime_event(
-                                &session.session_id,
-                                waiting_task,
-                                TaskLifecycleState::Failed,
-                                "tool execution failed",
-                                task_events,
-                                &mut next_sequence_no,
-                            )
-                            .await;
-                        return Err(error);
-                    }
-                };
-                let _ = self
-                    .append_runtime_event(
-                        &session.session_id,
-                        &mut next_sequence_no,
-                        RuntimeEventKind::ToolCallCompleted,
-                        serde_json::to_string(&ToolCallCompletedPayload {
-                            tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
-                            task_id: waiting_task.task_id.0.to_string(),
-                            tool_name: failed_tool_call.tool_name.clone(),
-                            outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                            output_json: failed_tool_call.output_json.clone().unwrap_or_default(),
-                        })
-                        .unwrap_or_else(|_| "{\"error\":\"serialization failed\"}".to_owned()),
-                    )
-                    .await;
-                self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
-                    .await;
-                let _ = self
-                    .transition_task_and_record_runtime_event(
-                        &session.session_id,
-                        waiting_task,
-                        TaskLifecycleState::Failed,
-                        "tool execution failed",
-                        task_events,
-                        &mut next_sequence_no,
-                    )
-                    .await;
-                return Err(error);
-            }
-        };
-
-        if let Some(error_message) =
-            tool_execution_failure_message(&tool_call.tool_name, &execution)
-        {
-            tool_call.lifecycle_state = ToolCallLifecycleState::Failed;
-            tool_call.output_json = Some(tool_failed_output_json_with_evidence(
-                error_message.clone(),
-                &execution.output_json,
-            ));
-            tool_call.updated_at = OffsetDateTime::now_utc();
-            let failed_tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
-            self.append_runtime_event(
-                &session.session_id,
-                &mut next_sequence_no,
-                RuntimeEventKind::ToolCallCompleted,
-                serde_json::to_string(&ToolCallCompletedPayload {
-                    tool_call_id: failed_tool_call.tool_call_id.0.to_string(),
-                    task_id: waiting_task.task_id.0.to_string(),
-                    tool_name: failed_tool_call.tool_name.clone(),
-                    outcome: ToolRuntimeOutcome::Failed.as_str().to_owned(),
-                    output_json: failed_tool_call.output_json.clone().unwrap_or_default(),
-                })?,
-            )
-            .await?;
-            self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
-                .await;
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    waiting_task,
-                    TaskLifecycleState::Failed,
-                    "tool execution failed",
-                    task_events,
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow::anyhow!(error_message));
-        }
-
-        tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
-        tool_call.output_json = Some(execution.output_json.clone());
-        tool_call.updated_at = OffsetDateTime::now_utc();
-        let tool_call = self.tool_call_store.update_tool_call(tool_call).await?;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::ToolCallCompleted,
-            serde_json::to_string(&ToolCallCompletedPayload {
-                tool_call_id: tool_call.tool_call_id.0.to_string(),
-                task_id: waiting_task.task_id.0.to_string(),
-                tool_name: tool_call.tool_name.clone(),
-                outcome: tool_call.lifecycle_state.as_str().to_owned(),
-                output_json: execution.output_json.clone(),
-            })?,
-        )
-        .await?;
-        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
-            .await;
-
-        let charge = BudgetChargeRecord {
-            budget_charge_id: BudgetChargeId(Uuid::new_v4()),
-            workspace_id: session.workspace_id.clone(),
-            session_id: session.session_id.0.to_string(),
-            task_id: waiting_task.task_id.0.to_string(),
-            tool_name: tool_call.tool_name.clone(),
-            tool_units: policy_decision.estimated_tool_units,
-            created_at: OffsetDateTime::now_utc(),
-        };
-        self.budget_ledger.record_budget_charge(charge).await?;
-        self.append_runtime_event(
-            &session.session_id,
-            &mut next_sequence_no,
-            RuntimeEventKind::BudgetCharged,
-            serde_json::to_string(&BudgetChargedPayload {
-                task_id: waiting_task.task_id.0.to_string(),
-                tool_name: tool_call.tool_name.clone(),
-                tool_units: policy_decision.estimated_tool_units,
-                consumed_tool_units: consumed_before + policy_decision.estimated_tool_units,
-                tool_toolset: tool_metadata.toolset.clone(),
-                tool_source: tool_metadata.source.clone(),
-                default_compaction_rule: tool_metadata.default_compaction_rule.clone(),
-            })?,
-        )
-        .await?;
-
-        let waiting_task_id = waiting_task.task_id.clone();
-        let executing_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                waiting_task,
-                TaskLifecycleState::Executing,
-                "tool execution finished",
-                task_events,
-                &mut next_sequence_no,
-            )
-            .await?;
-        let compacted_output_json = self
-            .compact_tool_output_for_replay(
-                &session,
-                &waiting_task_id,
-                &tool_call,
-                &execution.output_json,
-            )
-            .await?;
-        Ok(RegisteredToolExecutionOutcome {
-            task: executing_task,
-            tool_result_message: ModelMessage::tool(
-                tool_prompt
-                    .provider_tool_call_id
-                    .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
-                Some(tool_call.tool_name.clone()),
-                compacted_output_json,
-            ),
-            next_sequence_no,
-        })
     }
 
     async fn execute_approval_prompt(
