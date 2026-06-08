@@ -187,6 +187,23 @@ fn prompt_context_service_owns_read_only_profile_memory_sources() {
 }
 
 #[test]
+fn prompt_context_snapshot_uses_runtime_prompt_context_sources() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        runtime.contains("runtime_architecture") && runtime.contains(".load_prompt_context"),
+        "prompt context snapshot construction must load sources through RuntimeArchitecture"
+    );
+    assert!(
+        runtime.contains("prompt_context_sources.profile_facts"),
+        "profile facts must come from PromptContextSources"
+    );
+    assert!(
+        runtime.contains("prompt_context_sources.skill_blocks"),
+        "lifecycle skill blocks must come from PromptContextSources"
+    );
+}
+
+#[test]
 fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
     let contracts = app_source("app/contracts.rs");
     assert!(

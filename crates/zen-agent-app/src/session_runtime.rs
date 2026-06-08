@@ -102,8 +102,9 @@ use crate::{
     },
     app::core_types::{
         ApprovalResponseResolutionInput, ApprovedToolContinuationInput, ChannelPromptEvidenceInput,
-        ExecuteToolCallInput, GatewayIngressContext, PromptExecutionMode,
-        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, ToolExecutionAppOutcome,
+        ExecuteToolCallInput, GatewayIngressContext, PromptContextSourceRequest,
+        PromptExecutionMode, RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+        ToolExecutionAppOutcome,
     },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
@@ -6747,22 +6748,35 @@ where
                 Vec::new(),
             ),
         };
-        let (profile_facts, profile_context_state, profile_context_note) = match self
-            .profile_fact_store
-            .list_active_profile_facts_for_context(&session.workspace_id, 16)
-            .await
-        {
-            Ok(profile_facts) if profile_facts.is_empty() => (
-                profile_facts,
-                "skipped".to_owned(),
-                "no_profile_facts".to_owned(),
-            ),
-            Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
-            Err(_) => (
-                Vec::new(),
-                "degraded".to_owned(),
-                "fallback_without_profile".to_owned(),
-            ),
+        let prompt_context_source_result = self
+            .runtime_architecture
+            .load_prompt_context(PromptContextSourceRequest {
+                workspace_id: session.workspace_id.clone(),
+                session_id: session.session_id.0.to_string(),
+                prompt_text: prompt_text.to_owned(),
+            })
+            .await;
+        let (prompt_context_sources, profile_context_state, profile_context_note) =
+            match prompt_context_source_result {
+                Ok(prompt_context_sources) if prompt_context_sources.profile_facts.is_empty() => (
+                    prompt_context_sources,
+                    "skipped".to_owned(),
+                    "no_profile_facts".to_owned(),
+                ),
+                Ok(prompt_context_sources) => {
+                    (prompt_context_sources, "ok".to_owned(), "used".to_owned())
+                }
+                Err(_) => (
+                    Default::default(),
+                    "degraded".to_owned(),
+                    "fallback_without_profile".to_owned(),
+                ),
+            };
+        let profile_facts = prompt_context_sources.profile_facts;
+        let skill_blocks = if skill_blocks.is_empty() {
+            prompt_context_sources.skill_blocks
+        } else {
+            skill_blocks
         };
         let skill_index = load_skill_index_entries(&self.extension_catalog).await;
         let mut recovery_note = build_recovery_note(
