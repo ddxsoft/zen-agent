@@ -925,6 +925,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         &self.task_store
     }
 
+    pub(crate) fn runtime_architecture_ref(&self) -> &RuntimeArchitecture {
+        &self.runtime_architecture
+    }
+
     pub(crate) fn mcp_client_for_operator(&self) -> Option<Arc<dyn McpClientPort>> {
         self.mcp_client.0.clone()
     }

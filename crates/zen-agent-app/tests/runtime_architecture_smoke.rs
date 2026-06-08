@@ -210,6 +210,40 @@ fn approved_tool_continuation_task_preparation_is_owned_by_task_service() {
 }
 
 #[test]
+fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
+    let source = app_source("task/service.rs");
+    for forbidden in [
+        "self.runtime.get_task(",
+        "self.runtime.list_tasks(",
+        "self.runtime.list_session_tasks(",
+        "self.runtime.list_task_events(",
+        "self.runtime.list_task_events_after(",
+        "self.runtime.get_background_job(",
+        "self.runtime.list_task_background_jobs(",
+        "self.runtime.run_due_background_jobs_once(",
+        "self.runtime.get_approval_request(",
+        "self.runtime.remember_approval_decision_for_test(",
+        "self.runtime.list_remembered_approvals(",
+        "self.runtime.revoke_remembered_approval(",
+        "self.runtime.cancel_task(",
+        "self.runtime.task_store_ref()",
+    ] {
+        assert!(
+            !source.contains(forbidden),
+            "TaskAppService migrated method still calls compatibility runtime: {forbidden}"
+        );
+    }
+    assert!(
+        source.contains("architecture: &'a RuntimeArchitecture"),
+        "TaskAppService must hold the runtime architecture for migrated methods"
+    );
+    assert!(
+        source.contains("task_store: &'a T"),
+        "TaskAppService must hold the narrow task store reference for graph methods"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));

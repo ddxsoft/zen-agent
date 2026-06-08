@@ -13,6 +13,7 @@ use zen_agent_ports::{
 };
 
 use crate::{
+    app::composition::RuntimeArchitecture,
     session_runtime::SessionRuntimeAppService,
     task::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
@@ -29,6 +30,8 @@ use crate::{
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
+    architecture: &'a RuntimeArchitecture,
+    task_store: &'a T,
     runtime: &'a SessionRuntimeAppService<
         S,
         E,
@@ -81,7 +84,9 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn new(
+    pub(crate) fn new(
+        architecture: &'a RuntimeArchitecture,
+        task_store: &'a T,
         runtime: &'a SessionRuntimeAppService<
             S,
             E,
@@ -107,23 +112,27 @@ where
             U,
         >,
     ) -> Self {
-        Self { runtime }
+        Self {
+            architecture,
+            task_store,
+            runtime,
+        }
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        self.runtime.get_task(task_id).await
+        self.architecture.get_task(task_id).await
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.runtime.list_tasks().await
+        self.architecture.list_tasks().await
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.runtime.list_session_tasks(session_id).await
+        self.architecture.list_session_tasks(session_id).await
     }
 
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.runtime.list_task_events(task_id).await
+        self.architecture.list_task_events(task_id).await
     }
 
     pub async fn list_task_events_after(
@@ -131,7 +140,7 @@ where
         task_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.runtime
+        self.architecture
             .list_task_events_after(task_id, after_sequence_no)
             .await
     }
@@ -155,28 +164,30 @@ where
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        self.runtime.get_background_job(background_job_id).await
+        self.architecture.get_background_job(background_job_id).await
     }
 
     pub async fn list_task_background_jobs(
         &self,
         task_id: String,
     ) -> Result<Vec<BackgroundJobSnapshot>> {
-        self.runtime.list_task_background_jobs(task_id).await
+        self.architecture.list_task_background_jobs(task_id).await
     }
 
     pub async fn run_due_background_jobs_once(
         &self,
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
-        self.runtime.run_due_background_jobs_once(now).await
+        self.architecture.run_due_background_jobs_once(now).await
     }
 
     pub async fn get_approval_request(
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
-        self.runtime.get_approval_request(approval_request_id).await
+        self.architecture
+            .get_approval_request(approval_request_id)
+            .await
     }
 
     pub async fn remember_approval_decision_for_test(
@@ -184,7 +195,7 @@ where
         pattern_key: String,
         note: String,
     ) -> Result<()> {
-        self.runtime
+        self.architecture
             .remember_approval_decision_for_test(pattern_key, note)
             .await
     }
@@ -192,17 +203,17 @@ where
     pub async fn list_remembered_approvals(
         &self,
     ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.runtime.list_remembered_approvals().await
+        self.architecture.list_remembered_approvals().await
     }
 
     pub async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool> {
-        self.runtime
+        self.architecture
             .revoke_remembered_approval(remembered_approval_id)
             .await
     }
 
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
-        self.runtime.cancel_task(task_id, note).await
+        self.architecture.cancel_task(task_id, note).await
     }
 
     pub async fn respond_approval(
@@ -259,7 +270,7 @@ where
         &self,
         task_id: String,
     ) -> Result<StaticTaskGraphSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .inspect_static_task_graph(task_id)
             .await
     }
@@ -268,7 +279,7 @@ where
         &self,
         task_id: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .inspect_task_graph_diagnostics(task_id)
             .await
     }
@@ -277,7 +288,7 @@ where
         &self,
         limit: usize,
     ) -> Result<Vec<TaskGraphDiagnosticsSnapshot>> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .list_task_graph_diagnostics(limit)
             .await
     }
@@ -286,7 +297,7 @@ where
         &self,
         parent_task_id: String,
     ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .build_parent_resume_projection_from_graph(parent_task_id)
             .await
     }
@@ -296,7 +307,7 @@ where
         parent_task_id: String,
         operator_reason: String,
     ) -> Result<TaskGraphResumeProjectionSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .resume_parent_from_task_graph_for_test(parent_task_id, operator_reason)
             .await
     }
@@ -307,7 +318,7 @@ where
         child_task_id: String,
         operator_reason: String,
     ) -> Result<()> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .record_static_task_graph_edge_for_test(parent_task_id, child_task_id, operator_reason)
             .await
     }
@@ -319,7 +330,7 @@ where
         operator_reason: String,
         propagation_policy: TaskGraphPropagationPolicy,
     ) -> Result<()> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .record_task_graph_edge_with_policy_for_test(
                 parent_task_id,
                 child_task_id,
@@ -335,12 +346,12 @@ where
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let parsed_child_task_id = TaskId(Uuid::parse_str(&child_task_id)?);
-        let task_store = self.runtime.task_store_ref();
+        let task_store = self.task_store;
         let incoming_edge = task_store
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
             .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
-        self.runtime.cancel_task(child_task_id, note).await?;
+        self.architecture.cancel_task(child_task_id, note).await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
     }
@@ -351,7 +362,7 @@ where
         note: String,
     ) -> Result<TaskGraphDiagnosticsSnapshot> {
         let root_task_id = TaskId(Uuid::parse_str(&root_task_id)?);
-        let task_store = self.runtime.task_store_ref();
+        let task_store = self.task_store;
         let child_edges = task_store
             .list_child_task_graph_edges(&root_task_id)
             .await?;
@@ -370,7 +381,7 @@ where
             ) {
                 continue;
             }
-            self.runtime
+            self.architecture
                 .cancel_task(child.task_id.0.to_string(), format!("graph cancel: {note}"))
                 .await?;
         }
@@ -383,7 +394,7 @@ where
         task_id: String,
         lifecycle_state: TaskLifecycleState,
     ) -> Result<TaskRuntimeSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .set_task_lifecycle_for_test(task_id, lifecycle_state)
             .await
     }
@@ -399,7 +410,7 @@ where
         requested_approval_posture: String,
         operator_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .create_delegated_task_plan_for_test(
                 parent_task_id,
                 goal,
@@ -417,7 +428,7 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .reject_delegated_task_plan_for_test(plan_id, review_reason)
             .await
     }
@@ -427,7 +438,7 @@ where
         plan_id: String,
         review_reason: String,
     ) -> Result<DelegatedTaskPlanSnapshot> {
-        TaskGraphService::new(self.runtime.task_store_ref())
+        TaskGraphService::new(self.task_store)
             .approve_delegated_task_plan_for_test(plan_id, review_reason)
             .await
     }
@@ -463,6 +474,6 @@ where
         &self,
     ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     {
-        TaskAppService::new(self)
+        TaskAppService::new(self.runtime_architecture_ref(), self.task_store_ref(), self)
     }
 }
