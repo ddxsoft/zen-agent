@@ -24,8 +24,8 @@ use crate::{
         contracts::{RuntimeEventJournal, TaskRuntime},
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
-            PolicyToolApprovalOutcome, PolicyToolApprovalRequest, TaskExecutionState,
-            TaskTransitionInput,
+            ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
+            PolicyToolApprovalRequest, TaskExecutionState, TaskTransitionInput,
         },
     },
     session::api::SubmitPromptResult,
@@ -313,6 +313,45 @@ impl TaskService {
             "DENIED" => self.complete_approval_denied(resolution).await,
             _ => Err(anyhow!("unsupported approval resolution state")),
         }
+    }
+
+    pub(crate) async fn prepare_approved_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<ApprovedToolContinuationPreparation> {
+        if resolution.approval_state != "APPROVED" {
+            return Err(anyhow!("approval response is not approved"));
+        }
+        if resolution.policy_tool_action.is_none() {
+            return Err(anyhow!(
+                "approved response does not require tool continuation"
+            ));
+        }
+
+        let mut next_sequence_no = resolution.next_sequence_no;
+        let planned = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Planned,
+                "approval granted",
+                &mut next_sequence_no,
+            )
+            .await?;
+        let executing = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                planned,
+                TaskLifecycleState::Executing,
+                "resuming after approval",
+                &mut next_sequence_no,
+            )
+            .await?;
+
+        Ok(ApprovedToolContinuationPreparation {
+            task: executing,
+            next_sequence_no,
+        })
     }
 
     async fn complete_non_tool_approval_approved(

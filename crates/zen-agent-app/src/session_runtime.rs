@@ -10531,37 +10531,20 @@ where
             })
             .await?;
         let session_id = resolution.session_id.clone();
-        let mut next_sequence_no = resolution.next_sequence_no;
-        let task = resolution.task.clone();
-        let mut task_events = self
-            .task_event_store
-            .list_task_events(&task.task_id)
-            .await?;
 
         let (task, task_service_completed_terminal) = match resolution.approval_state.as_str() {
             "APPROVED" => {
                 if let Some(action) = resolution.policy_tool_action.clone() {
                     let tool_name = action.tool_name.clone();
                     let input_json = action.input_json.clone();
-                    let planned = self
-                        .transition_task_and_record_runtime_event(
-                            &session_id,
-                            task,
-                            TaskLifecycleState::Planned,
-                            "approval granted",
-                            &mut task_events,
-                            &mut next_sequence_no,
-                        )
+                    let preparation = self
+                        .runtime_architecture
+                        .prepare_approved_tool_continuation(resolution.clone())
                         .await?;
-                    let executing = self
-                        .transition_task_and_record_runtime_event(
-                            &session_id,
-                            planned,
-                            TaskLifecycleState::Executing,
-                            "resuming after approval",
-                            &mut task_events,
-                            &mut next_sequence_no,
-                        )
+                    let mut next_sequence_no = preparation.next_sequence_no;
+                    let mut task_events = self
+                        .task_event_store
+                        .list_task_events(&preparation.task.task_id)
                         .await?;
                     let Some(session) = self.session_store.get_session(&session_id).await? else {
                         return Err(anyhow!("session not found"));
@@ -10570,7 +10553,7 @@ where
                         .runtime_architecture
                         .execute_approved_tool_call(ApprovedToolContinuationInput {
                             session: session.clone(),
-                            task: executing,
+                            task: preparation.task,
                             tool_name,
                             input_json,
                             provider_tool_call_id: action.provider_tool_call_id.clone(),

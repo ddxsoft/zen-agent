@@ -168,6 +168,12 @@ pub(crate) struct ApprovalPolicyToolAction {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct ApprovedToolContinuationPreparation {
+    pub task: TaskRecord,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct PromptContextSourceRequest {
     pub workspace_id: String,
     pub session_id: String,

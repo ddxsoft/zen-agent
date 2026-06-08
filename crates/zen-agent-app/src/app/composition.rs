@@ -538,6 +538,16 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn prepare_approved_tool_continuation(
+        &self,
+        resolution: crate::app::core_types::ApprovalResponseResolution,
+    ) -> anyhow::Result<crate::app::core_types::ApprovedToolContinuationPreparation> {
+        self.services
+            .task
+            .prepare_approved_tool_continuation(resolution)
+            .await
+    }
+
     pub(crate) async fn register_background_prompt(
         &self,
         session: SessionRecord,

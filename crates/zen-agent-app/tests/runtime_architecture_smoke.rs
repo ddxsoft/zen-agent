@@ -187,6 +187,29 @@ fn approval_response_completion_without_tool_continuation_is_owned_by_task_servi
 }
 
 #[test]
+fn approved_tool_continuation_task_preparation_is_owned_by_task_service() {
+    let task_service = app_source("app/services/task.rs");
+    assert!(
+        task_service.contains("prepare_approved_tool_continuation"),
+        "TaskService must prepare approved tool continuation task transitions"
+    );
+    assert!(
+        task_service.contains("ApprovedToolContinuationPreparation"),
+        "TaskService must return a narrow approved tool continuation preparation DTO"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("\"approval granted\""),
+        "compatibility runtime must not own approved tool continuation planned transition"
+    );
+    assert!(
+        !runtime.contains("\"resuming after approval\""),
+        "compatibility runtime must not own approved tool continuation executing transition"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));
