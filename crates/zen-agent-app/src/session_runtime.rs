@@ -10494,224 +10494,21 @@ where
             .resolve_approval_response(ApprovalResponseResolutionInput {
                 approval_request_id,
                 decision,
-                note: note.clone(),
+                note,
                 remember_for_profile: options.remember_for_profile,
             })
             .await?;
-        let session_id = resolution.session_id.clone();
 
-        let (task, task_service_completed_terminal) = match resolution.approval_state.as_str() {
-            "APPROVED" => {
-                if let Some(action) = resolution.policy_tool_action.clone() {
-                    let tool_name = action.tool_name.clone();
-                    let input_json = action.input_json.clone();
-                    let preparation = self
-                        .runtime_architecture
-                        .prepare_approved_tool_continuation(resolution.clone())
-                        .await?;
-                    let mut next_sequence_no = preparation.next_sequence_no;
-                    let mut task_events = self
-                        .task_event_store
-                        .list_task_events(&preparation.task.task_id)
-                        .await?;
-                    let Some(session) = self.session_store.get_session(&session_id).await? else {
-                        return Err(anyhow!("session not found"));
-                    };
-                    let mut outcome = self
-                        .runtime_architecture
-                        .execute_approved_tool_call(ApprovedToolContinuationInput {
-                            session: session.clone(),
-                            task: preparation.task,
-                            tool_name,
-                            input_json,
-                            provider_tool_call_id: action.provider_tool_call_id.clone(),
-                            sandbox_profile_name: action.sandbox_profile_name,
-                            estimated_tool_units: action.estimated_tool_units,
-                            sequence_start: next_sequence_no,
-                        })
-                        .await?;
-                    self.compact_executed_tool_outcome_for_replay(&session, &mut outcome)
-                        .await?;
-                    if action.completion_mode == "model_turn_loop" {
-                        next_sequence_no = outcome.next_sequence_no;
-                        let Some(session) = self.session_store.get_session(&session_id).await?
-                        else {
-                            return Err(anyhow!("session not found"));
-                        };
-                        let prompt_context = load_or_rebuild_session_prompt_context(
-                            &session.session_id,
-                            &session.workspace_id,
-                            &self.runtime_event_store,
-                            &self.context_projection_store,
-                            &ContextCompressionPolicy::for_p4_m2(),
-                        )
-                        .await?;
-                        let (
-                            memories,
-                            memory_recall_state,
-                            memory_recall_error,
-                            memory_recall_note,
-                        ) = match self
-                            .memory_store
-                            .list_memories_for_context(
-                                &session.workspace_id,
-                                Some(&session.session_id),
-                            )
-                            .await
-                        {
-                            Ok(memories) if memories.is_empty() => (
-                                memories,
-                                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
-                                None,
-                                "no_memory_blocks".to_owned(),
-                            ),
-                            Ok(memories) => (
-                                memories,
-                                MemoryRuntimeState::Ok.as_note_str().to_owned(),
-                                None,
-                                "used".to_owned(),
-                            ),
-                            Err(error) => (
-                                Vec::new(),
-                                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
-                                Some(classify_memory_error_category(&error.to_string())),
-                                "fallback_without_memory".to_owned(),
-                            ),
-                        };
-                        let (profile_facts, profile_context_state, profile_context_note) =
-                            match self
-                                .profile_fact_store
-                                .list_active_profile_facts_for_context(&session.workspace_id, 16)
-                                .await
-                            {
-                                Ok(profile_facts) if profile_facts.is_empty() => (
-                                    profile_facts,
-                                    "skipped".to_owned(),
-                                    "no_profile_facts".to_owned(),
-                                ),
-                                Ok(profile_facts) => {
-                                    (profile_facts, "ok".to_owned(), "used".to_owned())
-                                }
-                                Err(_) => (
-                                    Vec::new(),
-                                    "degraded".to_owned(),
-                                    "fallback_without_profile".to_owned(),
-                                ),
-                            };
-                        let mut recovery_note = build_recovery_note(
-                            &prompt_context,
-                            &memory_recall_state,
-                            memories.len(),
-                            &memory_recall_note,
-                            memory_recall_error,
-                        );
-                        recovery_note.push_str(" profile_context=");
-                        recovery_note.push_str(&profile_context_state);
-                        recovery_note.push_str(" profile_facts=");
-                        recovery_note.push_str(&profile_facts.len().to_string());
-                        recovery_note.push_str(" profile_context_note=");
-                        recovery_note.push_str(&profile_context_note);
-                        let replay_events = self
-                            .build_replay_events_with_compacted_tool_outputs(
-                                &prompt_context.replay_events,
-                            )
-                            .await?;
-                        let (messages, prompt_trace) = assemble_replay_messages_with_trace(
-                            &session.workspace_id,
-                            &memories,
-                            &[],
-                            &profile_facts,
-                            &[],
-                            &[],
-                            None,
-                            CompressionPromptContext {
-                                compressed_context: prompt_context.compressed_block.as_deref(),
-                                checkpoint_block: prompt_context.checkpoint_block.as_deref(),
-                                checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
-                                checkpoint_source_range: prompt_context.checkpoint_source_range,
-                            },
-                            &replay_events,
-                            prompt_context.compressed_block.is_some(),
-                            prompt_context.through_sequence_no,
-                            prompt_context.source_first_sequence_no,
-                            prompt_context.source_last_sequence_no,
-                            prompt_context.compression_reason.as_deref(),
-                            memories.len(),
-                            0,
-                            replay_events.len(),
-                            recovery_note,
-                        )?;
-                        let mut prompt_trace = prompt_trace;
-                        prompt_trace.profile_context_state =
-                            profile_context_state.to_ascii_uppercase();
-                        self.emit_context_signal(
-                            &session.session_id,
-                            &mut next_sequence_no,
-                            &outcome.task.task_id,
-                            &prompt_trace,
-                        )
-                        .await?;
-                        let continued = self
-                            .execute_model_turn_loop(
-                                session,
-                                outcome.task,
-                                &mut task_events,
-                                messages,
-                                next_sequence_no,
-                                PromptExecutionMode::Normal,
-                            )
-                            .await?;
-                        let continued_task_id = TaskId(
-                            Uuid::parse_str(&continued.task_id)
-                                .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
-                        );
-                        let task = self
-                            .task_store
-                            .get_task(&continued_task_id)
-                            .await?
-                            .ok_or_else(|| anyhow!("continued task not found"))?;
-                        (task, false)
-                    } else {
-                        let mut next_sequence_no = outcome.next_sequence_no;
-                        let task = self
-                            .persist_assistant_turn_and_complete_task(
-                                &session_id,
-                                outcome.task,
-                                &mut task_events,
-                                &mut next_sequence_no,
-                                format!("stub-tool: {}", outcome.tool_result_message.content),
-                                "tool result persisted",
-                                true,
-                            )
-                            .await?
-                            .task;
-                        (task, false)
-                    }
-                } else {
-                    let task = self
-                        .runtime_architecture
-                        .complete_resolved_approval_without_tool_continuation(resolution.clone())
-                        .await?;
-                    (task, true)
-                }
-            }
-            "DENIED" => {
-                let task = self
-                    .runtime_architecture
-                    .complete_resolved_approval_without_tool_continuation(resolution.clone())
-                    .await?;
-                (task, true)
-            }
-            _ => unreachable!(),
-        };
-        if task_service_completed_terminal && is_terminal_task_state(&task.lifecycle_state) {
-            self.fire_task_outcome_watch_triggers(
-                &task.task_id,
-                &task.lifecycle_state,
-                OffsetDateTime::now_utc(),
-            )
+        if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
+            return self.continue_approved_tool_response(resolution).await;
+        }
+
+        let task = self
+            .runtime_architecture
+            .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
-            let _ = self.project_terminal_experience_for_task(&task).await;
+        if is_terminal_task_state(&task.lifecycle_state) {
+            self.observe_terminal_approval_task(task.clone()).await?;
         }
 
         Ok(ApprovalResponseResult {
@@ -10720,6 +10517,208 @@ where
             task_id: task.task_id.0.to_string(),
             task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
         })
+    }
+
+    pub(crate) async fn continue_approved_tool_response(
+        &self,
+        resolution: crate::app::core_types::ApprovalResponseResolution,
+    ) -> Result<ApprovalResponseResult> {
+        let Some(action) = resolution.policy_tool_action.clone() else {
+            return Err(anyhow!(
+                "approved response does not require tool continuation"
+            ));
+        };
+        if resolution.approval_state != "APPROVED" {
+            return Err(anyhow!("approval response is not approved"));
+        }
+
+        let session_id = resolution.session_id.clone();
+        let tool_name = action.tool_name.clone();
+        let input_json = action.input_json.clone();
+        let preparation = self
+            .runtime_architecture
+            .prepare_approved_tool_continuation(resolution.clone())
+            .await?;
+        let mut next_sequence_no = preparation.next_sequence_no;
+        let mut task_events = self
+            .task_event_store
+            .list_task_events(&preparation.task.task_id)
+            .await?;
+        let Some(session) = self.session_store.get_session(&session_id).await? else {
+            return Err(anyhow!("session not found"));
+        };
+        let mut outcome = self
+            .runtime_architecture
+            .execute_approved_tool_call(ApprovedToolContinuationInput {
+                session: session.clone(),
+                task: preparation.task,
+                tool_name,
+                input_json,
+                provider_tool_call_id: action.provider_tool_call_id.clone(),
+                sandbox_profile_name: action.sandbox_profile_name,
+                estimated_tool_units: action.estimated_tool_units,
+                sequence_start: next_sequence_no,
+            })
+            .await?;
+        self.compact_executed_tool_outcome_for_replay(&session, &mut outcome)
+            .await?;
+        let task = if action.completion_mode == "model_turn_loop" {
+            next_sequence_no = outcome.next_sequence_no;
+            let Some(session) = self.session_store.get_session(&session_id).await? else {
+                return Err(anyhow!("session not found"));
+            };
+            let prompt_context = load_or_rebuild_session_prompt_context(
+                &session.session_id,
+                &session.workspace_id,
+                &self.runtime_event_store,
+                &self.context_projection_store,
+                &ContextCompressionPolicy::for_p4_m2(),
+            )
+            .await?;
+            let (memories, memory_recall_state, memory_recall_error, memory_recall_note) =
+                match self
+                    .memory_store
+                    .list_memories_for_context(&session.workspace_id, Some(&session.session_id))
+                    .await
+                {
+                    Ok(memories) if memories.is_empty() => (
+                        memories,
+                        MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+                        None,
+                        "no_memory_blocks".to_owned(),
+                    ),
+                    Ok(memories) => (
+                        memories,
+                        MemoryRuntimeState::Ok.as_note_str().to_owned(),
+                        None,
+                        "used".to_owned(),
+                    ),
+                    Err(error) => (
+                        Vec::new(),
+                        MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                        Some(classify_memory_error_category(&error.to_string())),
+                        "fallback_without_memory".to_owned(),
+                    ),
+                };
+            let (profile_facts, profile_context_state, profile_context_note) = match self
+                .profile_fact_store
+                .list_active_profile_facts_for_context(&session.workspace_id, 16)
+                .await
+            {
+                Ok(profile_facts) if profile_facts.is_empty() => (
+                    profile_facts,
+                    "skipped".to_owned(),
+                    "no_profile_facts".to_owned(),
+                ),
+                Ok(profile_facts) => (profile_facts, "ok".to_owned(), "used".to_owned()),
+                Err(_) => (
+                    Vec::new(),
+                    "degraded".to_owned(),
+                    "fallback_without_profile".to_owned(),
+                ),
+            };
+            let mut recovery_note = build_recovery_note(
+                &prompt_context,
+                &memory_recall_state,
+                memories.len(),
+                &memory_recall_note,
+                memory_recall_error,
+            );
+            recovery_note.push_str(" profile_context=");
+            recovery_note.push_str(&profile_context_state);
+            recovery_note.push_str(" profile_facts=");
+            recovery_note.push_str(&profile_facts.len().to_string());
+            recovery_note.push_str(" profile_context_note=");
+            recovery_note.push_str(&profile_context_note);
+            let replay_events = self
+                .build_replay_events_with_compacted_tool_outputs(&prompt_context.replay_events)
+                .await?;
+            let (messages, prompt_trace) = assemble_replay_messages_with_trace(
+                &session.workspace_id,
+                &memories,
+                &[],
+                &profile_facts,
+                &[],
+                &[],
+                None,
+                CompressionPromptContext {
+                    compressed_context: prompt_context.compressed_block.as_deref(),
+                    checkpoint_block: prompt_context.checkpoint_block.as_deref(),
+                    checkpoint_layer: prompt_context.checkpoint_layer.as_deref(),
+                    checkpoint_source_range: prompt_context.checkpoint_source_range,
+                },
+                &replay_events,
+                prompt_context.compressed_block.is_some(),
+                prompt_context.through_sequence_no,
+                prompt_context.source_first_sequence_no,
+                prompt_context.source_last_sequence_no,
+                prompt_context.compression_reason.as_deref(),
+                memories.len(),
+                0,
+                replay_events.len(),
+                recovery_note,
+            )?;
+            let mut prompt_trace = prompt_trace;
+            prompt_trace.profile_context_state = profile_context_state.to_ascii_uppercase();
+            self.emit_context_signal(
+                &session.session_id,
+                &mut next_sequence_no,
+                &outcome.task.task_id,
+                &prompt_trace,
+            )
+            .await?;
+            let continued = self
+                .execute_model_turn_loop(
+                    session,
+                    outcome.task,
+                    &mut task_events,
+                    messages,
+                    next_sequence_no,
+                    PromptExecutionMode::Normal,
+                )
+                .await?;
+            let continued_task_id = TaskId(
+                Uuid::parse_str(&continued.task_id)
+                    .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
+            );
+            self.task_store
+                .get_task(&continued_task_id)
+                .await?
+                .ok_or_else(|| anyhow!("continued task not found"))?
+        } else {
+            let mut next_sequence_no = outcome.next_sequence_no;
+            self.persist_assistant_turn_and_complete_task(
+                &session_id,
+                outcome.task,
+                &mut task_events,
+                &mut next_sequence_no,
+                format!("stub-tool: {}", outcome.tool_result_message.content),
+                "tool result persisted",
+                true,
+            )
+            .await?
+            .task
+        };
+
+        Ok(ApprovalResponseResult {
+            approval_request_id: resolution.approval_request_id,
+            approval_state: resolution.approval_state,
+            task_id: task.task_id.0.to_string(),
+            task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+        })
+    }
+
+    pub(crate) async fn observe_terminal_approval_task(&self, task: TaskRecord) -> Result<()> {
+        if is_terminal_task_state(&task.lifecycle_state) {
+            self.fire_task_outcome_watch_triggers(
+                &task.task_id,
+                &task.lifecycle_state,
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+            let _ = self.project_terminal_experience_for_task(&task).await;
+        }
+        Ok(())
     }
 
     async fn execute_tool_prompt(

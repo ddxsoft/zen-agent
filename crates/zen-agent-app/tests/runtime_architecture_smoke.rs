@@ -300,8 +300,41 @@ fn task_approval_bridge_only_exposes_with_options_execution() {
         "TaskAppService::respond_approval must delegate to with-options using default options"
     );
     assert!(
-        approval_bridge_trait.contains("fn respond_approval_with_options("),
-        "TaskApprovalResponder keeps the narrow complex approval execution bridge"
+        !approval_bridge_trait.contains("fn respond_approval_with_options("),
+        "TaskApprovalResponder must not bridge the full with-options approval API"
+    );
+}
+
+#[test]
+fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
+    let source = app_source("task/service.rs");
+    let trait_start = source
+        .find("pub(crate) trait TaskApprovalResponder")
+        .expect("TaskApprovalResponder trait should exist");
+    let trait_end = source[trait_start..]
+        .find("#[derive(Clone, Copy)]")
+        .expect("TaskApprovalResponder trait should precede TaskAppService");
+    let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
+
+    assert!(
+        !approval_bridge_trait.contains("respond_approval_with_options"),
+        "TaskApprovalResponder must not bridge the full approval response API"
+    );
+    assert!(
+        approval_bridge_trait.contains("continue_approved_tool_response"),
+        "TaskApprovalResponder should only bridge approved tool continuation execution"
+    );
+    assert!(
+        approval_bridge_trait.contains("observe_terminal_approval_task"),
+        "TaskApprovalResponder should bridge terminal side effects separately"
+    );
+    assert!(
+        source.contains(".resolve_approval_response("),
+        "TaskAppService::respond_approval_with_options must own approval response resolution"
+    );
+    assert!(
+        source.contains(".complete_resolved_approval_without_tool_continuation("),
+        "TaskAppService::respond_approval_with_options must complete non-tool approval responses through RuntimeArchitecture"
     );
 }
 

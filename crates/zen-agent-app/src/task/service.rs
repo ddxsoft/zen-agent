@@ -16,7 +16,10 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::composition::RuntimeArchitecture,
+    app::{
+        composition::RuntimeArchitecture,
+        core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
+    },
     session_runtime::SessionRuntimeAppService,
     task::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
@@ -32,13 +35,15 @@ use crate::{
 
 #[async_trait(?Send)]
 pub(crate) trait TaskApprovalResponder {
-    async fn respond_approval_with_options(
+    async fn continue_approved_tool_response(
         &self,
-        approval_request_id: String,
-        decision: String,
-        note: String,
-        options: RespondApprovalOptions,
+        resolution: ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult>;
+
+    async fn observe_terminal_approval_task(
+        &self,
+        task: zen_agent_domain::TaskRecord,
+    ) -> Result<()>;
 }
 
 #[derive(Clone, Copy)]
@@ -232,9 +237,34 @@ where
         note: String,
         options: RespondApprovalOptions,
     ) -> Result<ApprovalResponseResult> {
-        self.approval_responder
-            .respond_approval_with_options(approval_request_id, decision, note, options)
-            .await
+        let resolution = self
+            .architecture
+            .resolve_approval_response(ApprovalResponseResolutionInput {
+                approval_request_id,
+                decision,
+                note,
+                remember_for_profile: options.remember_for_profile,
+            })
+            .await?;
+
+        if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
+            return self
+                .approval_responder
+                .continue_approved_tool_response(resolution)
+                .await;
+        }
+
+        let task = self
+            .architecture
+            .complete_resolved_approval_without_tool_continuation(resolution.clone())
+            .await?;
+        if is_terminal_task_state(&task.lifecycle_state) {
+            self.approval_responder
+                .observe_terminal_approval_task(task.clone())
+                .await?;
+        }
+
+        Ok(approval_response_result(&resolution, &task))
     }
 }
 
@@ -288,22 +318,38 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    async fn respond_approval_with_options(
+    async fn continue_approved_tool_response(
         &self,
-        approval_request_id: String,
-        decision: String,
-        note: String,
-        options: RespondApprovalOptions,
+        resolution: ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult> {
-        SessionRuntimeAppService::respond_approval_with_options(
-            self,
-            approval_request_id,
-            decision,
-            note,
-            options,
-        )
-        .await
+        SessionRuntimeAppService::continue_approved_tool_response(self, resolution).await
     }
+
+    async fn observe_terminal_approval_task(
+        &self,
+        task: zen_agent_domain::TaskRecord,
+    ) -> Result<()> {
+        SessionRuntimeAppService::observe_terminal_approval_task(self, task).await
+    }
+}
+
+fn approval_response_result(
+    resolution: &ApprovalResponseResolution,
+    task: &zen_agent_domain::TaskRecord,
+) -> ApprovalResponseResult {
+    ApprovalResponseResult {
+        approval_request_id: resolution.approval_request_id.clone(),
+        approval_state: resolution.approval_state.clone(),
+        task_id: task.task_id.0.to_string(),
+        task_lifecycle_state: task.lifecycle_state.as_str().to_owned(),
+    }
+}
+
+fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
+    matches!(
+        state,
+        TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
+    )
 }
 
 impl<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
