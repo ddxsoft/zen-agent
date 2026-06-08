@@ -1,5 +1,6 @@
 pub mod api;
 pub mod diagnostics;
+pub(crate) mod graph_service;
 pub mod service;
 pub mod snapshot;
 

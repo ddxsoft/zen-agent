@@ -50,11 +50,11 @@ use zen_agent_domain::{
     SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
     SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
-    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState,
+    ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
+    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -10479,49 +10479,21 @@ where
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let Some(task) = self.task_store.get_task(&task_id).await? else {
-            return Ok(None);
-        };
-        Ok(Some(self.build_task_runtime_snapshot(task).await?))
+        self.runtime_architecture.get_task(task_id).await
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        let tasks = self.task_store.list_tasks().await?;
-        let mut snapshots = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            snapshots.push(self.build_task_runtime_snapshot(task).await?);
-        }
-        Ok(snapshots)
+        self.runtime_architecture.list_tasks().await
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let tasks = self.task_store.list_session_tasks(&session_id).await?;
-        let mut snapshots = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            snapshots.push(self.build_task_runtime_snapshot(task).await?);
-        }
-        Ok(snapshots)
+        self.runtime_architecture
+            .list_session_tasks(session_id)
+            .await
     }
 
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let events = self.task_event_store.list_task_events(&task_id).await?;
-
-        events
-            .into_iter()
-            .map(|event| {
-                Ok(TaskEventDeltaSnapshot {
-                    sequence_no: event.sequence_no,
-                    event_kind: event.event_kind.as_str().to_owned(),
-                    payload_json: event.payload_json,
-                    recorded_at: event
-                        .recorded_at
-                        .format(&time::format_description::well_known::Rfc3339)?,
-                })
-            })
-            .collect()
+        self.runtime_architecture.list_task_events(task_id).await
     }
 
     pub async fn list_task_events_after(
@@ -10529,25 +10501,9 @@ where
         task_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let events = self
-            .task_event_store
-            .list_task_events_after(&task_id, after_sequence_no)
-            .await?;
-
-        events
-            .into_iter()
-            .map(|event| {
-                Ok(TaskEventDeltaSnapshot {
-                    sequence_no: event.sequence_no,
-                    event_kind: event.event_kind.as_str().to_owned(),
-                    payload_json: event.payload_json,
-                    recorded_at: event
-                        .recorded_at
-                        .format(&time::format_description::well_known::Rfc3339)?,
-                })
-            })
-            .collect()
+        self.runtime_architecture
+            .list_task_events_after(task_id, after_sequence_no)
+            .await
     }
 
     pub async fn inspect_task(
@@ -10845,7 +10801,10 @@ where
                 &mut next_sequence_no,
             )
             .await?;
-        self.build_task_runtime_snapshot(canceled).await
+        self.runtime_architecture
+            .get_task(canceled.task_id.0.to_string())
+            .await?
+            .ok_or_else(|| anyhow!("task not found"))
     }
 
     pub async fn respond_approval(
@@ -12214,29 +12173,6 @@ where
         Ok(failed)
     }
 
-    async fn build_task_runtime_snapshot(&self, task: TaskRecord) -> Result<TaskRuntimeSnapshot> {
-        let events = self
-            .task_event_store
-            .list_task_events(&task.task_id)
-            .await?;
-        let latest_approval = self
-            .approval_request_store
-            .get_latest_approval_for_task(&task.task_id)
-            .await?;
-        let latest_background_job = self
-            .background_job_store
-            .list_task_background_jobs(&task.task_id)
-            .await?
-            .into_iter()
-            .last();
-        Ok(build_task_snapshot(
-            &task,
-            &events,
-            latest_approval.as_ref(),
-            latest_background_job.as_ref(),
-        ))
-    }
-
     async fn transition_task(
         &self,
         task: TaskRecord,
@@ -12244,31 +12180,14 @@ where
         reason: &str,
         task_events: &mut Vec<TaskEventRecord>,
     ) -> Result<TaskRecord> {
-        if !task.lifecycle_state.can_transition_to(next.clone()) {
-            return Err(anyhow!("invalid task transition"));
-        }
-
-        let previous = task.lifecycle_state.as_str().to_owned();
-        let mut updated = task;
-        updated.lifecycle_state = next.clone();
-        updated.updated_at = OffsetDateTime::now_utc();
-        let updated = self.task_store.update_task(updated).await?;
-        let event = self
-            .task_event_store
-            .append_task_event(TaskEventRecord {
-                event_id: TaskEventId(Uuid::new_v4()),
-                task_id: updated.task_id.clone(),
-                sequence_no: task_events.len() as i64 + 1,
-                event_kind: TaskEventKind::TaskTransitioned,
-                payload_json: serde_json::to_string(&TaskTransitionedPayload {
-                    from_state: previous,
-                    to_state: next.as_str().to_owned(),
-                    reason: reason.to_owned(),
-                })?,
-                recorded_at: OffsetDateTime::now_utc(),
-            })
+        let updated = self
+            .runtime_architecture
+            .transition_task_record(task, next, reason)
             .await?;
-        task_events.push(event);
+        *task_events = self
+            .task_event_store
+            .list_task_events(&updated.task_id)
+            .await?;
         if is_terminal_task_state(&updated.lifecycle_state) {
             let _ = self.project_terminal_experience_for_task(&updated).await;
         }
@@ -12960,33 +12879,6 @@ fn degraded_learning_route(
         target_id: None,
         status: "DEGRADED".to_owned(),
         degraded_reason: Some(reason.into()),
-    }
-}
-
-fn build_task_snapshot(
-    task: &TaskRecord,
-    events: &[TaskEventRecord],
-    latest_approval: Option<&ApprovalRequestRecord>,
-    latest_background_job: Option<&BackgroundJobRecord>,
-) -> TaskRuntimeSnapshot {
-    TaskRuntimeSnapshot {
-        task_id: task.task_id.0.to_string(),
-        session_id: task.session_id.0.to_string(),
-        lifecycle_state: task.lifecycle_state.as_str().to_owned(),
-        workspace_id: task.workspace_id.clone(),
-        input_text: task.input_text.clone(),
-        task_event_count: events.len(),
-        last_event_type: events
-            .last()
-            .map(|event| event.event_kind.as_str().to_owned()),
-        latest_approval_request_id: latest_approval
-            .map(|approval| approval.approval_request_id.0.to_string()),
-        latest_approval_request_state: latest_approval
-            .map(|approval| approval.approval_state.as_str().to_owned()),
-        latest_background_job_id: latest_background_job
-            .map(|job| job.background_job_id.0.to_string()),
-        latest_background_job_state: latest_background_job
-            .map(|job| job.lifecycle_state.as_str().to_owned()),
     }
 }
 

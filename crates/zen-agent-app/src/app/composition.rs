@@ -40,8 +40,9 @@ use crate::{
         api::{InterruptSessionResult, ResumeSessionResult},
         snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
     },
+    task::snapshot::{TaskEventDeltaSnapshot, TaskRuntimeSnapshot},
 };
-use zen_agent_domain::SessionRecord;
+use zen_agent_domain::{SessionRecord, TaskRecord};
 
 #[derive(Clone, Default)]
 pub(crate) struct RuntimeOptions {
@@ -390,6 +391,54 @@ impl RuntimeArchitecture {
     ) -> anyhow::Result<Vec<RuntimeEventDeltaSnapshot>> {
         self.coordinator
             .list_runtime_events_after_bounded(session_id, after_sequence_no, limit)
+            .await
+    }
+
+    pub(crate) async fn get_task(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
+        self.services.task.get_task(task_id).await
+    }
+
+    pub(crate) async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
+        self.services.task.list_tasks().await
+    }
+
+    pub(crate) async fn list_session_tasks(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
+        self.services.task.list_session_tasks(session_id).await
+    }
+
+    pub(crate) async fn list_task_events(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
+        self.services.task.list_task_events(task_id).await
+    }
+
+    pub(crate) async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
+        self.services
+            .task
+            .list_task_events_after(task_id, after_sequence_no)
+            .await
+    }
+
+    pub(crate) async fn transition_task_record(
+        &self,
+        task: TaskRecord,
+        next: zen_agent_domain::TaskLifecycleState,
+        reason: &str,
+    ) -> anyhow::Result<TaskRecord> {
+        self.services
+            .task
+            .transition_record(task, next, reason)
             .await
     }
 
