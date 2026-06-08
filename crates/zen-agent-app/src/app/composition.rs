@@ -513,6 +513,14 @@ impl RuntimeArchitecture {
         self.services.task.run_due_background_jobs_once(now).await
     }
 
+    pub(crate) async fn cancel_task(
+        &self,
+        task_id: String,
+        note: String,
+    ) -> anyhow::Result<TaskRuntimeSnapshot> {
+        self.services.task.cancel_task(task_id, note).await
+    }
+
     pub(crate) async fn list_registered_tools(
         &self,
         query: ToolSpecQuery,

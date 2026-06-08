@@ -8,8 +8,8 @@ use uuid::Uuid;
 use zen_agent_domain::{
     ApprovalRememberedDecisionAppliedPayload, ApprovalRememberedDecisionRejectedPayload,
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    AssistantTurnCompletedPayload, BackgroundJobCompletedPayload, BackgroundJobId,
-    BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobStartedPayload,
+    ApprovalResolvedPayload, AssistantTurnCompletedPayload, BackgroundJobCompletedPayload,
+    BackgroundJobId, BackgroundJobLifecycleState, BackgroundJobRecord, BackgroundJobStartedPayload,
     RememberedApprovalDecision, RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind,
     TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord, TaskStateChangedPayload,
     TaskTransitionedPayload,
@@ -246,6 +246,98 @@ impl TaskService {
             executed_job_count,
             failed_job_count,
         })
+    }
+
+    pub(crate) async fn cancel_task(
+        &self,
+        task_id: String,
+        note: String,
+    ) -> Result<TaskRuntimeSnapshot> {
+        let task_id = TaskId(Uuid::parse_str(&task_id)?);
+        let task = self
+            .deps
+            .tasks
+            .get_task(&task_id)
+            .await?
+            .ok_or_else(|| anyhow!("task not found"))?;
+        let session_id = task.session_id.clone();
+        let mut next_sequence_no = self.deps.journal.list(&session_id).await?.len() as i64 + 1;
+
+        match task.lifecycle_state {
+            TaskLifecycleState::Queued | TaskLifecycleState::Planned => {}
+            TaskLifecycleState::WaitingApproval => {}
+            TaskLifecycleState::Completed
+            | TaskLifecycleState::Failed
+            | TaskLifecycleState::Canceled => return Err(anyhow!("task already terminal")),
+            TaskLifecycleState::Executing | TaskLifecycleState::WaitingTool => {
+                return Err(anyhow!("task cannot be canceled while executing"));
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::Planned {
+            for mut job in self
+                .deps
+                .background_jobs
+                .list_task_background_jobs(&task.task_id)
+                .await?
+            {
+                if job.lifecycle_state != BackgroundJobLifecycleState::Pending {
+                    continue;
+                }
+                job.lifecycle_state = BackgroundJobLifecycleState::Canceled;
+                job.last_error = Some(note.clone());
+                job.updated_at = OffsetDateTime::now_utc();
+                job.finished_at = Some(job.updated_at);
+                self.deps.background_jobs.update_background_job(job).await?;
+            }
+        }
+
+        if task.lifecycle_state == TaskLifecycleState::WaitingApproval {
+            if let Some(mut approval) = self
+                .deps
+                .approvals
+                .get_latest_approval_for_task(&task.task_id)
+                .await?
+            {
+                if approval.approval_state == ApprovalRequestState::Pending {
+                    let now = OffsetDateTime::now_utc();
+                    approval.approval_state = ApprovalRequestState::Denied;
+                    approval.resolution_note = Some(note.clone());
+                    approval.updated_at = now;
+                    approval.resolved_at = Some(now);
+                    let approval = self
+                        .deps
+                        .approvals
+                        .update_approval_request(approval)
+                        .await?;
+                    self.deps
+                        .journal
+                        .append(
+                            &session_id,
+                            &mut next_sequence_no,
+                            RuntimeEventKind::ApprovalResolved,
+                            serde_json::to_string(&ApprovalResolvedPayload {
+                                approval_request_id: approval.approval_request_id.0.to_string(),
+                                task_id: task.task_id.0.to_string(),
+                                decision: approval.approval_state.as_str().to_owned(),
+                                note: note.clone(),
+                            })?,
+                        )
+                        .await?;
+                }
+            }
+        }
+
+        let canceled = self
+            .transition_record_and_runtime_event(
+                &session_id,
+                task,
+                TaskLifecycleState::Canceled,
+                &format!("operator canceled: {note}"),
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.build_runtime_snapshot(canceled).await
     }
 
     async fn execute_background_job(&self, job: BackgroundJobRecord) -> Result<bool> {
