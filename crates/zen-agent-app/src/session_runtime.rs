@@ -48,8 +48,8 @@ use zen_agent_domain::{
     TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
     TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
     ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
-    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ToolPolicyRequest, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
+    WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -250,7 +250,7 @@ use crate::{
         background_jobs::{parse_background_echo_prompt, parse_background_unsupported_prompt},
         tool_calls::{
             build_tool_call_snapshot, latest_tool_outcome_projection, parse_tool_prompt,
-            tool_runtime_contract_output_json, LatestToolOutcomeProjection, ParsedToolPrompt,
+            LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::VisibleToolResolution,
     },
@@ -10538,7 +10538,7 @@ where
             .list_task_events(&task.task_id)
             .await?;
 
-        let task = match resolution.approval_state.as_str() {
+        let (task, task_service_completed_terminal) = match resolution.approval_state.as_str() {
             "APPROVED" => {
                 if let Some(action) = resolution.policy_tool_action.clone() {
                     let tool_name = action.tool_name.clone();
@@ -10714,114 +10714,54 @@ where
                             Uuid::parse_str(&continued.task_id)
                                 .map_err(|error| anyhow!("invalid continued task id: {error}"))?,
                         );
-                        self.task_store
+                        let task = self
+                            .task_store
                             .get_task(&continued_task_id)
                             .await?
-                            .ok_or_else(|| anyhow!("continued task not found"))?
+                            .ok_or_else(|| anyhow!("continued task not found"))?;
+                        (task, false)
                     } else {
                         let mut next_sequence_no = outcome.next_sequence_no;
-                        self.persist_assistant_turn_and_complete_task(
-                            &session_id,
-                            outcome.task,
-                            &mut task_events,
-                            &mut next_sequence_no,
-                            format!("stub-tool: {}", outcome.tool_result_message.content),
-                            "tool result persisted",
-                            true,
-                        )
-                        .await?
-                        .task
+                        let task = self
+                            .persist_assistant_turn_and_complete_task(
+                                &session_id,
+                                outcome.task,
+                                &mut task_events,
+                                &mut next_sequence_no,
+                                format!("stub-tool: {}", outcome.tool_result_message.content),
+                                "tool result persisted",
+                                true,
+                            )
+                            .await?
+                            .task;
+                        (task, false)
                     }
                 } else {
-                    let planned = self
-                        .transition_task_and_record_runtime_event(
-                            &session_id,
-                            task,
-                            TaskLifecycleState::Planned,
-                            "approval granted",
-                            &mut task_events,
-                            &mut next_sequence_no,
-                        )
+                    let task = self
+                        .runtime_architecture
+                        .complete_resolved_approval_without_tool_continuation(resolution.clone())
                         .await?;
-                    let executing = self
-                        .transition_task_and_record_runtime_event(
-                            &session_id,
-                            planned,
-                            TaskLifecycleState::Executing,
-                            "resuming after approval",
-                            &mut task_events,
-                            &mut next_sequence_no,
-                        )
-                        .await?;
-                    self.append_runtime_event(
-                        &session_id,
-                        &mut next_sequence_no,
-                        RuntimeEventKind::AssistantTurnCompleted,
-                        serde_json::to_string(&AssistantTurnCompletedPayload {
-                            assistant_text: format!(
-                                "stub-approval-approved: {}",
-                                resolution.requested_action
-                            ),
-                        })?,
-                    )
-                    .await?;
-                    self.transition_task_and_record_runtime_event(
-                        &session_id,
-                        executing,
-                        TaskLifecycleState::Completed,
-                        "approval resolution persisted",
-                        &mut task_events,
-                        &mut next_sequence_no,
-                    )
-                    .await?
+                    (task, true)
                 }
             }
             "DENIED" => {
-                if let Some(action) = resolution.policy_tool_action.clone() {
-                    self.append_runtime_event(
-                        &session_id,
-                        &mut next_sequence_no,
-                        RuntimeEventKind::ToolCallCompleted,
-                        serde_json::to_string(&ToolCallCompletedPayload {
-                            tool_call_id: format!("denied-{}", resolution.approval_request_id),
-                            task_id: task.task_id.0.to_string(),
-                            tool_name: action.tool_name,
-                            outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
-                            output_json: tool_runtime_contract_output_json(
-                                ToolRuntimeContractKind::ApprovalDenied,
-                                "approval denied",
-                                "approval denied; tool not executed",
-                                resolution.resolution_note.clone(),
-                                true,
-                            ),
-                        })?,
-                    )
+                let task = self
+                    .runtime_architecture
+                    .complete_resolved_approval_without_tool_continuation(resolution.clone())
                     .await?;
-                }
-                self.append_runtime_event(
-                    &session_id,
-                    &mut next_sequence_no,
-                    RuntimeEventKind::AssistantTurnCompleted,
-                    serde_json::to_string(&AssistantTurnCompletedPayload {
-                        assistant_text: format!(
-                            "stub-approval-denied: {}",
-                            resolution.requested_action
-                        ),
-                    })?,
-                )
-                .await?;
-                self.transition_task_and_record_runtime_event(
-                    &session_id,
-                    task,
-                    TaskLifecycleState::Canceled,
-                    "approval denied",
-                    &mut task_events,
-                    &mut next_sequence_no,
-                )
-                .await?
+                (task, true)
             }
             _ => unreachable!(),
         };
+        if task_service_completed_terminal && is_terminal_task_state(&task.lifecycle_state) {
+            self.fire_task_outcome_watch_triggers(
+                &task.task_id,
+                &task.lifecycle_state,
+                OffsetDateTime::now_utc(),
+            )
+            .await?;
+            let _ = self.project_terminal_experience_for_task(&task).await;
+        }
 
         Ok(ApprovalResponseResult {
             approval_request_id: resolution.approval_request_id,

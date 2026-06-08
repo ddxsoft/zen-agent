@@ -13,6 +13,7 @@ use zen_agent_domain::{
     BackgroundJobScheduledPayload, BackgroundJobStartedPayload, RememberedApprovalDecision,
     RuntimeEventKind, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
     TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
+    ToolCallCompletedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, BackgroundJobStorePort, TaskEventStorePort, TaskStorePort,
@@ -43,6 +44,7 @@ use crate::{
         workflow::background_jobs::{
             build_background_job_snapshot, execute_deterministic_background_job,
         },
+        workflow::tool_calls::tool_runtime_contract_output_json,
     },
 };
 
@@ -295,6 +297,121 @@ impl TaskService {
             policy_tool_action,
             next_sequence_no,
         })
+    }
+
+    pub(crate) async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        match resolution.approval_state.as_str() {
+            "APPROVED" if resolution.policy_tool_action.is_none() => {
+                self.complete_non_tool_approval_approved(resolution).await
+            }
+            "APPROVED" => Err(anyhow!(
+                "approved policy tool approval requires tool continuation"
+            )),
+            "DENIED" => self.complete_approval_denied(resolution).await,
+            _ => Err(anyhow!("unsupported approval resolution state")),
+        }
+    }
+
+    async fn complete_non_tool_approval_approved(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        let mut next_sequence_no = resolution.next_sequence_no;
+        let planned = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                resolution.task,
+                TaskLifecycleState::Planned,
+                "approval granted",
+                &mut next_sequence_no,
+            )
+            .await?;
+        let executing = self
+            .transition_record_and_runtime_event(
+                &resolution.session_id,
+                planned,
+                TaskLifecycleState::Executing,
+                "resuming after approval",
+                &mut next_sequence_no,
+            )
+            .await?;
+        self.deps
+            .journal
+            .append(
+                &resolution.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: format!(
+                        "stub-approval-approved: {}",
+                        resolution.requested_action
+                    ),
+                })?,
+            )
+            .await?;
+        self.transition_record_and_runtime_event(
+            &resolution.session_id,
+            executing,
+            TaskLifecycleState::Completed,
+            "approval resolution persisted",
+            &mut next_sequence_no,
+        )
+        .await
+    }
+
+    async fn complete_approval_denied(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<TaskRecord> {
+        let mut next_sequence_no = resolution.next_sequence_no;
+        if let Some(action) = resolution.policy_tool_action {
+            self.deps
+                .journal
+                .append(
+                    &resolution.session_id,
+                    &mut next_sequence_no,
+                    RuntimeEventKind::ToolCallCompleted,
+                    serde_json::to_string(&ToolCallCompletedPayload {
+                        tool_call_id: format!("denied-{}", resolution.approval_request_id),
+                        task_id: resolution.task.task_id.0.to_string(),
+                        tool_name: action.tool_name,
+                        outcome: ToolRuntimeOutcome::Denied.as_str().to_owned(),
+                        output_json: tool_runtime_contract_output_json(
+                            ToolRuntimeContractKind::ApprovalDenied,
+                            "approval denied",
+                            "approval denied; tool not executed",
+                            resolution.resolution_note.clone(),
+                            true,
+                        ),
+                    })?,
+                )
+                .await?;
+        }
+        self.deps
+            .journal
+            .append(
+                &resolution.session_id,
+                &mut next_sequence_no,
+                RuntimeEventKind::AssistantTurnCompleted,
+                serde_json::to_string(&AssistantTurnCompletedPayload {
+                    assistant_text: format!(
+                        "stub-approval-denied: {}",
+                        resolution.requested_action
+                    ),
+                })?,
+            )
+            .await?;
+        self.transition_record_and_runtime_event(
+            &resolution.session_id,
+            resolution.task,
+            TaskLifecycleState::Canceled,
+            "approval denied",
+            &mut next_sequence_no,
+        )
+        .await
     }
 
     pub(crate) async fn get_background_job(

@@ -528,6 +528,16 @@ impl RuntimeArchitecture {
         self.services.task.resolve_approval_response(input).await
     }
 
+    pub(crate) async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: crate::app::core_types::ApprovalResponseResolution,
+    ) -> anyhow::Result<TaskRecord> {
+        self.services
+            .task
+            .complete_resolved_approval_without_tool_continuation(resolution)
+            .await
+    }
+
     pub(crate) async fn register_background_prompt(
         &self,
         session: SessionRecord,

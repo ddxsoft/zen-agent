@@ -160,6 +160,33 @@ fn approval_response_resolution_is_owned_by_task_service() {
 }
 
 #[test]
+fn approval_response_completion_without_tool_continuation_is_owned_by_task_service() {
+    let task_service = app_source("app/services/task.rs");
+    assert!(
+        task_service.contains("complete_resolved_approval_without_tool_continuation"),
+        "TaskService must complete approval responses that do not continue tool execution"
+    );
+    assert!(
+        task_service.contains("stub-approval-approved"),
+        "TaskService must own approved non-tool approval assistant completion"
+    );
+    assert!(
+        task_service.contains("stub-approval-denied"),
+        "TaskService must own denied approval assistant completion"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("stub-approval-approved"),
+        "compatibility runtime must not own approved non-tool approval completion"
+    );
+    assert!(
+        !runtime.contains("stub-approval-denied"),
+        "compatibility runtime must not own denied approval completion"
+    );
+}
+
+#[test]
 fn core_runtime_dtos_do_not_reference_store_ports_or_runtime_container() {
     let source = app_source("app/core_types.rs");
     assert!(!source.contains("StorePort"));
