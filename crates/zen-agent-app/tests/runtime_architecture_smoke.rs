@@ -287,8 +287,8 @@ fn task_approval_bridge_only_exposes_with_options_execution() {
         .find("pub(crate) trait TaskApprovalResponder")
         .expect("TaskApprovalResponder trait should exist");
     let trait_end = source[trait_start..]
-        .find("#[derive(Clone, Copy)]")
-        .expect("TaskApprovalResponder trait should precede TaskAppService");
+        .find("pub(crate) trait TaskTerminalObserver")
+        .expect("TaskApprovalResponder trait should precede TaskTerminalObserver");
     let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
 
     assert!(
@@ -312,8 +312,8 @@ fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
         .find("pub(crate) trait TaskApprovalResponder")
         .expect("TaskApprovalResponder trait should exist");
     let trait_end = source[trait_start..]
-        .find("#[derive(Clone, Copy)]")
-        .expect("TaskApprovalResponder trait should precede TaskAppService");
+        .find("pub(crate) trait TaskTerminalObserver")
+        .expect("TaskApprovalResponder trait should precede TaskTerminalObserver");
     let approval_bridge_trait = &source[trait_start..trait_start + trait_end];
 
     assert!(
@@ -325,8 +325,16 @@ fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
         "TaskApprovalResponder should only bridge approved tool continuation execution"
     );
     assert!(
-        approval_bridge_trait.contains("observe_terminal_approval_task"),
-        "TaskApprovalResponder should bridge terminal side effects separately"
+        !approval_bridge_trait.contains("observe_terminal_approval_task"),
+        "TaskApprovalResponder must not own terminal side-effect observation"
+    );
+    assert!(
+        source.contains("trait TaskTerminalObserver"),
+        "TaskAppService should isolate terminal side effects behind a separate observer bridge"
+    );
+    assert!(
+        source.contains("terminal_observer: &'a dyn TaskTerminalObserver"),
+        "TaskAppService should not route terminal side effects through the approval responder"
     );
     assert!(
         source.contains(".resolve_approval_response("),

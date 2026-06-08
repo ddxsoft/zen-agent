@@ -39,7 +39,10 @@ pub(crate) trait TaskApprovalResponder {
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult>;
+}
 
+#[async_trait(?Send)]
+pub(crate) trait TaskTerminalObserver {
     async fn observe_terminal_approval_task(
         &self,
         task: zen_agent_domain::TaskRecord,
@@ -52,6 +55,7 @@ pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K
     architecture: &'a RuntimeArchitecture,
     task_store: &'a T,
     approval_responder: &'a dyn TaskApprovalResponder,
+    terminal_observer: &'a dyn TaskTerminalObserver,
     _phantom: PhantomData<(
         S,
         E,
@@ -107,11 +111,13 @@ where
         architecture: &'a RuntimeArchitecture,
         task_store: &'a T,
         approval_responder: &'a dyn TaskApprovalResponder,
+        terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
         Self {
             architecture,
             task_store,
             approval_responder,
+            terminal_observer,
             _phantom: PhantomData,
         }
     }
@@ -259,7 +265,7 @@ where
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
         if is_terminal_task_state(&task.lifecycle_state) {
-            self.approval_responder
+            self.terminal_observer
                 .observe_terminal_approval_task(task.clone())
                 .await?;
         }
@@ -324,7 +330,58 @@ where
     ) -> Result<ApprovalResponseResult> {
         SessionRuntimeAppService::continue_approved_tool_response(self, resolution).await
     }
+}
 
+#[async_trait(?Send)]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> TaskTerminalObserver
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
+where
+    S: SessionStorePort,
+    E: RuntimeEventStorePort,
+    T: TaskStorePort,
+    TE: TaskEventStorePort,
+    TC: ToolCallStorePort,
+    AR: ApprovalRequestStorePort,
+    BJ: BackgroundJobStorePort,
+    N: MemoryStorePort + MemoryEvidenceStorePort,
+    P: ContextProjectionStorePort,
+    R: ToolRegistryPort,
+    X: ToolExecutorPort,
+    M: ChatModelPort,
+    Y: PolicyEvaluatorPort,
+    Z: BudgetLedgerPort,
+    Q: SandboxProfileCatalogPort,
+    K: ExtensionCatalogPort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    I: ProfileFactStorePort,
+    J: SkillCandidateStorePort,
+    L: SkillRegistryStorePort,
+    G: GatewayBindingStorePort + ChannelStorePort,
+    U: StewardshipStorePort + AutonomyStorePort,
+{
     async fn observe_terminal_approval_task(
         &self,
         task: zen_agent_domain::TaskRecord,
@@ -586,6 +643,11 @@ where
         &self,
     ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     {
-        TaskAppService::new(self.runtime_architecture_ref(), self.task_store_ref(), self)
+        TaskAppService::new(
+            self.runtime_architecture_ref(),
+            self.task_store_ref(),
+            self,
+            self,
+        )
     }
 }
