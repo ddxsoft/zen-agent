@@ -1,0 +1,362 @@
+use std::{path::PathBuf, sync::Arc};
+
+use uuid::Uuid;
+use zen_agent_domain::{LlmCompactionBreakerPolicy, LlmCompactionPolicy, PersonalBudgetLimit};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
+    ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
+    ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
+    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
+    PromptGuardPort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
+    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
+    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
+    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
+    ToolOutputCompactorPort, ToolRegistryPort,
+};
+
+use crate::{
+    app::{
+        coordinator::RuntimeCoordinator,
+        services::{
+            autonomy::{AutonomyService, AutonomyServiceDeps},
+            channel::{ChannelService, ChannelServiceDeps},
+            diagnostics::{DiagnosticsService, DiagnosticsServiceDeps},
+            extensions::{ExtensionService, ExtensionServiceDeps},
+            learning::{LearningService, LearningServiceDeps},
+            memory::{MemoryService, MemoryServiceDeps},
+            readiness::{ReadinessService, ReadinessServiceDeps},
+            session::{SessionService, SessionServiceDeps},
+            stewardship::{StewardshipService, StewardshipServiceDeps},
+            task::{TaskService, TaskServiceDeps},
+            tool::{ToolService, ToolServiceDeps},
+            turn::{TurnService, TurnServiceDeps},
+        },
+    },
+    mcp::operator::McpOperatorConfigCatalogInput,
+    session_runtime::{ProviderCostEstimate, ProviderCostEstimateRequest},
+};
+
+pub(crate) type ProviderCostEstimator =
+    Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(crate) struct RuntimeOptions {
+    pub credential_pool: Option<Arc<dyn CredentialPoolPort>>,
+    pub mcp_client: Option<Arc<dyn McpClientPort>>,
+    pub mcp_operator_store: Option<Arc<dyn McpOperatorStorePort>>,
+    pub mcp_operator_config_catalog: McpOperatorConfigCatalogInput,
+    pub executable_source_lifecycle_store: Option<Arc<dyn ExecutableSourceLifecycleStorePort>>,
+    pub external_source_trust_policy_store: Option<Arc<dyn ExternalSourceTrustPolicyStorePort>>,
+    pub hook_registry: Option<Arc<dyn HookRegistryPort>>,
+    pub hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
+    pub remote_registry_catalog: Option<Arc<dyn RemoteRegistryCatalogPort>>,
+    pub remote_registry_evidence_store: Option<Arc<dyn RemoteRegistryEvidenceStorePort>>,
+    pub remote_registry_review_store: Option<Arc<dyn RemoteRegistryReviewStorePort>>,
+    pub provider_cost_estimator: Option<ProviderCostEstimator>,
+    pub llm_compaction_policy: LlmCompactionPolicy,
+    pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
+}
+
+impl std::fmt::Debug for RuntimeOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeOptions")
+            .field("snapshot", &self.snapshot())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeOptionsSnapshot {
+    pub credential_pool_configured: bool,
+    pub mcp_client_configured: bool,
+    pub mcp_operator_store_configured: bool,
+    pub hook_registry_configured: bool,
+    pub remote_registry_catalog_configured: bool,
+    pub llm_compaction_enabled: bool,
+}
+
+impl RuntimeOptions {
+    pub(crate) fn snapshot(&self) -> RuntimeOptionsSnapshot {
+        RuntimeOptionsSnapshot {
+            credential_pool_configured: self.credential_pool.is_some(),
+            mcp_client_configured: self.mcp_client.is_some(),
+            mcp_operator_store_configured: self.mcp_operator_store.is_some(),
+            hook_registry_configured: self.hook_registry.is_some(),
+            remote_registry_catalog_configured: self.remote_registry_catalog.is_some(),
+            llm_compaction_enabled: self.llm_compaction_policy.enabled,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct RuntimeDependencyHandles {
+    pub sessions: Arc<dyn SessionStorePort>,
+    pub runtime_events: Arc<dyn RuntimeEventStorePort>,
+    pub tasks: Arc<dyn TaskStorePort>,
+    pub task_events: Arc<dyn TaskEventStorePort>,
+    pub tool_calls: Arc<dyn ToolCallStorePort>,
+    pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
+    pub memories: Arc<dyn MemoryStorePort>,
+    pub memory_evidence: Arc<dyn MemoryEvidenceStorePort>,
+    pub context_projections: Arc<dyn ContextProjectionStorePort>,
+    pub tool_registry: Arc<dyn ToolRegistryPort>,
+    pub tool_executor: Arc<dyn ToolExecutorPort>,
+    pub prompt_guard: Arc<dyn PromptGuardPort>,
+    pub tool_output_compactor: Arc<dyn ToolOutputCompactorPort>,
+    pub chat_model: Arc<dyn ChatModelPort>,
+    pub policy: Arc<dyn PolicyEvaluatorPort>,
+    pub budget: Arc<dyn BudgetLedgerPort>,
+    pub sandbox_profiles: Arc<dyn SandboxProfileCatalogPort>,
+    pub extensions: Arc<dyn ExtensionCatalogPort>,
+    pub experiences: Arc<dyn ExperienceRecordStorePort + Send + Sync>,
+    pub learning_intents: Arc<dyn LearningIntentStorePort + Send + Sync>,
+    pub profiles: Arc<dyn ProfileFactStorePort>,
+    pub skill_candidates: Arc<dyn SkillCandidateStorePort>,
+    pub skill_registry: Arc<dyn SkillRegistryStorePort>,
+    pub skill_package_state: Arc<dyn SkillPackageStateStorePort>,
+    pub gateway_bindings: Arc<dyn GatewayBindingStorePort>,
+    pub channels: Arc<dyn ChannelStorePort>,
+    pub stewardship: Arc<dyn StewardshipStorePort>,
+    pub autonomy: Arc<dyn AutonomyStorePort>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RuntimeServices {
+    pub session: SessionService,
+    pub turn: TurnService,
+    pub task: TaskService,
+    pub tool: ToolService,
+    pub memory: MemoryService,
+    pub learning: LearningService,
+    pub channel: ChannelService,
+    pub stewardship: StewardshipService,
+    pub autonomy: AutonomyService,
+    pub extensions: ExtensionService,
+    pub readiness: ReadinessService,
+    pub diagnostics: DiagnosticsService,
+}
+
+impl RuntimeServices {
+    pub(crate) fn build(
+        handles: &RuntimeDependencyHandles,
+        options: &RuntimeOptions,
+        workspace_root: PathBuf,
+        session_tool_budget_limit: PersonalBudgetLimit,
+    ) -> Self {
+        Self {
+            session: SessionService::new(SessionServiceDeps {
+                sessions: handles.sessions.clone(),
+                runtime_events: handles.runtime_events.clone(),
+                context_projections: handles.context_projections.clone(),
+            }),
+            turn: TurnService::new(TurnServiceDeps {
+                chat_model: handles.chat_model.clone(),
+                prompt_guard: handles.prompt_guard.clone(),
+                context_projections: handles.context_projections.clone(),
+                runtime_events: handles.runtime_events.clone(),
+            }),
+            task: TaskService::new(TaskServiceDeps {
+                tasks: handles.tasks.clone(),
+                task_events: handles.task_events.clone(),
+                approvals: handles.approvals.clone(),
+                background_jobs: handles.background_jobs.clone(),
+            }),
+            tool: ToolService::new(ToolServiceDeps {
+                registry: handles.tool_registry.clone(),
+                executor: handles.tool_executor.clone(),
+                tool_calls: handles.tool_calls.clone(),
+                policy: handles.policy.clone(),
+                sandbox_profiles: handles.sandbox_profiles.clone(),
+                budget: handles.budget.clone(),
+                output_compactor: handles.tool_output_compactor.clone(),
+            }),
+            memory: MemoryService::new(MemoryServiceDeps {
+                memories: handles.memories.clone(),
+                evidence: handles.memory_evidence.clone(),
+            }),
+            learning: LearningService::new(LearningServiceDeps {
+                experiences: handles.experiences.clone(),
+                learning_intents: handles.learning_intents.clone(),
+                profiles: handles.profiles.clone(),
+                skill_candidates: handles.skill_candidates.clone(),
+                skill_registry: handles.skill_registry.clone(),
+            }),
+            channel: ChannelService::new(ChannelServiceDeps {
+                gateway_bindings: handles.gateway_bindings.clone(),
+                channels: handles.channels.clone(),
+            }),
+            stewardship: StewardshipService::new(StewardshipServiceDeps {
+                stewardship: handles.stewardship.clone(),
+            }),
+            autonomy: AutonomyService::new(AutonomyServiceDeps {
+                autonomy: handles.autonomy.clone(),
+            }),
+            extensions: ExtensionService::new(ExtensionServiceDeps {
+                catalog: handles.extensions.clone(),
+                package_state: handles.skill_package_state.clone(),
+                mcp_client: options.mcp_client.clone(),
+                mcp_operator_store: options.mcp_operator_store.clone(),
+                remote_registry_catalog: options.remote_registry_catalog.clone(),
+                remote_registry_evidence: options.remote_registry_evidence_store.clone(),
+                remote_registry_review: options.remote_registry_review_store.clone(),
+            }),
+            readiness: ReadinessService::new(ReadinessServiceDeps {
+                options: options.clone(),
+                workspace_root,
+                session_tool_budget_limit,
+            }),
+            diagnostics: DiagnosticsService::new(DiagnosticsServiceDeps),
+        }
+    }
+
+    pub(crate) fn service_names(&self) -> Vec<&'static str> {
+        let _ = (
+            self.extensions.dependency_count(),
+            self.readiness.dependency_count(),
+            self.diagnostics.dependency_count(),
+        );
+        vec![
+            self.session.service_name(),
+            self.turn.service_name(),
+            self.task.service_name(),
+            self.tool.service_name(),
+            self.memory.service_name(),
+            self.learning.service_name(),
+            self.channel.service_name(),
+            self.stewardship.service_name(),
+            self.autonomy.service_name(),
+            self.extensions.service_name(),
+            self.readiness.service_name(),
+            self.diagnostics.service_name(),
+        ]
+    }
+
+    pub(crate) fn dependency_counts(&self) -> Vec<(String, usize)> {
+        vec![
+            ("session".to_owned(), self.session.dependency_count()),
+            ("turn".to_owned(), self.turn.dependency_count()),
+            ("task".to_owned(), self.task.dependency_count()),
+            ("tool".to_owned(), self.tool.dependency_count()),
+            ("memory".to_owned(), self.memory.dependency_count()),
+            ("learning".to_owned(), self.learning.dependency_count()),
+            ("channel".to_owned(), self.channel.dependency_count()),
+            (
+                "stewardship".to_owned(),
+                self.stewardship.dependency_count(),
+            ),
+            ("autonomy".to_owned(), self.autonomy.dependency_count()),
+        ]
+    }
+}
+
+impl std::fmt::Debug for RuntimeServices {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeServices")
+            .field("service_names", &self.service_names())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeArchitectureSnapshot {
+    pub service_count: usize,
+    pub service_names: Vec<String>,
+    pub dependency_counts: Vec<(String, usize)>,
+    pub dependency_identity: String,
+    pub coordinator_initialized: bool,
+    pub business_command_count: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct RuntimeArchitecture {
+    composition_id: Uuid,
+    handles: RuntimeDependencyHandles,
+    services: Arc<RuntimeServices>,
+    coordinator: RuntimeCoordinator,
+    options: RuntimeOptions,
+    workspace_root: PathBuf,
+    session_tool_budget_limit: PersonalBudgetLimit,
+}
+
+impl RuntimeArchitecture {
+    pub(crate) fn new(
+        handles: RuntimeDependencyHandles,
+        options: RuntimeOptions,
+        workspace_root: PathBuf,
+        session_tool_budget_limit: PersonalBudgetLimit,
+    ) -> Self {
+        let services = Arc::new(RuntimeServices::build(
+            &handles,
+            &options,
+            workspace_root.clone(),
+            session_tool_budget_limit.clone(),
+        ));
+        let coordinator = RuntimeCoordinator::new(services.clone());
+        Self {
+            composition_id: Uuid::new_v4(),
+            handles,
+            services,
+            coordinator,
+            options,
+            workspace_root,
+            session_tool_budget_limit,
+        }
+    }
+
+    pub(crate) fn options(&self) -> &RuntimeOptions {
+        let _ = &self.options.llm_compaction_breaker_policy;
+        &self.options
+    }
+
+    pub(crate) fn service_names(&self) -> Vec<&'static str> {
+        self.coordinator.service_names()
+    }
+
+    pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {
+        RuntimeArchitectureSnapshot {
+            service_count: self.services.service_names().len(),
+            service_names: self
+                .services
+                .service_names()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            dependency_counts: self.services.dependency_counts(),
+            dependency_identity: self.composition_id.to_string(),
+            coordinator_initialized: true,
+            business_command_count: self.coordinator.business_command_count(),
+        }
+    }
+
+    pub(crate) fn rebuild_with_options(&mut self, options: RuntimeOptions) {
+        let services = Arc::new(RuntimeServices::build(
+            &self.handles,
+            &options,
+            self.workspace_root.clone(),
+            self.session_tool_budget_limit.clone(),
+        ));
+        self.coordinator = RuntimeCoordinator::new(services.clone());
+        self.services = services;
+        self.options = options;
+    }
+
+    pub(crate) fn update_options(&mut self, update: impl FnOnce(&mut RuntimeOptions)) {
+        let mut options = self.options.clone();
+        update(&mut options);
+        self.rebuild_with_options(options);
+    }
+}
+
+impl std::fmt::Debug for RuntimeArchitecture {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RuntimeArchitecture")
+            .field("snapshot", &self.snapshot())
+            .finish()
+    }
+}

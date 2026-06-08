@@ -56,6 +56,7 @@ use zen_agent_ports::{
     RuntimeResolverPort, SkillPackageStateStorePort, StewardshipStorePort,
 };
 
+pub use app::composition::{RuntimeArchitectureSnapshot, RuntimeOptionsSnapshot};
 pub use app::runtime::ZenAgentApp;
 pub use app::wiring::{
     build_sqlite_zen_agent_app, build_sqlite_zen_agent_app_with_database_url,
@@ -215,9 +216,9 @@ pub use session::workflow::llm_compaction_breaker::{
     LlmCompactionAttemptDisposition, LlmCompactionAttemptPlan,
 };
 pub use session::workflow::llm_compaction_integration::{
-    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test,
-    ApplyLlmCompactionInput, ApplyLlmCompactionOutput, DeterministicCompactionSummarizer,
-    LlmCompactionSummarizer, StubLlmCompactionSummarizer,
+    apply_llm_compaction_summary as apply_llm_compaction_summary_for_test, ApplyLlmCompactionInput,
+    ApplyLlmCompactionOutput, DeterministicCompactionSummarizer, LlmCompactionSummarizer,
+    StubLlmCompactionSummarizer,
 };
 pub use session::workflow::prompt_sanitization::sanitize_context_diagnostic_note_for_test;
 pub use session::workflow::prompt_sections::{
@@ -995,7 +996,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_an
     chat_model: M,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     build_sqlite_backed_app_service_with_database_url_workspace_root_chat_model_and_extension_catalog(
         database_url,
@@ -1016,8 +1017,8 @@ pub async fn build_sqlite_backed_app_service_with_database_url_workspace_root_ch
     extension_catalog: K,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppServiceWithCatalog<M, K>>
 where
-    M: ChatModelPort + Clone,
-    K: ExtensionCatalogPort + Clone,
+    M: ChatModelPort + Clone + 'static,
+    K: ExtensionCatalogPort + Clone + 'static,
 {
     std::fs::create_dir_all(&workspace_root)?;
     let store = SqliteRuntimeStateStore::connect(database_url).await?;
@@ -1869,7 +1870,7 @@ pub async fn build_sqlite_backed_app_service_with_database_url_and_chat_model<M>
     chat_model: M,
 ) -> anyhow::Result<ConfiguredSqliteSessionRuntimeAppService<M>>
 where
-    M: ChatModelPort + Clone,
+    M: ChatModelPort + Clone + 'static,
 {
     build_sqlite_backed_app_service_with_database_url_workspace_root_and_chat_model(
         database_url,

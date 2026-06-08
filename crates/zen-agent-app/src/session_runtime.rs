@@ -22,41 +22,40 @@ use zen_agent_domain::{
     ChannelIngressDiagnosticId, ChannelKind, ChannelPromptEvidenceRecordedPayload,
     ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
     ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
-    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
-    DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GatewayIngressReceivedPayload, GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode,
-    HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId, LearningIntentKind,
-    LearningIntentReviewState, LearningIntentRiskLabel, LearningIntentRouteResult,
-    LearningIntentRouteTarget, LearningIntentSourceKind, LlmCompactionBreakerPolicy,
-    LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId, MemoryEvidenceQuery,
-    MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload,
-    MemoryRecallQuery, MemoryRecord, MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload,
-    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision,
-    PolicyDecisionOutcome, PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RememberedApprovalDecision,
-    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SandboxProfileSelectedPayload,
-    ScheduleIntent, ScheduleIntentId, ScheduleIntentState, ScheduleIntentTargetAction,
-    ScheduleMissedRunPolicy, ScheduledAutomationRun, ScheduledAutomationRunId,
-    ScheduledAutomationRunKind, ScheduledAutomationRunState, SchedulerGatePolicy,
-    SchedulerGateReason, SessionId, SessionInterruptedPayload, SessionLifecycleState,
-    SessionRecord, SessionResumedPayload, SkillCandidate, SkillCandidateContentBlock,
-    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
-    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
-    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
-    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
-    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, TaskTransitionedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolOutputCompactionEvidence,
-    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest,
-    ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
+    DelegationScope, DelegationScopeId, DeliveryAttempt,
+    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
+    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
+    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
+    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
+    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
+    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecision, PolicyDecisionOutcome,
+    PolicyDecisionRecordedPayload, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RememberedApprovalDecision, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SandboxProfileSelectedPayload, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
+    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
+    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
+    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionInterruptedPayload,
+    SessionLifecycleState, SessionRecord, SessionResumedPayload, SkillCandidate,
+    SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
+    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
+    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
+    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
+    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
+    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
+    TaskStateChangedPayload, TaskTransitionedPayload, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, ToolRuntimeContractKind, ToolRuntimeOutcome, UserPromptSubmittedPayload,
+    WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -103,6 +102,10 @@ pub use crate::task::snapshot::{
     ToolDiagnosticsSnapshot,
 };
 use crate::{
+    app::composition::{
+        RuntimeArchitecture, RuntimeArchitectureSnapshot, RuntimeDependencyHandles, RuntimeOptions,
+        RuntimeOptionsSnapshot,
+    },
     autonomy::api::{AutonomyDecisionRequest, GrantDelegationScopeRequest},
     autonomy::snapshot::{
         build_audit_event_snapshot, build_decision_snapshot, build_delegation_scope_snapshot,
@@ -732,6 +735,7 @@ pub struct SessionRuntimeAppService<
     remote_registry_review_store: OptionalRemoteRegistryReviewStore,
     provider_cost_estimator: OptionalProviderCostEstimator,
     llm_compaction: LlmCompactionRuntimeConfig,
+    runtime_architecture: RuntimeArchitecture,
 }
 
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
@@ -770,7 +774,72 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         autonomy_store: U,
         workspace_root: PathBuf,
         session_tool_budget_limit: PersonalBudgetLimit,
-    ) -> Self {
+    ) -> Self
+    where
+        S: SessionStorePort + Clone + 'static,
+        E: RuntimeEventStorePort + Clone + 'static,
+        T: TaskStorePort + Clone + 'static,
+        TE: TaskEventStorePort + Clone + 'static,
+        TC: ToolCallStorePort + Clone + 'static,
+        AR: ApprovalRequestStorePort + Clone + 'static,
+        BJ: BackgroundJobStorePort + Clone + 'static,
+        N: MemoryStorePort + MemoryEvidenceStorePort + Clone + 'static,
+        P: ContextProjectionStorePort + Clone + 'static,
+        R: ToolRegistryPort + Clone + 'static,
+        X: ToolExecutorPort + Clone + 'static,
+        M: ChatModelPort + Clone + 'static,
+        Y: PolicyEvaluatorPort + Clone + 'static,
+        Z: BudgetLedgerPort + Clone + 'static,
+        Q: SandboxProfileCatalogPort + Clone + 'static,
+        K: ExtensionCatalogPort + Clone + 'static,
+        H: ExperienceRecordStorePort + LearningIntentStorePort + Clone + Send + Sync + 'static,
+        I: ProfileFactStorePort + Clone + 'static,
+        J: SkillCandidateStorePort + Clone + 'static,
+        L: SkillRegistryStorePort + Clone + 'static,
+        G: GatewayBindingStorePort + ChannelStorePort + Clone + 'static,
+        U: StewardshipStorePort + AutonomyStorePort + Clone + 'static,
+    {
+        let memory_handle = Arc::new(memory_store.clone());
+        let learning_handle = Arc::new(experience_record_store.clone());
+        let channel_handle = Arc::new(gateway_binding_store.clone());
+        let stewardship_handle = Arc::new(stewardship_store.clone());
+        let runtime_options = RuntimeOptions::default();
+        let runtime_architecture = RuntimeArchitecture::new(
+            RuntimeDependencyHandles {
+                sessions: Arc::new(session_store.clone()),
+                runtime_events: Arc::new(runtime_event_store.clone()),
+                tasks: Arc::new(task_store.clone()),
+                task_events: Arc::new(task_event_store.clone()),
+                tool_calls: Arc::new(tool_call_store.clone()),
+                approvals: Arc::new(approval_request_store.clone()),
+                background_jobs: Arc::new(background_job_store.clone()),
+                memories: memory_handle.clone(),
+                memory_evidence: memory_handle,
+                context_projections: Arc::new(context_projection_store.clone()),
+                tool_registry: Arc::new(tool_registry.clone()),
+                tool_executor: Arc::new(tool_executor.clone()),
+                prompt_guard: Arc::new(prompt_guard.clone()),
+                tool_output_compactor: Arc::new(tool_output_compactor.clone()),
+                chat_model: Arc::new(chat_model.clone()),
+                policy: Arc::new(policy_evaluator.clone()),
+                budget: Arc::new(budget_ledger.clone()),
+                sandbox_profiles: Arc::new(sandbox_profile_catalog.clone()),
+                extensions: Arc::new(extension_catalog.clone()),
+                experiences: learning_handle.clone(),
+                learning_intents: learning_handle,
+                profiles: Arc::new(profile_fact_store.clone()),
+                skill_candidates: Arc::new(skill_candidate_store.clone()),
+                skill_registry: Arc::new(skill_registry_store.clone()),
+                skill_package_state: skill_package_state_store.clone(),
+                gateway_bindings: channel_handle.clone(),
+                channels: channel_handle,
+                stewardship: stewardship_handle,
+                autonomy: Arc::new(autonomy_store.clone()),
+            },
+            runtime_options,
+            workspace_root.clone(),
+            session_tool_budget_limit.clone(),
+        );
         Self {
             session_store,
             runtime_event_store,
@@ -814,21 +883,40 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
             remote_registry_review_store: OptionalRemoteRegistryReviewStore::default(),
             provider_cost_estimator: OptionalProviderCostEstimator::default(),
             llm_compaction: LlmCompactionRuntimeConfig::default(),
+            runtime_architecture,
         }
     }
 
+    pub fn runtime_options_for_test(&self) -> RuntimeOptionsSnapshot {
+        self.runtime_architecture.options().snapshot()
+    }
+
+    pub fn runtime_service_names_for_test(&self) -> Vec<&'static str> {
+        self.runtime_architecture.service_names()
+    }
+
+    pub fn runtime_architecture_snapshot_for_test(&self) -> RuntimeArchitectureSnapshot {
+        self.runtime_architecture.snapshot()
+    }
+
     pub fn with_credential_pool(mut self, credential_pool: Arc<dyn CredentialPoolPort>) -> Self {
-        self.credential_pool = OptionalCredentialPool(Some(credential_pool));
+        self.credential_pool = OptionalCredentialPool(Some(credential_pool.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.credential_pool = Some(credential_pool));
         self
     }
 
     pub fn with_mcp_client(mut self, mcp_client: Arc<dyn McpClientPort>) -> Self {
-        self.mcp_client = OptionalMcpClient(Some(mcp_client));
+        self.mcp_client = OptionalMcpClient(Some(mcp_client.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.mcp_client = Some(mcp_client));
         self
     }
 
     pub fn with_mcp_operator_store(mut self, store: Arc<dyn McpOperatorStorePort>) -> Self {
-        self.mcp_operator_store = OptionalMcpOperatorStore(Some(store));
+        self.mcp_operator_store = OptionalMcpOperatorStore(Some(store.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.mcp_operator_store = Some(store));
         self
     }
 
@@ -836,7 +924,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         catalog: McpOperatorConfigCatalogInput,
     ) -> Self {
-        self.mcp_operator_config_catalog = catalog;
+        self.mcp_operator_config_catalog = catalog.clone();
+        self.runtime_architecture
+            .update_options(|options| options.mcp_operator_config_catalog = catalog);
         self
     }
 
@@ -845,7 +935,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         store: Arc<dyn ExecutableSourceLifecycleStorePort>,
     ) -> Self {
         self.executable_source_lifecycle_store =
-            OptionalExecutableSourceLifecycleStore(Some(store));
+            OptionalExecutableSourceLifecycleStore(Some(store.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.executable_source_lifecycle_store = Some(store));
         self
     }
 
@@ -854,12 +946,17 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         trust_policy_store: Arc<dyn ExternalSourceTrustPolicyStorePort>,
     ) -> Self {
         self.external_source_trust_policy_store =
-            OptionalExternalSourceTrustPolicyStore(Some(trust_policy_store));
+            OptionalExternalSourceTrustPolicyStore(Some(trust_policy_store.clone()));
+        self.runtime_architecture.update_options(|options| {
+            options.external_source_trust_policy_store = Some(trust_policy_store)
+        });
         self
     }
 
     pub fn with_hook_registry(mut self, hook_registry: Arc<dyn HookRegistryPort>) -> Self {
-        self.hook_registry = OptionalHookRegistry(Some(hook_registry));
+        self.hook_registry = OptionalHookRegistry(Some(hook_registry.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.hook_registry = Some(hook_registry));
         self
     }
 
@@ -867,7 +964,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         observer: Arc<dyn HookLifecycleObserverPort>,
     ) -> Self {
-        self.hook_lifecycle_observer = OptionalHookLifecycleObserver(Some(observer));
+        self.hook_lifecycle_observer = OptionalHookLifecycleObserver(Some(observer.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.hook_lifecycle_observer = Some(observer));
         self
     }
 
@@ -875,7 +974,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         catalog: Arc<dyn RemoteRegistryCatalogPort>,
     ) -> Self {
-        self.remote_registry_catalog = OptionalRemoteRegistryCatalog(Some(catalog));
+        self.remote_registry_catalog = OptionalRemoteRegistryCatalog(Some(catalog.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.remote_registry_catalog = Some(catalog));
         self
     }
 
@@ -883,7 +984,10 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         store: Arc<dyn RemoteRegistryEvidenceStorePort>,
     ) -> Self {
-        self.remote_registry_evidence_store = OptionalRemoteRegistryEvidenceStore(Some(store));
+        self.remote_registry_evidence_store =
+            OptionalRemoteRegistryEvidenceStore(Some(store.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.remote_registry_evidence_store = Some(store));
         self
     }
 
@@ -891,7 +995,9 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         store: Arc<dyn RemoteRegistryReviewStorePort>,
     ) -> Self {
-        self.remote_registry_review_store = OptionalRemoteRegistryReviewStore(Some(store));
+        self.remote_registry_review_store = OptionalRemoteRegistryReviewStore(Some(store.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.remote_registry_review_store = Some(store));
         self
     }
 
@@ -899,12 +1005,17 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
         mut self,
         estimator: impl Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync + 'static,
     ) -> Self {
-        self.provider_cost_estimator = OptionalProviderCostEstimator(Some(Arc::new(estimator)));
+        let estimator = Arc::new(estimator);
+        self.provider_cost_estimator = OptionalProviderCostEstimator(Some(estimator.clone()));
+        self.runtime_architecture
+            .update_options(|options| options.provider_cost_estimator = Some(estimator));
         self
     }
 
     pub fn with_llm_compaction_policy_for_test(mut self, policy: LlmCompactionPolicy) -> Self {
-        self.llm_compaction.policy = policy;
+        self.llm_compaction.policy = policy.clone();
+        self.runtime_architecture
+            .update_options(|options| options.llm_compaction_policy = policy);
         self
     }
 
@@ -6217,10 +6328,7 @@ where
                     .map(|suffix| format!("REACTIVE RETRY COMPACTION{suffix}"))
             })
             .unwrap_or_else(|| "REACTIVE RETRY COMPACTION".to_owned());
-        let source_sequence_start = prepared_retry
-            .checkpoint
-            .evidence
-            .source_sequence_start;
+        let source_sequence_start = prepared_retry.checkpoint.evidence.source_sequence_start;
         let source_sequence_end = prepared_retry.checkpoint.evidence.source_sequence_end;
         let request = CompactionSummarizerRequest {
             layer: CompressionLayer::ReactiveRetryCompaction,
@@ -8900,7 +9008,8 @@ where
             latest_checkpoint_trigger_reason: latest_checkpoint_diagnostics.trigger_reason,
             latest_checkpoint_source_sequence_start: latest_checkpoint_diagnostics
                 .source_sequence_start,
-            latest_checkpoint_source_sequence_end: latest_checkpoint_diagnostics.source_sequence_end,
+            latest_checkpoint_source_sequence_end: latest_checkpoint_diagnostics
+                .source_sequence_end,
             latest_checkpoint_gap: latest_checkpoint_diagnostics.checkpoint_gap,
             microcompact_available: Some(latest_checkpoint_diagnostics.microcompact_available),
             reactive_retry_available: Some(latest_retry_attempt.is_some()),
