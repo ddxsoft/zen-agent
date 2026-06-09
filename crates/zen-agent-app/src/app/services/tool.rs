@@ -7,9 +7,9 @@ use uuid::Uuid;
 use zen_agent_domain::{
     BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ModelMessage, PersonalBudgetLimit,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
-    SandboxProfileSelectedPayload, TaskId, TaskLifecycleState, TaskStateChangedPayload,
-    ToolCallCompletedPayload, ToolCallId, ToolCallLifecycleState, ToolCallRecord,
-    ToolCallRequestedPayload, ToolCallStartedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    SandboxProfileSelectedPayload, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
+    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
+    ToolCallStartedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
@@ -25,8 +25,8 @@ use crate::{
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, TaskTransitionInput,
-            TaskTransitionRecommendation, ToolCallExecutionOutcome,
+            RegisteredToolExecutionOutcome, TaskTransitionRecommendation,
+            ToolCallExecutionOutcome,
         },
     },
     task::{
@@ -777,11 +777,7 @@ impl ToolService {
         Ok(self
             .deps
             .task_commands
-            .transition(TaskTransitionInput {
-                task,
-                next,
-                reason: reason.to_owned(),
-            })
+            .apply_task_transition(task, next, reason.to_owned())
             .await?
             .task)
     }
@@ -794,23 +790,19 @@ impl ToolService {
         reason: &str,
         next_sequence_no: &mut i64,
     ) -> Result<zen_agent_domain::TaskRecord> {
-        let previous = task.lifecycle_state.as_str().to_owned();
-        let updated = self.transition_task(task, next, reason).await?;
-        self.deps
-            .journal
-            .append(
+        let outcome = self
+            .deps
+            .task_commands
+            .apply_runtime_transition(
                 session_id,
-                next_sequence_no,
-                RuntimeEventKind::TaskStateChanged,
-                serde_json::to_string(&TaskStateChangedPayload {
-                    task_id: updated.task_id.0.to_string(),
-                    from_state: previous,
-                    to_state: updated.lifecycle_state.as_str().to_owned(),
-                    reason: reason.to_owned(),
-                })?,
+                task,
+                next,
+                reason.to_owned(),
+                *next_sequence_no,
             )
             .await?;
-        Ok(updated)
+        *next_sequence_no = outcome.next_sequence_no;
+        Ok(outcome.task)
     }
 }
 

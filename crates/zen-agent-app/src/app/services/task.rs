@@ -25,7 +25,8 @@ use crate::{
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
             ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
-            PolicyToolApprovalRequest, TaskExecutionState, TaskTransitionInput,
+            PolicyToolApprovalRequest, RuntimeTaskTransitionOutcome, TaskExecutionState,
+            TaskTransitionInput,
         },
     },
     session::api::SubmitPromptResult,
@@ -946,6 +947,39 @@ impl TaskCommands for TaskService {
             .transition_record(input.task, input.next, &input.reason)
             .await?;
         Ok(TaskExecutionState { task })
+    }
+
+    async fn apply_task_transition(
+        &self,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: String,
+    ) -> Result<TaskExecutionState> {
+        let task = self.transition_record(task, next, &reason).await?;
+        Ok(TaskExecutionState { task })
+    }
+
+    async fn apply_runtime_transition(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next: TaskLifecycleState,
+        reason: String,
+        mut next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        let task = self
+            .transition_record_and_runtime_event(
+                session_id,
+                task,
+                next,
+                &reason,
+                &mut next_sequence_no,
+            )
+            .await?;
+        Ok(RuntimeTaskTransitionOutcome {
+            task,
+            next_sequence_no,
+        })
     }
 }
 

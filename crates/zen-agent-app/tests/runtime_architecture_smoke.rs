@@ -764,6 +764,12 @@ fn tool_service_no_longer_depends_on_broad_task_runtime_contract() {
             && tool_service.contains("pub approvals: Arc<dyn ApprovalCommands>"),
         "ToolServiceDeps must split task transition and approval command deps"
     );
+    assert!(
+        !tool_service.contains("TaskTransitionInput")
+            && !tool_service.contains("TaskStateChangedPayload")
+            && !tool_service.contains(".transition("),
+        "ToolService must not directly construct task transition inputs or call transition itself"
+    );
 }
 
 #[test]

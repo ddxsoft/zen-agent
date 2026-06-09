@@ -95,6 +95,12 @@ pub(crate) struct TaskExecutionState {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct RuntimeTaskTransitionOutcome {
+    pub task: TaskRecord,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct TaskTransitionInput {
     pub task: TaskRecord,
     pub next: TaskLifecycleState,

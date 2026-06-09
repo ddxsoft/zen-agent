@@ -9,8 +9,8 @@ use zen_agent_domain::{
 use super::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
     PolicyToolApprovalRequest, PromptContextSourceData, PromptContextSourceRequest,
-    PromptExecutionMode, RegisteredToolExecutionOutcome, TaskExecutionState, TaskTransitionInput,
-    ToolCallExecutionOutcome,
+    PromptExecutionMode, RegisteredToolExecutionOutcome, RuntimeTaskTransitionOutcome,
+    TaskExecutionState, TaskTransitionInput, ToolCallExecutionOutcome,
 };
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
@@ -57,6 +57,22 @@ pub(crate) trait TaskCommands: Send + Sync {
     ) -> Result<TaskExecutionState>;
 
     async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
+
+    async fn apply_task_transition(
+        &self,
+        task: TaskRecord,
+        next: zen_agent_domain::TaskLifecycleState,
+        reason: String,
+    ) -> Result<TaskExecutionState>;
+
+    async fn apply_runtime_transition(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        next: zen_agent_domain::TaskLifecycleState,
+        reason: String,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome>;
 }
 
 #[async_trait]
