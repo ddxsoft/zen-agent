@@ -1,8 +1,10 @@
 use zen_agent_domain::{
     ApprovalRequiredPayload, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
     AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
-    ContextSignalEmittedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    ContextSignalEmittedPayload, DraftFollowUpResumeApprovalEscalatedPayload,
+    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload,
+    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, TaskStateChangedPayload,
@@ -381,6 +383,70 @@ impl PromptExecutionWorkflow {
             memory_recall_citations: latest_context
                 .map(|payload| payload.memory_recall_citations.clone())
                 .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_blocked_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        autonomy_decision_kind: String,
+        blocked_reason: String,
+        trigger_evidence: String,
+    ) -> DraftFollowUpResumeBlockedPayload {
+        DraftFollowUpResumeBlockedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            autonomy_decision_kind,
+            blocked_reason,
+            trigger_evidence,
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_created_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        draft_task_id: String,
+        trigger_kind: String,
+        trigger_evidence: String,
+        autonomy_decision_kind: String,
+        delegation_scope_id: Option<String>,
+        channel_adapter_id: Option<String>,
+        external_thread_id: Option<String>,
+        source_channel_message_id: Option<String>,
+    ) -> DraftFollowUpResumeCreatedPayload {
+        DraftFollowUpResumeCreatedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            draft_task_id,
+            trigger_kind,
+            trigger_evidence,
+            autonomy_decision_kind,
+            delegation_scope_id,
+            channel_adapter_id,
+            external_thread_id,
+            source_channel_message_id,
+        }
+    }
+
+    pub(crate) fn draft_follow_up_resume_approval_escalated_payload(
+        follow_up_task_id: String,
+        goal_id: String,
+        source_session_id: String,
+        autonomy_decision_kind: String,
+        approval_reason: String,
+        trigger_evidence: String,
+    ) -> DraftFollowUpResumeApprovalEscalatedPayload {
+        DraftFollowUpResumeApprovalEscalatedPayload {
+            follow_up_task_id,
+            goal_id,
+            source_session_id,
+            autonomy_decision_kind,
+            approval_reason,
+            trigger_evidence,
         }
     }
 }

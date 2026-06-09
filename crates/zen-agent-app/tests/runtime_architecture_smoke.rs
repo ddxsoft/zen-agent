@@ -326,6 +326,18 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("memory_write_context_signal_emitted_payload"),
         "prompt execution workflow must own memory write context signal payload construction"
     );
+    assert!(
+        workflow.contains("draft_follow_up_resume_blocked_payload"),
+        "prompt execution workflow must own draft follow-up blocked payload construction"
+    );
+    assert!(
+        workflow.contains("draft_follow_up_resume_created_payload"),
+        "prompt execution workflow must own draft follow-up created payload construction"
+    );
+    assert!(
+        workflow.contains("draft_follow_up_resume_approval_escalated_payload"),
+        "prompt execution workflow must own draft follow-up approval payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -557,6 +569,38 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !memory_write_body.contains("ContextSignalEmittedPayload {"),
         "memory write diagnostic path must not construct context signal payloads inline"
+    );
+    let draft_resume_body = runtime
+        .split("pub async fn draft_resume_follow_up")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn list_ready_follow_ups").next())
+        .expect("draft resume body");
+    assert!(
+        draft_resume_body
+            .contains("PromptExecutionWorkflow::draft_follow_up_resume_blocked_payload"),
+        "draft resume flow must delegate blocked payload construction to workflow"
+    );
+    assert!(
+        !draft_resume_body.contains("DraftFollowUpResumeBlockedPayload {"),
+        "draft resume flow must not construct blocked payloads inline"
+    );
+    assert!(
+        draft_resume_body
+            .contains("PromptExecutionWorkflow::draft_follow_up_resume_created_payload"),
+        "draft resume flow must delegate created payload construction to workflow"
+    );
+    assert!(
+        !draft_resume_body.contains("DraftFollowUpResumeCreatedPayload {"),
+        "draft resume flow must not construct created payloads inline"
+    );
+    assert!(
+        draft_resume_body
+            .contains("PromptExecutionWorkflow::draft_follow_up_resume_approval_escalated_payload"),
+        "draft resume flow must delegate approval escalation payload construction to workflow"
+    );
+    assert!(
+        !draft_resume_body.contains("DraftFollowUpResumeApprovalEscalatedPayload {"),
+        "draft resume flow must not construct approval escalation payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

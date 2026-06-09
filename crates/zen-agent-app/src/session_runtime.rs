@@ -19,17 +19,16 @@ use zen_agent_domain::{
     ChannelState, ChannelThreadBinding, ChannelThreadBindingId, ChannelThreadBindingState,
     ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
     CompressionLayer, ContextSignalEmittedPayload, CredentialScope, DelegationScope,
-    DelegationScopeId, DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent,
-    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
-    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
-    MemoryRuntimeState, ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
+    DelegationScopeId, DeliveryAttempt, EgressEvent, ExperienceRecord, ExperienceRecordId,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId,
+    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord, MemoryRuntimeState,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
     PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
@@ -3657,14 +3656,16 @@ where
                         &goal,
                         &trigger,
                         RuntimeEventKind::DraftFollowUpResumeBlocked,
-                        serde_json::to_string(&DraftFollowUpResumeBlockedPayload {
-                            follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                            goal_id: goal.goal_id.0.to_string(),
-                            source_session_id: follow_up.session_id.0.to_string(),
-                            autonomy_decision_kind: decision.decision_kind.clone(),
-                            blocked_reason: blocked_reason.clone(),
-                            trigger_evidence: trigger.trigger_evidence.clone(),
-                        })?,
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::draft_follow_up_resume_blocked_payload(
+                                follow_up.follow_up_task_id.0.to_string(),
+                                goal.goal_id.0.to_string(),
+                                follow_up.session_id.0.to_string(),
+                                decision.decision_kind.clone(),
+                                blocked_reason.clone(),
+                                trigger.trigger_evidence.clone(),
+                            ),
+                        )?,
                     )
                     .await?;
                     return Ok(DraftFollowUpResumeSnapshot {
@@ -3717,27 +3718,29 @@ where
                     &follow_up.session_id,
                     &mut next_sequence_no,
                     RuntimeEventKind::DraftFollowUpResumeCreated,
-                    serde_json::to_string(&DraftFollowUpResumeCreatedPayload {
-                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                        goal_id: goal.goal_id.0.to_string(),
-                        source_session_id: follow_up.session_id.0.to_string(),
-                        draft_task_id: result.task_id.clone(),
-                        trigger_kind: trigger.trigger_kind.clone(),
-                        trigger_evidence: trigger.trigger_evidence.clone(),
-                        autonomy_decision_kind: decision.decision_kind.clone(),
-                        delegation_scope_id: matching_scope
-                            .as_ref()
-                            .map(|scope| scope.delegation_scope_id.0.to_string()),
-                        channel_adapter_id: channel_evidence
-                            .as_ref()
-                            .map(|value| value.adapter_id.clone()),
-                        external_thread_id: channel_evidence
-                            .as_ref()
-                            .map(|value| value.external_thread_id.clone()),
-                        source_channel_message_id: channel_evidence
-                            .as_ref()
-                            .map(|value| value.external_message_id.clone()),
-                    })?,
+                    serde_json::to_string(
+                        &PromptExecutionWorkflow::draft_follow_up_resume_created_payload(
+                            follow_up.follow_up_task_id.0.to_string(),
+                            goal.goal_id.0.to_string(),
+                            follow_up.session_id.0.to_string(),
+                            result.task_id.clone(),
+                            trigger.trigger_kind.clone(),
+                            trigger.trigger_evidence.clone(),
+                            decision.decision_kind.clone(),
+                            matching_scope
+                                .as_ref()
+                                .map(|scope| scope.delegation_scope_id.0.to_string()),
+                            channel_evidence
+                                .as_ref()
+                                .map(|value| value.adapter_id.clone()),
+                            channel_evidence
+                                .as_ref()
+                                .map(|value| value.external_thread_id.clone()),
+                            channel_evidence
+                                .as_ref()
+                                .map(|value| value.external_message_id.clone()),
+                        ),
+                    )?,
                 )
                 .await?;
                 self.record_goal_memory_link_idempotent(
@@ -3798,14 +3801,16 @@ where
                     &goal,
                     &trigger,
                     RuntimeEventKind::DraftFollowUpResumeApprovalEscalated,
-                    serde_json::to_string(&DraftFollowUpResumeApprovalEscalatedPayload {
-                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                        goal_id: goal.goal_id.0.to_string(),
-                        source_session_id: follow_up.session_id.0.to_string(),
-                        autonomy_decision_kind: decision.decision_kind.clone(),
-                        approval_reason: decision.reason.clone(),
-                        trigger_evidence: trigger.trigger_evidence.clone(),
-                    })?,
+                    serde_json::to_string(
+                        &PromptExecutionWorkflow::draft_follow_up_resume_approval_escalated_payload(
+                            follow_up.follow_up_task_id.0.to_string(),
+                            goal.goal_id.0.to_string(),
+                            follow_up.session_id.0.to_string(),
+                            decision.decision_kind.clone(),
+                            decision.reason.clone(),
+                            trigger.trigger_evidence.clone(),
+                        ),
+                    )?,
                 )
                 .await?;
                 Ok(DraftFollowUpResumeSnapshot {
@@ -3840,14 +3845,16 @@ where
                     &goal,
                     &trigger,
                     RuntimeEventKind::DraftFollowUpResumeBlocked,
-                    serde_json::to_string(&DraftFollowUpResumeBlockedPayload {
-                        follow_up_task_id: follow_up.follow_up_task_id.0.to_string(),
-                        goal_id: goal.goal_id.0.to_string(),
-                        source_session_id: follow_up.session_id.0.to_string(),
-                        autonomy_decision_kind: decision.decision_kind.clone(),
-                        blocked_reason: decision.reason.clone(),
-                        trigger_evidence: trigger.trigger_evidence.clone(),
-                    })?,
+                    serde_json::to_string(
+                        &PromptExecutionWorkflow::draft_follow_up_resume_blocked_payload(
+                            follow_up.follow_up_task_id.0.to_string(),
+                            goal.goal_id.0.to_string(),
+                            follow_up.session_id.0.to_string(),
+                            decision.decision_kind.clone(),
+                            decision.reason.clone(),
+                            trigger.trigger_evidence.clone(),
+                        ),
+                    )?,
                 )
                 .await?;
                 Ok(DraftFollowUpResumeSnapshot {
