@@ -205,6 +205,26 @@ fn prompt_context_snapshot_uses_runtime_prompt_context_sources() {
         runtime.contains("prompt_context_sources.memory_evidence"),
         "prompt memory evidence must come from PromptContextSources"
     );
+    assert!(
+        runtime.contains("prompt_context_sources.memory_recall_state"),
+        "memory recall state must come from PromptContextSources"
+    );
+    assert!(
+        runtime.contains("prompt_context_sources.memory_recall_citations"),
+        "memory recall citations must come from PromptContextSources"
+    );
+    let prompt_snapshot_body = runtime
+        .split("async fn build_prompt_context_snapshot_from_parts")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("pub async fn build_prompt_context_snapshot_for_test")
+                .next()
+        })
+        .expect("prompt context snapshot body");
+    assert!(
+        !prompt_snapshot_body.contains("recall_memories_for_context"),
+        "prompt snapshot construction must not call memory recall directly"
+    );
 }
 
 #[test]

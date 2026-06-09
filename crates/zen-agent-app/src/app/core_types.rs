@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact,
-    SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
+    MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
+    ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionRecord, SkillContextBlock,
+    TaskLifecycleState, TaskRecord,
 };
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
@@ -187,4 +188,9 @@ pub(crate) struct PromptContextSourceData {
     pub memory_evidence: Vec<MemoryEvidenceChunk>,
     pub profile_facts: Vec<ProfileFact>,
     pub skill_blocks: Vec<SkillContextBlock>,
+    pub memory_recall_state: String,
+    pub memory_recall_error: Option<MemoryFailureCategory>,
+    pub memory_recall_note: String,
+    pub memory_recall_summary: Option<String>,
+    pub memory_recall_citations: Vec<MemoryRecallCitationPayload>,
 }

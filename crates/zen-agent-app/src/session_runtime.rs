@@ -30,26 +30,25 @@ use zen_agent_domain::{
     LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
-    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecallQuery, MemoryRecord,
-    MemoryRuntimeState, MemoryScope, ModelCallCompletedPayload, ModelCallStartedPayload,
-    ModelMessage, ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact,
-    ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
-    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
-    RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
-    ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
-    ScheduledAutomationRunId, ScheduledAutomationRunKind, ScheduledAutomationRunState,
-    SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
-    SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
-    SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, UserPromptSubmittedPayload, WatchTrigger, WatchTriggerId, WatchTriggerKind,
-    WatchTriggerState,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord, MemoryRuntimeState,
+    ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage, ModelToolCall,
+    PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind,
+    PromptGuardVerdict, PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload,
+    ProviderCostEstimatedPayload, ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload,
+    RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, ScheduleIntent, ScheduleIntentId,
+    ScheduleIntentState, ScheduleIntentTargetAction, ScheduleMissedRunPolicy,
+    ScheduledAutomationRun, ScheduledAutomationRunId, ScheduledAutomationRunKind,
+    ScheduledAutomationRunState, SchedulerGatePolicy, SchedulerGateReason, SessionId,
+    SessionLifecycleState, SessionRecord, SkillCandidate, SkillCandidateContentBlock,
+    SkillCandidateId, SkillCandidateRiskLabel, SkillCandidateSourceLink, SkillCandidateState,
+    SkillContextAttachedPayload, SkillContextBlock, SkillContextSkippedPayload,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
+    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, ToolPolicyRequest, UserPromptSubmittedPayload, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -155,10 +154,6 @@ use crate::{
         diagnostics::{build_mcp_tool_invoke_outcome_from_tool_output, McpRuntimeDiagnosticsInput},
         operator::McpOperatorConfigCatalogInput,
         resource_read::{read_mcp_resource, ReadMcpResourceRequest},
-    },
-    memory::diagnostics::{
-        build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
-        select_memory_recall_results_for_prompt,
     },
     memory::workflow::evidence_ingestion::build_memory_evidence_ingest_batch,
     memory::workflow::retrieval::CapturedMessagesPort,
@@ -6668,86 +6663,6 @@ where
         channel_evidence: Option<ChannelPromptEvidenceSnapshot>,
         pressure_input: PromptPressureInput,
     ) -> Result<PromptContextSnapshot> {
-        const MEMORY_RECALL_LIMIT: usize = 12;
-        const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
-
-        let (
-            memories,
-            memory_recall_state,
-            memory_recall_error,
-            memory_recall_note,
-            memory_recall_summary,
-            memory_recall_citations,
-        ) = match self
-            .memory_store
-            .recall_memories_for_context(MemoryRecallQuery {
-                workspace_id: session.workspace_id.clone(),
-                session_id: Some(session.session_id.clone()),
-                scopes: vec![
-                    MemoryScope::Session,
-                    MemoryScope::User,
-                    MemoryScope::Workspace,
-                ],
-                prompt: prompt_text.to_owned(),
-                limit: MEMORY_RECALL_LIMIT,
-                char_budget: MEMORY_RECALL_CHAR_BUDGET,
-                min_score: Some(1),
-                now: OffsetDateTime::now_utc(),
-            })
-            .await
-        {
-            Ok(results) if results.is_empty() => (
-                Vec::new(),
-                MemoryRuntimeState::Skipped.as_note_str().to_owned(),
-                None,
-                "no_recall_matches".to_owned(),
-                None,
-                Vec::new(),
-            ),
-            Ok(results) => {
-                let selected_results =
-                    select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
-                let rendered_chars = memory_records_rendered_chars(&selected_results);
-                let memory_recall_citations = build_memory_recall_citations(&selected_results);
-                let memory_recall_summary = render_memory_recall_summary(
-                    &memory_recall_citations,
-                    MEMORY_RECALL_LIMIT,
-                    MEMORY_RECALL_CHAR_BUDGET,
-                    rendered_chars,
-                );
-                let memories = selected_results
-                    .into_iter()
-                    .map(|result| result.record)
-                    .collect::<Vec<_>>();
-                if memories.is_empty() {
-                    (
-                        memories,
-                        MemoryRuntimeState::Skipped.as_note_str().to_owned(),
-                        None,
-                        "no_recall_matches".to_owned(),
-                        None,
-                        Vec::new(),
-                    )
-                } else {
-                    (
-                        memories,
-                        MemoryRuntimeState::Ok.as_note_str().to_owned(),
-                        None,
-                        "used_selective".to_owned(),
-                        memory_recall_summary,
-                        memory_recall_citations,
-                    )
-                }
-            }
-            Err(error) => (
-                Vec::new(),
-                MemoryRuntimeState::Degraded.as_note_str().to_owned(),
-                Some(classify_memory_error_category(&error.to_string())),
-                "fallback_without_memory".to_owned(),
-                None,
-                Vec::new(),
-            ),
-        };
         let active_goal_id = self
             .active_goal_for_session(&session.session_id)
             .await?
@@ -6777,6 +6692,12 @@ where
                     "fallback_without_profile".to_owned(),
                 ),
             };
+        let memories = prompt_context_sources.memories;
+        let memory_recall_state = prompt_context_sources.memory_recall_state;
+        let memory_recall_error = prompt_context_sources.memory_recall_error;
+        let memory_recall_note = prompt_context_sources.memory_recall_note;
+        let memory_recall_summary = prompt_context_sources.memory_recall_summary;
+        let memory_recall_citations = prompt_context_sources.memory_recall_citations;
         let profile_facts = prompt_context_sources.profile_facts;
         let skill_blocks = if skill_blocks.is_empty() {
             prompt_context_sources.skill_blocks

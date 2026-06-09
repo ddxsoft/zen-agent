@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
-    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryRecallQuery, MemoryScope, SessionId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryFailureCategory, MemoryRecallQuery,
+    MemoryRecallResult, MemoryRuntimeState, MemoryScope, SessionId,
 };
 use zen_agent_ports::{
     MemoryEvidenceStorePort, MemoryStorePort, ProfileFactStorePort, SkillRegistryStorePort,
@@ -15,6 +16,13 @@ use crate::app::{
     contracts::PromptContextSources,
     core_types::{PromptContextSourceData, PromptContextSourceRequest},
 };
+use crate::memory::diagnostics::{
+    build_memory_recall_citations, memory_records_rendered_chars, render_memory_recall_summary,
+    select_memory_recall_results_for_prompt,
+};
+
+const MEMORY_RECALL_LIMIT: usize = 12;
+const MEMORY_RECALL_CHAR_BUDGET: usize = 4096;
 
 #[derive(Clone)]
 pub(crate) struct PromptContextServiceDeps {
@@ -53,7 +61,7 @@ impl PromptContextService {
 impl PromptContextSources for PromptContextService {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData> {
         let session_id = SessionId(Uuid::parse_str(&input.session_id)?);
-        let memories = self
+        let memory_recall = match self
             .deps
             .memories
             .recall_memories_for_context(MemoryRecallQuery {
@@ -65,15 +73,23 @@ impl PromptContextSources for PromptContextService {
                     MemoryScope::Workspace,
                 ],
                 prompt: input.prompt_text.clone(),
-                limit: 12,
-                char_budget: 4096,
+                limit: MEMORY_RECALL_LIMIT,
+                char_budget: MEMORY_RECALL_CHAR_BUDGET,
                 min_score: Some(1),
                 now: OffsetDateTime::now_utc(),
             })
-            .await?
-            .into_iter()
-            .map(|result| result.record)
-            .collect();
+            .await
+        {
+            Ok(results) => build_memory_recall_source_data(results),
+            Err(error) => MemoryRecallSourceData {
+                memories: Vec::new(),
+                memory_recall_state: MemoryRuntimeState::Degraded.as_note_str().to_owned(),
+                memory_recall_error: Some(classify_memory_error_category(&error.to_string())),
+                memory_recall_note: "fallback_without_memory".to_owned(),
+                memory_recall_summary: None,
+                memory_recall_citations: Vec::new(),
+            },
+        };
         let memory_evidence = self
             .load_memory_evidence(
                 &input.workspace_id,
@@ -96,12 +112,87 @@ impl PromptContextSources for PromptContextService {
             .collect();
 
         Ok(PromptContextSourceData {
-            memories,
+            memories: memory_recall.memories,
             memory_evidence,
             profile_facts,
             skill_blocks,
+            memory_recall_state: memory_recall.memory_recall_state,
+            memory_recall_error: memory_recall.memory_recall_error,
+            memory_recall_note: memory_recall.memory_recall_note,
+            memory_recall_summary: memory_recall.memory_recall_summary,
+            memory_recall_citations: memory_recall.memory_recall_citations,
             ..PromptContextSourceData::default()
         })
+    }
+}
+
+struct MemoryRecallSourceData {
+    memories: Vec<zen_agent_domain::MemoryRecord>,
+    memory_recall_state: String,
+    memory_recall_error: Option<MemoryFailureCategory>,
+    memory_recall_note: String,
+    memory_recall_summary: Option<String>,
+    memory_recall_citations: Vec<zen_agent_domain::MemoryRecallCitationPayload>,
+}
+
+fn build_memory_recall_source_data(results: Vec<MemoryRecallResult>) -> MemoryRecallSourceData {
+    if results.is_empty() {
+        return MemoryRecallSourceData {
+            memories: Vec::new(),
+            memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
+        };
+    }
+
+    let selected_results =
+        select_memory_recall_results_for_prompt(results, MEMORY_RECALL_CHAR_BUDGET);
+    let rendered_chars = memory_records_rendered_chars(&selected_results);
+    let memory_recall_citations = build_memory_recall_citations(&selected_results);
+    let memory_recall_summary = render_memory_recall_summary(
+        &memory_recall_citations,
+        MEMORY_RECALL_LIMIT,
+        MEMORY_RECALL_CHAR_BUDGET,
+        rendered_chars,
+    );
+    let memories = selected_results
+        .into_iter()
+        .map(|result| result.record)
+        .collect::<Vec<_>>();
+
+    if memories.is_empty() {
+        MemoryRecallSourceData {
+            memories,
+            memory_recall_state: MemoryRuntimeState::Skipped.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "no_recall_matches".to_owned(),
+            memory_recall_summary: None,
+            memory_recall_citations: Vec::new(),
+        }
+    } else {
+        MemoryRecallSourceData {
+            memories,
+            memory_recall_state: MemoryRuntimeState::Ok.as_note_str().to_owned(),
+            memory_recall_error: None,
+            memory_recall_note: "used_selective".to_owned(),
+            memory_recall_summary,
+            memory_recall_citations,
+        }
+    }
+}
+
+fn classify_memory_error_category(message: &str) -> MemoryFailureCategory {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("sqlite") || lower.contains("database") || lower.contains("sql") {
+        MemoryFailureCategory::Store
+    } else if lower.contains("validation") || lower.contains("invalid") || lower.contains("must ") {
+        MemoryFailureCategory::Validation
+    } else if lower.contains("io") || lower.contains("path") || lower.contains("file") {
+        MemoryFailureCategory::Io
+    } else {
+        MemoryFailureCategory::Unknown
     }
 }
 
@@ -315,6 +406,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prompt_context_sources_return_memory_recall_diagnostics() -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_memory = MemoryRecord::new_session(
+            "workspace-1".to_string(),
+            session_id.clone(),
+            None,
+            "project convention".to_string(),
+            "Always cite operation ids in runbook updates.".to_string(),
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        let memories = Arc::new(FakeMemoryStore::with_recall_results(vec![
+            MemoryRecallResult {
+                record: expected_memory.clone(),
+                score: 42,
+                reason: zen_agent_domain::MemoryRecallReason::ContentTermMatch,
+                matched_terms: vec!["runbook".to_string()],
+                degraded_reason: None,
+            },
+        ]));
+        let service = prompt_context_service(memories, None, None, None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert_eq!(loaded.memories, vec![expected_memory]);
+        assert_eq!(loaded.memory_recall_state, "ok");
+        assert_eq!(loaded.memory_recall_error, None);
+        assert_eq!(loaded.memory_recall_note, "used_selective");
+        assert!(loaded
+            .memory_recall_summary
+            .as_deref()
+            .is_some_and(|summary| summary.contains("results=1")));
+        assert_eq!(loaded.memory_recall_citations.len(), 1);
+        assert_eq!(loaded.memory_recall_citations[0].score, 42);
+        assert_eq!(
+            loaded.memory_recall_citations[0].matched_terms,
+            vec!["runbook".to_string()]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prompt_context_sources_degrade_memory_recall_without_failing_other_sources(
+    ) -> Result<()> {
+        let session_id = SessionId(Uuid::new_v4());
+        let expected_fact = profile_fact("workspace-1");
+        let memories = Arc::new(FakeMemoryStore::with_recall_error(
+            "sqlite database unavailable",
+        ));
+        let profiles = Arc::new(FakeProfileFactStore::new(vec![expected_fact.clone()]));
+        let service = prompt_context_service(memories, None, Some(profiles), None);
+
+        let loaded = <PromptContextService as PromptContextSources>::load(
+            &service,
+            PromptContextSourceRequest {
+                workspace_id: "workspace-1".to_string(),
+                session_id: session_id.0.to_string(),
+                active_goal_id: None,
+                prompt_text: "update the runbook".to_string(),
+            },
+        )
+        .await?;
+
+        assert!(loaded.memories.is_empty());
+        assert_eq!(loaded.memory_recall_state, "degraded");
+        assert_eq!(
+            loaded.memory_recall_error,
+            Some(zen_agent_domain::MemoryFailureCategory::Store)
+        );
+        assert_eq!(loaded.memory_recall_note, "fallback_without_memory");
+        assert_eq!(loaded.profile_facts, vec![expected_fact]);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prompt_context_sources_load_session_memory_evidence() -> Result<()> {
         let session_id = SessionId(Uuid::new_v4());
         let expected_chunk = memory_evidence_chunk("workspace-1", session_id.clone())?;
@@ -506,6 +680,7 @@ mod tests {
     struct FakeMemoryStore {
         memories: Vec<MemoryRecord>,
         recall_results: Vec<MemoryRecallResult>,
+        recall_error: Option<String>,
         last_request: Mutex<Option<(String, Option<SessionId>)>>,
         last_recall_query: Mutex<Option<MemoryRecallQuery>>,
     }
@@ -515,6 +690,17 @@ mod tests {
             Self {
                 memories: Vec::new(),
                 recall_results,
+                recall_error: None,
+                last_request: Mutex::new(None),
+                last_recall_query: Mutex::new(None),
+            }
+        }
+
+        fn with_recall_error(message: &str) -> Self {
+            Self {
+                memories: Vec::new(),
+                recall_results: Vec::new(),
+                recall_error: Some(message.to_string()),
                 last_request: Mutex::new(None),
                 last_recall_query: Mutex::new(None),
             }
@@ -540,6 +726,9 @@ mod tests {
             query: MemoryRecallQuery,
         ) -> Result<Vec<MemoryRecallResult>> {
             *self.last_recall_query.lock().expect("lock poisoned") = Some(query);
+            if let Some(error) = &self.recall_error {
+                anyhow::bail!(error.clone());
+            }
             Ok(self.recall_results.clone())
         }
 
