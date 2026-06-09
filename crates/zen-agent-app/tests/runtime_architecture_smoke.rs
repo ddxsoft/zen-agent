@@ -254,6 +254,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("gateway_ingress_received_payload"),
         "prompt execution workflow must own gateway ingress payload construction"
     );
+    assert!(
+        workflow.contains("user_prompt_submitted_payload"),
+        "prompt execution workflow must own user prompt submitted payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -274,6 +278,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("GatewayIngressReceivedPayload {"),
         "submit flow must not construct gateway ingress payloads inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::user_prompt_submitted_payload"),
+        "submit flow must delegate user prompt submitted payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("UserPromptSubmittedPayload {"),
+        "submit flow must not construct user prompt submitted payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

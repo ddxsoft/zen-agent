@@ -47,8 +47,8 @@ use zen_agent_domain::{
     StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
     TaskLifecycleState, TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload,
     ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, ToolPolicyRequest, UserPromptSubmittedPayload, WatchTrigger,
-    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    ToolOutputContextProjectionRecord, ToolPolicyRequest, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -6365,9 +6365,9 @@ where
                 session_id: session.session_id.clone(),
                 sequence_no: next_sequence_no,
                 event_kind: RuntimeEventKind::UserPromptSubmitted,
-                payload_json: serde_json::to_string(&UserPromptSubmittedPayload {
-                    prompt_text: prompt_text.clone(),
-                })?,
+                payload_json: serde_json::to_string(
+                    &PromptExecutionWorkflow::user_prompt_submitted_payload(prompt_text.clone()),
+                )?,
                 recorded_at: now,
             })
             .await?;

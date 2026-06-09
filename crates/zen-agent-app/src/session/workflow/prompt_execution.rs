@@ -1,4 +1,6 @@
-use zen_agent_domain::{GatewayIngressReceivedPayload, PromptGuardSourceKind};
+use zen_agent_domain::{
+    GatewayIngressReceivedPayload, PromptGuardSourceKind, UserPromptSubmittedPayload,
+};
 
 use crate::{
     app::core_types::{ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode},
@@ -54,5 +56,9 @@ impl PromptExecutionWorkflow {
             task_id,
             binding_state: input.binding_state.clone(),
         }
+    }
+
+    pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
+        UserPromptSubmittedPayload { prompt_text }
     }
 }
