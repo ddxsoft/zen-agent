@@ -251,6 +251,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "prompt execution workflow must own channel prompt evidence snapshot construction"
     );
     assert!(
+        workflow.contains("channel_prompt_evidence_recorded_payload"),
+        "prompt execution workflow must own channel prompt evidence recorded payload construction"
+    );
+    assert!(
         workflow.contains("gateway_ingress_received_payload"),
         "prompt execution workflow must own gateway ingress payload construction"
     );
@@ -270,6 +274,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("ChannelPromptEvidenceSnapshot {"),
         "submit flow must not construct channel evidence snapshots inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_recorded_payload"),
+        "submit flow must delegate channel evidence recorded payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("ChannelPromptEvidenceRecordedPayload {"),
+        "submit flow must not construct channel evidence recorded payloads inline"
     );
     assert!(
         submit_body.contains("PromptExecutionWorkflow::gateway_ingress_received_payload"),

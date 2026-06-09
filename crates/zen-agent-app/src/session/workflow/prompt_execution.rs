@@ -1,5 +1,6 @@
 use zen_agent_domain::{
-    GatewayIngressReceivedPayload, PromptGuardSourceKind, UserPromptSubmittedPayload,
+    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, PromptGuardSourceKind,
+    UserPromptSubmittedPayload,
 };
 
 use crate::{
@@ -41,6 +42,26 @@ impl PromptExecutionWorkflow {
             attachment_skipped_reason: input.attachment_skipped_reason.clone(),
             ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
             source_ingress_event_id: input.source_ingress_event_id.clone(),
+        }
+    }
+
+    pub(crate) fn channel_prompt_evidence_recorded_payload(
+        snapshot: &ChannelPromptEvidenceSnapshot,
+    ) -> ChannelPromptEvidenceRecordedPayload {
+        ChannelPromptEvidenceRecordedPayload {
+            task_id: snapshot.task_id.clone(),
+            adapter_id: snapshot.adapter_id.clone(),
+            channel_kind: snapshot.channel_kind.clone(),
+            risk_class: snapshot.risk_class.clone(),
+            external_message_id: snapshot.external_message_id.clone(),
+            external_thread_id: snapshot.external_thread_id.clone(),
+            external_user_id: snapshot.external_user_id.clone(),
+            identity_binding_id: snapshot.identity_binding_id.clone(),
+            thread_binding_id: snapshot.thread_binding_id.clone(),
+            binding_state: snapshot.binding_state.clone(),
+            attachment_skipped_reason: snapshot.attachment_skipped_reason.clone(),
+            ingress_diagnostic_id: snapshot.ingress_diagnostic_id.clone(),
+            source_ingress_event_id: snapshot.source_ingress_event_id.clone(),
         }
     }
 
