@@ -749,6 +749,24 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
 }
 
 #[test]
+fn tool_service_no_longer_depends_on_broad_task_runtime_contract() {
+    let tool_service = app_source("app/services/tool.rs");
+    assert!(
+        !tool_service.contains("TaskRuntime"),
+        "ToolService must not depend on the broad TaskRuntime contract"
+    );
+    assert!(
+        tool_service.contains("TaskCommands") && tool_service.contains("ApprovalCommands"),
+        "ToolService must depend on split task and approval command contracts"
+    );
+    assert!(
+        tool_service.contains("pub task_commands: Arc<dyn TaskCommands>")
+            && tool_service.contains("pub approvals: Arc<dyn ApprovalCommands>"),
+        "ToolServiceDeps must split task transition and approval command deps"
+    );
+}
+
+#[test]
 fn approval_response_resolution_is_owned_by_task_service() {
     let task_service = app_source("app/services/task.rs");
     assert!(
@@ -1066,7 +1084,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("session".to_owned(), 3),
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
-            ("tool".to_owned(), 14),
+            ("tool".to_owned(), 15),
             ("prompt_execution".to_owned(), 7),
             ("memory".to_owned(), 2),
             ("prompt_context".to_owned(), 4),

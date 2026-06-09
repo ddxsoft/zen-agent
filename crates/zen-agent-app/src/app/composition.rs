@@ -234,7 +234,8 @@ impl RuntimeServices {
             session_tool_budget_limit,
             model_supports_tools: handles.chat_model.supports_tools(),
             journal: session.clone(),
-            tasks: task.clone(),
+            task_commands: task.clone(),
+            approvals: task.clone(),
             side_effects: None,
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {

@@ -19,7 +19,9 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{RuntimeEventJournal, RuntimeSideEffects, TaskRuntime, ToolRuntime},
+        contracts::{
+            ApprovalCommands, RuntimeEventJournal, RuntimeSideEffects, TaskCommands, ToolRuntime,
+        },
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
@@ -57,7 +59,8 @@ pub(crate) struct ToolServiceDeps {
     pub session_tool_budget_limit: PersonalBudgetLimit,
     pub model_supports_tools: bool,
     pub journal: Arc<dyn RuntimeEventJournal>,
-    pub tasks: Arc<dyn TaskRuntime>,
+    pub task_commands: Arc<dyn TaskCommands>,
+    pub approvals: Arc<dyn ApprovalCommands>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 
@@ -89,10 +92,11 @@ impl ToolService {
             &self.deps.session_tool_budget_limit,
             &self.deps.model_supports_tools,
             &self.deps.journal,
-            &self.deps.tasks,
+            &self.deps.task_commands,
+            &self.deps.approvals,
             &self.deps.side_effects,
         );
-        14
+        15
     }
 
     pub(crate) async fn list_registered_tools(
@@ -280,11 +284,11 @@ impl ToolService {
 
         if matches!(
             policy_decision.outcome,
-            PolicyDecisionOutcome::RequireApproval
+                PolicyDecisionOutcome::RequireApproval
         ) {
             return match self
                 .deps
-                .tasks
+                .approvals
                 .request_policy_tool_approval(PolicyToolApprovalRequest {
                     session: session.clone(),
                     task: executing_task.clone(),
@@ -772,7 +776,7 @@ impl ToolService {
     ) -> Result<zen_agent_domain::TaskRecord> {
         Ok(self
             .deps
-            .tasks
+            .task_commands
             .transition(TaskTransitionInput {
                 task,
                 next,
