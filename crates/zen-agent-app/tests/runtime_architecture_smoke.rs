@@ -314,6 +314,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("task_state_changed_payload"),
         "prompt execution workflow must own task state changed payload construction"
     );
+    assert!(
+        workflow.contains("approval_required_payload"),
+        "prompt execution workflow must own approval required payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -506,6 +510,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !task_state_body.contains("TaskStateChangedPayload {"),
         "task state event helper must not construct task state payloads inline"
+    );
+    let approval_body = runtime
+        .split("async fn execute_approval_prompt")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn register_background_prompt").next())
+        .expect("approval prompt body");
+    assert!(
+        approval_body.contains("PromptExecutionWorkflow::approval_required_payload"),
+        "approval prompt must delegate approval required payload construction to workflow"
+    );
+    assert!(
+        !approval_body.contains("ApprovalRequiredPayload {"),
+        "approval prompt must not construct approval required payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

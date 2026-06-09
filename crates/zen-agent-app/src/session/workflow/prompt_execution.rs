@@ -1,7 +1,8 @@
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload,
-    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    ApprovalRequiredPayload, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
+    AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
+    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, TaskStateChangedPayload,
@@ -259,6 +260,28 @@ impl PromptExecutionWorkflow {
             from_state: from_state.into(),
             to_state: to_state.into(),
             reason: reason.into(),
+        }
+    }
+
+    pub(crate) fn approval_required_payload(
+        approval_request_id: String,
+        task_id: String,
+        requested_action: String,
+        reason: String,
+    ) -> ApprovalRequiredPayload {
+        ApprovalRequiredPayload {
+            approval_request_id,
+            task_id,
+            requested_action,
+            reason: reason.clone(),
+            command: None,
+            path: None,
+            workspace_root: None,
+            sandbox_profile_name: String::new(),
+            estimated_tool_units: 0,
+            risk_reason: reason,
+            pattern_key: String::new(),
+            operator_explanation: String::new(),
         }
     }
 }
