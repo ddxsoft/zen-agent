@@ -1,6 +1,7 @@
 use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, PromptGuardSourceKind,
-    SkillContextAttachedPayload, SkillContextSkippedPayload, UserPromptSubmittedPayload,
+    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskCreatedPayload,
+    UserPromptSubmittedPayload,
 };
 
 use crate::{
@@ -82,6 +83,10 @@ impl PromptExecutionWorkflow {
 
     pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
         UserPromptSubmittedPayload { prompt_text }
+    }
+
+    pub(crate) fn task_created_payload(input_text: String) -> TaskCreatedPayload {
+        TaskCreatedPayload { input_text }
     }
 
     pub(crate) fn skill_context_skipped_payload(

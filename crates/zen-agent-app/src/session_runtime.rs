@@ -43,11 +43,10 @@ use zen_agent_domain::{
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
     SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
     SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
-    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
-    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload,
-    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
-    ToolOutputContextProjectionRecord, ToolPolicyRequest, WatchTrigger, WatchTriggerId,
-    WatchTriggerKind, WatchTriggerState,
+    StewardshipGoalId, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
+    TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
+    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
+    ToolPolicyRequest, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -6260,9 +6259,9 @@ where
                     task_id: created_task.task_id.clone(),
                     sequence_no: 1,
                     event_kind: TaskEventKind::TaskCreated,
-                    payload_json: serde_json::to_string(&TaskCreatedPayload {
-                        input_text: prompt_text.clone(),
-                    })?,
+                    payload_json: serde_json::to_string(
+                        &PromptExecutionWorkflow::task_created_payload(prompt_text.clone()),
+                    )?,
                     recorded_at: now,
                 })
                 .await?,

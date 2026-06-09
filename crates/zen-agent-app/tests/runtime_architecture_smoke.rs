@@ -263,6 +263,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "prompt execution workflow must own user prompt submitted payload construction"
     );
     assert!(
+        workflow.contains("task_created_payload"),
+        "prompt execution workflow must own prompt task created payload construction"
+    );
+    assert!(
         workflow.contains("skill_context_skipped_payload"),
         "prompt execution workflow must own skill context skipped payload construction"
     );
@@ -306,6 +310,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("UserPromptSubmittedPayload {"),
         "submit flow must not construct user prompt submitted payloads inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::task_created_payload"),
+        "submit flow must delegate prompt task created payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("TaskCreatedPayload {"),
+        "submit flow must not construct prompt task created payloads inline"
     );
     assert!(
         submit_body.contains("PromptExecutionWorkflow::skill_context_skipped_payload"),
