@@ -234,7 +234,6 @@ impl RuntimeServices {
             session_tool_budget_limit,
             model_supports_tools: handles.chat_model.supports_tools(),
             journal: session.clone(),
-            task_commands: task.clone(),
             approvals: task.clone(),
             side_effects: None,
         }));
@@ -689,23 +688,32 @@ impl RuntimeArchitecture {
     pub(crate) async fn execute_tool_call(
         &self,
         input: crate::app::core_types::ExecuteToolCallInput,
-    ) -> anyhow::Result<crate::app::core_types::ToolCallExecutionOutcome> {
-        <crate::app::services::tool::ToolService as crate::app::contracts::ToolRuntime>::execute(
-            &*self.services.tool,
-            input,
-        )
-        .await
+    ) -> anyhow::Result<crate::app::core_types::RegisteredToolCallAppOutcome> {
+        self.services
+            .prompt_execution
+            .execute_tool_call(input)
+            .await
     }
 
     pub(crate) async fn execute_approved_tool_call(
         &self,
         input: crate::app::core_types::ApprovedToolContinuationInput,
     ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionOutcome> {
-        <crate::app::services::tool::ToolService as crate::app::contracts::ToolRuntime>::execute_approved(
-            &*self.services.tool,
-            input,
-        )
-        .await
+        self.services
+            .prompt_execution
+            .execute_approved_tool_call(input)
+            .await
+    }
+
+    pub(crate) async fn apply_recommended_tool_transition(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        outcome: &mut crate::app::core_types::RegisteredToolExecutionOutcome,
+    ) -> anyhow::Result<()> {
+        self.services
+            .prompt_execution
+            .apply_recommended_tool_transition(session_id, outcome)
+            .await
     }
 
     pub(crate) fn snapshot(&self) -> RuntimeArchitectureSnapshot {

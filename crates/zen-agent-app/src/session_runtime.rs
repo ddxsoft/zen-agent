@@ -7530,12 +7530,9 @@ where
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
             self.compact_executed_tool_outcome_for_replay(&session, executed)
                 .await?;
-            self.apply_recommended_tool_transition(
-                &session.session_id,
-                task_events,
-                executed,
-            )
-            .await?;
+            self.runtime_architecture
+                .apply_recommended_tool_transition(&session.session_id, executed)
+                .await?;
         }
         match &outcome {
             RegisteredToolCallAppOutcome::Executed(executed) => {
@@ -10364,10 +10361,6 @@ where
             .prepare_approved_tool_continuation(resolution.clone())
             .await?;
         let mut next_sequence_no = preparation.next_sequence_no;
-        let mut task_events = self
-            .task_event_store
-            .list_task_events(&preparation.task.task_id)
-            .await?;
         let Some(session) = self.session_store.get_session(&session_id).await? else {
             return Err(anyhow!("session not found"));
         };
@@ -10386,7 +10379,12 @@ where
             .await?;
         self.compact_executed_tool_outcome_for_replay(&session, &mut outcome)
             .await?;
-        self.apply_recommended_tool_transition(&session_id, &mut task_events, &mut outcome)
+        self.runtime_architecture
+            .apply_recommended_tool_transition(&session_id, &mut outcome)
+            .await?;
+        let mut task_events = self
+            .task_event_store
+            .list_task_events(&outcome.task.task_id)
             .await?;
         let task = if action.completion_mode == "model_turn_loop" {
             next_sequence_no = outcome.next_sequence_no;
@@ -10577,12 +10575,9 @@ where
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
             self.compact_executed_tool_outcome_for_replay(&session, executed)
                 .await?;
-            self.apply_recommended_tool_transition(
-                &session.session_id,
-                &mut task_events,
-                executed,
-            )
-            .await?;
+            self.runtime_architecture
+                .apply_recommended_tool_transition(&session.session_id, executed)
+                .await?;
         }
         match &outcome {
             RegisteredToolCallAppOutcome::Executed(executed) => {
@@ -10666,29 +10661,6 @@ where
             )
             .await?;
         outcome.tool_result_message.content = compacted_output_json;
-        Ok(())
-    }
-
-    async fn apply_recommended_tool_transition(
-        &self,
-        session_id: &SessionId,
-        task_events: &mut Vec<TaskEventRecord>,
-        outcome: &mut RegisteredToolExecutionOutcome,
-    ) -> Result<()> {
-        let Some(recommendation) = outcome.recommended_task_transition.take() else {
-            return Ok(());
-        };
-        let task = self
-            .transition_task_and_record_runtime_event(
-                session_id,
-                outcome.task.clone(),
-                recommendation.next,
-                &recommendation.reason,
-                task_events,
-                &mut outcome.next_sequence_no,
-            )
-            .await?;
-        outcome.task = task;
         Ok(())
     }
 

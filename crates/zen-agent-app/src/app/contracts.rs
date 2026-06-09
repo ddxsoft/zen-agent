@@ -9,7 +9,7 @@ use zen_agent_domain::{
 use super::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
     PolicyToolApprovalRequest, PromptContextSourceData, PromptContextSourceRequest,
-    PromptExecutionMode, RegisteredToolExecutionOutcome, RuntimeTaskTransitionOutcome,
+    PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
     TaskExecutionState, TaskTransitionInput, ToolCallExecutionOutcome,
 };
 use crate::task::workflow::visible_tools::VisibleToolResolution;
@@ -73,6 +73,29 @@ pub(crate) trait TaskCommands: Send + Sync {
         reason: String,
         next_sequence_no: i64,
     ) -> Result<RuntimeTaskTransitionOutcome>;
+
+    async fn mark_tool_requested(&self, task: TaskRecord) -> Result<TaskExecutionState>;
+
+    async fn mark_tool_requested_with_runtime_event(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome>;
+
+    async fn mark_tool_failed(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        reason: String,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome>;
+
+    async fn mark_task_failed(
+        &self,
+        task: TaskRecord,
+        reason: String,
+    ) -> Result<TaskExecutionState>;
 }
 
 #[async_trait]
@@ -85,8 +108,10 @@ pub(crate) trait ApprovalCommands: Send + Sync {
 
 #[async_trait]
 pub(crate) trait ModelTurnGateway: Send + Sync {
-    async fn load_prompt_context(&self, input: PromptContextSourceRequest)
-    -> Result<PromptContextSourceData>;
+    async fn load_prompt_context(
+        &self,
+        input: PromptContextSourceRequest,
+    ) -> Result<PromptContextSourceData>;
 }
 
 #[async_trait]
@@ -98,7 +123,7 @@ pub(crate) trait ToolRuntime: Send + Sync {
     async fn execute_approved(
         &self,
         input: ApprovedToolContinuationInput,
-    ) -> Result<RegisteredToolExecutionOutcome>;
+    ) -> Result<RegisteredToolExecutionResult>;
 }
 
 #[async_trait]

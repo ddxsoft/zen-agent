@@ -981,6 +981,57 @@ impl TaskCommands for TaskService {
             next_sequence_no,
         })
     }
+
+    async fn mark_tool_requested(&self, task: TaskRecord) -> Result<TaskExecutionState> {
+        self.apply_task_transition(
+            task,
+            TaskLifecycleState::WaitingTool,
+            "tool requested".to_owned(),
+        )
+        .await
+    }
+
+    async fn mark_tool_requested_with_runtime_event(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        self.apply_runtime_transition(
+            session_id,
+            task,
+            TaskLifecycleState::WaitingTool,
+            "tool requested".to_owned(),
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn mark_tool_failed(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        reason: String,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome> {
+        self.apply_runtime_transition(
+            session_id,
+            task,
+            TaskLifecycleState::Failed,
+            reason,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    async fn mark_task_failed(
+        &self,
+        task: TaskRecord,
+        reason: String,
+    ) -> Result<TaskExecutionState> {
+        self.apply_task_transition(task, TaskLifecycleState::Failed, reason)
+            .await
+    }
 }
 
 #[async_trait]

@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use zen_agent_domain::{
     MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
-    ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionRecord, SkillContextBlock,
-    TaskLifecycleState, TaskRecord,
+    ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionId, SessionRecord,
+    SkillContextBlock, TaskLifecycleState, TaskRecord,
 };
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
@@ -46,18 +46,80 @@ pub(crate) struct TaskTransitionRecommendation {
     pub reason: String,
 }
 
+impl TaskTransitionRecommendation {
+    pub(crate) fn tool_execution_finished() -> Self {
+        Self {
+            next: TaskLifecycleState::Executing,
+            reason: "tool execution finished".to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct RegisteredToolExecutionOutcome {
     pub task: TaskRecord,
     pub tool_result_message: ModelMessage,
     pub next_sequence_no: i64,
+    pub pending_task_transitions: Vec<ToolTaskTransitionIntent>,
     pub recommended_task_transition: Option<TaskTransitionRecommendation>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum RegisteredToolExecutionResult {
+    Executed(RegisteredToolExecutionOutcome),
+    Failed(ToolCallFailureOutcome),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum RegisteredToolCallAppOutcome {
     Executed(RegisteredToolExecutionOutcome),
     WaitingApproval(ApprovalRequestSnapshot),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ToolCallFailureOutcome {
+    pub message: String,
+    pub pending_task_transitions: Vec<ToolTaskTransitionIntent>,
+}
+
+impl ToolCallFailureOutcome {
+    pub(crate) fn new(
+        message: impl Into<String>,
+        pending_task_transitions: Vec<ToolTaskTransitionIntent>,
+    ) -> Self {
+        Self {
+            message: message.into(),
+            pending_task_transitions,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ToolCallExecutionOutcome {
+    Completed(RegisteredToolCallAppOutcome),
+    Failed(ToolCallFailureOutcome),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ToolTaskTransitionIntent {
+    MarkToolRequested {
+        session_id: SessionId,
+        task: TaskRecord,
+        next_sequence_no: i64,
+    },
+    MarkToolRequestedWithoutRuntimeEvent {
+        task: TaskRecord,
+    },
+    MarkToolFailed {
+        session_id: SessionId,
+        task: TaskRecord,
+        reason: String,
+        next_sequence_no: i64,
+    },
+    MarkTaskFailed {
+        task: TaskRecord,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -127,8 +189,6 @@ pub(crate) struct ApprovedToolContinuationInput {
     pub estimated_tool_units: u32,
     pub sequence_start: i64,
 }
-
-pub(crate) type ToolCallExecutionOutcome = RegisteredToolCallAppOutcome;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyToolApprovalRequest {

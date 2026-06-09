@@ -735,15 +735,15 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
         "core tool runtime DTOs must define a task transition recommendation shape"
     );
     assert!(
-        core_types.contains(
-            "pub recommended_task_transition: Option<TaskTransitionRecommendation>"
-        ),
+        core_types
+            .contains("pub recommended_task_transition: Option<TaskTransitionRecommendation>"),
         "registered tool execution outcome must expose a recommended task transition"
     );
 
     let tool_service = app_source("app/services/tool.rs");
     assert!(
-        tool_service.contains("recommended_task_transition: Some(TaskTransitionRecommendation"),
+        tool_service.contains("recommended_task_transition: Some(")
+            && tool_service.contains("TaskTransitionRecommendation::tool_execution_finished()"),
         "ToolService must populate transition recommendations in executed outcomes"
     );
     assert!(
@@ -755,6 +755,91 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
 }
 
 #[test]
+fn prompt_execution_engine_owns_recommended_tool_transition_application() {
+    let engine = app_source("app/services/prompt_execution.rs");
+    assert!(
+        engine.contains("apply_recommended_tool_transition"),
+        "PromptExecutionEngine must own recommended tool transition application"
+    );
+    assert!(
+        engine.contains("recommended_task_transition.take()"),
+        "PromptExecutionEngine must consume transition recommendations exactly once"
+    );
+    assert!(
+        engine.contains("apply_runtime_transition"),
+        "PromptExecutionEngine must apply recommended transitions through TaskCommands"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("async fn apply_recommended_tool_transition"),
+        "compatibility session runtime must not keep local recommended transition application"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains(".prompt_execution")
+            && composition.contains(".apply_recommended_tool_transition(session_id, outcome)"),
+        "RuntimeArchitecture must route recommended transition application through PromptExecutionEngine"
+    );
+}
+
+#[test]
+fn runtime_architecture_routes_tool_execution_through_prompt_execution_engine() {
+    let engine = app_source("app/services/prompt_execution.rs");
+    assert!(
+        engine.contains("execute_tool_call")
+            && engine.contains("execute_approved_tool_call")
+            && engine.contains(".tools.execute(")
+            && engine.contains(".tools.execute_approved("),
+        "PromptExecutionEngine must expose tool execution entrypoints over ToolRuntime"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains(".prompt_execution")
+            && composition.contains(".execute_tool_call(input)")
+            && composition.contains(".prompt_execution")
+            && composition.contains(".execute_approved_tool_call(input)"),
+        "RuntimeArchitecture tool execution methods must route through PromptExecutionEngine"
+    );
+    assert!(
+        !composition.contains("ToolService as crate::app::contracts::ToolRuntime>::execute")
+            && !composition
+                .contains("ToolService as crate::app::contracts::ToolRuntime>::execute_approved"),
+        "RuntimeArchitecture must not bypass PromptExecutionEngine for tool execution"
+    );
+}
+
+#[test]
+fn tool_runtime_failures_use_typed_outcomes_not_transition_errors() {
+    let core_types = app_source("app/core_types.rs");
+    assert!(
+        !core_types.contains("ToolRuntimeTransitionError"),
+        "tool runtime failures must not use an error downcast bridge"
+    );
+    assert!(
+        core_types.contains("ToolCallExecutionOutcome")
+            && core_types.contains("Failed(ToolCallFailureOutcome)"),
+        "ToolCallExecutionOutcome must expose typed failure outcomes"
+    );
+
+    let engine = app_source("app/services/prompt_execution.rs");
+    assert!(
+        !engine.contains("downcast_ref::<ToolRuntimeTransitionError>")
+            && !engine.contains("apply_tool_runtime_error"),
+        "PromptExecutionEngine must not recover transition intents from error downcasts"
+    );
+
+    let tool_service = app_source("app/services/tool.rs");
+    assert!(
+        !tool_service.contains("runtime_transition_error")
+            && !tool_service.contains("ToolRuntimeTransitionError"),
+        "ToolService must return typed failure outcomes instead of transition errors"
+    );
+}
+
+#[test]
 fn tool_service_no_longer_depends_on_broad_task_runtime_contract() {
     let tool_service = app_source("app/services/tool.rs");
     assert!(
@@ -762,19 +847,32 @@ fn tool_service_no_longer_depends_on_broad_task_runtime_contract() {
         "ToolService must not depend on the broad TaskRuntime contract"
     );
     assert!(
-        tool_service.contains("TaskCommands") && tool_service.contains("ApprovalCommands"),
-        "ToolService must depend on split task and approval command contracts"
+        !tool_service.contains("TaskCommands") && tool_service.contains("ApprovalCommands"),
+        "ToolService must not depend on task command contracts; task transitions are engine-owned"
     );
     assert!(
-        tool_service.contains("pub task_commands: Arc<dyn TaskCommands>")
+        !tool_service.contains("pub task_commands: Arc<dyn TaskCommands>")
             && tool_service.contains("pub approvals: Arc<dyn ApprovalCommands>"),
-        "ToolServiceDeps must split task transition and approval command deps"
+        "ToolServiceDeps must keep approval commands but not task transition commands"
     );
     assert!(
         !tool_service.contains("TaskTransitionInput")
             && !tool_service.contains("TaskStateChangedPayload")
             && !tool_service.contains(".transition("),
         "ToolService must not directly construct task transition inputs or call transition itself"
+    );
+    assert!(
+        !tool_service.contains("async fn transition_task(")
+            && !tool_service.contains("async fn transition_task_and_record_runtime_event(")
+            && !tool_service.contains("transition_task(")
+            && !tool_service.contains("transition_task_and_record_runtime_event("),
+        "ToolService must not keep local task transition orchestration helpers"
+    );
+    assert!(
+        !tool_service.contains("TaskLifecycleState::WaitingTool")
+            && !tool_service.contains("TaskLifecycleState::Failed")
+            && !tool_service.contains("TaskLifecycleState::Executing"),
+        "ToolService must not decide task lifecycle transitions; the engine/runtime boundary must own them"
     );
 }
 
@@ -1096,7 +1194,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("session".to_owned(), 3),
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
-            ("tool".to_owned(), 15),
+            ("tool".to_owned(), 14),
             ("prompt_execution".to_owned(), 7),
             ("memory".to_owned(), 2),
             ("prompt_context".to_owned(), 4),

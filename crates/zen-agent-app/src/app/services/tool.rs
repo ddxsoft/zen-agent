@@ -1,15 +1,15 @@
 use std::{path::PathBuf, sync::Arc};
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use uuid::Uuid;
 use zen_agent_domain::{
     BudgetChargeId, BudgetChargeRecord, BudgetChargedPayload, ModelMessage, PersonalBudgetLimit,
     PolicyDecisionOutcome, PolicyDecisionRecordedPayload, RuntimeEventKind,
-    SandboxProfileSelectedPayload, TaskId, TaskLifecycleState, ToolCallCompletedPayload,
-    ToolCallId, ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload,
-    ToolCallStartedPayload, ToolRuntimeContractKind, ToolRuntimeOutcome,
+    SandboxProfileSelectedPayload, TaskId, ToolCallCompletedPayload, ToolCallId,
+    ToolCallLifecycleState, ToolCallRecord, ToolCallRequestedPayload, ToolCallStartedPayload,
+    ToolRuntimeContractKind, ToolRuntimeOutcome,
 };
 use zen_agent_ports::{
     BudgetLedgerPort, BudgetUsageQuery, PolicyEvaluatorPort, SandboxProfileCatalogPort,
@@ -19,14 +19,13 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{
-            ApprovalCommands, RuntimeEventJournal, RuntimeSideEffects, TaskCommands, ToolRuntime,
-        },
+        contracts::{ApprovalCommands, RuntimeEventJournal, RuntimeSideEffects, ToolRuntime},
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, TaskTransitionRecommendation,
-            ToolCallExecutionOutcome,
+            RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
+            TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolCallFailureOutcome,
+            ToolTaskTransitionIntent,
         },
     },
     task::{
@@ -59,7 +58,6 @@ pub(crate) struct ToolServiceDeps {
     pub session_tool_budget_limit: PersonalBudgetLimit,
     pub model_supports_tools: bool,
     pub journal: Arc<dyn RuntimeEventJournal>,
-    pub task_commands: Arc<dyn TaskCommands>,
     pub approvals: Arc<dyn ApprovalCommands>,
     pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
@@ -92,11 +90,10 @@ impl ToolService {
             &self.deps.session_tool_budget_limit,
             &self.deps.model_supports_tools,
             &self.deps.journal,
-            &self.deps.task_commands,
             &self.deps.approvals,
             &self.deps.side_effects,
         );
-        15
+        14
     }
 
     pub(crate) async fn list_registered_tools(
@@ -158,16 +155,18 @@ impl ToolService {
     async fn execute_model_requested_tool_call(
         &self,
         input: ExecuteToolCallInput,
-    ) -> Result<RegisteredToolCallAppOutcome> {
+    ) -> Result<ToolCallExecutionOutcome> {
         if input.tool_call.tool_name.trim().is_empty() {
-            self.persist_invalid_model_tool_call(
-                input,
+            let transitions = self
+                .persist_invalid_model_tool_call(
+                    input,
+                    "model requested invalid tool call: missing tool name",
+                )
+                .await?;
+            return Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
                 "model requested invalid tool call: missing tool name",
-            )
-            .await?;
-            return Err(anyhow!(
-                "model requested invalid tool call: missing tool name"
-            ));
+                transitions,
+            )));
         }
 
         self.execute_registered_tool_request(
@@ -191,7 +190,7 @@ impl ToolService {
         tool_prompt: ParsedToolPrompt,
         sequence_start: i64,
         completion_mode: String,
-    ) -> Result<RegisteredToolCallAppOutcome> {
+    ) -> Result<ToolCallExecutionOutcome> {
         let registered_tool = self
             .deps
             .registry
@@ -249,42 +248,42 @@ impl ToolService {
                 policy_decision.reason.clone(),
             )
             .await?;
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy rejected tool",
-                    &mut next_sequence_no,
-                )
-                .await;
+            let transition = self.mark_tool_failed(
+                &session.session_id,
+                executing_task,
+                "policy rejected tool".to_owned(),
+                &mut next_sequence_no,
+            );
             return if tool_prompt.requested_tool_name == "echo" {
-                Err(anyhow!(policy_decision.reason))
+                Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                    policy_decision.reason,
+                    vec![transition],
+                )))
             } else {
-                Err(anyhow!(
-                    "policy rejected tool: {}",
-                    tool_prompt.requested_tool_name
-                ))
+                Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                    format!("policy rejected tool: {}", tool_prompt.requested_tool_name),
+                    vec![transition],
+                )))
             };
         }
 
         let Some(_tool_spec) = registered_tool else {
-            let _ = self
-                .transition_task(
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy allowed missing tool registration",
-                )
-                .await;
-            return Err(anyhow!(
-                "registered policy allowed unsupported tool: {}",
-                tool_prompt.requested_tool_name
-            ));
+            let transition = self.mark_task_failed(
+                executing_task,
+                "policy allowed missing tool registration".to_owned(),
+            );
+            return Ok(ToolCallExecutionOutcome::Failed(self.tool_failure_outcome(
+                format!(
+                    "registered policy allowed unsupported tool: {}",
+                    tool_prompt.requested_tool_name
+                ),
+                vec![transition],
+            )));
         };
 
         if matches!(
             policy_decision.outcome,
-                PolicyDecisionOutcome::RequireApproval
+            PolicyDecisionOutcome::RequireApproval
         ) {
             return match self
                 .deps
@@ -317,10 +316,12 @@ impl ToolService {
                             next_sequence_no,
                         )
                         .await?;
-                    Ok(RegisteredToolCallAppOutcome::Executed(outcome))
+                    Ok(self.tool_execution_result_to_call_outcome(outcome))
                 }
                 PolicyToolApprovalOutcome::WaitingApproval(approval) => {
-                    Ok(RegisteredToolCallAppOutcome::WaitingApproval(approval))
+                    Ok(ToolCallExecutionOutcome::Completed(
+                        RegisteredToolCallAppOutcome::WaitingApproval(approval),
+                    ))
                 }
             };
         }
@@ -334,7 +335,7 @@ impl ToolService {
                 next_sequence_no,
             )
             .await?;
-        Ok(RegisteredToolCallAppOutcome::Executed(outcome))
+        Ok(self.tool_execution_result_to_call_outcome(outcome))
     }
 
     async fn execute_allowed_tool_request(
@@ -344,8 +345,9 @@ impl ToolService {
         tool_prompt: ParsedToolPrompt,
         policy_decision: zen_agent_domain::PolicyDecision,
         sequence_start: i64,
-    ) -> Result<RegisteredToolExecutionOutcome> {
+    ) -> Result<RegisteredToolExecutionResult> {
         let mut next_sequence_no = sequence_start;
+        let mut pending_task_transitions = Vec::new();
         let consumed_before = self
             .deps
             .budget
@@ -357,16 +359,15 @@ impl ToolService {
             .session_tool_budget_limit
             .allows(consumed_before, policy_decision.estimated_tool_units)
         {
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "tool budget exceeded",
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow!("budget exceeded for session"));
+            let transition = self.mark_tool_failed(
+                &session.session_id,
+                executing_task,
+                "tool budget exceeded".to_owned(),
+                &mut next_sequence_no,
+            );
+            return Ok(RegisteredToolExecutionResult::Failed(
+                self.tool_failure_outcome("budget exceeded for session", vec![transition]),
+            ));
         }
 
         let Some(tool_spec) = self
@@ -375,18 +376,20 @@ impl ToolService {
             .get_tool(&tool_prompt.requested_tool_name)
             .await?
         else {
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    executing_task,
-                    TaskLifecycleState::Failed,
-                    "policy allowed missing tool registration",
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow!(
-                "registered policy allowed unsupported tool: {}",
-                tool_prompt.requested_tool_name
+            let transition = self.mark_tool_failed(
+                &session.session_id,
+                executing_task,
+                "policy allowed missing tool registration".to_owned(),
+                &mut next_sequence_no,
+            );
+            return Ok(RegisteredToolExecutionResult::Failed(
+                self.tool_failure_outcome(
+                    format!(
+                        "registered policy allowed unsupported tool: {}",
+                        tool_prompt.requested_tool_name
+                    ),
+                    vec![transition],
+                ),
             ));
         };
         let tool_metadata = tool_metadata_for_event(Some(&tool_spec));
@@ -431,15 +434,12 @@ impl ToolService {
                 updated_at: now,
             })
             .await?;
-        let waiting_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                executing_task,
-                TaskLifecycleState::WaitingTool,
-                "tool requested",
-                &mut next_sequence_no,
-            )
-            .await?;
+        let waiting_task = executing_task.clone();
+        pending_task_transitions.push(self.mark_tool_requested(
+            &session.session_id,
+            executing_task,
+            &mut next_sequence_no,
+        ));
         if let Some(side_effects) = &self.deps.side_effects {
             side_effects.on_post_tool_use().await;
         }
@@ -501,16 +501,16 @@ impl ToolService {
                     &mut next_sequence_no,
                 )
                 .await?;
-                let _ = self
-                    .transition_task_and_record_runtime_event(
-                        &session.session_id,
-                        waiting_task,
-                        TaskLifecycleState::Failed,
-                        "tool execution failed",
-                        &mut next_sequence_no,
-                    )
-                    .await;
-                return Err(error);
+                let mut transitions = pending_task_transitions;
+                transitions.push(self.mark_tool_failed(
+                    &session.session_id,
+                    waiting_task,
+                    "tool execution failed".to_owned(),
+                    &mut next_sequence_no,
+                ));
+                return Ok(RegisteredToolExecutionResult::Failed(
+                    self.tool_failure_outcome(error.to_string(), transitions),
+                ));
             }
         };
 
@@ -528,16 +528,15 @@ impl ToolService {
                 &mut next_sequence_no,
             )
             .await?;
-            let _ = self
-                .transition_task_and_record_runtime_event(
-                    &session.session_id,
-                    waiting_task,
-                    TaskLifecycleState::Failed,
-                    "tool execution failed",
-                    &mut next_sequence_no,
-                )
-                .await;
-            return Err(anyhow!(error_message));
+            pending_task_transitions.push(self.mark_tool_failed(
+                &session.session_id,
+                waiting_task,
+                "tool execution failed".to_owned(),
+                &mut next_sequence_no,
+            ));
+            return Ok(RegisteredToolExecutionResult::Failed(
+                self.tool_failure_outcome(error_message, pending_task_transitions),
+            ));
         }
 
         tool_call.lifecycle_state = ToolCallLifecycleState::Succeeded;
@@ -591,28 +590,31 @@ impl ToolService {
             )
             .await?;
 
-        Ok(RegisteredToolExecutionOutcome {
-            task: waiting_task,
-            tool_result_message: ModelMessage::tool(
-                tool_prompt
-                    .provider_tool_call_id
-                    .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
-                Some(tool_call.tool_name.clone()),
-                execution.output_json,
-            ),
-            next_sequence_no,
-            recommended_task_transition: Some(TaskTransitionRecommendation {
-                next: TaskLifecycleState::Executing,
-                reason: "tool execution finished".to_owned(),
-            }),
-        })
+        Ok(RegisteredToolExecutionResult::Executed(
+            RegisteredToolExecutionOutcome {
+                task: waiting_task,
+                tool_result_message: ModelMessage::tool(
+                    tool_prompt
+                        .provider_tool_call_id
+                        .unwrap_or_else(|| tool_call.tool_call_id.0.to_string()),
+                    Some(tool_call.tool_name.clone()),
+                    execution.output_json,
+                ),
+                next_sequence_no,
+                pending_task_transitions,
+                recommended_task_transition: Some(
+                    TaskTransitionRecommendation::tool_execution_finished(),
+                ),
+            },
+        ))
     }
 
     async fn persist_invalid_model_tool_call(
         &self,
         input: ExecuteToolCallInput,
         error_message: &str,
-    ) -> Result<()> {
+    ) -> Result<Vec<ToolTaskTransitionIntent>> {
+        let mut pending_task_transitions = Vec::new();
         let now = OffsetDateTime::now_utc();
         let mut stored_tool_call = self
             .deps
@@ -629,13 +631,8 @@ impl ToolService {
                 updated_at: now,
             })
             .await?;
-        let waiting_task = self
-            .transition_task(
-                input.task,
-                TaskLifecycleState::WaitingTool,
-                "tool requested",
-            )
-            .await?;
+        let waiting_task = input.task.clone();
+        pending_task_transitions.push(self.mark_tool_requested_without_runtime_event(input.task));
         let mut next_sequence_no = input.sequence_start;
         self.deps
             .journal
@@ -675,16 +672,13 @@ impl ToolService {
                 })?,
             )
             .await?;
-        let _ = self
-            .transition_task_and_record_runtime_event(
-                &input.session.session_id,
-                waiting_task,
-                TaskLifecycleState::Failed,
-                error_message,
-                &mut next_sequence_no,
-            )
-            .await;
-        Ok(())
+        pending_task_transitions.push(self.mark_tool_failed(
+            &input.session.session_id,
+            waiting_task,
+            error_message.to_owned(),
+            &mut next_sequence_no,
+        ));
+        Ok(pending_task_transitions)
     }
 
     async fn append_non_executed_tool_outcome(
@@ -759,41 +753,73 @@ impl ToolService {
         Ok(())
     }
 
-    async fn transition_task(
+    fn mark_task_failed(
         &self,
         task: zen_agent_domain::TaskRecord,
-        next: TaskLifecycleState,
-        reason: &str,
-    ) -> Result<zen_agent_domain::TaskRecord> {
-        Ok(self
-            .deps
-            .task_commands
-            .apply_task_transition(task, next, reason.to_owned())
-            .await?
-            .task)
+        reason: String,
+    ) -> ToolTaskTransitionIntent {
+        ToolTaskTransitionIntent::MarkTaskFailed { task, reason }
     }
 
-    async fn transition_task_and_record_runtime_event(
+    fn mark_tool_requested_without_runtime_event(
+        &self,
+        task: zen_agent_domain::TaskRecord,
+    ) -> ToolTaskTransitionIntent {
+        ToolTaskTransitionIntent::MarkToolRequestedWithoutRuntimeEvent { task }
+    }
+
+    fn mark_tool_requested(
         &self,
         session_id: &zen_agent_domain::SessionId,
         task: zen_agent_domain::TaskRecord,
-        next: TaskLifecycleState,
-        reason: &str,
         next_sequence_no: &mut i64,
-    ) -> Result<zen_agent_domain::TaskRecord> {
-        let outcome = self
-            .deps
-            .task_commands
-            .apply_runtime_transition(
-                session_id,
-                task,
-                next,
-                reason.to_owned(),
-                *next_sequence_no,
-            )
-            .await?;
-        *next_sequence_no = outcome.next_sequence_no;
-        Ok(outcome.task)
+    ) -> ToolTaskTransitionIntent {
+        let reserved_sequence_no = *next_sequence_no;
+        *next_sequence_no += 1;
+        ToolTaskTransitionIntent::MarkToolRequested {
+            session_id: session_id.clone(),
+            task,
+            next_sequence_no: reserved_sequence_no,
+        }
+    }
+
+    fn mark_tool_failed(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: zen_agent_domain::TaskRecord,
+        reason: String,
+        next_sequence_no: &mut i64,
+    ) -> ToolTaskTransitionIntent {
+        let reserved_sequence_no = *next_sequence_no;
+        *next_sequence_no += 1;
+        ToolTaskTransitionIntent::MarkToolFailed {
+            session_id: session_id.clone(),
+            task,
+            reason,
+            next_sequence_no: reserved_sequence_no,
+        }
+    }
+
+    fn tool_failure_outcome(
+        &self,
+        message: impl Into<String>,
+        transitions: Vec<ToolTaskTransitionIntent>,
+    ) -> ToolCallFailureOutcome {
+        ToolCallFailureOutcome::new(message, transitions)
+    }
+
+    fn tool_execution_result_to_call_outcome(
+        &self,
+        result: RegisteredToolExecutionResult,
+    ) -> ToolCallExecutionOutcome {
+        match result {
+            RegisteredToolExecutionResult::Executed(outcome) => {
+                ToolCallExecutionOutcome::Completed(RegisteredToolCallAppOutcome::Executed(outcome))
+            }
+            RegisteredToolExecutionResult::Failed(failure) => {
+                ToolCallExecutionOutcome::Failed(failure)
+            }
+        }
     }
 }
 
@@ -810,7 +836,7 @@ impl ToolRuntime for ToolService {
     async fn execute_approved(
         &self,
         input: ApprovedToolContinuationInput,
-    ) -> Result<RegisteredToolExecutionOutcome> {
+    ) -> Result<RegisteredToolExecutionResult> {
         let policy_decision = zen_agent_domain::PolicyDecision {
             tool_name: input.tool_name.clone(),
             outcome: PolicyDecisionOutcome::Allow,
