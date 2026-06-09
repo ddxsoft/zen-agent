@@ -247,6 +247,23 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "compatibility runtime must delegate prompt execution behavior to workflow module"
     );
     assert!(
+        workflow.contains("channel_prompt_evidence_snapshot"),
+        "prompt execution workflow must own channel prompt evidence snapshot construction"
+    );
+    let submit_body = runtime
+        .split("async fn submit_prompt_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
+        .expect("submit prompt body");
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_snapshot"),
+        "submit flow must delegate channel evidence snapshot construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("ChannelPromptEvidenceSnapshot {"),
+        "submit flow must not construct channel evidence snapshots inline"
+    );
+    assert!(
         !runtime.contains("legacy_submit_prompt")
             && !runtime.contains("legacy_execute_model_turn_loop"),
         "Task 9 must not create permanent legacy prompt execution paths"

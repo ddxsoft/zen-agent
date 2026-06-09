@@ -1,6 +1,9 @@
 use zen_agent_domain::PromptGuardSourceKind;
 
-use crate::app::core_types::PromptExecutionMode;
+use crate::{
+    app::core_types::{ChannelPromptEvidenceInput, PromptExecutionMode},
+    channel::snapshot::ChannelPromptEvidenceSnapshot,
+};
 
 pub(crate) struct PromptExecutionWorkflow;
 
@@ -15,6 +18,27 @@ impl PromptExecutionWorkflow {
             PromptGuardSourceKind::ScheduledAutomationPrompt
         } else {
             PromptGuardSourceKind::UserPrompt
+        }
+    }
+
+    pub(crate) fn channel_prompt_evidence_snapshot(
+        task_id: String,
+        input: &ChannelPromptEvidenceInput,
+    ) -> ChannelPromptEvidenceSnapshot {
+        ChannelPromptEvidenceSnapshot {
+            task_id,
+            adapter_id: input.adapter_id.clone(),
+            channel_kind: input.channel_kind.clone(),
+            risk_class: input.risk_class.clone(),
+            external_message_id: input.external_message_id.clone(),
+            external_thread_id: input.external_thread_id.clone(),
+            external_user_id: input.external_user_id.clone(),
+            identity_binding_id: input.identity_binding_id.clone(),
+            thread_binding_id: input.thread_binding_id.clone(),
+            binding_state: input.binding_state.clone(),
+            attachment_skipped_reason: input.attachment_skipped_reason.clone(),
+            ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
+            source_ingress_event_id: input.source_ingress_event_id.clone(),
         }
     }
 }

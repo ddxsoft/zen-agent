@@ -6298,24 +6298,12 @@ where
             next_sequence_no += 1;
         }
 
-        let channel_evidence_snapshot =
-            channel_evidence
-                .as_ref()
-                .map(|input| ChannelPromptEvidenceSnapshot {
-                    task_id: planned_task.task_id.0.to_string(),
-                    adapter_id: input.adapter_id.clone(),
-                    channel_kind: input.channel_kind.clone(),
-                    risk_class: input.risk_class.clone(),
-                    external_message_id: input.external_message_id.clone(),
-                    external_thread_id: input.external_thread_id.clone(),
-                    external_user_id: input.external_user_id.clone(),
-                    identity_binding_id: input.identity_binding_id.clone(),
-                    thread_binding_id: input.thread_binding_id.clone(),
-                    binding_state: input.binding_state.clone(),
-                    attachment_skipped_reason: input.attachment_skipped_reason.clone(),
-                    ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
-                    source_ingress_event_id: input.source_ingress_event_id.clone(),
-                });
+        let channel_evidence_snapshot = channel_evidence.as_ref().map(|input| {
+            PromptExecutionWorkflow::channel_prompt_evidence_snapshot(
+                planned_task.task_id.0.to_string(),
+                input,
+            )
+        });
         if let Some(channel_evidence) = channel_evidence_snapshot.as_ref() {
             self.runtime_event_store
                 .append_event(RuntimeEventRecord {
