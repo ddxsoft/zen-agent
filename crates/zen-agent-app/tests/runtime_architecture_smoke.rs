@@ -290,6 +290,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("model_call_completed_payload"),
         "prompt execution workflow must own model call completed payload construction"
     );
+    assert!(
+        workflow.contains("assistant_delta_payload"),
+        "prompt execution workflow must own assistant delta payload construction"
+    );
+    assert!(
+        workflow.contains("assistant_thinking_delta_payload"),
+        "prompt execution workflow must own assistant thinking delta payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -405,6 +413,35 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !assistant_persist_body.contains("ModelCallCompletedPayload {"),
         "assistant turn persistence must not construct model call completed payloads inline"
+    );
+    let chat_request_body = runtime
+        .split("async fn execute_chat_model_request")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn record_provider_usage_and_cost").next())
+        .expect("chat model request body");
+    assert!(
+        chat_request_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
+        "chat model request must delegate assistant delta payload construction to workflow"
+    );
+    assert!(
+        !chat_request_body.contains("AssistantDeltaPayload {"),
+        "chat model request must not construct assistant delta payloads inline"
+    );
+    assert!(
+        chat_request_body.contains("PromptExecutionWorkflow::assistant_thinking_delta_payload"),
+        "chat model request must delegate assistant thinking delta payload construction to workflow"
+    );
+    assert!(
+        !chat_request_body.contains("AssistantThinkingDeltaPayload {"),
+        "chat model request must not construct assistant thinking delta payloads inline"
+    );
+    assert!(
+        assistant_persist_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
+        "assistant turn persistence must delegate assistant delta payload construction to workflow"
+    );
+    assert!(
+        !assistant_persist_body.contains("AssistantDeltaPayload {"),
+        "assistant turn persistence must not construct assistant delta payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

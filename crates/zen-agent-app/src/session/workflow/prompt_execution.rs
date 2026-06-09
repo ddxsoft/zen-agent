@@ -1,6 +1,7 @@
 use zen_agent_domain::{
-    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
-    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    AssistantDeltaPayload, AssistantThinkingDeltaPayload, ChannelPromptEvidenceRecordedPayload,
+    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
+    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
 };
@@ -172,6 +173,32 @@ impl PromptExecutionWorkflow {
             task_id,
             outcome: outcome.into(),
             output_text_len,
+        }
+    }
+
+    pub(crate) fn assistant_delta_payload(
+        task_id: String,
+        delta_text: String,
+        delta_index: u32,
+        is_final_delta: bool,
+    ) -> AssistantDeltaPayload {
+        AssistantDeltaPayload {
+            task_id,
+            delta_text,
+            delta_index,
+            is_final_delta,
+        }
+    }
+
+    pub(crate) fn assistant_thinking_delta_payload(
+        task_id: String,
+        delta_text: String,
+        delta_index: u32,
+    ) -> AssistantThinkingDeltaPayload {
+        AssistantThinkingDeltaPayload {
+            task_id,
+            delta_text,
+            delta_index,
         }
     }
 }

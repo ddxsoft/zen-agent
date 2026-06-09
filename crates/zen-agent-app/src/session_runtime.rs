@@ -10,27 +10,27 @@ use zen_agent_adapters::{
 use zen_agent_core::ContextCompressionPolicy;
 use zen_agent_domain::{
     ApprovalRequestId, ApprovalRequestRecord, ApprovalRequestState, ApprovalRequiredPayload,
-    ApprovalSafetyContext, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
-    AssistantTurnCompletedPayload, AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind,
-    AutonomyDecision, AutonomyDecisionKind, AutonomyLevel, BackgroundJobId,
-    BackgroundJobLifecycleState, BackgroundJobRecord, Channel, ChannelBindingDecision,
-    ChannelBindingDecisionId, ChannelCapability, ChannelId, ChannelIdentityBinding,
-    ChannelIdentityBindingId, ChannelIdentityBindingState, ChannelIngressDiagnostic,
-    ChannelIngressDiagnosticId, ChannelKind, ChannelRiskClass, ChannelState, ChannelThreadBinding,
-    ChannelThreadBindingId, ChannelThreadBindingState, ChatCompletionOutcome,
-    ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent, CompressionLayer,
-    ContextSignalEmittedPayload, CredentialScope, DelegationScope, DelegationScopeId,
-    DeliveryAttempt, DraftFollowUpResumeApprovalEscalatedPayload,
-    DraftFollowUpResumeBlockedPayload, DraftFollowUpResumeCreatedPayload, EgressEvent,
-    ExperienceRecord, ExperienceRecordId, ExternalSourceId, ExternalSourceKind,
-    FeishuChannelConfig, FeishuChannelReasonCode, FollowUpTask, FollowUpTaskId, FollowUpTaskState,
-    GoalMemoryLink, GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent,
-    LearningIntent, LearningIntentId, LearningIntentKind, LearningIntentReviewState,
-    LearningIntentRiskLabel, LearningIntentRouteResult, LearningIntentRouteTarget,
-    LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk,
-    MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
-    MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
-    MemoryRuntimeState, ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
+    ApprovalSafetyContext, AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload,
+    AutonomyActionKind, AutonomyAuditEvent, AutonomyAuditEventKind, AutonomyDecision,
+    AutonomyDecisionKind, AutonomyLevel, BackgroundJobId, BackgroundJobLifecycleState,
+    BackgroundJobRecord, Channel, ChannelBindingDecision, ChannelBindingDecisionId,
+    ChannelCapability, ChannelId, ChannelIdentityBinding, ChannelIdentityBindingId,
+    ChannelIdentityBindingState, ChannelIngressDiagnostic, ChannelIngressDiagnosticId, ChannelKind,
+    ChannelRiskClass, ChannelState, ChannelThreadBinding, ChannelThreadBindingId,
+    ChannelThreadBindingState, ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult,
+    ChatModelStreamEvent, CompressionLayer, ContextSignalEmittedPayload, CredentialScope,
+    DelegationScope, DelegationScopeId, DeliveryAttempt,
+    DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
+    DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
+    ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId,
+    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
+    LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
+    MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
+    MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord, MemoryRuntimeState,
+    ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
     PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
@@ -7250,12 +7250,12 @@ where
                         session_id,
                         next_sequence_no,
                         RuntimeEventKind::AssistantDelta,
-                        serde_json::to_string(&AssistantDeltaPayload {
-                            task_id: task_id.to_owned(),
-                            delta_text: delta.clone(),
-                            delta_index: text_delta_index,
-                            is_final_delta: false,
-                        })?,
+                        serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
+                            task_id.to_owned(),
+                            delta.clone(),
+                            text_delta_index,
+                            false,
+                        ))?,
                     )
                     .await?;
                     text_delta_index += 1;
@@ -7266,11 +7266,13 @@ where
                         session_id,
                         next_sequence_no,
                         RuntimeEventKind::AssistantThinkingDelta,
-                        serde_json::to_string(&AssistantThinkingDeltaPayload {
-                            task_id: task_id.to_owned(),
-                            delta_text: delta,
-                            delta_index: thinking_delta_index,
-                        })?,
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::assistant_thinking_delta_payload(
+                                task_id.to_owned(),
+                                delta,
+                                thinking_delta_index,
+                            ),
+                        )?,
                     )
                     .await?;
                     thinking_delta_index += 1;
@@ -7421,12 +7423,12 @@ where
                 session_id,
                 next_sequence_no,
                 RuntimeEventKind::AssistantDelta,
-                serde_json::to_string(&AssistantDeltaPayload {
-                    task_id: task.task_id.0.to_string(),
-                    delta_text: assistant_text.clone(),
-                    delta_index: 0,
-                    is_final_delta: true,
-                })?,
+                serde_json::to_string(&PromptExecutionWorkflow::assistant_delta_payload(
+                    task.task_id.0.to_string(),
+                    assistant_text.clone(),
+                    0,
+                    true,
+                ))?,
             )
             .await?;
         }
