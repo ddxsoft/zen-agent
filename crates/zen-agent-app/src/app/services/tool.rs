@@ -23,7 +23,8 @@ use crate::{
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
-            RegisteredToolExecutionOutcome, TaskTransitionInput, ToolCallExecutionOutcome,
+            RegisteredToolExecutionOutcome, TaskTransitionInput,
+            TaskTransitionRecommendation, ToolCallExecutionOutcome,
         },
     },
     task::{
@@ -605,6 +606,10 @@ impl ToolService {
                 execution.output_json,
             ),
             next_sequence_no,
+            recommended_task_transition: Some(TaskTransitionRecommendation {
+                next: TaskLifecycleState::Executing,
+                reason: "tool execution finished".to_owned(),
+            }),
         })
     }
 

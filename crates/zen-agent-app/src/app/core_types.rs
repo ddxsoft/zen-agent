@@ -41,10 +41,17 @@ pub(crate) struct ToolExecutionAppOutcome {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct TaskTransitionRecommendation {
+    pub next: TaskLifecycleState,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct RegisteredToolExecutionOutcome {
     pub task: TaskRecord,
     pub tool_result_message: ModelMessage,
     pub next_sequence_no: i64,
+    pub recommended_task_transition: Option<TaskTransitionRecommendation>,
 }
 
 #[derive(Debug, Clone)]

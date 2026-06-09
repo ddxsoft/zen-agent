@@ -728,6 +728,27 @@ fn runtime_side_effects_boundary_replaces_core_runtime_observers_in_core_service
 }
 
 #[test]
+fn tool_execution_outcomes_expose_task_transition_recommendations() {
+    let core_types = app_source("app/core_types.rs");
+    assert!(
+        core_types.contains("struct TaskTransitionRecommendation"),
+        "core tool runtime DTOs must define a task transition recommendation shape"
+    );
+    assert!(
+        core_types.contains(
+            "pub recommended_task_transition: Option<TaskTransitionRecommendation>"
+        ),
+        "registered tool execution outcome must expose a recommended task transition"
+    );
+
+    let tool_service = app_source("app/services/tool.rs");
+    assert!(
+        tool_service.contains("recommended_task_transition: Some(TaskTransitionRecommendation"),
+        "ToolService must populate transition recommendations in executed outcomes"
+    );
+}
+
+#[test]
 fn approval_response_resolution_is_owned_by_task_service() {
     let task_service = app_source("app/services/task.rs");
     assert!(
