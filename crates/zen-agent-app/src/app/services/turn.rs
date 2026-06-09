@@ -7,7 +7,7 @@ use zen_agent_ports::{
 };
 
 use crate::app::{
-    contracts::{CoreRuntimeObservers, ModelTurnGateway, PromptContextSources},
+    contracts::{ModelTurnGateway, PromptContextSources, RuntimeSideEffects},
     core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
 };
 
@@ -21,7 +21,7 @@ pub(crate) struct TurnServiceDeps {
     pub provider_cost_estimator: Option<ProviderCostEstimator>,
     pub llm_compaction_policy: LlmCompactionPolicy,
     pub llm_compaction_breaker_policy: LlmCompactionBreakerPolicy,
-    pub observers: Option<Arc<dyn CoreRuntimeObservers>>,
+    pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 
 #[derive(Clone)]
@@ -48,7 +48,7 @@ impl TurnService {
             &self.deps.provider_cost_estimator,
             &self.deps.llm_compaction_policy,
             &self.deps.llm_compaction_breaker_policy,
-            &self.deps.observers,
+            &self.deps.side_effects,
         );
         9
     }

@@ -701,6 +701,33 @@ fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
 }
 
 #[test]
+fn runtime_side_effects_boundary_replaces_core_runtime_observers_in_core_services() {
+    let turn_service = app_source("app/services/turn.rs");
+    assert!(
+        turn_service.contains("RuntimeSideEffects"),
+        "TurnService must depend on RuntimeSideEffects"
+    );
+    assert!(
+        !turn_service.contains("CoreRuntimeObservers"),
+        "TurnService must not keep the legacy CoreRuntimeObservers boundary"
+    );
+
+    let tool_service = app_source("app/services/tool.rs");
+    assert!(
+        tool_service.contains("RuntimeSideEffects"),
+        "ToolService must depend on RuntimeSideEffects"
+    );
+    assert!(
+        !tool_service.contains("CoreRuntimeObservers"),
+        "ToolService must not keep the legacy CoreRuntimeObservers boundary"
+    );
+    assert!(
+        tool_service.contains("on_post_tool_use"),
+        "ToolService must call staged post-tool side effects through RuntimeSideEffects"
+    );
+}
+
+#[test]
 fn approval_response_resolution_is_owned_by_task_service() {
     let task_service = app_source("app/services/task.rs");
     assert!(

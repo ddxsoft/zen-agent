@@ -235,7 +235,7 @@ impl RuntimeServices {
             model_supports_tools: handles.chat_model.supports_tools(),
             journal: session.clone(),
             tasks: task.clone(),
-            observers: None,
+            side_effects: None,
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
             chat_model: handles.chat_model.clone(),
@@ -246,7 +246,7 @@ impl RuntimeServices {
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
             llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
-            observers: None,
+            side_effects: None,
         }));
         let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps {
             sessions: session.clone(),

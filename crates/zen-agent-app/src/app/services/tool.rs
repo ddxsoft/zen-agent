@@ -19,7 +19,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{CoreRuntimeObservers, RuntimeEventJournal, TaskRuntime, ToolRuntime},
+        contracts::{RuntimeEventJournal, RuntimeSideEffects, TaskRuntime, ToolRuntime},
         core_types::{
             ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
             PolicyToolApprovalRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
@@ -57,7 +57,7 @@ pub(crate) struct ToolServiceDeps {
     pub model_supports_tools: bool,
     pub journal: Arc<dyn RuntimeEventJournal>,
     pub tasks: Arc<dyn TaskRuntime>,
-    pub observers: Option<Arc<dyn CoreRuntimeObservers>>,
+    pub side_effects: Option<Arc<dyn RuntimeSideEffects>>,
 }
 
 #[derive(Clone)]
@@ -89,7 +89,7 @@ impl ToolService {
             &self.deps.model_supports_tools,
             &self.deps.journal,
             &self.deps.tasks,
-            &self.deps.observers,
+            &self.deps.side_effects,
         );
         14
     }
@@ -435,8 +435,8 @@ impl ToolService {
                 &mut next_sequence_no,
             )
             .await?;
-        if let Some(observers) = &self.deps.observers {
-            observers.post_tool_use().await;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
         }
         self.deps
             .journal
@@ -554,8 +554,8 @@ impl ToolService {
                 })?,
             )
             .await?;
-        if let Some(observers) = &self.deps.observers {
-            observers.post_tool_use().await;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
         }
 
         let charge = BudgetChargeRecord {
@@ -720,8 +720,8 @@ impl ToolService {
                 })?,
             )
             .await?;
-        if let Some(observers) = &self.deps.observers {
-            observers.post_tool_use().await;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
         }
         Ok(())
     }
@@ -753,8 +753,8 @@ impl ToolService {
                 })?,
             )
             .await?;
-        if let Some(observers) = &self.deps.observers {
-            observers.post_tool_use().await;
+        if let Some(side_effects) = &self.deps.side_effects {
+            side_effects.on_post_tool_use().await;
         }
         Ok(())
     }
