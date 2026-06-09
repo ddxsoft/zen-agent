@@ -24,9 +24,9 @@ use zen_agent_domain::{
     DraftFollowUpResumeApprovalEscalatedPayload, DraftFollowUpResumeBlockedPayload,
     DraftFollowUpResumeCreatedPayload, EgressEvent, ExperienceRecord, ExperienceRecordId,
     ExternalSourceId, ExternalSourceKind, FeishuChannelConfig, FeishuChannelReasonCode,
-    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GatewayIngressReceivedPayload, GoalMemoryLink,
-    GoalMemoryLinkKind, HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent,
-    LearningIntentId, LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
+    FollowUpTask, FollowUpTaskId, FollowUpTaskState, GoalMemoryLink, GoalMemoryLinkKind,
+    HookDryRunMode, HookLifecycleEvent, IngressEvent, LearningIntent, LearningIntentId,
+    LearningIntentKind, LearningIntentReviewState, LearningIntentRiskLabel,
     LearningIntentRouteResult, LearningIntentRouteTarget, LearningIntentSourceKind,
     LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk, MemoryEvidenceChunkId,
     MemoryEvidenceQuery, MemoryEvidenceRetrievalScope, MemoryEvidenceSourceKind,
@@ -6285,13 +6285,13 @@ where
                     session_id: session.session_id.clone(),
                     sequence_no: next_sequence_no,
                     event_kind: RuntimeEventKind::GatewayIngressReceived,
-                    payload_json: serde_json::to_string(&GatewayIngressReceivedPayload {
-                        gateway_name: gateway_ingress.gateway_name.clone(),
-                        external_thread_id: gateway_ingress.external_thread_id.clone(),
-                        session_id: session.session_id.0.to_string(),
-                        task_id: planned_task.task_id.0.to_string(),
-                        binding_state: gateway_ingress.binding_state.clone(),
-                    })?,
+                    payload_json: serde_json::to_string(
+                        &PromptExecutionWorkflow::gateway_ingress_received_payload(
+                            session.session_id.0.to_string(),
+                            planned_task.task_id.0.to_string(),
+                            gateway_ingress,
+                        ),
+                    )?,
                     recorded_at: now,
                 })
                 .await?;

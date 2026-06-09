@@ -250,6 +250,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("channel_prompt_evidence_snapshot"),
         "prompt execution workflow must own channel prompt evidence snapshot construction"
     );
+    assert!(
+        workflow.contains("gateway_ingress_received_payload"),
+        "prompt execution workflow must own gateway ingress payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -262,6 +266,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("ChannelPromptEvidenceSnapshot {"),
         "submit flow must not construct channel evidence snapshots inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::gateway_ingress_received_payload"),
+        "submit flow must delegate gateway ingress payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("GatewayIngressReceivedPayload {"),
+        "submit flow must not construct gateway ingress payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

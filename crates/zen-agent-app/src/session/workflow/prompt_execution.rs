@@ -1,7 +1,7 @@
-use zen_agent_domain::PromptGuardSourceKind;
+use zen_agent_domain::{GatewayIngressReceivedPayload, PromptGuardSourceKind};
 
 use crate::{
-    app::core_types::{ChannelPromptEvidenceInput, PromptExecutionMode},
+    app::core_types::{ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode},
     channel::snapshot::ChannelPromptEvidenceSnapshot,
 };
 
@@ -39,6 +39,20 @@ impl PromptExecutionWorkflow {
             attachment_skipped_reason: input.attachment_skipped_reason.clone(),
             ingress_diagnostic_id: input.ingress_diagnostic_id.clone(),
             source_ingress_event_id: input.source_ingress_event_id.clone(),
+        }
+    }
+
+    pub(crate) fn gateway_ingress_received_payload(
+        session_id: String,
+        task_id: String,
+        input: &GatewayIngressContext,
+    ) -> GatewayIngressReceivedPayload {
+        GatewayIngressReceivedPayload {
+            gateway_name: input.gateway_name.clone(),
+            external_thread_id: input.external_thread_id.clone(),
+            session_id,
+            task_id,
+            binding_state: input.binding_state.clone(),
         }
     }
 }
