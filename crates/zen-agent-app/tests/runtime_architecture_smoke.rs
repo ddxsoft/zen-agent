@@ -113,9 +113,14 @@ fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
     let source = app_source("app/contracts.rs");
     for contract in [
         "trait RuntimeEventJournal: Send + Sync",
+        "trait SessionRuntimeReader: Send + Sync",
         "trait TaskRuntime: Send + Sync",
+        "trait TaskCommands: Send + Sync",
+        "trait ApprovalCommands: Send + Sync",
+        "trait ModelTurnGateway: Send + Sync",
         "trait ToolRuntime: Send + Sync",
         "trait PromptContextSources: Send + Sync",
+        "trait RuntimeSideEffects: Send + Sync",
         "trait CoreRuntimeObservers: Send + Sync",
     ] {
         assert!(source.contains(contract), "missing contract: {contract}");
@@ -639,6 +644,18 @@ fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
 
     let contracts = app_source("app/contracts.rs");
     assert!(
+        contracts.contains("trait SessionRuntimeReader: Send + Sync"),
+        "SessionRuntimeReader must exist as a bounded session read contract"
+    );
+    assert!(
+        contracts.contains("trait ModelTurnGateway: Send + Sync"),
+        "ModelTurnGateway must exist as a bounded turn contract"
+    );
+    assert!(
+        contracts.contains("trait RuntimeSideEffects: Send + Sync"),
+        "RuntimeSideEffects must exist as a staged side-effects contract"
+    );
+    assert!(
         contracts.contains("trait TaskCommands: Send + Sync"),
         "TaskCommands must exist as a bounded task command contract"
     );
@@ -664,6 +681,12 @@ fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
     assert!(
         engine.contains("struct PromptExecutionEngine"),
         "PromptExecutionEngine source must exist"
+    );
+    assert!(
+        engine.contains("pub sessions: Arc<dyn SessionRuntimeReader>")
+            && engine.contains("pub turns: Arc<dyn ModelTurnGateway>")
+            && engine.contains("pub side_effects: Arc<dyn RuntimeSideEffects>"),
+        "PromptExecutionEngine deps must be bounded by session/turn/side-effect contracts"
     );
     assert!(
         !engine.contains("StorePort") && !engine.contains("zen_agent_ports"),
@@ -996,7 +1019,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
-            ("prompt_execution".to_owned(), 4),
+            ("prompt_execution".to_owned(), 7),
             ("memory".to_owned(), 2),
             ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 5),

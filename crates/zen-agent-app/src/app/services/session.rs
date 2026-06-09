@@ -12,7 +12,7 @@ use zen_agent_domain::{
 use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort};
 
 use crate::{
-    app::contracts::RuntimeEventJournal,
+    app::contracts::{RuntimeEventJournal, SessionRuntimeReader},
     build_bootstrap_workspace,
     session::{
         api::{InterruptSessionResult, ResumeSessionResult},
@@ -270,5 +270,12 @@ impl RuntimeEventJournal for SessionService {
             .runtime_events
             .list_session_events(session_id)
             .await
+    }
+}
+
+#[async_trait]
+impl SessionRuntimeReader for SessionService {
+    async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        self.deps.sessions.get_session(session_id).await
     }
 }

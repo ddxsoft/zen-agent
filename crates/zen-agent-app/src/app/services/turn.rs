@@ -7,7 +7,7 @@ use zen_agent_ports::{
 };
 
 use crate::app::{
-    contracts::{CoreRuntimeObservers, PromptContextSources},
+    contracts::{CoreRuntimeObservers, ModelTurnGateway, PromptContextSources},
     core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
 };
 
@@ -63,5 +63,15 @@ impl TurnService {
         };
 
         context_sources.load(input).await
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelTurnGateway for TurnService {
+    async fn load_prompt_context(
+        &self,
+        input: PromptContextSourceRequest,
+    ) -> Result<PromptContextSourceData> {
+        Self::load_prompt_context(self, input).await
     }
 }

@@ -32,7 +32,9 @@ use crate::{
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
             prompt_context::{PromptContextService, PromptContextServiceDeps},
-            prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
+            prompt_execution::{
+                NoopRuntimeSideEffects, PromptExecutionEngine, PromptExecutionEngineDeps,
+            },
             readiness::{ReadinessService, ReadinessServiceDeps},
             session::{SessionService, SessionServiceDeps},
             stewardship::{StewardshipService, StewardshipServiceDeps},
@@ -247,10 +249,13 @@ impl RuntimeServices {
             observers: None,
         }));
         let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps {
+            sessions: session.clone(),
             tasks: task.clone(),
             approvals: task.clone(),
             tools: tool.clone(),
+            turns: turn.clone(),
             context_sources: prompt_context.clone(),
+            side_effects: Arc::new(NoopRuntimeSideEffects),
         }));
 
         Self {

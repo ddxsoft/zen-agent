@@ -28,6 +28,11 @@ pub(crate) trait RuntimeEventJournal: Send + Sync {
 }
 
 #[async_trait]
+pub(crate) trait SessionRuntimeReader: Send + Sync {
+    async fn get_session(&self, session_id: &SessionId) -> Result<Option<SessionRecord>>;
+}
+
+#[async_trait]
 pub(crate) trait TaskRuntime: Send + Sync {
     async fn create_prompt_task(
         &self,
@@ -63,6 +68,12 @@ pub(crate) trait ApprovalCommands: Send + Sync {
 }
 
 #[async_trait]
+pub(crate) trait ModelTurnGateway: Send + Sync {
+    async fn load_prompt_context(&self, input: PromptContextSourceRequest)
+    -> Result<PromptContextSourceData>;
+}
+
+#[async_trait]
 pub(crate) trait ToolRuntime: Send + Sync {
     async fn visible_tools(&self, mode: PromptExecutionMode) -> Result<VisibleToolResolution>;
 
@@ -77,6 +88,21 @@ pub(crate) trait ToolRuntime: Send + Sync {
 #[async_trait]
 pub(crate) trait PromptContextSources: Send + Sync {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData>;
+}
+
+#[async_trait]
+pub(crate) trait RuntimeSideEffects: Send + Sync {
+    async fn on_user_prompt_submitted(&self);
+
+    async fn on_compaction_checkpoint(&self);
+
+    async fn on_post_tool_use(&self);
+
+    async fn on_assistant_turn_completed(&self);
+
+    async fn on_task_terminal(&self, task: &TaskRecord) -> Result<()>;
+
+    async fn on_prompt_completed(&self);
 }
 
 #[async_trait]
@@ -97,23 +123,27 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        ApprovalCommands, CoreRuntimeObservers, PromptContextSources, RuntimeEventJournal,
-        TaskCommands, TaskRuntime, ToolRuntime,
+        ApprovalCommands, CoreRuntimeObservers, ModelTurnGateway, PromptContextSources,
+        RuntimeEventJournal, RuntimeSideEffects, SessionRuntimeReader, TaskCommands, TaskRuntime,
+        ToolRuntime,
     };
 
     #[test]
     fn core_runtime_contracts_are_object_safe() {
         fn accepts_contracts(
             _journal: Option<Arc<dyn RuntimeEventJournal>>,
+            _sessions: Option<Arc<dyn SessionRuntimeReader>>,
             _tasks: Option<Arc<dyn TaskRuntime>>,
             _task_commands: Option<Arc<dyn TaskCommands>>,
             _approval_commands: Option<Arc<dyn ApprovalCommands>>,
+            _turns: Option<Arc<dyn ModelTurnGateway>>,
             _tools: Option<Arc<dyn ToolRuntime>>,
             _context: Option<Arc<dyn PromptContextSources>>,
+            _side_effects: Option<Arc<dyn RuntimeSideEffects>>,
             _observers: Option<Arc<dyn CoreRuntimeObservers>>,
         ) {
         }
 
-        accepts_contracts(None, None, None, None, None, None, None);
+        accepts_contracts(None, None, None, None, None, None, None, None, None, None);
     }
 }
