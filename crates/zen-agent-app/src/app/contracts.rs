@@ -44,6 +44,25 @@ pub(crate) trait TaskRuntime: Send + Sync {
 }
 
 #[async_trait]
+pub(crate) trait TaskCommands: Send + Sync {
+    async fn create_prompt_task(
+        &self,
+        session: &SessionRecord,
+        prompt_text: String,
+    ) -> Result<TaskExecutionState>;
+
+    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
+}
+
+#[async_trait]
+pub(crate) trait ApprovalCommands: Send + Sync {
+    async fn request_policy_tool_approval(
+        &self,
+        input: PolicyToolApprovalRequest,
+    ) -> Result<PolicyToolApprovalOutcome>;
+}
+
+#[async_trait]
 pub(crate) trait ToolRuntime: Send + Sync {
     async fn visible_tools(&self, mode: PromptExecutionMode) -> Result<VisibleToolResolution>;
 
@@ -78,7 +97,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        CoreRuntimeObservers, PromptContextSources, RuntimeEventJournal, TaskRuntime, ToolRuntime,
+        ApprovalCommands, CoreRuntimeObservers, PromptContextSources, RuntimeEventJournal,
+        TaskCommands, TaskRuntime, ToolRuntime,
     };
 
     #[test]
@@ -86,12 +106,14 @@ mod tests {
         fn accepts_contracts(
             _journal: Option<Arc<dyn RuntimeEventJournal>>,
             _tasks: Option<Arc<dyn TaskRuntime>>,
+            _task_commands: Option<Arc<dyn TaskCommands>>,
+            _approval_commands: Option<Arc<dyn ApprovalCommands>>,
             _tools: Option<Arc<dyn ToolRuntime>>,
             _context: Option<Arc<dyn PromptContextSources>>,
             _observers: Option<Arc<dyn CoreRuntimeObservers>>,
         ) {
         }
 
-        accepts_contracts(None, None, None, None, None);
+        accepts_contracts(None, None, None, None, None, None, None);
     }
 }

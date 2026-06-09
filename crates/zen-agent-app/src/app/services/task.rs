@@ -21,7 +21,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{RuntimeEventJournal, TaskRuntime},
+        contracts::{ApprovalCommands, RuntimeEventJournal, TaskCommands, TaskRuntime},
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
             ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
@@ -902,7 +902,7 @@ impl TaskService {
 }
 
 #[async_trait]
-impl TaskRuntime for TaskService {
+impl TaskCommands for TaskService {
     async fn create_prompt_task(
         &self,
         session: &zen_agent_domain::SessionRecord,
@@ -947,7 +947,10 @@ impl TaskRuntime for TaskService {
             .await?;
         Ok(TaskExecutionState { task })
     }
+}
 
+#[async_trait]
+impl ApprovalCommands for TaskService {
     async fn request_policy_tool_approval(
         &self,
         input: PolicyToolApprovalRequest,
@@ -1105,5 +1108,27 @@ impl TaskRuntime for TaskService {
         Ok(PolicyToolApprovalOutcome::WaitingApproval(
             build_approval_request_snapshot(&approval),
         ))
+    }
+}
+
+#[async_trait]
+impl TaskRuntime for TaskService {
+    async fn create_prompt_task(
+        &self,
+        session: &zen_agent_domain::SessionRecord,
+        prompt_text: String,
+    ) -> Result<TaskExecutionState> {
+        <Self as TaskCommands>::create_prompt_task(self, session, prompt_text).await
+    }
+
+    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState> {
+        <Self as TaskCommands>::transition(self, input).await
+    }
+
+    async fn request_policy_tool_approval(
+        &self,
+        input: PolicyToolApprovalRequest,
+    ) -> Result<PolicyToolApprovalOutcome> {
+        <Self as ApprovalCommands>::request_policy_tool_approval(self, input).await
     }
 }

@@ -9,6 +9,7 @@ async fn runtime_architecture_registers_all_v0825_services() -> anyhow::Result<(
             "turn",
             "task",
             "tool",
+            "prompt_execution",
             "memory",
             "prompt_context",
             "learning",
@@ -629,6 +630,54 @@ fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
 }
 
 #[test]
+fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
+    let services_mod = app_source("app/services/mod.rs");
+    assert!(
+        services_mod.contains("pub(crate) mod prompt_execution;"),
+        "service module registry must expose prompt execution engine"
+    );
+
+    let contracts = app_source("app/contracts.rs");
+    assert!(
+        contracts.contains("trait TaskCommands: Send + Sync"),
+        "TaskCommands must exist as a bounded task command contract"
+    );
+    assert!(
+        contracts.contains("trait ApprovalCommands: Send + Sync"),
+        "ApprovalCommands must exist as a bounded approval command contract"
+    );
+
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("pub prompt_execution: Arc<PromptExecutionEngine>"),
+        "RuntimeServices must carry a shared prompt execution engine handle"
+    );
+
+    let coordinator = app_source("app/coordinator.rs");
+    assert!(
+        !coordinator.contains("execute_model_turn_loop")
+            && !coordinator.contains("submit_prompt_for_session"),
+        "RuntimeCoordinator must not own model/tool loop implementation"
+    );
+
+    let engine = app_source("app/services/prompt_execution.rs");
+    assert!(
+        engine.contains("struct PromptExecutionEngine"),
+        "PromptExecutionEngine source must exist"
+    );
+    assert!(
+        !engine.contains("StorePort") && !engine.contains("zen_agent_ports"),
+        "PromptExecutionEngine must not depend on external store ports"
+    );
+    assert!(
+        !engine.contains("SessionRuntimeAppService")
+            && !engine.contains("RuntimeArchitecture")
+            && !engine.contains("RuntimeServices"),
+        "PromptExecutionEngine must not depend on compatibility runtime containers"
+    );
+}
+
+#[test]
 fn approval_response_resolution_is_owned_by_task_service() {
     let task_service = app_source("app/services/task.rs");
     assert!(
@@ -947,6 +996,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
+            ("prompt_execution".to_owned(), 4),
             ("memory".to_owned(), 2),
             ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 5),
@@ -966,6 +1016,7 @@ fn runtime_services_store_shareable_arc_handles() {
         "pub turn: Arc<TurnService>",
         "pub task: Arc<TaskService>",
         "pub tool: Arc<ToolService>",
+        "pub prompt_execution: Arc<PromptExecutionEngine>",
     ] {
         assert!(source.contains(handle), "missing shared handle: {handle}");
     }

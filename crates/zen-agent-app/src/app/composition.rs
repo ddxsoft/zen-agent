@@ -32,6 +32,7 @@ use crate::{
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
             prompt_context::{PromptContextService, PromptContextServiceDeps},
+            prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
             session::{SessionService, SessionServiceDeps},
             stewardship::{StewardshipService, StewardshipServiceDeps},
@@ -143,6 +144,7 @@ pub(crate) struct RuntimeServices {
     pub turn: Arc<TurnService>,
     pub task: Arc<TaskService>,
     pub tool: Arc<ToolService>,
+    pub prompt_execution: Arc<PromptExecutionEngine>,
     pub memory: Arc<MemoryService>,
     pub prompt_context: Arc<PromptContextService>,
     pub learning: Arc<LearningService>,
@@ -244,12 +246,19 @@ impl RuntimeServices {
             llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
             observers: None,
         }));
+        let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps {
+            tasks: task.clone(),
+            approvals: task.clone(),
+            tools: tool.clone(),
+            context_sources: prompt_context.clone(),
+        }));
 
         Self {
             session,
             turn,
             task,
             tool,
+            prompt_execution,
             memory,
             prompt_context,
             learning,
@@ -264,6 +273,7 @@ impl RuntimeServices {
 
     pub(crate) fn service_names(&self) -> Vec<&'static str> {
         let _ = (
+            self.prompt_execution.dependency_count(),
             self.extensions.dependency_count(),
             self.readiness.dependency_count(),
             self.diagnostics.dependency_count(),
@@ -273,6 +283,7 @@ impl RuntimeServices {
             self.turn.service_name(),
             self.task.service_name(),
             self.tool.service_name(),
+            self.prompt_execution.service_name(),
             self.memory.service_name(),
             self.prompt_context.service_name(),
             self.learning.service_name(),
@@ -291,6 +302,10 @@ impl RuntimeServices {
             ("turn".to_owned(), self.turn.dependency_count()),
             ("task".to_owned(), self.task.dependency_count()),
             ("tool".to_owned(), self.tool.dependency_count()),
+            (
+                "prompt_execution".to_owned(),
+                self.prompt_execution.dependency_count(),
+            ),
             ("memory".to_owned(), self.memory.dependency_count()),
             (
                 "prompt_context".to_owned(),
