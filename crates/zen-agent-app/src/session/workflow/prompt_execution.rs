@@ -1,7 +1,7 @@
 use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, PromptGuardSourceKind,
-    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskCreatedPayload,
-    UserPromptSubmittedPayload,
+    PromptGuardVerdict, PromptGuardVerdictRecordedPayload, SkillContextAttachedPayload,
+    SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
 };
 
 use crate::{
@@ -112,6 +112,20 @@ impl PromptExecutionWorkflow {
             skill_name: attachment.skill_name.clone(),
             skill_version_id: attachment.skill_version_id.clone(),
             source: Some(attachment.source.clone()),
+        }
+    }
+
+    pub(crate) fn prompt_guard_verdict_recorded_payload(
+        task_id: String,
+        verdict: &PromptGuardVerdict,
+    ) -> PromptGuardVerdictRecordedPayload {
+        PromptGuardVerdictRecordedPayload {
+            task_id,
+            outcome: verdict.outcome.as_str().to_owned(),
+            reason_code: verdict.reason_code.as_str().to_owned(),
+            source_kind: verdict.source_kind.as_str().to_owned(),
+            score: verdict.score,
+            detail: verdict.detail.clone(),
         }
     }
 }

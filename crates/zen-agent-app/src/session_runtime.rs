@@ -6756,14 +6756,12 @@ where
             &session.session_id,
             next_sequence_no,
             RuntimeEventKind::PromptGuardVerdictRecorded,
-            serde_json::to_string(&PromptGuardVerdictRecordedPayload {
-                task_id: task_id.0.to_string(),
-                outcome: verdict.outcome.as_str().to_owned(),
-                reason_code: verdict.reason_code.as_str().to_owned(),
-                source_kind: verdict.source_kind.as_str().to_owned(),
-                score: verdict.score,
-                detail: verdict.detail.clone(),
-            })?,
+            serde_json::to_string(
+                &PromptExecutionWorkflow::prompt_guard_verdict_recorded_payload(
+                    task_id.0.to_string(),
+                    &verdict,
+                ),
+            )?,
         )
         .await?;
 

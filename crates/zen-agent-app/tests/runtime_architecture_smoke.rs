@@ -274,6 +274,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("skill_context_attached_payload"),
         "prompt execution workflow must own skill context attached payload construction"
     );
+    assert!(
+        workflow.contains("prompt_guard_verdict_recorded_payload"),
+        "prompt execution workflow must own prompt guard verdict payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -334,6 +338,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("SkillContextAttachedPayload {"),
         "submit flow must not construct skill context attached payloads inline"
+    );
+    let guard_body = runtime
+        .split("async fn evaluate_prompt_guard_for_task")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn compact_tool_output_for_replay").next())
+        .expect("prompt guard evaluation body");
+    assert!(
+        guard_body.contains("PromptExecutionWorkflow::prompt_guard_verdict_recorded_payload"),
+        "prompt guard evaluation must delegate verdict payload construction to workflow"
+    );
+    assert!(
+        !guard_body.contains("PromptGuardVerdictRecordedPayload {"),
+        "prompt guard evaluation must not construct verdict payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")
