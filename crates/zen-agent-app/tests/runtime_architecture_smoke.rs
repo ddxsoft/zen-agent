@@ -286,6 +286,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("provider_error_classified_payload"),
         "prompt execution workflow must own provider error classified payload construction"
     );
+    assert!(
+        workflow.contains("model_call_completed_payload"),
+        "prompt execution workflow must own model call completed payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -380,6 +384,27 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !model_loop_body.contains("ProviderErrorClassifiedPayload {"),
         "model turn loop must not construct provider error payloads inline"
+    );
+    assert!(
+        model_loop_body.contains("PromptExecutionWorkflow::model_call_completed_payload"),
+        "model turn loop must delegate model call completed payload construction to workflow"
+    );
+    assert!(
+        !model_loop_body.contains("ModelCallCompletedPayload {"),
+        "model turn loop must not construct model call completed payloads inline"
+    );
+    let assistant_persist_body = runtime
+        .split("async fn persist_assistant_turn_and_complete_task")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn append_runtime_event").next())
+        .expect("assistant turn persistence body");
+    assert!(
+        assistant_persist_body.contains("PromptExecutionWorkflow::model_call_completed_payload"),
+        "assistant turn persistence must delegate model call completed payload construction to workflow"
+    );
+    assert!(
+        !assistant_persist_body.contains("ModelCallCompletedPayload {"),
+        "assistant turn persistence must not construct model call completed payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

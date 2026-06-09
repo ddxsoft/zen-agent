@@ -1,6 +1,6 @@
 use zen_agent_domain::{
-    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallStartedPayload,
-    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
 };
@@ -160,6 +160,18 @@ impl PromptExecutionWorkflow {
             category: error.category.clone(),
             message: error.message.clone(),
             operator_note: error.operator_note.clone(),
+        }
+    }
+
+    pub(crate) fn model_call_completed_payload(
+        task_id: String,
+        outcome: impl Into<String>,
+        output_text_len: usize,
+    ) -> ModelCallCompletedPayload {
+        ModelCallCompletedPayload {
+            task_id,
+            outcome: outcome.into(),
+            output_text_len,
         }
     }
 }

@@ -30,10 +30,9 @@ use zen_agent_domain::{
     LearningIntentSourceKind, LlmCompactionBreakerPolicy, LlmCompactionPolicy, MemoryEvidenceChunk,
     MemoryEvidenceChunkId, MemoryEvidenceQuery, MemoryEvidenceRetrievalScope,
     MemoryEvidenceSourceKind, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
-    MemoryRuntimeState, ModelCallCompletedPayload, ModelCallStartedPayload, ModelMessage,
-    ModelToolCall, PersonalBudgetLimit, PolicyDecisionOutcome, ProfileFact, ProfileFactId,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictOutcome,
-    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    MemoryRuntimeState, ModelCallStartedPayload, ModelMessage, ModelToolCall, PersonalBudgetLimit,
+    PolicyDecisionOutcome, ProfileFact, ProfileFactId, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictOutcome, PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, RuntimeEventId, RuntimeEventKind,
     RuntimeEventRecord, ScheduleIntent, ScheduleIntentId, ScheduleIntentState,
     ScheduleIntentTargetAction, ScheduleMissedRunPolicy, ScheduledAutomationRun,
@@ -7149,11 +7148,13 @@ where
                         &session.session_id,
                         &mut next_sequence_no,
                         RuntimeEventKind::ModelCallCompleted,
-                        serde_json::to_string(&ModelCallCompletedPayload {
-                            task_id: executing_task.task_id.0.to_string(),
-                            outcome: "TOOL_CALLS".to_owned(),
-                            output_text_len: 0,
-                        })?,
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::model_call_completed_payload(
+                                executing_task.task_id.0.to_string(),
+                                "TOOL_CALLS",
+                                0,
+                            ),
+                        )?,
                     )
                     .await?;
                     if tool_calls.is_empty() {
@@ -7433,11 +7434,11 @@ where
             session_id,
             next_sequence_no,
             RuntimeEventKind::ModelCallCompleted,
-            serde_json::to_string(&ModelCallCompletedPayload {
-                task_id: task.task_id.0.to_string(),
-                outcome: "SUCCEEDED".to_owned(),
-                output_text_len: assistant_text.len(),
-            })?,
+            serde_json::to_string(&PromptExecutionWorkflow::model_call_completed_payload(
+                task.task_id.0.to_string(),
+                "SUCCEEDED",
+                assistant_text.len(),
+            ))?,
         )
         .await?;
         self.append_runtime_event(
