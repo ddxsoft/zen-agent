@@ -351,4 +351,36 @@ impl PromptExecutionWorkflow {
             memory_recall_citations: trace.memory_recall_citations.clone(),
         }
     }
+
+    pub(crate) fn memory_write_context_signal_emitted_payload(
+        task_id: String,
+        latest_context: Option<&ContextSignalEmittedPayload>,
+        note: String,
+    ) -> ContextSignalEmittedPayload {
+        ContextSignalEmittedPayload {
+            task_id,
+            pressure_state: latest_context
+                .map(|payload| payload.pressure_state.clone())
+                .unwrap_or_else(|| "OK".to_owned()),
+            used_context_units: latest_context
+                .map(|payload| payload.used_context_units)
+                .unwrap_or(0),
+            max_context_units: latest_context
+                .map(|payload| payload.max_context_units)
+                .unwrap_or(8_000),
+            note: sanitize_diagnostic_note(&note),
+            pressure_source: latest_context
+                .map(|payload| payload.pressure_source.clone())
+                .unwrap_or_else(|| "heuristic".to_owned()),
+            calibration_source: latest_context
+                .map(|payload| payload.calibration_source.clone())
+                .unwrap_or_else(|| "none".to_owned()),
+            degraded_reason: latest_context.and_then(|payload| payload.degraded_reason.clone()),
+            memory_recall_summary: latest_context
+                .and_then(|payload| payload.memory_recall_summary.clone()),
+            memory_recall_citations: latest_context
+                .map(|payload| payload.memory_recall_citations.clone())
+                .unwrap_or_default(),
+        }
+    }
 }

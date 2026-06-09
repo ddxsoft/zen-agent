@@ -322,6 +322,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("context_signal_emitted_payload"),
         "prompt execution workflow must own hot-path context signal payload construction"
     );
+    assert!(
+        workflow.contains("memory_write_context_signal_emitted_payload"),
+        "prompt execution workflow must own memory write context signal payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -540,6 +544,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !context_signal_body.contains("ContextSignalEmittedPayload {"),
         "context signal helper must not construct context signal payloads inline"
+    );
+    let memory_write_body = runtime
+        .split("pub async fn attempt_session_memory_write_for_test")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn interrupt_session").next())
+        .expect("memory write diagnostic body");
+    assert!(
+        memory_write_body.contains("PromptExecutionWorkflow::memory_write_context_signal_emitted_payload"),
+        "memory write diagnostic path must delegate context signal payload construction to workflow"
+    );
+    assert!(
+        !memory_write_body.contains("ContextSignalEmittedPayload {"),
+        "memory write diagnostic path must not construct context signal payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

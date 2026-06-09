@@ -7995,40 +7995,13 @@ where
             &session_id,
             &mut next_sequence_no,
             RuntimeEventKind::ContextSignalEmitted,
-            serde_json::to_string(&ContextSignalEmittedPayload {
-                task_id: task_id.0.to_string(),
-                pressure_state: latest_context
-                    .as_ref()
-                    .map(|payload| payload.pressure_state.clone())
-                    .unwrap_or_else(|| "OK".to_owned()),
-                used_context_units: latest_context
-                    .as_ref()
-                    .map(|payload| payload.used_context_units)
-                    .unwrap_or(0),
-                max_context_units: latest_context
-                    .as_ref()
-                    .map(|payload| payload.max_context_units)
-                    .unwrap_or(8_000),
-                note,
-                pressure_source: latest_context
-                    .as_ref()
-                    .map(|payload| payload.pressure_source.clone())
-                    .unwrap_or_else(|| "heuristic".to_owned()),
-                calibration_source: latest_context
-                    .as_ref()
-                    .map(|payload| payload.calibration_source.clone())
-                    .unwrap_or_else(|| "none".to_owned()),
-                degraded_reason: latest_context
-                    .as_ref()
-                    .and_then(|payload| payload.degraded_reason.clone()),
-                memory_recall_summary: latest_context
-                    .as_ref()
-                    .and_then(|payload| payload.memory_recall_summary.clone()),
-                memory_recall_citations: latest_context
-                    .as_ref()
-                    .map(|payload| payload.memory_recall_citations.clone())
-                    .unwrap_or_default(),
-            })?,
+            serde_json::to_string(
+                &PromptExecutionWorkflow::memory_write_context_signal_emitted_payload(
+                    task_id.0.to_string(),
+                    latest_context.as_ref(),
+                    note,
+                ),
+            )?,
         )
         .await?;
         Ok(())
