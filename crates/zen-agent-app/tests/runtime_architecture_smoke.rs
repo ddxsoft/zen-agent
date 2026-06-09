@@ -282,6 +282,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("model_call_started_payload"),
         "prompt execution workflow must own model call started payload construction"
     );
+    assert!(
+        workflow.contains("provider_error_classified_payload"),
+        "prompt execution workflow must own provider error classified payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -368,6 +372,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !model_loop_body.contains("ModelCallStartedPayload {"),
         "model turn loop must not construct model call started payloads inline"
+    );
+    assert!(
+        model_loop_body.contains("PromptExecutionWorkflow::provider_error_classified_payload"),
+        "model turn loop must delegate provider error payload construction to workflow"
+    );
+    assert!(
+        !model_loop_body.contains("ProviderErrorClassifiedPayload {"),
+        "model turn loop must not construct provider error payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

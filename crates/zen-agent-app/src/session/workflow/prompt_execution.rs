@@ -1,8 +1,8 @@
 use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallStartedPayload,
-    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictRecordedPayload,
-    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskCreatedPayload,
-    UserPromptSubmittedPayload,
+    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, SkillContextAttachedPayload,
+    SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -144,6 +144,22 @@ impl PromptExecutionWorkflow {
             tool_calls_state: metadata.tool_calls_state.clone(),
             tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
             max_context_units: metadata.max_context_units,
+        }
+    }
+
+    pub(crate) fn provider_error_classified_payload(
+        task_id: String,
+        provider: String,
+        model: String,
+        error: &NormalizedProviderError,
+    ) -> ProviderErrorClassifiedPayload {
+        ProviderErrorClassifiedPayload {
+            task_id,
+            provider,
+            model,
+            category: error.category.clone(),
+            message: error.message.clone(),
+            operator_note: error.operator_note.clone(),
         }
     }
 }

@@ -6934,14 +6934,14 @@ where
                     &session.session_id,
                     &mut next_sequence_no,
                     RuntimeEventKind::ProviderErrorClassified,
-                    serde_json::to_string(&ProviderErrorClassifiedPayload {
-                        task_id: executing_task.task_id.0.to_string(),
-                        provider: provider.clone(),
-                        model: model.clone(),
-                        category: normalized.category.clone(),
-                        message: normalized.message.clone(),
-                        operator_note: normalized.operator_note.clone(),
-                    })?,
+                    serde_json::to_string(
+                        &PromptExecutionWorkflow::provider_error_classified_payload(
+                            executing_task.task_id.0.to_string(),
+                            provider.clone(),
+                            model.clone(),
+                            &normalized,
+                        ),
+                    )?,
                 )
                 .await?;
                 let _ = self
@@ -6974,14 +6974,14 @@ where
                         &session.session_id,
                         &mut next_sequence_no,
                         RuntimeEventKind::ProviderErrorClassified,
-                        serde_json::to_string(&ProviderErrorClassifiedPayload {
-                            task_id: executing_task.task_id.0.to_string(),
-                            provider: provider.clone(),
-                            model: model.clone(),
-                            category: normalized.category.clone(),
-                            message: normalized.message.clone(),
-                            operator_note: normalized.operator_note.clone(),
-                        })?,
+                        serde_json::to_string(
+                            &PromptExecutionWorkflow::provider_error_classified_payload(
+                                executing_task.task_id.0.to_string(),
+                                provider.clone(),
+                                model.clone(),
+                                &normalized,
+                            ),
+                        )?,
                     )
                     .await?;
                     if normalized.category == "prompt_too_long" {
@@ -7061,14 +7061,14 @@ where
                                     &session.session_id,
                                     &mut next_sequence_no,
                                     RuntimeEventKind::ProviderErrorClassified,
-                                    serde_json::to_string(&ProviderErrorClassifiedPayload {
-                                        task_id: executing_task.task_id.0.to_string(),
-                                        provider: provider.clone(),
-                                        model: model.clone(),
-                                        category: retry_normalized.category.clone(),
-                                        message: retry_normalized.message.clone(),
-                                        operator_note: retry_normalized.operator_note.clone(),
-                                    })?,
+                                    serde_json::to_string(
+                                        &PromptExecutionWorkflow::provider_error_classified_payload(
+                                            executing_task.task_id.0.to_string(),
+                                            provider.clone(),
+                                            model.clone(),
+                                            &retry_normalized,
+                                        ),
+                                    )?,
                                 )
                                 .await?;
                                 self.append_runtime_event(
