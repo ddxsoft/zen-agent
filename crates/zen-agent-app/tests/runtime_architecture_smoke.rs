@@ -318,6 +318,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("approval_required_payload"),
         "prompt execution workflow must own approval required payload construction"
     );
+    assert!(
+        workflow.contains("context_signal_emitted_payload"),
+        "prompt execution workflow must own hot-path context signal payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -523,6 +527,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !approval_body.contains("ApprovalRequiredPayload {"),
         "approval prompt must not construct approval required payloads inline"
+    );
+    let context_signal_body = runtime
+        .split("async fn emit_context_signal")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn start_session").next())
+        .expect("context signal body");
+    assert!(
+        context_signal_body.contains("PromptExecutionWorkflow::context_signal_emitted_payload"),
+        "context signal helper must delegate hot-path context signal payload construction to workflow"
+    );
+    assert!(
+        !context_signal_body.contains("ContextSignalEmittedPayload {"),
+        "context signal helper must not construct context signal payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

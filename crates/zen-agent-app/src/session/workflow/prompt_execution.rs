@@ -1,8 +1,8 @@
 use zen_agent_domain::{
     ApprovalRequiredPayload, AssistantDeltaPayload, AssistantThinkingDeltaPayload,
     AssistantTurnCompletedPayload, ChannelPromptEvidenceRecordedPayload,
-    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
-    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    ContextSignalEmittedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, TaskStateChangedPayload,
@@ -16,7 +16,11 @@ use crate::{
         ProviderCostEstimate,
     },
     channel::snapshot::ChannelPromptEvidenceSnapshot,
-    session::workflow::skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
+    session::workflow::{
+        prompt_sanitization::sanitize_diagnostic_note,
+        skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
+        submit_prompt::PromptAssemblyTrace,
+    },
 };
 
 pub(crate) struct PromptExecutionWorkflow;
@@ -282,6 +286,69 @@ impl PromptExecutionWorkflow {
             risk_reason: reason,
             pattern_key: String::new(),
             operator_explanation: String::new(),
+        }
+    }
+
+    pub(crate) fn context_signal_emitted_payload(
+        task_id: String,
+        trace: &PromptAssemblyTrace,
+    ) -> ContextSignalEmittedPayload {
+        let projection_label = match (
+            trace.used_compressed_projection,
+            trace.projection_through_sequence_no,
+        ) {
+            (true, Some(through_sequence_no)) => {
+                format!("projection=persisted through={through_sequence_no}")
+            }
+            (true, None) => "projection=persisted".to_owned(),
+            (false, Some(through_sequence_no)) => {
+                format!("projection=rebuilt through={through_sequence_no}")
+            }
+            (false, None) => "projection=none".to_owned(),
+        };
+        let mut note = format!(
+            "context pressure {}: {}/{} units; memory={} profile_facts={} skill_blocks={} {} replay_events={}",
+            trace.pressure_state,
+            trace.used_context_units,
+            trace.max_context_units,
+            trace.memory_count,
+            trace.profile_fact_count,
+            trace.skill_block_count,
+            projection_label,
+            trace.replay_event_count
+        );
+        if !trace.profile_context_state.is_empty() {
+            note.push_str(" profile_context=");
+            note.push_str(&trace.profile_context_state);
+        }
+        if !trace.recovery_note.is_empty() {
+            note.push_str(" recovery=");
+            note.push_str(&trace.recovery_note);
+        }
+        note.push_str(" pressure_source=");
+        note.push_str(&trace.pressure_source);
+        note.push_str(" calibration_source=");
+        note.push_str(&trace.calibration_source);
+        if let Some(calibration_note) = trace.calibration_note.as_deref() {
+            note.push(' ');
+            note.push_str(calibration_note);
+        }
+        if let Some(reason) = trace.degraded_reason.as_deref() {
+            note.push_str(" degraded_reason=");
+            note.push_str(reason);
+        }
+
+        ContextSignalEmittedPayload {
+            task_id,
+            pressure_state: trace.pressure_state.clone(),
+            used_context_units: trace.used_context_units,
+            max_context_units: trace.max_context_units,
+            note: sanitize_diagnostic_note(&note),
+            pressure_source: trace.pressure_source.clone(),
+            calibration_source: trace.calibration_source.clone(),
+            degraded_reason: trace.degraded_reason.clone(),
+            memory_recall_summary: trace.memory_recall_summary.clone(),
+            memory_recall_citations: trace.memory_recall_citations.clone(),
         }
     }
 }
