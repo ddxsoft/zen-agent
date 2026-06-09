@@ -262,6 +262,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("user_prompt_submitted_payload"),
         "prompt execution workflow must own user prompt submitted payload construction"
     );
+    assert!(
+        workflow.contains("skill_context_skipped_payload"),
+        "prompt execution workflow must own skill context skipped payload construction"
+    );
+    assert!(
+        workflow.contains("skill_context_attached_payload"),
+        "prompt execution workflow must own skill context attached payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -298,6 +306,22 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !submit_body.contains("UserPromptSubmittedPayload {"),
         "submit flow must not construct user prompt submitted payloads inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::skill_context_skipped_payload"),
+        "submit flow must delegate skill context skipped payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("SkillContextSkippedPayload {"),
+        "submit flow must not construct skill context skipped payloads inline"
+    );
+    assert!(
+        submit_body.contains("PromptExecutionWorkflow::skill_context_attached_payload"),
+        "submit flow must delegate skill context attached payload construction to workflow"
+    );
+    assert!(
+        !submit_body.contains("SkillContextAttachedPayload {"),
+        "submit flow must not construct skill context attached payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")

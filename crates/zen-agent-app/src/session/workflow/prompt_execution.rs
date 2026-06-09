@@ -1,11 +1,12 @@
 use zen_agent_domain::{
     ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, PromptGuardSourceKind,
-    UserPromptSubmittedPayload,
+    SkillContextAttachedPayload, SkillContextSkippedPayload, UserPromptSubmittedPayload,
 };
 
 use crate::{
     app::core_types::{ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode},
     channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::workflow::skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
 };
 
 pub(crate) struct PromptExecutionWorkflow;
@@ -81,5 +82,31 @@ impl PromptExecutionWorkflow {
 
     pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
         UserPromptSubmittedPayload { prompt_text }
+    }
+
+    pub(crate) fn skill_context_skipped_payload(
+        task_id: String,
+        skipped: &SkippedSkillAttachment,
+    ) -> SkillContextSkippedPayload {
+        SkillContextSkippedPayload {
+            task_id,
+            skill_name: skipped.skill_name.clone(),
+            skill_version_id: skipped.skill_version_id.clone(),
+            source: Some(skipped.source.clone()),
+            reason_code: skipped.reason_code.clone(),
+            reason: skipped.reason.clone(),
+        }
+    }
+
+    pub(crate) fn skill_context_attached_payload(
+        task_id: String,
+        attachment: &ResolvedSkillAttachment,
+    ) -> SkillContextAttachedPayload {
+        SkillContextAttachedPayload {
+            task_id,
+            skill_name: attachment.skill_name.clone(),
+            skill_version_id: attachment.skill_version_id.clone(),
+            source: Some(attachment.source.clone()),
+        }
     }
 }

@@ -41,13 +41,13 @@ use zen_agent_domain::{
     SchedulerGatePolicy, SchedulerGateReason, SessionId, SessionLifecycleState, SessionRecord,
     SkillCandidate, SkillCandidateContentBlock, SkillCandidateId, SkillCandidateRiskLabel,
     SkillCandidateSourceLink, SkillCandidateState, SkillContextAttachedPayload, SkillContextBlock,
-    SkillContextSkippedPayload, SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId,
-    SkillRegistryEntryState, SkillVersion, SkillVersionId, SkillVersionRolloutState,
-    SourceTransport, StewardshipGoal, StewardshipGoalId, TaskCreatedPayload, TaskEventId,
-    TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState, TaskRecord,
-    TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
+    SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
+    StewardshipGoalId, TaskCreatedPayload, TaskEventId, TaskEventKind, TaskEventRecord, TaskId,
+    TaskLifecycleState, TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload,
+    ToolCallRecord, ToolOutputCompactionEvidence, ToolOutputCompactionRule,
+    ToolOutputContextProjectionRecord, ToolPolicyRequest, WatchTrigger, WatchTriggerId,
+    WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -6405,14 +6405,12 @@ where
                     session_id: session.session_id.clone(),
                     sequence_no: next_sequence_no,
                     event_kind: RuntimeEventKind::SkillContextSkipped,
-                    payload_json: serde_json::to_string(&SkillContextSkippedPayload {
-                        task_id: planned_task.task_id.0.to_string(),
-                        skill_name: skipped.skill_name.clone(),
-                        skill_version_id: skipped.skill_version_id.clone(),
-                        source: Some(skipped.source.clone()),
-                        reason_code: skipped.reason_code.clone(),
-                        reason: skipped.reason.clone(),
-                    })?,
+                    payload_json: serde_json::to_string(
+                        &PromptExecutionWorkflow::skill_context_skipped_payload(
+                            planned_task.task_id.0.to_string(),
+                            skipped,
+                        ),
+                    )?,
                     recorded_at: OffsetDateTime::now_utc(),
                 })
                 .await?;
@@ -6426,12 +6424,12 @@ where
                     session_id: session.session_id.clone(),
                     sequence_no: next_sequence_no,
                     event_kind: RuntimeEventKind::SkillContextAttached,
-                    payload_json: serde_json::to_string(&SkillContextAttachedPayload {
-                        task_id: planned_task.task_id.0.to_string(),
-                        skill_name: attachment.skill_name.clone(),
-                        skill_version_id: attachment.skill_version_id.clone(),
-                        source: Some(attachment.source.clone()),
-                    })?,
+                    payload_json: serde_json::to_string(
+                        &PromptExecutionWorkflow::skill_context_attached_payload(
+                            planned_task.task_id.0.to_string(),
+                            attachment,
+                        ),
+                    )?,
                     recorded_at: OffsetDateTime::now_utc(),
                 })
                 .await?;
