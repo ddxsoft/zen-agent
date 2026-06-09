@@ -1,10 +1,11 @@
 use zen_agent_domain::{
-    AssistantDeltaPayload, AssistantThinkingDeltaPayload, ChannelPromptEvidenceRecordedPayload,
-    GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
-    NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
+    AssistantDeltaPayload, AssistantThinkingDeltaPayload, AssistantTurnCompletedPayload,
+    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallCompletedPayload,
+    ModelCallStartedPayload, NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
-    SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
+    SkillContextSkippedPayload, TaskCreatedPayload, TaskStateChangedPayload,
+    UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -238,6 +239,26 @@ impl PromptExecutionWorkflow {
             total_microunits: cost.total_microunits,
             state: cost.state.clone(),
             reason: cost.reason.clone(),
+        }
+    }
+
+    pub(crate) fn assistant_turn_completed_payload(
+        assistant_text: String,
+    ) -> AssistantTurnCompletedPayload {
+        AssistantTurnCompletedPayload { assistant_text }
+    }
+
+    pub(crate) fn task_state_changed_payload(
+        task_id: String,
+        from_state: impl Into<String>,
+        to_state: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> TaskStateChangedPayload {
+        TaskStateChangedPayload {
+            task_id,
+            from_state: from_state.into(),
+            to_state: to_state.into(),
+            reason: reason.into(),
         }
     }
 }

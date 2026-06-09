@@ -43,9 +43,9 @@ use zen_agent_domain::{
     SkillPackageScanVerdict, SkillRegistryEntry, SkillRegistryEntryId, SkillRegistryEntryState,
     SkillVersion, SkillVersionId, SkillVersionRolloutState, SourceTransport, StewardshipGoal,
     StewardshipGoalId, TaskEventId, TaskEventKind, TaskEventRecord, TaskId, TaskLifecycleState,
-    TaskRecord, TaskStateChangedPayload, ToolCallCompletedPayload, ToolCallRecord,
-    ToolOutputCompactionEvidence, ToolOutputCompactionRule, ToolOutputContextProjectionRecord,
-    ToolPolicyRequest, WatchTrigger, WatchTriggerId, WatchTriggerKind, WatchTriggerState,
+    TaskRecord, ToolCallCompletedPayload, ToolCallRecord, ToolOutputCompactionEvidence,
+    ToolOutputCompactionRule, ToolOutputContextProjectionRecord, ToolPolicyRequest, WatchTrigger,
+    WatchTriggerId, WatchTriggerKind, WatchTriggerState,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -7440,9 +7440,9 @@ where
             session_id,
             next_sequence_no,
             RuntimeEventKind::AssistantTurnCompleted,
-            serde_json::to_string(&AssistantTurnCompletedPayload {
-                assistant_text: assistant_text.clone(),
-            })?,
+            serde_json::to_string(&PromptExecutionWorkflow::assistant_turn_completed_payload(
+                assistant_text.clone(),
+            ))?,
         )
         .await?;
         self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::AssistantTurnCompleted)
@@ -7513,12 +7513,12 @@ where
             session_id,
             next_sequence_no,
             RuntimeEventKind::TaskStateChanged,
-            serde_json::to_string(&TaskStateChangedPayload {
-                task_id: task_id.0.to_string(),
-                from_state: from_state.to_owned(),
-                to_state: to_state.to_owned(),
-                reason: reason.to_owned(),
-            })?,
+            serde_json::to_string(&PromptExecutionWorkflow::task_state_changed_payload(
+                task_id.0.to_string(),
+                from_state,
+                to_state,
+                reason,
+            ))?,
         )
         .await
     }

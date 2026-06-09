@@ -306,6 +306,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("provider_cost_estimated_payload"),
         "prompt execution workflow must own provider cost payload construction"
     );
+    assert!(
+        workflow.contains("assistant_turn_completed_payload"),
+        "prompt execution workflow must own assistant turn completed payload construction"
+    );
+    assert!(
+        workflow.contains("task_state_changed_payload"),
+        "prompt execution workflow must own task state changed payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -474,6 +482,30 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !provider_usage_body.contains("ProviderCostEstimatedPayload {"),
         "provider usage recording must not construct cost payloads inline"
+    );
+    assert!(
+        assistant_persist_body.contains("PromptExecutionWorkflow::assistant_turn_completed_payload"),
+        "assistant turn persistence must delegate assistant turn completed payload construction to workflow"
+    );
+    assert!(
+        !assistant_persist_body.contains("AssistantTurnCompletedPayload {"),
+        "assistant turn persistence must not construct assistant turn completed payloads inline"
+    );
+    let task_state_body = runtime
+        .split("async fn append_task_state_changed_event")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn transition_task_and_record_runtime_event")
+                .next()
+        })
+        .expect("task state changed event body");
+    assert!(
+        task_state_body.contains("PromptExecutionWorkflow::task_state_changed_payload"),
+        "task state event helper must delegate task state payload construction to workflow"
+    );
+    assert!(
+        !task_state_body.contains("TaskStateChangedPayload {"),
+        "task state event helper must not construct task state payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")
