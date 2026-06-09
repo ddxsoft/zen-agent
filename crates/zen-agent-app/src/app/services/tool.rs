@@ -591,17 +591,8 @@ impl ToolService {
             )
             .await?;
 
-        let executing_task = self
-            .transition_task_and_record_runtime_event(
-                &session.session_id,
-                waiting_task,
-                TaskLifecycleState::Executing,
-                "tool execution finished",
-                &mut next_sequence_no,
-            )
-            .await?;
         Ok(RegisteredToolExecutionOutcome {
-            task: executing_task,
+            task: waiting_task,
             tool_result_message: ModelMessage::tool(
                 tool_prompt
                     .provider_tool_call_id

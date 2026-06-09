@@ -746,6 +746,12 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
         tool_service.contains("recommended_task_transition: Some(TaskTransitionRecommendation"),
         "ToolService must populate transition recommendations in executed outcomes"
     );
+    assert!(
+        !tool_service.contains(
+            "transition_task_and_record_runtime_event(\n                &session.session_id,\n                waiting_task,\n                TaskLifecycleState::Executing"
+        ),
+        "ToolService success path must not directly apply the final executing transition"
+    );
 }
 
 #[test]
