@@ -1,8 +1,10 @@
 use zen_agent_domain::{
-    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, PromptGuardSourceKind,
-    PromptGuardVerdict, PromptGuardVerdictRecordedPayload, SkillContextAttachedPayload,
-    SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
+    ChannelPromptEvidenceRecordedPayload, GatewayIngressReceivedPayload, ModelCallStartedPayload,
+    PromptGuardSourceKind, PromptGuardVerdict, PromptGuardVerdictRecordedPayload,
+    SkillContextAttachedPayload, SkillContextSkippedPayload, TaskCreatedPayload,
+    UserPromptSubmittedPayload,
 };
+use zen_agent_ports::ChatModelCapabilityMetadata;
 
 use crate::{
     app::core_types::{ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode},
@@ -126,6 +128,22 @@ impl PromptExecutionWorkflow {
             source_kind: verdict.source_kind.as_str().to_owned(),
             score: verdict.score,
             detail: verdict.detail.clone(),
+        }
+    }
+
+    pub(crate) fn model_call_started_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+    ) -> ModelCallStartedPayload {
+        ModelCallStartedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            streaming_state: metadata.streaming_state.clone(),
+            streaming_unsupported_reason: metadata.streaming_unsupported_reason.clone(),
+            tool_calls_state: metadata.tool_calls_state.clone(),
+            tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
+            max_context_units: metadata.max_context_units,
         }
     }
 }

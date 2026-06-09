@@ -6914,16 +6914,10 @@ where
                 &session.session_id,
                 &mut next_sequence_no,
                 RuntimeEventKind::ModelCallStarted,
-                serde_json::to_string(&ModelCallStartedPayload {
-                    task_id: executing_task.task_id.0.to_string(),
-                    provider: provider.clone(),
-                    model: model.clone(),
-                    streaming_state: metadata.streaming_state.clone(),
-                    streaming_unsupported_reason: metadata.streaming_unsupported_reason.clone(),
-                    tool_calls_state: metadata.tool_calls_state.clone(),
-                    tool_calls_unsupported_reason: metadata.tool_calls_unsupported_reason.clone(),
-                    max_context_units: metadata.max_context_units,
-                })?,
+                serde_json::to_string(&PromptExecutionWorkflow::model_call_started_payload(
+                    executing_task.task_id.0.to_string(),
+                    &metadata,
+                ))?,
             )
             .await?;
             let visible_tool_resolution = self
@@ -7028,20 +7022,12 @@ where
                             &session.session_id,
                             &mut next_sequence_no,
                             RuntimeEventKind::ModelCallStarted,
-                            serde_json::to_string(&ModelCallStartedPayload {
-                                task_id: executing_task.task_id.0.to_string(),
-                                provider: provider.clone(),
-                                model: model.clone(),
-                                streaming_state: metadata.streaming_state.clone(),
-                                streaming_unsupported_reason: metadata
-                                    .streaming_unsupported_reason
-                                    .clone(),
-                                tool_calls_state: metadata.tool_calls_state.clone(),
-                                tool_calls_unsupported_reason: metadata
-                                    .tool_calls_unsupported_reason
-                                    .clone(),
-                                max_context_units: metadata.max_context_units,
-                            })?,
+                            serde_json::to_string(
+                                &PromptExecutionWorkflow::model_call_started_payload(
+                                    executing_task.task_id.0.to_string(),
+                                    &metadata,
+                                ),
+                            )?,
                         )
                         .await?;
                         match self

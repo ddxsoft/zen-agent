@@ -278,6 +278,10 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("prompt_guard_verdict_recorded_payload"),
         "prompt execution workflow must own prompt guard verdict payload construction"
     );
+    assert!(
+        workflow.contains("model_call_started_payload"),
+        "prompt execution workflow must own model call started payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -351,6 +355,19 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !guard_body.contains("PromptGuardVerdictRecordedPayload {"),
         "prompt guard evaluation must not construct verdict payloads inline"
+    );
+    let model_loop_body = runtime
+        .split("async fn execute_model_turn_loop")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_chat_model_request").next())
+        .expect("model turn loop body");
+    assert!(
+        model_loop_body.contains("PromptExecutionWorkflow::model_call_started_payload"),
+        "model turn loop must delegate model call started payload construction to workflow"
+    );
+    assert!(
+        !model_loop_body.contains("ModelCallStartedPayload {"),
+        "model turn loop must not construct model call started payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")
