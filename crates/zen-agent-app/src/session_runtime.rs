@@ -88,6 +88,7 @@ pub use crate::session::snapshot::{
     BudgetUsageAppSnapshot, RuntimeEventDeltaSnapshot, SessionDiagnosticsSnapshot,
     SessionRuntimeSnapshot, SessionTranscriptSnapshot,
 };
+use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
 pub use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
@@ -6386,13 +6387,10 @@ where
         self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::UserPromptSubmitted)
             .await;
 
-        let guard_source_kind = if channel_evidence_snapshot.is_some() {
-            PromptGuardSourceKind::ChannelIngress
-        } else if prompt_mode == PromptExecutionMode::DraftOnlyNoTools {
-            PromptGuardSourceKind::ScheduledAutomationPrompt
-        } else {
-            PromptGuardSourceKind::UserPrompt
-        };
+        let guard_source_kind = PromptExecutionWorkflow::prompt_guard_source_kind(
+            channel_evidence_snapshot.is_some(),
+            prompt_mode,
+        );
         let guard_verdict = self
             .evaluate_prompt_guard_for_task(
                 &session,

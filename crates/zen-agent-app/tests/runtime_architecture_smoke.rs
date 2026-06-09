@@ -228,6 +228,32 @@ fn prompt_context_snapshot_uses_runtime_prompt_context_sources() {
 }
 
 #[test]
+fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
+    let workflow = app_source("session/workflow/prompt_execution.rs");
+    assert!(
+        workflow.contains("PromptExecutionWorkflow"),
+        "prompt execution workflow must expose a migration container"
+    );
+
+    let session_mod = app_source("session/mod.rs");
+    assert!(
+        session_mod.contains("pub mod prompt_execution"),
+        "session workflow module must register prompt_execution"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        runtime.contains("prompt_execution::"),
+        "compatibility runtime must delegate prompt execution behavior to workflow module"
+    );
+    assert!(
+        !runtime.contains("legacy_submit_prompt")
+            && !runtime.contains("legacy_execute_model_turn_loop"),
+        "Task 9 must not create permanent legacy prompt execution paths"
+    );
+}
+
+#[test]
 fn approved_tool_continuation_is_owned_by_tool_runtime_contract() {
     let contracts = app_source("app/contracts.rs");
     assert!(
