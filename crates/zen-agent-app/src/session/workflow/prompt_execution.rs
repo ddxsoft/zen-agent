@@ -2,13 +2,17 @@ use zen_agent_domain::{
     AssistantDeltaPayload, AssistantThinkingDeltaPayload, ChannelPromptEvidenceRecordedPayload,
     GatewayIngressReceivedPayload, ModelCallCompletedPayload, ModelCallStartedPayload,
     NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
-    PromptGuardVerdictRecordedPayload, ProviderErrorClassifiedPayload, SkillContextAttachedPayload,
+    PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
+    ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
     SkillContextSkippedPayload, TaskCreatedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
 use crate::{
-    app::core_types::{ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode},
+    app::core_types::{
+        ChannelPromptEvidenceInput, GatewayIngressContext, PromptExecutionMode,
+        ProviderCostEstimate,
+    },
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::skill_attachment::{ResolvedSkillAttachment, SkippedSkillAttachment},
 };
@@ -199,6 +203,41 @@ impl PromptExecutionWorkflow {
             task_id,
             delta_text,
             delta_index,
+        }
+    }
+
+    pub(crate) fn provider_usage_recorded_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> ProviderUsageRecordedPayload {
+        ProviderUsageRecordedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            input_tokens,
+            output_tokens,
+            total_tokens,
+        }
+    }
+
+    pub(crate) fn provider_cost_estimated_payload(
+        task_id: String,
+        metadata: &ChatModelCapabilityMetadata,
+        cost: &ProviderCostEstimate,
+    ) -> ProviderCostEstimatedPayload {
+        ProviderCostEstimatedPayload {
+            task_id,
+            provider: metadata.provider.clone(),
+            model: metadata.model.clone(),
+            currency: cost.currency.clone(),
+            input_microunits: cost.input_microunits,
+            output_microunits: cost.output_microunits,
+            total_microunits: cost.total_microunits,
+            state: cost.state.clone(),
+            reason: cost.reason.clone(),
         }
     }
 }

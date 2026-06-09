@@ -7353,14 +7353,13 @@ where
             session_id,
             next_sequence_no,
             RuntimeEventKind::ProviderUsageRecorded,
-            serde_json::to_string(&ProviderUsageRecordedPayload {
-                task_id: task_id.to_owned(),
-                provider: metadata.provider.clone(),
-                model: metadata.model.clone(),
+            serde_json::to_string(&PromptExecutionWorkflow::provider_usage_recorded_payload(
+                task_id.to_owned(),
+                metadata,
                 input_tokens,
                 output_tokens,
                 total_tokens,
-            })?,
+            ))?,
         )
         .await?;
 
@@ -7390,17 +7389,11 @@ where
             session_id,
             next_sequence_no,
             RuntimeEventKind::ProviderCostEstimated,
-            serde_json::to_string(&ProviderCostEstimatedPayload {
-                task_id: task_id.to_owned(),
-                provider: metadata.provider.clone(),
-                model: metadata.model.clone(),
-                currency: cost.currency,
-                input_microunits: cost.input_microunits,
-                output_microunits: cost.output_microunits,
-                total_microunits: cost.total_microunits,
-                state: cost.state,
-                reason: cost.reason,
-            })?,
+            serde_json::to_string(&PromptExecutionWorkflow::provider_cost_estimated_payload(
+                task_id.to_owned(),
+                metadata,
+                &cost,
+            ))?,
         )
         .await?;
 

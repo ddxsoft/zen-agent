@@ -298,6 +298,14 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         workflow.contains("assistant_thinking_delta_payload"),
         "prompt execution workflow must own assistant thinking delta payload construction"
     );
+    assert!(
+        workflow.contains("provider_usage_recorded_payload"),
+        "prompt execution workflow must own provider usage payload construction"
+    );
+    assert!(
+        workflow.contains("provider_cost_estimated_payload"),
+        "prompt execution workflow must own provider cost payload construction"
+    );
     let submit_body = runtime
         .split("async fn submit_prompt_for_session")
         .nth(1)
@@ -442,6 +450,30 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
     assert!(
         !assistant_persist_body.contains("AssistantDeltaPayload {"),
         "assistant turn persistence must not construct assistant delta payloads inline"
+    );
+    let provider_usage_body = runtime
+        .split("async fn record_provider_usage_and_cost")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn persist_assistant_turn_and_complete_task")
+                .next()
+        })
+        .expect("provider usage and cost body");
+    assert!(
+        provider_usage_body.contains("PromptExecutionWorkflow::provider_usage_recorded_payload"),
+        "provider usage recording must delegate usage payload construction to workflow"
+    );
+    assert!(
+        !provider_usage_body.contains("ProviderUsageRecordedPayload {"),
+        "provider usage recording must not construct usage payloads inline"
+    );
+    assert!(
+        provider_usage_body.contains("PromptExecutionWorkflow::provider_cost_estimated_payload"),
+        "provider usage recording must delegate cost payload construction to workflow"
+    );
+    assert!(
+        !provider_usage_body.contains("ProviderCostEstimatedPayload {"),
+        "provider usage recording must not construct cost payloads inline"
     );
     assert!(
         !runtime.contains("legacy_submit_prompt")
