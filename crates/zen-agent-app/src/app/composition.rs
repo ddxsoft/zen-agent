@@ -21,7 +21,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::RuntimeEventJournal,
+        contracts::{PromptSubmitExecutor, RuntimeEventJournal},
         coordinator::RuntimeCoordinator,
         core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
         services::{
@@ -255,6 +255,7 @@ impl RuntimeServices {
             tools: tool.clone(),
             turns: turn.clone(),
             context_sources: prompt_context.clone(),
+            journal: session.clone(),
             side_effects: Arc::new(NoopRuntimeSideEffects),
         }));
 
@@ -414,6 +415,29 @@ impl RuntimeArchitecture {
         session_id: String,
     ) -> anyhow::Result<ResumeSessionResult> {
         self.coordinator.resume_session(session_id).await
+    }
+
+    pub(crate) async fn submit_prompt(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.coordinator
+            .submit_prompt(executor, session_id, prompt_text)
+            .await
+    }
+
+    pub(crate) async fn submit_prompt_with_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.coordinator
+            .submit_prompt_with_skills(executor, session_id, prompt_text, skill_names)
+            .await
     }
 
     pub(crate) async fn get_session_transcript(

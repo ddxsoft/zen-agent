@@ -45,7 +45,10 @@ async fn core_plain_prompt_preserves_runtime_and_task_event_order() -> Result<()
     let runtime_events = service
         .list_runtime_events_after(started.session_id.clone(), 0)
         .await?;
-    let task_events = service.task().list_task_events(reply.task_id.clone()).await?;
+    let task_events = service
+        .task()
+        .list_task_events(reply.task_id.clone())
+        .await?;
 
     assert_eq!(reply.assistant_text, "stub-echo: hello world");
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
@@ -161,7 +164,13 @@ async fn core_model_requested_tool_resumes_to_final_answer() -> Result<()> {
 
     assert_eq!(reply.assistant_text, "tool-finished: hello");
     assert_eq!(reply.task_lifecycle_state, "COMPLETED");
-    assert!(event_types.iter().filter(|kind| **kind == "ModelCallStarted").count() >= 2);
+    assert!(
+        event_types
+            .iter()
+            .filter(|kind| **kind == "ModelCallStarted")
+            .count()
+            >= 2
+    );
     assert!(event_types.contains(&"ToolCallCompleted"));
     assert!(event_types.contains(&"AssistantTurnCompleted"));
     Ok(())
@@ -244,7 +253,9 @@ async fn core_interrupt_resume_preserves_pending_approval() -> Result<()> {
             "please request approval to echo hello".to_owned(),
         )
         .await?;
-    service.interrupt_session(started.session_id.clone()).await?;
+    service
+        .interrupt_session(started.session_id.clone())
+        .await?;
     let resumed = service.resume_session(started.session_id.clone()).await?;
     let approval = service
         .task()

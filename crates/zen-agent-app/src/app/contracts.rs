@@ -7,11 +7,19 @@ use zen_agent_domain::{
 };
 
 use super::core_types::{
-    ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
-    PolicyToolApprovalRequest, PromptContextSourceData, PromptContextSourceRequest,
+    ApprovedToolContinuationInput, ExecuteToolCallInput, LifecycleSkillAttachmentSideEffect,
+    PolicyToolApprovalOutcome, PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit,
+    PreparedInlinePromptSubmit, PreparedModelCallStart, PreparedModelCompletionAttempt,
+    PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
+    PreparedModelCompletionInput, PreparedModelPromptContext, PreparedModelPromptSubmit,
+    PreparedPromptGuardInput, PreparedPromptGuardOutcome, PreparedPromptSubmit,
+    PreparedTaskSubmitBranch, PromptContextSourceData, PromptContextSourceRequest,
     PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
     TaskExecutionState, TaskTransitionInput, ToolCallExecutionOutcome,
 };
+use crate::session::api::SubmitPromptResult;
+use crate::session::workflow::replay::SessionPromptContext;
+use crate::session::workflow::skill_attachment::SkillAttachmentResolution;
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
 #[async_trait]
@@ -129,6 +137,117 @@ pub(crate) trait ToolRuntime: Send + Sync {
 #[async_trait]
 pub(crate) trait PromptContextSources: Send + Sync {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData>;
+}
+
+#[async_trait(?Send)]
+pub(crate) trait PromptSubmitExecutor {
+    async fn resolve_submit_skill_attachments(
+        &self,
+        session: &SessionRecord,
+        skill_names: &[String],
+    ) -> Result<SkillAttachmentResolution>;
+
+    async fn load_submit_prompt_context(
+        &self,
+        session: &SessionRecord,
+    ) -> Result<SessionPromptContext>;
+
+    async fn observe_user_prompt_submitted(&self);
+
+    async fn evaluate_prepared_submit_guard(
+        &self,
+        input: PreparedPromptGuardInput,
+    ) -> Result<PreparedPromptGuardOutcome>;
+
+    async fn record_lifecycle_skill_attachment(
+        &self,
+        input: LifecycleSkillAttachmentSideEffect,
+    ) -> Result<()>;
+
+    async fn execute_prepared_task_submit(
+        &self,
+        input: PreparedPromptSubmit,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn resolve_prepared_submit_branch(
+        &self,
+        input: &PreparedPromptSubmit,
+    ) -> Result<PreparedTaskSubmitBranch>;
+
+    async fn execute_background_prompt_branch(
+        &self,
+        input: PreparedBackgroundPromptSubmit,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn execute_tool_prompt_branch(
+        &self,
+        input: PreparedInlinePromptSubmit,
+        tool_prompt: crate::task::workflow::tool_calls::ParsedToolPrompt,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn fail_retired_tool_alias(
+        &self,
+        input: PreparedInlinePromptSubmit,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn execute_approval_prompt_branch(
+        &self,
+        input: PreparedInlinePromptSubmit,
+        requested_action: String,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn execute_model_prompt_branch(
+        &self,
+        input: PreparedInlinePromptSubmit,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn prepare_model_prompt(
+        &self,
+        input: PreparedInlinePromptSubmit,
+    ) -> Result<PreparedModelPromptContext>;
+
+    async fn emit_model_context_signal(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<()>;
+
+    async fn append_inline_execution_started(
+        &self,
+        input: &PreparedModelPromptContext,
+        next_sequence_no: &mut i64,
+    ) -> Result<()>;
+
+    async fn execute_model_turn_loop(
+        &self,
+        input: PreparedModelPromptSubmit,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn prepare_model_call_start(
+        &self,
+        input: PreparedModelPromptSubmit,
+    ) -> Result<PreparedModelCallStart>;
+
+    async fn handle_unsupported_model_tools(
+        &self,
+        input: PreparedModelCallStart,
+        next_sequence_no: i64,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn execute_model_completion(
+        &self,
+        input: PreparedModelCompletionInput,
+    ) -> Result<SubmitPromptResult>;
+
+    async fn execute_model_completion_with_reactive_retry(
+        &self,
+        input: PreparedModelCompletionAttempt,
+    ) -> Result<PreparedModelCompletionAttemptResult>;
+
+    async fn continue_model_completion_after_attempt(
+        &self,
+        input: PreparedModelCompletionContinuation,
+    ) -> Result<SubmitPromptResult>;
 }
 
 #[async_trait]

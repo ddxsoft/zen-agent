@@ -3,12 +3,22 @@
 use std::sync::Arc;
 
 use zen_agent_domain::{
-    MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload, MemoryRecord,
-    ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionId, SessionRecord,
-    SkillContextBlock, TaskLifecycleState, TaskRecord,
+    ChatCompletionResult, MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload,
+    MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionId,
+    SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
 };
+use zen_agent_ports::ChatModelCapabilityMetadata;
 
 use crate::task::snapshot::ApprovalRequestSnapshot;
+use crate::{
+    channel::snapshot::ChannelPromptEvidenceSnapshot,
+    session::workflow::{
+        replay::SessionPromptContext,
+        skill_attachment::{ResolvedSkillAttachment, SkillAttachmentResolution},
+        submit_prompt::PromptAssemblyTrace,
+    },
+    task::workflow::tool_calls::ParsedToolPrompt,
+};
 
 pub(crate) type ProviderCostEstimator =
     Arc<dyn Fn(ProviderCostEstimateRequest) -> ProviderCostEstimate + Send + Sync>;
@@ -154,6 +164,135 @@ pub(crate) enum PromptExecutionMode {
 #[derive(Debug, Clone)]
 pub(crate) struct TaskExecutionState {
     pub task: TaskRecord,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedPromptGuardInput {
+    pub session: SessionRecord,
+    pub prompt_text: String,
+    pub planned_task: TaskRecord,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedPromptGuardOutcome {
+    pub planned_task: TaskRecord,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedPromptSubmit {
+    pub session: SessionRecord,
+    pub prompt_text: String,
+    pub skill_resolution: SkillAttachmentResolution,
+    pub prompt_context: SessionPromptContext,
+    pub planned_task: TaskRecord,
+    pub next_sequence_no: i64,
+    pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
+    pub prompt_mode: PromptExecutionMode,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LifecycleSkillAttachmentSideEffect {
+    pub session: SessionRecord,
+    pub attachment: ResolvedSkillAttachment,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PreparedTaskSubmitBranch {
+    Background {
+        job_type: String,
+        payload_json: String,
+    },
+    Tool {
+        tool_prompt: ParsedToolPrompt,
+    },
+    RetiredToolAlias,
+    Approval {
+        requested_action: String,
+    },
+    Model,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedInlinePromptSubmit {
+    pub session: SessionRecord,
+    pub prompt_text: String,
+    pub skill_resolution: SkillAttachmentResolution,
+    pub prompt_context: SessionPromptContext,
+    pub executing_task: TaskRecord,
+    pub next_sequence_no: i64,
+    pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
+    pub prompt_mode: PromptExecutionMode,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedBackgroundPromptSubmit {
+    pub session: SessionRecord,
+    pub planned_task: TaskRecord,
+    pub job_type: String,
+    pub payload_json: String,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelPromptContext {
+    pub inline: PreparedInlinePromptSubmit,
+    pub messages: Vec<ModelMessage>,
+    pub prompt_trace: PromptAssemblyTrace,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelPromptSubmit {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub messages: Vec<ModelMessage>,
+    pub next_sequence_no: i64,
+    pub prompt_mode: PromptExecutionMode,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelCallStart {
+    pub input: PreparedModelPromptSubmit,
+    pub metadata: ChatModelCapabilityMetadata,
+    pub model_supports_tools: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelCompletionInput {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub messages: Vec<ModelMessage>,
+    pub next_sequence_no: i64,
+    pub prompt_mode: PromptExecutionMode,
+    pub metadata: ChatModelCapabilityMetadata,
+    pub tools: Vec<zen_agent_domain::ToolSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelCompletionAttempt {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub messages: Vec<ModelMessage>,
+    pub next_sequence_no: i64,
+    pub metadata: ChatModelCapabilityMetadata,
+    pub tools: Vec<zen_agent_domain::ToolSpec>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelCompletionAttemptResult {
+    pub completion: ChatCompletionResult,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedModelCompletionContinuation {
+    pub session: SessionRecord,
+    pub executing_task: TaskRecord,
+    pub messages: Vec<ModelMessage>,
+    pub next_sequence_no: i64,
+    pub prompt_mode: PromptExecutionMode,
+    pub initial_completion: ChatCompletionResult,
 }
 
 #[derive(Debug, Clone)]

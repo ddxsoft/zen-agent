@@ -3,7 +3,9 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use super::composition::RuntimeServices;
+use super::contracts::PromptSubmitExecutor;
 use crate::session::{
+    api::SubmitPromptResult,
     api::{InterruptSessionResult, ResumeSessionResult},
     snapshot::{RuntimeEventDeltaSnapshot, SessionRuntimeSnapshot, SessionTranscriptSnapshot},
 };
@@ -23,7 +25,7 @@ impl RuntimeCoordinator {
     }
 
     pub(crate) const fn business_command_count(&self) -> usize {
-        6
+        8
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -39,6 +41,31 @@ impl RuntimeCoordinator {
 
     pub(crate) async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult> {
         self.services.session.resume_session(session_id).await
+    }
+
+    pub(crate) async fn submit_prompt(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+    ) -> Result<SubmitPromptResult> {
+        self.services
+            .prompt_execution
+            .execute_submit(executor, session_id, prompt_text)
+            .await
+    }
+
+    pub(crate) async fn submit_prompt_with_skills(
+        &self,
+        executor: &dyn PromptSubmitExecutor,
+        session_id: String,
+        prompt_text: String,
+        skill_names: Vec<String>,
+    ) -> Result<SubmitPromptResult> {
+        self.services
+            .prompt_execution
+            .execute_submit_with_skills(executor, session_id, prompt_text, skill_names)
+            .await
     }
 
     pub(crate) async fn get_session_transcript(
