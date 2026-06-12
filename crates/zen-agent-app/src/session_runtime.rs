@@ -235,7 +235,6 @@ use crate::{
         build_prompt_context_compression_readiness_evidence, client_safe_relative_path,
         latest_reactive_retry_attempt_payload,
     },
-    session::snapshot::build_session_snapshot,
     session::workflow::compression::{
         prepare_reactive_retry_compaction, CompactionSummarizerRequest,
         PreparedReactiveRetryCompaction,
@@ -293,8 +292,7 @@ use crate::{
     },
     task::workflow::{
         tool_calls::{
-            build_tool_call_snapshot, latest_tool_outcome_projection, LatestToolOutcomeProjection,
-            ParsedToolPrompt,
+            latest_tool_outcome_projection, LatestToolOutcomeProjection, ParsedToolPrompt,
         },
         visible_tools::VisibleToolResolution,
     },
@@ -1185,40 +1183,16 @@ where
     }
 
     pub async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>> {
-        let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
-            return Ok(None);
-        };
-        let events = self
-            .runtime_event_store
-            .list_session_events(&session_id)
-            .await?;
-        let latest_task = self
-            .task_store
-            .get_latest_task_for_session(&session_id)
-            .await?;
-        let latest_approval = self
-            .approval_request_store
-            .get_latest_approval_for_session(&session_id)
-            .await?;
-        let latest_background_job = self
-            .background_job_store
-            .get_latest_background_job_for_session(&session_id)
-            .await?;
-        Ok(Some(build_session_snapshot(
-            &session,
-            &events,
-            latest_task.as_ref(),
-            latest_approval.as_ref(),
-            latest_background_job.as_ref(),
-        )))
+        self.runtime_architecture.get_session(session_id).await
     }
 
     pub async fn get_readiness(&self, request: ReadinessRequest) -> Result<ReadinessSnapshot> {
         let session = match request.session_id.as_deref() {
             Some(raw_session_id) => {
                 let session_id = SessionId(Uuid::parse_str(raw_session_id)?);
-                self.session_store.get_session(&session_id).await?
+                self.runtime_architecture
+                    .get_session_record(&session_id)
+                    .await?
             }
             None => None,
         };
@@ -1825,7 +1799,12 @@ where
             return Err(anyhow!("stewardship goal is not active"));
         }
         let session_id = SessionId(Uuid::parse_str(&request.session_id)?);
-        if self.session_store.get_session(&session_id).await?.is_none() {
+        if self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+            .is_none()
+        {
             return Err(anyhow!("session not found"));
         }
         let now = OffsetDateTime::now_utc();
@@ -4038,7 +4017,12 @@ where
     ) -> Result<GoalMemoryLinkSnapshot> {
         let goal_id = self.require_stewardship_goal(goal_id).await?;
         let task_id = TaskId(Uuid::parse_str(task_id)?);
-        if self.task_store.get_task(&task_id).await?.is_none() {
+        if self
+            .runtime_architecture
+            .get_task(task_id.0.to_string())
+            .await?
+            .is_none()
+        {
             return Err(anyhow!("task not found"));
         }
         self.record_goal_memory_link_idempotent(
@@ -4348,7 +4332,11 @@ where
             .await?;
         let (session, created_session, binding_state) = if let Some(binding) = existing_binding {
             let session_id = SessionId(Uuid::parse_str(&binding.session_id)?);
-            let Some(session) = self.session_store.get_session(&session_id).await? else {
+            let Some(session) = self
+                .runtime_architecture
+                .get_session_record(&session_id)
+                .await?
+            else {
                 return Err(anyhow!("gateway binding session not found"));
             };
             (session, false, "REUSED".to_owned())
@@ -4797,7 +4785,11 @@ where
         let Some(thread) = thread_binding else {
             return Err(anyhow!("active channel thread binding missing"));
         };
-        let Some(session) = self.session_store.get_session(&thread.session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&thread.session_id)
+            .await?
+        else {
             return Err(anyhow!("channel thread binding session not found"));
         };
         let created_session = false;
@@ -7071,13 +7063,16 @@ where
         match &outcome {
             RegisteredToolCallAppOutcome::Executed(executed) => {
                 *task_events = self
-                    .task_event_store
-                    .list_task_events(&executed.task.task_id)
+                    .runtime_architecture
+                    .list_task_event_records(&executed.task.task_id)
                     .await?;
             }
             RegisteredToolCallAppOutcome::WaitingApproval(approval) => {
                 let task_id = TaskId(Uuid::parse_str(&approval.task_id)?);
-                *task_events = self.task_event_store.list_task_events(&task_id).await?;
+                *task_events = self
+                    .runtime_architecture
+                    .list_task_event_records(&task_id)
+                    .await?;
             }
         }
         Ok(outcome)
@@ -7104,7 +7099,11 @@ where
         content: String,
     ) -> Result<MemorySnapshot> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         let source_task_id = source_task_id
@@ -7132,7 +7131,11 @@ where
         limit: usize,
     ) -> Result<Vec<MemoryEvidenceSnapshot>> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         let chunks = self
@@ -7210,7 +7213,11 @@ where
         source_text: String,
     ) -> Result<MemoryEvidenceSnapshot> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         let receipt = self
@@ -7500,7 +7507,11 @@ where
     ) -> Result<()> {
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         let record = MemoryRecord::new_session(
@@ -7596,7 +7607,11 @@ where
         session_id: String,
     ) -> Result<BudgetUsageAppSnapshot> {
         let session_id_value = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(_session) = self.session_store.get_session(&session_id_value).await? else {
+        let Some(_session) = self
+            .runtime_architecture
+            .get_session_record(&session_id_value)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         let usage = self
@@ -8991,7 +9006,11 @@ where
                 "profile intent missing source task",
             ));
         };
-        let Some(task) = self.task_store.get_task(source_task_id).await? else {
+        let Some(task) = self
+            .runtime_architecture
+            .get_task_record(source_task_id)
+            .await?
+        else {
             return Ok(degraded_learning_route(
                 LearningIntentRouteTarget::ProfileFact,
                 "profile intent source task not found",
@@ -9703,12 +9722,9 @@ where
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
-        let task_id = TaskId(Uuid::parse_str(&task_id)?);
-        let tool_calls = self.tool_call_store.list_task_tool_calls(&task_id).await?;
-        Ok(tool_calls
-            .into_iter()
-            .map(build_tool_call_snapshot)
-            .collect())
+        self.runtime_architecture
+            .list_task_tool_calls(task_id)
+            .await
     }
 
     pub async fn get_tool_output_projection(
@@ -10082,7 +10098,9 @@ where
         &self,
         task: &TaskRecord,
     ) -> Result<Vec<TaskEventRecord>> {
-        self.task_event_store.list_task_events(&task.task_id).await
+        self.runtime_architecture
+            .list_task_event_records(&task.task_id)
+            .await
     }
 
     async fn execute_prepared_approval_prompt(
@@ -12231,7 +12249,9 @@ where
         &self,
         task: &TaskRecord,
     ) -> Result<Vec<TaskEventRecord>> {
-        self.task_event_store.list_task_events(&task.task_id).await
+        self.runtime_architecture
+            .list_task_event_records(&task.task_id)
+            .await
     }
 
     async fn continue_approved_tool_model_loop(
@@ -12917,7 +12937,11 @@ where
     ) -> Result<PreparedSubmitSessionOutcome> {
         let PreparedSubmitSessionInput { session_id } = input;
         let session_id = SessionId(Uuid::parse_str(&session_id)?);
-        let Some(session) = self.session_store.get_session(&session_id).await? else {
+        let Some(session) = self
+            .runtime_architecture
+            .get_session_record(&session_id)
+            .await?
+        else {
             return Err(anyhow!("session not found"));
         };
         if session.lifecycle_state == SessionLifecycleState::Interrupted {

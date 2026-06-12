@@ -9,7 +9,10 @@ use zen_agent_domain::{
     RuntimeEventId, RuntimeEventKind, RuntimeEventRecord, SessionId, SessionInterruptedPayload,
     SessionLifecycleState, SessionRecord, SessionResumedPayload,
 };
-use zen_agent_ports::{ContextProjectionStorePort, RuntimeEventStorePort, SessionStorePort};
+use zen_agent_ports::{
+    ApprovalRequestStorePort, BackgroundJobStorePort, ContextProjectionStorePort,
+    RuntimeEventStorePort, SessionStorePort, TaskStorePort,
+};
 
 use crate::{
     app::contracts::{RuntimeEventJournal, SessionRuntimeReader},
@@ -29,6 +32,9 @@ pub(crate) struct SessionServiceDeps {
     pub sessions: Arc<dyn SessionStorePort>,
     pub runtime_events: Arc<dyn RuntimeEventStorePort>,
     pub context_projections: Arc<dyn ContextProjectionStorePort>,
+    pub tasks: Arc<dyn TaskStorePort>,
+    pub approvals: Arc<dyn ApprovalRequestStorePort>,
+    pub background_jobs: Arc<dyn BackgroundJobStorePort>,
 }
 
 #[derive(Clone)]
@@ -50,8 +56,11 @@ impl SessionService {
             &self.deps.sessions,
             &self.deps.runtime_events,
             &self.deps.context_projections,
+            &self.deps.tasks,
+            &self.deps.approvals,
+            &self.deps.background_jobs,
         );
-        3
+        6
     }
 
     pub(crate) async fn start_session(&self) -> Result<SessionRuntimeSnapshot> {
@@ -92,6 +101,43 @@ impl SessionService {
             })
             .await?;
         Ok(session)
+    }
+
+    pub(crate) async fn get_record(&self, session_id: &SessionId) -> Result<Option<SessionRecord>> {
+        self.deps.sessions.get_session(session_id).await
+    }
+
+    pub(crate) async fn get_session(
+        &self,
+        session_id: String,
+    ) -> Result<Option<SessionRuntimeSnapshot>> {
+        let session_id = SessionId(Uuid::parse_str(&session_id)?);
+        let Some(session) = self.deps.sessions.get_session(&session_id).await? else {
+            return Ok(None);
+        };
+        let events = self
+            .deps
+            .runtime_events
+            .list_session_events(&session_id)
+            .await?;
+        let latest_task = self.deps.tasks.get_latest_task_for_session(&session_id).await?;
+        let latest_approval = self
+            .deps
+            .approvals
+            .get_latest_approval_for_session(&session_id)
+            .await?;
+        let latest_background_job = self
+            .deps
+            .background_jobs
+            .get_latest_background_job_for_session(&session_id)
+            .await?;
+        Ok(Some(build_session_snapshot(
+            &session,
+            &events,
+            latest_task.as_ref(),
+            latest_approval.as_ref(),
+            latest_background_job.as_ref(),
+        )))
     }
 
     pub(crate) async fn interrupt_session(

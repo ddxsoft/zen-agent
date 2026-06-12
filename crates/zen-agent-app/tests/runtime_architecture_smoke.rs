@@ -41,6 +41,15 @@ fn new_runtime_services_do_not_depend_on_legacy_runtime_or_full_container() {
         "app/services/turn.rs",
         "app/services/task.rs",
         "app/services/tool.rs",
+        "app/services/approved_tool_continuation.rs",
+        "app/services/model_assistant_completion.rs",
+        "app/services/model_call_start.rs",
+        "app/services/model_chat_request.rs",
+        "app/services/model_completion_retry.rs",
+        "app/services/model_loop_context.rs",
+        "app/services/model_loop_control.rs",
+        "app/services/model_tool_call.rs",
+        "app/services/model_turn_loop.rs",
         "app/services/memory.rs",
         "app/services/prompt_context.rs",
         "app/services/learning.rs",
@@ -65,6 +74,10 @@ fn new_runtime_services_do_not_depend_on_legacy_runtime_or_full_container() {
         assert!(
             !source.contains("RuntimeCoordinator"),
             "{file} must not depend on coordinator"
+        );
+        assert!(
+            !source.contains("RuntimeServices"),
+            "{file} must not depend on full service graph"
         );
     }
 }
@@ -133,7 +146,6 @@ fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
     for contract in [
         "trait RuntimeEventJournal: Send + Sync",
         "trait SessionRuntimeReader: Send + Sync",
-        "trait TaskRuntime: Send + Sync",
         "trait TaskCommands: Send + Sync",
         "trait ApprovalCommands: Send + Sync",
         "trait ModelTurnGateway: Send + Sync",
@@ -146,6 +158,455 @@ fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
     }
     assert!(!source.contains("SessionRuntimeAppService"));
     assert!(!source.contains("RuntimeDependencyHandles"));
+}
+
+#[test]
+fn broad_task_runtime_contract_is_removed_after_m2() {
+    let contracts = app_source("app/contracts.rs");
+    assert!(
+        !contracts.contains("trait TaskRuntime"),
+        "TaskRuntime was a broad compatibility contract; TaskCommands should be the only app task command boundary after M2"
+    );
+
+    let task_service = app_source("app/services/task.rs");
+    assert!(
+        !task_service.contains("TaskRuntime,")
+            && !task_service.contains("impl TaskRuntime")
+            && !task_service.contains("dyn TaskRuntime"),
+        "TaskService should not implement or import the removed broad TaskRuntime contract"
+    );
+
+    let tool_service = app_source("app/services/tool.rs");
+    assert!(
+        !tool_service.contains("TaskRuntime,")
+            && !tool_service.contains("impl TaskRuntime")
+            && !tool_service.contains("dyn TaskRuntime"),
+        "ToolService must not depend on the broad TaskRuntime contract"
+    );
+}
+
+#[test]
+fn runtime_side_effects_declares_required_phase_methods() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime_side_effects = contracts
+        .split("trait RuntimeSideEffects: Send + Sync")
+        .nth(1)
+        .and_then(|tail| tail.split("trait CoreRuntimeObservers").next())
+        .expect("RuntimeSideEffects trait body");
+
+    for required in [
+        "async fn on_user_prompt_submitted(&self)",
+        "async fn on_compaction_checkpoint(&self)",
+        "async fn on_pre_tool_use(&self)",
+        "async fn on_post_tool_use(&self)",
+        "async fn on_assistant_turn_completed(&self)",
+        "async fn on_prompt_completed(&self)",
+    ] {
+        assert!(
+            runtime_side_effects.contains(required),
+            "RuntimeSideEffects must declare required phase method: {required}"
+        );
+    }
+}
+
+#[test]
+fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_wiring() {
+    let runtime = app_source("session_runtime.rs");
+    let direct_core_store_accesses = runtime
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            [
+                "session_store.",
+                "task_store.",
+                "task_event_store.",
+                "tool_call_store.",
+                "approval_request_store.",
+                "background_job_store.",
+            ]
+            .iter()
+            .any(|needle| trimmed.contains(needle))
+            .then(|| trimmed.to_owned())
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        direct_core_store_accesses,
+        vec![
+            "sessions: Arc::new(session_store.clone()),",
+            "tasks: Arc::new(task_store.clone()),",
+            "task_events: Arc::new(task_event_store.clone()),",
+            "tool_calls: Arc::new(tool_call_store.clone()),",
+            "approvals: Arc::new(approval_request_store.clone()),",
+            "background_jobs: Arc::new(background_job_store.clone()),",
+        ],
+        "session_runtime direct core store access must stay limited to RuntimeArchitecture dependency wiring"
+    );
+}
+
+#[test]
+fn session_runtime_tool_call_listing_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn list_task_tool_calls")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn get_tool_output_projection").next())
+        .expect("list task tool calls body");
+
+    assert!(
+        body.contains("self.runtime_architecture")
+            && body.contains(".list_task_tool_calls(task_id)"),
+        "SessionRuntimeAppService::list_task_tool_calls should delegate through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("tool_call_store") && !body.contains("build_tool_call_snapshot"),
+        "SessionRuntimeAppService::list_task_tool_calls must not read tool calls or build snapshots directly"
+    );
+}
+
+#[test]
+fn session_runtime_get_session_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn get_session(&self, session_id: String)")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn get_readiness").next())
+        .expect("get session body");
+
+    assert!(
+        body.contains("self.runtime_architecture")
+            && body.contains(".get_session(session_id)")
+            && body.contains(".await"),
+        "SessionRuntimeAppService::get_session should delegate through RuntimeArchitecture"
+    );
+    for forbidden in [
+        "session_store",
+        "runtime_event_store",
+        "task_store",
+        "approval_request_store",
+        "background_job_store",
+        "build_session_snapshot",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "SessionRuntimeAppService::get_session must not build session snapshots directly: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn session_runtime_readiness_session_lookup_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn load_credential_readiness_input").next())
+        .expect("get readiness body");
+
+    assert!(
+        body.contains("self.runtime_architecture")
+            && body.contains(".get_session_record(&session_id)"),
+        "SessionRuntimeAppService::get_readiness should load session records through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::get_readiness must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_follow_up_session_lookup_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn create_follow_up(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn create_schedule_intent").next())
+        .expect("create follow up body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "SessionRuntimeAppService::create_follow_up should verify sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::create_follow_up must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_goal_task_link_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn link_task_to_goal_memory(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn link_experience_to_goal_memory").next())
+        .expect("link task to goal memory body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_task")
+            && body.contains("task_id.0.to_string()"),
+        "SessionRuntimeAppService::link_task_to_goal_memory should verify tasks through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("task_store"),
+        "SessionRuntimeAppService::link_task_to_goal_memory must not read tasks directly"
+    );
+}
+
+#[test]
+fn session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn submit_gateway_prompt(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn ensure_builtin_channel_seeds").next())
+        .expect("submit gateway prompt body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "SessionRuntimeAppService::submit_gateway_prompt should load bound sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::submit_gateway_prompt must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn submit_channel_ingress(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn upsert_feishu_channel_config").next())
+        .expect("submit channel ingress body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&thread.session_id"),
+        "SessionRuntimeAppService::submit_channel_ingress should load thread sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::submit_channel_ingress must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_model_tool_call_refreshes_task_events_through_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn execute_model_requested_tool_call(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn remember_workspace_memory").next())
+        .expect("execute model requested tool call body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("list_task_event_records")
+            && body.contains("executed.task.task_id")
+            && body.contains("task_id"),
+        "execute_model_requested_tool_call should refresh raw task events through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("task_event_store"),
+        "execute_model_requested_tool_call must not read task events directly"
+    );
+}
+
+#[test]
+fn session_runtime_remember_session_memory_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn remember_session_memory(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn list_memory_evidence_for_session").next())
+        .expect("remember session memory body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "SessionRuntimeAppService::remember_session_memory should load sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::remember_session_memory must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_list_memory_evidence_for_session_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn list_memory_evidence_for_session(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn list_memory_evidence_for_goal").next())
+        .expect("list memory evidence for session body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "SessionRuntimeAppService::list_memory_evidence_for_session should load sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::list_memory_evidence_for_session must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_ingest_memory_evidence_for_test_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn ingest_memory_evidence_for_test(")
+        .nth(1)
+        .and_then(|tail| tail.split("#[allow(clippy::too_many_arguments)]").next())
+        .expect("ingest memory evidence for test body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "SessionRuntimeAppService::ingest_memory_evidence_for_test should load sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "SessionRuntimeAppService::ingest_memory_evidence_for_test must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_attempt_session_memory_write_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn attempt_session_memory_write_for_test(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn get_session_budget_usage").next())
+        .expect("attempt session memory write body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "attempt_session_memory_write_for_test should load sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "attempt_session_memory_write_for_test must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_session_budget_usage_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("pub async fn get_session_budget_usage(")
+        .nth(1)
+        .and_then(|tail| tail.split("pub async fn inspect_session").next())
+        .expect("get session budget usage body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id_value"),
+        "get_session_budget_usage should verify sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "get_session_budget_usage must not read sessions directly"
+    );
+}
+
+#[test]
+fn session_runtime_profile_learning_route_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn route_profile_learning_intent(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn route_skill_candidate_learning_intent").next())
+        .expect("route profile learning intent body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_task_record")
+            && body.contains("source_task_id"),
+        "route_profile_learning_intent should load source tasks through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("task_store"),
+        "route_profile_learning_intent must not read tasks directly"
+    );
+}
+
+#[test]
+fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn load_inline_task_events(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_prepared_approval_prompt").next())
+        .expect("load inline task events body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("list_task_event_records")
+            && body.contains("&task.task_id"),
+        "load_inline_task_events should load raw task events through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("task_event_store"),
+        "load_inline_task_events must not read task events directly"
+    );
+}
+
+#[test]
+fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn list_approved_tool_task_events(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn continue_approved_tool_model_loop").next())
+        .expect("list approved tool task events body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("list_task_event_records")
+            && body.contains("&task.task_id"),
+        "list_approved_tool_task_events should load raw task events through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("task_event_store"),
+        "list_approved_tool_task_events must not read task events directly"
+    );
+}
+
+#[test]
+fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn prepare_submit_session(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn resolve_submit_skill_attachments").next())
+        .expect("prepare submit session body");
+
+    assert!(
+        body.contains("runtime_architecture")
+            && body.contains("get_session_record")
+            && body.contains("&session_id"),
+        "prepare_submit_session should load sessions through RuntimeArchitecture"
+    );
+    assert!(
+        !body.contains("session_store"),
+        "prepare_submit_session must not read sessions directly"
+    );
 }
 
 #[test]
@@ -3346,7 +3807,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
     assert_eq!(
         snapshot.dependency_counts,
         vec![
-            ("session".to_owned(), 3),
+            ("session".to_owned(), 6),
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),

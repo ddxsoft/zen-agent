@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
     HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
-    PersonalBudgetLimit, SessionId,
+    PersonalBudgetLimit, SessionId, TaskEventRecord, TaskId,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
@@ -275,6 +275,9 @@ impl RuntimeServices {
             sessions: handles.sessions.clone(),
             runtime_events: handles.runtime_events.clone(),
             context_projections: handles.context_projections.clone(),
+            tasks: handles.tasks.clone(),
+            approvals: handles.approvals.clone(),
+            background_jobs: handles.background_jobs.clone(),
         }));
         let task = Arc::new(TaskService::new(TaskServiceDeps {
             tasks: handles.tasks.clone(),
@@ -461,6 +464,20 @@ impl RuntimeArchitecture {
         self.services.session.create_record().await
     }
 
+    pub(crate) async fn get_session_record(
+        &self,
+        session_id: &SessionId,
+    ) -> anyhow::Result<Option<SessionRecord>> {
+        self.services.session.get_record(session_id).await
+    }
+
+    pub(crate) async fn get_session(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<Option<SessionRuntimeSnapshot>> {
+        self.services.session.get_session(session_id).await
+    }
+
     pub(crate) async fn interrupt_session(
         &self,
         session_id: String,
@@ -533,6 +550,13 @@ impl RuntimeArchitecture {
         self.services.task.get_task(task_id).await
     }
 
+    pub(crate) async fn get_task_record(
+        &self,
+        task_id: &TaskId,
+    ) -> anyhow::Result<Option<TaskRecord>> {
+        self.services.task.get_task_record(task_id).await
+    }
+
     pub(crate) async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
         self.services.task.list_tasks().await
     }
@@ -549,6 +573,13 @@ impl RuntimeArchitecture {
         task_id: String,
     ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
         self.services.task.list_task_events(task_id).await
+    }
+
+    pub(crate) async fn list_task_event_records(
+        &self,
+        task_id: &TaskId,
+    ) -> anyhow::Result<Vec<TaskEventRecord>> {
+        self.services.task.list_task_event_records(task_id).await
     }
 
     pub(crate) async fn list_task_events_after(

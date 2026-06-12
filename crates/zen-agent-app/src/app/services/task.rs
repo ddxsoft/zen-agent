@@ -21,7 +21,7 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{ApprovalCommands, RuntimeEventJournal, TaskCommands, TaskRuntime},
+        contracts::{ApprovalCommands, RuntimeEventJournal, TaskCommands},
         core_types::{
             ApprovalPolicyToolAction, ApprovalResponseResolution, ApprovalResponseResolutionInput,
             ApprovedToolContinuationPreparation, PolicyToolApprovalOutcome,
@@ -95,6 +95,10 @@ impl TaskService {
         Ok(Some(self.build_runtime_snapshot(task).await?))
     }
 
+    pub(crate) async fn get_task_record(&self, task_id: &TaskId) -> Result<Option<TaskRecord>> {
+        self.deps.tasks.get_task(task_id).await
+    }
+
     pub(crate) async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
         let mut snapshots = Vec::new();
         for task in self.deps.tasks.list_tasks().await? {
@@ -121,6 +125,13 @@ impl TaskService {
     ) -> Result<Vec<TaskEventDeltaSnapshot>> {
         let task_id = TaskId(Uuid::parse_str(&task_id)?);
         self.task_event_snapshots(self.deps.task_events.list_task_events(&task_id).await?)
+    }
+
+    pub(crate) async fn list_task_event_records(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<Vec<TaskEventRecord>> {
+        self.deps.task_events.list_task_events(task_id).await
     }
 
     pub(crate) async fn list_task_events_after(
@@ -1193,27 +1204,5 @@ impl ApprovalCommands for TaskService {
         Ok(PolicyToolApprovalOutcome::WaitingApproval(
             build_approval_request_snapshot(&approval),
         ))
-    }
-}
-
-#[async_trait]
-impl TaskRuntime for TaskService {
-    async fn create_prompt_task(
-        &self,
-        session: &zen_agent_domain::SessionRecord,
-        prompt_text: String,
-    ) -> Result<TaskExecutionState> {
-        <Self as TaskCommands>::create_prompt_task(self, session, prompt_text).await
-    }
-
-    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState> {
-        <Self as TaskCommands>::transition(self, input).await
-    }
-
-    async fn request_policy_tool_approval(
-        &self,
-        input: PolicyToolApprovalRequest,
-    ) -> Result<PolicyToolApprovalOutcome> {
-        <Self as ApprovalCommands>::request_policy_tool_approval(self, input).await
     }
 }

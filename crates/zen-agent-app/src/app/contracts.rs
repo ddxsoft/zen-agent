@@ -43,22 +43,6 @@ pub(crate) trait SessionRuntimeReader: Send + Sync {
 }
 
 #[async_trait]
-pub(crate) trait TaskRuntime: Send + Sync {
-    async fn create_prompt_task(
-        &self,
-        session: &SessionRecord,
-        prompt_text: String,
-    ) -> Result<TaskExecutionState>;
-
-    async fn transition(&self, input: TaskTransitionInput) -> Result<TaskExecutionState>;
-
-    async fn request_policy_tool_approval(
-        &self,
-        input: PolicyToolApprovalRequest,
-    ) -> Result<PolicyToolApprovalOutcome>;
-}
-
-#[async_trait]
 pub(crate) trait TaskCommands: Send + Sync {
     async fn create_prompt_task(
         &self,
@@ -321,8 +305,7 @@ mod tests {
 
     use super::{
         ApprovalCommands, CoreRuntimeObservers, ModelTurnGateway, PromptContextSources,
-        RuntimeEventJournal, RuntimeSideEffects, SessionRuntimeReader, TaskCommands, TaskRuntime,
-        ToolRuntime,
+        RuntimeEventJournal, RuntimeSideEffects, SessionRuntimeReader, TaskCommands, ToolRuntime,
     };
 
     #[test]
@@ -330,7 +313,6 @@ mod tests {
         fn accepts_contracts(
             _journal: Option<Arc<dyn RuntimeEventJournal>>,
             _sessions: Option<Arc<dyn SessionRuntimeReader>>,
-            _tasks: Option<Arc<dyn TaskRuntime>>,
             _task_commands: Option<Arc<dyn TaskCommands>>,
             _approval_commands: Option<Arc<dyn ApprovalCommands>>,
             _turns: Option<Arc<dyn ModelTurnGateway>>,
@@ -341,6 +323,6 @@ mod tests {
         ) {
         }
 
-        accepts_contracts(None, None, None, None, None, None, None, None, None, None);
+        accepts_contracts(None, None, None, None, None, None, None, None, None);
     }
 }
