@@ -8,8 +8,8 @@ pub(crate) struct ModelLoopExhaustedInput {
     pub executing_task: TaskRecord,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelLoopControlRuntimePort {
+#[async_trait]
+pub(crate) trait ModelLoopControlRuntimePort: Sync {
     async fn fail_model_loop_task(
         &self,
         executing_task: TaskRecord,

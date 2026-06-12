@@ -210,6 +210,23 @@ fn runtime_side_effects_declares_required_phase_methods() {
 }
 
 #[test]
+fn prompt_submit_executor_is_send_safe_for_service_entrypoints() {
+    let contracts = app_source("app/contracts.rs");
+    assert!(
+        contracts.contains("#[async_trait]\npub(crate) trait PromptSubmitExecutor: Sync")
+            || contracts
+                .contains("#[async_trait]\r\npub(crate) trait PromptSubmitExecutor: Sync"),
+        "PromptSubmitExecutor futures must be Send because service gRPC/HTTP entrypoints run inside Send tasks"
+    );
+    assert!(
+        !contracts.contains("#[async_trait(?Send)]\npub(crate) trait PromptSubmitExecutor")
+            && !contracts
+                .contains("#[async_trait(?Send)]\r\npub(crate) trait PromptSubmitExecutor"),
+        "PromptSubmitExecutor must not use ?Send"
+    );
+}
+
+#[test]
 fn session_runtime_direct_core_store_access_is_limited_to_runtime_architecture_wiring() {
     let runtime = app_source("session_runtime.rs");
     let direct_core_store_accesses = runtime
@@ -300,7 +317,10 @@ fn session_runtime_readiness_session_lookup_uses_runtime_architecture() {
     let body = runtime
         .split("pub async fn get_readiness(&self, request: ReadinessRequest)")
         .nth(1)
-        .and_then(|tail| tail.split("async fn load_credential_readiness_input").next())
+        .and_then(|tail| {
+            tail.split("async fn load_credential_readiness_input")
+                .next()
+        })
         .expect("get readiness body");
 
     assert!(
@@ -341,7 +361,10 @@ fn session_runtime_goal_task_link_uses_runtime_architecture() {
     let body = runtime
         .split("pub async fn link_task_to_goal_memory(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn link_experience_to_goal_memory").next())
+        .and_then(|tail| {
+            tail.split("pub async fn link_experience_to_goal_memory")
+                .next()
+        })
         .expect("link task to goal memory body");
 
     assert!(
@@ -362,7 +385,10 @@ fn session_runtime_gateway_prompt_session_lookup_uses_runtime_architecture() {
     let body = runtime
         .split("pub async fn submit_gateway_prompt(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn ensure_builtin_channel_seeds").next())
+        .and_then(|tail| {
+            tail.split("pub async fn ensure_builtin_channel_seeds")
+                .next()
+        })
         .expect("submit gateway prompt body");
 
     assert!(
@@ -383,7 +409,10 @@ fn session_runtime_channel_ingress_session_lookup_uses_runtime_architecture() {
     let body = runtime
         .split("pub async fn submit_channel_ingress(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn upsert_feishu_channel_config").next())
+        .and_then(|tail| {
+            tail.split("pub async fn upsert_feishu_channel_config")
+                .next()
+        })
         .expect("submit channel ingress body");
 
     assert!(
@@ -426,7 +455,10 @@ fn session_runtime_remember_session_memory_uses_runtime_architecture() {
     let body = runtime
         .split("pub async fn remember_session_memory(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn list_memory_evidence_for_session").next())
+        .and_then(|tail| {
+            tail.split("pub async fn list_memory_evidence_for_session")
+                .next()
+        })
         .expect("remember session memory body");
 
     assert!(
@@ -447,7 +479,10 @@ fn session_runtime_list_memory_evidence_for_session_uses_runtime_architecture() 
     let body = runtime
         .split("pub async fn list_memory_evidence_for_session(")
         .nth(1)
-        .and_then(|tail| tail.split("pub async fn list_memory_evidence_for_goal").next())
+        .and_then(|tail| {
+            tail.split("pub async fn list_memory_evidence_for_goal")
+                .next()
+        })
         .expect("list memory evidence for session body");
 
     assert!(
@@ -531,7 +566,10 @@ fn session_runtime_profile_learning_route_uses_runtime_architecture() {
     let body = runtime
         .split("async fn route_profile_learning_intent(")
         .nth(1)
-        .and_then(|tail| tail.split("async fn route_skill_candidate_learning_intent").next())
+        .and_then(|tail| {
+            tail.split("async fn route_skill_candidate_learning_intent")
+                .next()
+        })
         .expect("route profile learning intent body");
 
     assert!(
@@ -552,7 +590,10 @@ fn session_runtime_inline_task_event_loader_uses_runtime_architecture() {
     let body = runtime
         .split("async fn load_inline_task_events(")
         .nth(1)
-        .and_then(|tail| tail.split("async fn execute_prepared_approval_prompt").next())
+        .and_then(|tail| {
+            tail.split("async fn execute_prepared_approval_prompt")
+                .next()
+        })
         .expect("load inline task events body");
 
     assert!(
@@ -573,7 +614,10 @@ fn session_runtime_approved_tool_task_events_use_runtime_architecture() {
     let body = runtime
         .split("async fn list_approved_tool_task_events(")
         .nth(1)
-        .and_then(|tail| tail.split("async fn continue_approved_tool_model_loop").next())
+        .and_then(|tail| {
+            tail.split("async fn continue_approved_tool_model_loop")
+                .next()
+        })
         .expect("list approved tool task events body");
 
     assert!(
@@ -594,7 +638,10 @@ fn session_runtime_prepare_submit_session_uses_runtime_architecture() {
     let body = runtime
         .split("async fn prepare_submit_session(")
         .nth(1)
-        .and_then(|tail| tail.split("async fn resolve_submit_skill_attachments").next())
+        .and_then(|tail| {
+            tail.split("async fn resolve_submit_skill_attachments")
+                .next()
+        })
         .expect("prepare submit session body");
 
     assert!(
@@ -2003,7 +2050,10 @@ fn model_call_start_runtime_adapter_delegates_to_service() {
     let adapter_body = runtime
         .split("async fn prepare_model_call_start")
         .nth(1)
-        .and_then(|tail| tail.split("async fn execute_model_completion_with_reactive_retry").next())
+        .and_then(|tail| {
+            tail.split("async fn execute_model_completion_with_reactive_retry")
+                .next()
+        })
         .expect("model call start runtime adapter body");
     assert!(
         adapter_body.contains("ModelCallStartService::prepare_model_call_start"),
@@ -3391,7 +3441,8 @@ fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service
         approved_tool_service.contains("pub(crate) struct ApprovedToolContinuationService")
             && approved_tool_service.contains("pub(crate) struct ApprovedToolModelLoopReplayInput")
             && approved_tool_service.contains("pub(crate) struct ApprovedToolModelLoopReplay")
-            && approved_tool_service.contains("pub(crate) trait ApprovedToolContinuationRuntimePort"),
+            && approved_tool_service
+                .contains("pub(crate) trait ApprovedToolContinuationRuntimePort"),
         "approved tool continuation replay seam should live outside session_runtime"
     );
     assert!(
@@ -3475,7 +3526,10 @@ fn task_transition_runtime_method_delegates_state_change_to_architecture() {
     let body = source
         .split("async fn transition_task(")
         .nth(1)
-        .and_then(|tail| tail.split("async fn project_terminal_experience_for_task").next())
+        .and_then(|tail| {
+            tail.split("async fn project_terminal_experience_for_task")
+                .next()
+        })
         .expect("task transition adapter body");
     assert!(
         source.contains(".transition_task_record(task, next, reason)"),
@@ -3564,12 +3618,20 @@ fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
     let body = source
         .split("async fn submit_prompt_for_session")
         .nth(1)
-        .and_then(|tail| tail.split("self.runtime_event_store\r\n            .append_event(RuntimeEventRecord").next())
+        .and_then(|tail| {
+            tail.split("self.runtime_event_store\r\n            .append_event(RuntimeEventRecord")
+                .next()
+        })
         .or_else(|| {
             source
                 .split("async fn submit_prompt_for_session")
                 .nth(1)
-                .and_then(|tail| tail.split("self.runtime_event_store\n            .append_event(RuntimeEventRecord").next())
+                .and_then(|tail| {
+                    tail.split(
+                        "self.runtime_event_store\n            .append_event(RuntimeEventRecord",
+                    )
+                    .next()
+                })
         })
         .expect("submit prompt evidence body");
     assert!(

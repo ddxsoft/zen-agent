@@ -17,8 +17,8 @@ pub(crate) struct ModelCompletionRetryInput {
     pub tools: Vec<ToolSpec>,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelCompletionRetryRuntimePort {
+#[async_trait]
+pub(crate) trait ModelCompletionRetryRuntimePort: Sync {
     async fn execute_model_completion_request(
         &self,
         session: &SessionRecord,

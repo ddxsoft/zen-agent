@@ -12,8 +12,8 @@ pub(crate) struct ModelLoopContextSignalInput {
     pub messages: Vec<ModelMessage>,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelLoopContextRuntimePort {
+#[async_trait]
+pub(crate) trait ModelLoopContextRuntimePort: Sync {
     async fn load_model_loop_events(
         &self,
         session: &SessionRecord,

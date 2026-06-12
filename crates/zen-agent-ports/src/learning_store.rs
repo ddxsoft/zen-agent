@@ -6,7 +6,7 @@ use zen_agent_domain::{
 };
 
 #[async_trait]
-pub trait ExperienceRecordStorePort {
+pub trait ExperienceRecordStorePort: Send + Sync {
     async fn create_experience_record(&self, record: ExperienceRecord) -> Result<ExperienceRecord>;
 
     async fn get_experience_record(
@@ -27,7 +27,7 @@ pub trait ExperienceRecordStorePort {
 }
 
 #[async_trait]
-pub trait LearningIntentStorePort {
+pub trait LearningIntentStorePort: Send + Sync {
     async fn upsert_learning_intent(&self, intent: LearningIntent) -> Result<LearningIntent>;
 
     async fn get_learning_intent(&self, id: &LearningIntentId) -> Result<Option<LearningIntent>>;

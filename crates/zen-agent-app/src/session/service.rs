@@ -15,8 +15,8 @@ pub struct SessionAppService<'a, R: ?Sized> {
     runtime: &'a R,
 }
 
-#[async_trait(?Send)]
-pub trait SessionAppRuntimePort {
+#[async_trait]
+pub trait SessionAppRuntimePort: Sync {
     async fn get_session(&self, session_id: String) -> Result<Option<SessionRuntimeSnapshot>>;
 
     async fn submit_prompt(
@@ -36,10 +36,8 @@ pub trait SessionAppRuntimePort {
 
     async fn resume_session(&self, session_id: String) -> Result<ResumeSessionResult>;
 
-    async fn get_session_transcript(
-        &self,
-        session_id: String,
-    ) -> Result<SessionTranscriptSnapshot>;
+    async fn get_session_transcript(&self, session_id: String)
+        -> Result<SessionTranscriptSnapshot>;
 
     async fn list_runtime_events_after(
         &self,
@@ -54,8 +52,7 @@ pub trait SessionAppRuntimePort {
         limit: usize,
     ) -> Result<Vec<RuntimeEventDeltaSnapshot>>;
 
-    async fn get_session_budget_usage(&self, session_id: String)
-        -> Result<BudgetUsageAppSnapshot>;
+    async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot>;
 
     async fn inspect_session(
         &self,

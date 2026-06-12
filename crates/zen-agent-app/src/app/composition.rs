@@ -11,15 +11,15 @@ use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
-    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookLifecycleObservationRequest, HookRegistryPort, LearningIntentStorePort, McpClientPort,
-    McpOperatorStorePort,
-    MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
-    PromptGuardPort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
-    RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
-    SessionStorePort, SkillCandidateStorePort, SkillPackageStateStorePort, SkillRegistryStorePort,
-    StewardshipStorePort, TaskEventStorePort, TaskStorePort, ToolCallStorePort, ToolExecutorPort,
-    ToolOutputCompactorPort, ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
+    ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObservationRequest,
+    HookLifecycleObserverPort, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    McpOperatorStorePort, MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort,
+    ProfileFactStorePort, PromptGuardPort, RemoteRegistryCatalogPort,
+    RemoteRegistryEvidenceStorePort, RemoteRegistryReviewStorePort, RuntimeEventStorePort,
+    SandboxProfileCatalogPort, SessionStorePort, SkillCandidateStorePort,
+    SkillPackageStateStorePort, SkillRegistryStorePort, StewardshipStorePort, TaskEventStorePort,
+    TaskStorePort, ToolCallStorePort, ToolExecutorPort, ToolOutputCompactorPort,
+    ToolRegistryConflict, ToolRegistryPort, ToolSpecQuery,
 };
 
 use crate::{
@@ -189,7 +189,6 @@ impl RuntimeSideEffectBridge {
                 .await;
         }
     }
-
 }
 
 #[async_trait]
@@ -679,27 +678,26 @@ impl RuntimeArchitecture {
                 .task
             }
             ToolTaskTransitionIntent::MarkToolRequestedWithoutRuntimeEvent { task } => {
-                crate::app::contracts::TaskCommands::mark_tool_requested(
-                    &*self.services.task,
-                    task,
-                )
-                .await?
-                .task
+                crate::app::contracts::TaskCommands::mark_tool_requested(&*self.services.task, task)
+                    .await?
+                    .task
             }
             ToolTaskTransitionIntent::MarkToolFailed {
                 session_id,
                 task,
                 reason,
                 next_sequence_no,
-            } => crate::app::contracts::TaskCommands::mark_tool_failed(
-                &*self.services.task,
-                &session_id,
-                task,
-                reason,
-                next_sequence_no,
-            )
-            .await?
-            .task,
+            } => {
+                crate::app::contracts::TaskCommands::mark_tool_failed(
+                    &*self.services.task,
+                    &session_id,
+                    task,
+                    reason,
+                    next_sequence_no,
+                )
+                .await?
+                .task
+            }
             ToolTaskTransitionIntent::MarkTaskFailed { task, reason } => {
                 crate::app::contracts::TaskCommands::mark_task_failed(
                     &*self.services.task,
@@ -989,7 +987,7 @@ impl std::fmt::Debug for RuntimeArchitecture {
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl TaskAppRuntimePort for RuntimeArchitecture {
     async fn get_task(&self, task_id: String) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
         RuntimeArchitecture::get_task(self, task_id).await
@@ -1030,10 +1028,7 @@ impl TaskAppRuntimePort for RuntimeArchitecture {
         RuntimeArchitecture::inspect_task(self, task_id, after_sequence_no, limit).await
     }
 
-    async fn list_task_tool_calls(
-        &self,
-        task_id: String,
-    ) -> anyhow::Result<Vec<ToolCallSnapshot>> {
+    async fn list_task_tool_calls(&self, task_id: String) -> anyhow::Result<Vec<ToolCallSnapshot>> {
         RuntimeArchitecture::list_task_tool_calls(self, task_id).await
     }
 

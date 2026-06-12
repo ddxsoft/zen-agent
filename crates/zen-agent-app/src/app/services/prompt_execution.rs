@@ -7,12 +7,11 @@ use crate::app::core_types::{
     ApprovedToolContinuationInput, ExecuteToolCallInput, PreparedBackgroundPromptSubmit,
     PreparedInlinePromptSubmit, PreparedModelCompletionAttempt,
     PreparedModelCompletionContinuation, PreparedModelPromptSubmit, PreparedPromptGuardInput,
-    PreparedPromptSubmit, PreparedSubmitEvidenceInput,
-    PreparedSubmitForSessionInput, PreparedSubmitPromptContextInput, PreparedSubmitSessionInput,
-    PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch,
-    RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-    TaskTransitionInput, ToolCallExecutionOutcome, ToolCallFailureOutcome,
-    ToolTaskTransitionIntent,
+    PreparedPromptSubmit, PreparedSubmitEvidenceInput, PreparedSubmitForSessionInput,
+    PreparedSubmitPromptContextInput, PreparedSubmitSessionInput, PreparedSubmitSkillContextInput,
+    PreparedSubmitUserPromptInput, PreparedTaskSubmitBranch, RegisteredToolCallAppOutcome,
+    RegisteredToolExecutionOutcome, RegisteredToolExecutionResult, TaskTransitionInput,
+    ToolCallExecutionOutcome, ToolCallFailureOutcome, ToolTaskTransitionIntent,
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 use crate::task::workflow::{
@@ -230,7 +229,9 @@ impl PromptExecutionEngine {
             }
             PreparedTaskSubmitBranch::Approval { requested_action } => {
                 let inline = self.prepare_inline_submit(executor, input).await?;
-                executor.request_prompt_approval(inline, requested_action).await
+                executor
+                    .request_prompt_approval(inline, requested_action)
+                    .await
             }
             PreparedTaskSubmitBranch::Model => {
                 let inline = self.prepare_inline_submit(executor, input).await?;
@@ -381,7 +382,8 @@ impl PromptExecutionEngine {
             }
         };
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
-            self.apply_pending_tool_transitions(executor, executed).await?;
+            self.apply_pending_tool_transitions(executor, executed)
+                .await?;
         }
         Ok(outcome)
     }
@@ -397,7 +399,8 @@ impl PromptExecutionEngine {
                 return self.apply_tool_failure(executor, failure).await;
             }
         };
-        self.apply_pending_tool_transitions(executor, &mut outcome).await?;
+        self.apply_pending_tool_transitions(executor, &mut outcome)
+            .await?;
         Ok(outcome)
     }
 
@@ -455,7 +458,9 @@ impl PromptExecutionEngine {
         let task = executor.apply_tool_transition_intent(intent).await?.task;
         if matches!(
             task.lifecycle_state,
-            TaskLifecycleState::Completed | TaskLifecycleState::Failed | TaskLifecycleState::Canceled
+            TaskLifecycleState::Completed
+                | TaskLifecycleState::Failed
+                | TaskLifecycleState::Canceled
         ) {
             let _ = executor.observe_terminal_task(&task).await;
         }

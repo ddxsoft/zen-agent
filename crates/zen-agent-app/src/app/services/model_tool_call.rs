@@ -36,8 +36,8 @@ pub(crate) enum ModelToolCallsFailFastDecision {
 
 pub(crate) struct ModelToolCallOutcomeOrchestrator;
 
-#[async_trait(?Send)]
-pub(crate) trait ModelToolCallRuntimePort {
+#[async_trait]
+pub(crate) trait ModelToolCallRuntimePort: Sync {
     async fn fail_model_tool_calls_task(
         &self,
         executing_task: TaskRecord,

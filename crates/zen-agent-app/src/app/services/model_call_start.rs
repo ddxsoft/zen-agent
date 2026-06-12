@@ -18,8 +18,8 @@ pub(crate) struct ModelCallStartOutcome {
     pub tools: Vec<zen_agent_domain::ToolSpec>,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelCallStartRuntimePort {
+#[async_trait]
+pub(crate) trait ModelCallStartRuntimePort: Sync {
     fn model_call_capabilities(&self) -> (ChatModelCapabilityMetadata, bool);
 
     async fn record_model_call_started(

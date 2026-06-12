@@ -35,8 +35,8 @@ pub(crate) enum ModelTurnLoopInitialCompletion {
     Completion(ChatCompletionResult),
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelTurnLoopRuntimePort {
+#[async_trait]
+pub(crate) trait ModelTurnLoopRuntimePort: Sync {
     async fn emit_repeated_model_loop_context_signal(
         &self,
         session: &SessionRecord,

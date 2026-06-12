@@ -13,8 +13,7 @@ use crate::task::snapshot::ApprovalRequestSnapshot;
 use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
-        replay::SessionPromptContext,
-        skill_attachment::SkillAttachmentResolution,
+        replay::SessionPromptContext, skill_attachment::SkillAttachmentResolution,
         submit_prompt::PromptAssemblyTrace,
     },
     task::workflow::tool_calls::ParsedToolPrompt,

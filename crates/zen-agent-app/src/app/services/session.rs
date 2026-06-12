@@ -120,7 +120,11 @@ impl SessionService {
             .runtime_events
             .list_session_events(&session_id)
             .await?;
-        let latest_task = self.deps.tasks.get_latest_task_for_session(&session_id).await?;
+        let latest_task = self
+            .deps
+            .tasks
+            .get_latest_task_for_session(&session_id)
+            .await?;
         let latest_approval = self
             .deps
             .approvals

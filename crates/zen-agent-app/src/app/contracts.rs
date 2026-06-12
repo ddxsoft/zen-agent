@@ -11,11 +11,10 @@ use super::core_types::{
     PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
     PreparedModelCallStart, PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
     PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedModelPromptSubmit,
-    PreparedPromptGuardInput, PreparedPromptGuardOutcome,
-    PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
-    PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
-    PreparedSubmitSessionInput, PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
-    PreparedSubmitUserPromptInput, PromptContextSourceData,
+    PreparedPromptGuardInput, PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput,
+    PreparedSubmitEvidenceOutcome, PreparedSubmitPromptContextInput,
+    PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput, PreparedSubmitSessionOutcome,
+    PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput, PromptContextSourceData,
     PromptContextSourceRequest, PromptExecutionMode, RegisteredToolExecutionResult,
     RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
     TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
@@ -125,8 +124,8 @@ pub(crate) trait PromptContextSources: Send + Sync {
     async fn load(&self, input: PromptContextSourceRequest) -> Result<PromptContextSourceData>;
 }
 
-#[async_trait(?Send)]
-pub(crate) trait PromptSubmitExecutor {
+#[async_trait]
+pub(crate) trait PromptSubmitExecutor: Sync {
     async fn prepare_submit_session(
         &self,
         input: PreparedSubmitSessionInput,
@@ -154,10 +153,7 @@ pub(crate) trait PromptSubmitExecutor {
         input: PreparedPromptGuardInput,
     ) -> Result<PreparedPromptGuardOutcome>;
 
-    async fn record_submit_user_prompt(
-        &self,
-        input: PreparedSubmitUserPromptInput,
-    ) -> Result<i64>;
+    async fn record_submit_user_prompt(&self, input: PreparedSubmitUserPromptInput) -> Result<i64>;
 
     async fn record_submit_evidence(
         &self,

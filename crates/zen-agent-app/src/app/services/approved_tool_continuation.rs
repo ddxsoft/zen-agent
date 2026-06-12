@@ -43,8 +43,8 @@ pub(crate) struct ApprovedToolProfileContext {
     pub context_note: String,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ApprovedToolContinuationRuntimePort {
+#[async_trait]
+pub(crate) trait ApprovedToolContinuationRuntimePort: Sync {
     async fn prepare_approved_tool_continuation(
         &self,
         resolution: ApprovalResponseResolution,
@@ -165,7 +165,9 @@ impl ApprovedToolContinuationService {
         runtime
             .apply_approved_tool_transition(&session_id, &mut outcome)
             .await?;
-        let mut task_events = runtime.list_approved_tool_task_events(&outcome.task).await?;
+        let mut task_events = runtime
+            .list_approved_tool_task_events(&outcome.task)
+            .await?;
 
         let task = if action.completion_mode == "model_turn_loop" {
             next_sequence_no = outcome.next_sequence_no;

@@ -89,13 +89,11 @@ pub use crate::session::snapshot::{
 };
 use crate::session::workflow::prompt_execution::PromptExecutionWorkflow;
 pub use crate::task::api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult};
+use crate::task::service::{ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver};
 pub use crate::task::snapshot::{
     ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
     TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
     ToolDiagnosticsSnapshot,
-};
-use crate::task::service::{
-    ApprovedToolContinuationRunner, TaskAppService, TaskTerminalObserver,
 };
 use crate::{
     app::composition::{
@@ -106,20 +104,19 @@ use crate::{
     app::core_types::{
         ApprovalResponseResolution, ApprovalResponseResolutionInput, ApprovedToolContinuationInput,
         ChannelPromptEvidenceInput, ExecuteToolCallInput, GatewayIngressContext,
-        PreparedApprovalPromptRequest,
-        PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit, PreparedModelCallStart,
-        PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
-        PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedModelPromptSubmit,
-        PreparedPromptGuardInput,
-        PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput,
-        PreparedSubmitEvidenceOutcome, PreparedSubmitForSessionInput,
-        PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput,
-        PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput, PreparedSubmitUserPromptInput,
-        PromptContextSourceRequest, PromptExecutionMode, RegisteredToolCallAppOutcome,
-        RegisteredToolExecutionOutcome, RegisteredToolExecutionResult,
-        RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
-        TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolExecutionAppOutcome,
-        ToolTaskTransitionIntent,
+        PreparedApprovalPromptRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
+        PreparedModelCallStart, PreparedModelCompletionAttempt,
+        PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
+        PreparedModelPromptContext, PreparedModelPromptSubmit, PreparedPromptGuardInput,
+        PreparedPromptGuardOutcome, PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
+        PreparedSubmitForSessionInput, PreparedSubmitPromptContextInput,
+        PreparedSubmitPromptContextOutcome, PreparedSubmitSessionInput,
+        PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
+        PreparedSubmitUserPromptInput, PromptContextSourceRequest, PromptExecutionMode,
+        RegisteredToolCallAppOutcome, RegisteredToolExecutionOutcome,
+        RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome, TaskExecutionState,
+        TaskTransitionInput, TaskTransitionRecommendation, ToolCallExecutionOutcome,
+        ToolExecutionAppOutcome, ToolTaskTransitionIntent,
     },
     app::services::approved_tool_continuation::{
         ApprovedToolContinuationRuntimePort, ApprovedToolContinuationService,
@@ -7045,13 +7042,16 @@ where
     ) -> Result<RegisteredToolCallAppOutcome> {
         let mut outcome = self
             .runtime_architecture
-            .execute_tool_call(self, ExecuteToolCallInput {
-                session: session.clone(),
-                task: executing_task,
-                tool_call,
-                sequence_start,
-                completion_mode: "model_turn_loop".to_owned(),
-            })
+            .execute_tool_call(
+                self,
+                ExecuteToolCallInput {
+                    session: session.clone(),
+                    task: executing_task,
+                    tool_call,
+                    sequence_start,
+                    completion_mode: "model_turn_loop".to_owned(),
+                },
+            )
             .await?;
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
             self.compact_executed_tool_outcome_for_replay(&session, executed)
@@ -9866,9 +9866,7 @@ where
             .await?;
 
         if resolution.approval_state == "APPROVED" && resolution.policy_tool_action.is_some() {
-            return self
-                .continue_approved_tool_response(resolution)
-                .await;
+            return self.continue_approved_tool_response(resolution).await;
         }
 
         let task = self
@@ -9876,8 +9874,7 @@ where
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
         if is_terminal_task_state(&task.lifecycle_state) {
-            self.observe_terminal_approval_task(task.clone())
-                .await?;
+            self.observe_terminal_approval_task(task.clone()).await?;
         }
 
         Ok(ApprovalResponseResult {
@@ -9895,10 +9892,7 @@ where
         ApprovedToolContinuationService::continue_after_approved_tool(self, resolution).await
     }
 
-    pub(crate) async fn observe_terminal_approval_task(
-        &self,
-        task: TaskRecord,
-    ) -> Result<()> {
+    pub(crate) async fn observe_terminal_approval_task(&self, task: TaskRecord) -> Result<()> {
         if is_terminal_task_state(&task.lifecycle_state) {
             self.fire_task_outcome_watch_triggers(
                 &task.task_id,
@@ -9922,17 +9916,20 @@ where
     ) -> Result<SubmitPromptResult> {
         let mut outcome = self
             .runtime_architecture
-            .execute_tool_call(self, ExecuteToolCallInput {
-                session: session.clone(),
-                task: executing_task,
-                tool_call: ModelToolCall {
-                    tool_call_id: Uuid::new_v4().to_string(),
-                    tool_name: tool_prompt.requested_tool_name,
-                    arguments_json: tool_prompt.input_json,
+            .execute_tool_call(
+                self,
+                ExecuteToolCallInput {
+                    session: session.clone(),
+                    task: executing_task,
+                    tool_call: ModelToolCall {
+                        tool_call_id: Uuid::new_v4().to_string(),
+                        tool_name: tool_prompt.requested_tool_name,
+                        arguments_json: tool_prompt.input_json,
+                    },
+                    sequence_start,
+                    completion_mode: "tool_prompt".to_owned(),
                 },
-                sequence_start,
-                completion_mode: "tool_prompt".to_owned(),
-            })
+            )
             .await?;
         if let RegisteredToolCallAppOutcome::Executed(executed) = &mut outcome {
             self.compact_executed_tool_outcome_for_replay(&session, executed)
@@ -10094,10 +10091,7 @@ where
         })
     }
 
-    async fn load_inline_task_events(
-        &self,
-        task: &TaskRecord,
-    ) -> Result<Vec<TaskEventRecord>> {
+    async fn load_inline_task_events(&self, task: &TaskRecord) -> Result<Vec<TaskEventRecord>> {
         self.runtime_architecture
             .list_task_event_records(&task.task_id)
             .await
@@ -10465,10 +10459,33 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ApprovedToolContinuationRunner
-    for SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -10486,7 +10503,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -10501,10 +10518,32 @@ where
     }
 }
 
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    TaskTerminalObserver
-    for SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> TaskTerminalObserver
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -10522,7 +10561,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -10537,10 +10576,32 @@ where
     }
 }
 
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionAppRuntimePort
-    for SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+#[async_trait]
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionAppRuntimePort
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -10558,7 +10619,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -10631,10 +10692,7 @@ where
         .await
     }
 
-    async fn get_session_budget_usage(
-        &self,
-        session_id: String,
-    ) -> Result<BudgetUsageAppSnapshot> {
+    async fn get_session_budget_usage(&self, session_id: String) -> Result<BudgetUsageAppSnapshot> {
         SessionRuntimeAppService::get_session_budget_usage(self, session_id).await
     }
 
@@ -10660,9 +10718,31 @@ where
 }
 
 #[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionCaptureRuntimePort
-    for SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
+impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> SessionCaptureRuntimePort
+    for SessionRuntimeAppService<
+        S,
+        E,
+        T,
+        TE,
+        TC,
+        AR,
+        BJ,
+        N,
+        P,
+        R,
+        X,
+        M,
+        Y,
+        Z,
+        Q,
+        K,
+        H,
+        I,
+        J,
+        L,
+        G,
+        U,
+    >
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
@@ -10680,7 +10760,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -10692,12 +10772,8 @@ where
         session_id: String,
         prompt_text: String,
     ) -> Result<Vec<ModelMessage>> {
-        SessionRuntimeAppService::submit_prompt_and_capture_messages(
-            self,
-            session_id,
-            prompt_text,
-        )
-        .await
+        SessionRuntimeAppService::submit_prompt_and_capture_messages(self, session_id, prompt_text)
+            .await
     }
 
     fn captured_messages_for_test(&self) -> Vec<ModelMessage> {
@@ -11702,7 +11778,7 @@ fn is_terminal_task_state(state: &TaskLifecycleState) -> bool {
     )
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ModelChatRequestRuntimePort
     for SessionRuntimeAppService<
@@ -11746,7 +11822,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -11839,7 +11915,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ModelCompletionRetryRuntimePort
     for SessionRuntimeAppService<
@@ -11883,7 +11959,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12032,7 +12108,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ModelCallStartRuntimePort
     for SessionRuntimeAppService<
         S,
@@ -12075,7 +12151,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12150,7 +12226,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ApprovedToolContinuationRuntimePort
     for SessionRuntimeAppService<
@@ -12194,7 +12270,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12403,7 +12479,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ModelLoopContextRuntimePort
     for SessionRuntimeAppService<
@@ -12447,7 +12523,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12484,7 +12560,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ModelTurnLoopRuntimePort
     for SessionRuntimeAppService<
         S,
@@ -12527,7 +12603,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12633,7 +12709,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ModelLoopControlRuntimePort
     for SessionRuntimeAppService<
@@ -12677,7 +12753,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12701,7 +12777,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
     ModelAssistantCompletionRuntimePort
     for SessionRuntimeAppService<
@@ -12745,7 +12821,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12775,7 +12851,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> ModelToolCallRuntimePort
     for SessionRuntimeAppService<
         S,
@@ -12818,7 +12894,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -12881,7 +12957,7 @@ where
     }
 }
 
-#[async_trait(?Send)]
+#[async_trait]
 impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor
     for SessionRuntimeAppService<
         S,
@@ -12924,7 +13000,7 @@ where
     Z: BudgetLedgerPort,
     Q: SandboxProfileCatalogPort,
     K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
+    H: ExperienceRecordStorePort + LearningIntentStorePort + Sync,
     I: ProfileFactStorePort,
     J: SkillCandidateStorePort,
     L: SkillRegistryStorePort,
@@ -13039,10 +13115,7 @@ where
         })
     }
 
-    async fn record_submit_user_prompt(
-        &self,
-        input: PreparedSubmitUserPromptInput,
-    ) -> Result<i64> {
+    async fn record_submit_user_prompt(&self, input: PreparedSubmitUserPromptInput) -> Result<i64> {
         let PreparedSubmitUserPromptInput {
             session,
             prompt_text,
@@ -13408,7 +13481,6 @@ where
         )
         .await
     }
-
 }
 
 #[cfg(test)]

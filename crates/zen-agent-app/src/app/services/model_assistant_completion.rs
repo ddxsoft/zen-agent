@@ -42,8 +42,8 @@ impl FinalAssistantCompletionInput {
     }
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelAssistantCompletionRuntimePort {
+#[async_trait]
+pub(crate) trait ModelAssistantCompletionRuntimePort: Sync {
     async fn persist_final_assistant_turn(
         &self,
         session: &SessionRecord,

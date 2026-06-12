@@ -14,8 +14,8 @@ pub(crate) struct ModelChatRequestInput {
     pub request: ChatCompletionRequest,
 }
 
-#[async_trait(?Send)]
-pub(crate) trait ModelChatRequestRuntimePort {
+#[async_trait]
+pub(crate) trait ModelChatRequestRuntimePort: Sync {
     fn model_supports_streaming(&self) -> bool;
 
     async fn complete_model_request(

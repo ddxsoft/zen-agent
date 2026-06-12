@@ -4289,12 +4289,8 @@ impl DiagnosticsControl for ControlPlaneGrpc {
             llm_compaction_configured_mode: snapshot
                 .llm_compaction_configured_mode
                 .unwrap_or_default(),
-            llm_compaction_active_mode: snapshot
-                .llm_compaction_active_mode
-                .unwrap_or_default(),
-            llm_compaction_breaker_state: snapshot
-                .llm_compaction_breaker_state
-                .unwrap_or_default(),
+            llm_compaction_active_mode: snapshot.llm_compaction_active_mode.unwrap_or_default(),
+            llm_compaction_breaker_state: snapshot.llm_compaction_breaker_state.unwrap_or_default(),
             llm_compaction_breaker_reason: snapshot
                 .llm_compaction_breaker_reason
                 .unwrap_or_default(),

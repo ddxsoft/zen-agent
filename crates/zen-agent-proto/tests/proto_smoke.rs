@@ -1227,10 +1227,7 @@ fn proto_exposes_v082_m3_llm_compaction_diagnostics_contract() {
 
     assert!(!zen_agent_proto::FILE_DESCRIPTOR_SET.is_empty());
     assert_eq!(diagnostics.latest_checkpoint_source_sequence_start, 10);
-    assert_eq!(
-        diagnostics.latest_llm_compaction_attempt_state,
-        "succeeded"
-    );
+    assert_eq!(diagnostics.latest_llm_compaction_attempt_state, "succeeded");
     assert!(diagnostics.llm_compaction_deterministic_fallback_available);
 }
 

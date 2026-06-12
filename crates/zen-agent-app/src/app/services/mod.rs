@@ -1,5 +1,5 @@
-pub(crate) mod autonomy;
 pub(crate) mod approved_tool_continuation;
+pub(crate) mod autonomy;
 pub(crate) mod channel;
 pub(crate) mod diagnostics;
 pub(crate) mod extensions;

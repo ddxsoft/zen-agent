@@ -29,24 +29,24 @@ use crate::{
     },
 };
 
-#[async_trait(?Send)]
-pub(crate) trait ApprovedToolContinuationRunner {
+#[async_trait]
+pub(crate) trait ApprovedToolContinuationRunner: Sync {
     async fn continue_approved_tool_response(
         &self,
         resolution: ApprovalResponseResolution,
     ) -> Result<ApprovalResponseResult>;
 }
 
-#[async_trait(?Send)]
-pub(crate) trait TaskTerminalObserver {
+#[async_trait]
+pub(crate) trait TaskTerminalObserver: Sync {
     async fn observe_terminal_approval_task(
         &self,
         task: zen_agent_domain::TaskRecord,
     ) -> Result<()>;
 }
 
-#[async_trait(?Send)]
-pub(crate) trait TaskAppRuntimePort {
+#[async_trait]
+pub(crate) trait TaskAppRuntimePort: Sync {
     async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>>;
@@ -231,9 +231,7 @@ where
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        self.runtime
-            .get_background_job(background_job_id)
-            .await
+        self.runtime.get_background_job(background_job_id).await
     }
 
     pub async fn list_task_background_jobs(
@@ -254,9 +252,7 @@ where
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
-        self.runtime
-            .get_approval_request(approval_request_id)
-            .await
+        self.runtime.get_approval_request(approval_request_id).await
     }
 
     pub async fn remember_approval_decision_for_test(
