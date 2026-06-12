@@ -16,11 +16,7 @@ use zen_agent_ports::{
 };
 
 use crate::{
-    app::{
-        composition::RuntimeArchitecture,
-        core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
-    },
-    session_runtime::SessionRuntimeAppService,
+    app::core_types::{ApprovalResponseResolution, ApprovalResponseResolutionInput},
     task::{
         api::{ApprovalResponseResult, RespondApprovalOptions, SchedulerTickResult},
         graph_service::TaskGraphService,
@@ -49,10 +45,78 @@ pub(crate) trait TaskTerminalObserver {
     ) -> Result<()>;
 }
 
+#[async_trait(?Send)]
+pub(crate) trait TaskAppRuntimePort {
+    async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>>;
+
+    async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>>;
+
+    async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>>;
+
+    async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>>;
+
+    async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> Result<Vec<TaskEventDeltaSnapshot>>;
+
+    async fn inspect_task(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> Result<TaskDiagnosticsSnapshot>;
+
+    async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>>;
+
+    async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> Result<Option<BackgroundJobSnapshot>>;
+
+    async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<BackgroundJobSnapshot>>;
+
+    async fn run_due_background_jobs_once(
+        &self,
+        now: OffsetDateTime,
+    ) -> Result<SchedulerTickResult>;
+
+    async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> Result<Option<ApprovalRequestSnapshot>>;
+
+    async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> Result<()>;
+
+    async fn list_remembered_approvals(&self) -> Result<Vec<RememberedApprovalDecisionSnapshot>>;
+
+    async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool>;
+
+    async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot>;
+
+    async fn resolve_approval_response(
+        &self,
+        input: ApprovalResponseResolutionInput,
+    ) -> Result<ApprovalResponseResolution>;
+
+    async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> Result<zen_agent_domain::TaskRecord>;
+}
+
 #[derive(Clone, Copy)]
 pub struct TaskAppService<'a, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 {
-    architecture: &'a RuntimeArchitecture,
+    runtime: &'a dyn TaskAppRuntimePort,
     task_store: &'a T,
     approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
     terminal_observer: &'a dyn TaskTerminalObserver,
@@ -108,13 +172,13 @@ where
     U: StewardshipStorePort + AutonomyStorePort,
 {
     pub(crate) fn new(
-        architecture: &'a RuntimeArchitecture,
+        runtime: &'a dyn TaskAppRuntimePort,
         task_store: &'a T,
         approved_tool_continuation_runner: &'a dyn ApprovedToolContinuationRunner,
         terminal_observer: &'a dyn TaskTerminalObserver,
     ) -> Self {
         Self {
-            architecture,
+            runtime,
             task_store,
             approved_tool_continuation_runner,
             terminal_observer,
@@ -123,19 +187,19 @@ where
     }
 
     pub async fn get_task(&self, task_id: String) -> Result<Option<TaskRuntimeSnapshot>> {
-        self.architecture.get_task(task_id).await
+        self.runtime.get_task(task_id).await
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.architecture.list_tasks().await
+        self.runtime.list_tasks().await
     }
 
     pub async fn list_session_tasks(&self, session_id: String) -> Result<Vec<TaskRuntimeSnapshot>> {
-        self.architecture.list_session_tasks(session_id).await
+        self.runtime.list_session_tasks(session_id).await
     }
 
     pub async fn list_task_events(&self, task_id: String) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.architecture.list_task_events(task_id).await
+        self.runtime.list_task_events(task_id).await
     }
 
     pub async fn list_task_events_after(
@@ -143,7 +207,7 @@ where
         task_id: String,
         after_sequence_no: i64,
     ) -> Result<Vec<TaskEventDeltaSnapshot>> {
-        self.architecture
+        self.runtime
             .list_task_events_after(task_id, after_sequence_no)
             .await
     }
@@ -154,20 +218,20 @@ where
         after_sequence_no: i64,
         limit: usize,
     ) -> Result<TaskDiagnosticsSnapshot> {
-        self.architecture
+        self.runtime
             .inspect_task(task_id, after_sequence_no, limit)
             .await
     }
 
     pub async fn list_task_tool_calls(&self, task_id: String) -> Result<Vec<ToolCallSnapshot>> {
-        self.architecture.list_task_tool_calls(task_id).await
+        self.runtime.list_task_tool_calls(task_id).await
     }
 
     pub async fn get_background_job(
         &self,
         background_job_id: String,
     ) -> Result<Option<BackgroundJobSnapshot>> {
-        self.architecture
+        self.runtime
             .get_background_job(background_job_id)
             .await
     }
@@ -176,21 +240,21 @@ where
         &self,
         task_id: String,
     ) -> Result<Vec<BackgroundJobSnapshot>> {
-        self.architecture.list_task_background_jobs(task_id).await
+        self.runtime.list_task_background_jobs(task_id).await
     }
 
     pub async fn run_due_background_jobs_once(
         &self,
         now: OffsetDateTime,
     ) -> Result<SchedulerTickResult> {
-        self.architecture.run_due_background_jobs_once(now).await
+        self.runtime.run_due_background_jobs_once(now).await
     }
 
     pub async fn get_approval_request(
         &self,
         approval_request_id: String,
     ) -> Result<Option<ApprovalRequestSnapshot>> {
-        self.architecture
+        self.runtime
             .get_approval_request(approval_request_id)
             .await
     }
@@ -200,7 +264,7 @@ where
         pattern_key: String,
         note: String,
     ) -> Result<()> {
-        self.architecture
+        self.runtime
             .remember_approval_decision_for_test(pattern_key, note)
             .await
     }
@@ -208,17 +272,17 @@ where
     pub async fn list_remembered_approvals(
         &self,
     ) -> Result<Vec<RememberedApprovalDecisionSnapshot>> {
-        self.architecture.list_remembered_approvals().await
+        self.runtime.list_remembered_approvals().await
     }
 
     pub async fn revoke_remembered_approval(&self, remembered_approval_id: String) -> Result<bool> {
-        self.architecture
+        self.runtime
             .revoke_remembered_approval(remembered_approval_id)
             .await
     }
 
     pub async fn cancel_task(&self, task_id: String, note: String) -> Result<TaskRuntimeSnapshot> {
-        self.architecture.cancel_task(task_id, note).await
+        self.runtime.cancel_task(task_id, note).await
     }
 
     pub async fn respond_approval(
@@ -244,7 +308,7 @@ where
         options: RespondApprovalOptions,
     ) -> Result<ApprovalResponseResult> {
         let resolution = self
-            .architecture
+            .runtime
             .resolve_approval_response(ApprovalResponseResolutionInput {
                 approval_request_id,
                 decision,
@@ -261,7 +325,7 @@ where
         }
 
         let task = self
-            .architecture
+            .runtime
             .complete_resolved_approval_without_tool_continuation(resolution.clone())
             .await?;
         if is_terminal_task_state(&task.lifecycle_state) {
@@ -271,123 +335,6 @@ where
         }
 
         Ok(approval_response_result(&resolution, &task))
-    }
-}
-
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    ApprovedToolContinuationRunner
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn continue_approved_tool_response(
-        &self,
-        resolution: ApprovalResponseResolution,
-    ) -> Result<ApprovalResponseResult> {
-        SessionRuntimeAppService::legacy_continue_approved_tool_response(self, resolution).await
-    }
-}
-
-#[async_trait(?Send)]
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> TaskTerminalObserver
-    for SessionRuntimeAppService<
-        S,
-        E,
-        T,
-        TE,
-        TC,
-        AR,
-        BJ,
-        N,
-        P,
-        R,
-        X,
-        M,
-        Y,
-        Z,
-        Q,
-        K,
-        H,
-        I,
-        J,
-        L,
-        G,
-        U,
-    >
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    async fn observe_terminal_approval_task(
-        &self,
-        task: zen_agent_domain::TaskRecord,
-    ) -> Result<()> {
-        SessionRuntimeAppService::legacy_observe_terminal_approval_task(self, task).await
     }
 }
 
@@ -521,7 +468,7 @@ where
             .get_task_graph_edge_by_child(&parsed_child_task_id)
             .await?
             .ok_or_else(|| anyhow!("child task graph edge not found: {}", child_task_id))?;
-        self.architecture.cancel_task(child_task_id, note).await?;
+        self.runtime.cancel_task(child_task_id, note).await?;
         self.inspect_task_graph_diagnostics(incoming_edge.parent_task_id.0.to_string())
             .await
     }
@@ -551,7 +498,7 @@ where
             ) {
                 continue;
             }
-            self.architecture
+            self.runtime
                 .cancel_task(child.task_id.0.to_string(), format!("graph cancel: {note}"))
                 .await?;
         }
@@ -611,44 +558,5 @@ where
         TaskGraphService::new(self.task_store)
             .approve_delegated_task_plan_for_test(plan_id, review_reason)
             .await
-    }
-}
-
-impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-where
-    S: SessionStorePort,
-    E: RuntimeEventStorePort,
-    T: TaskStorePort,
-    TE: TaskEventStorePort,
-    TC: ToolCallStorePort,
-    AR: ApprovalRequestStorePort,
-    BJ: BackgroundJobStorePort,
-    N: MemoryStorePort + MemoryEvidenceStorePort,
-    P: ContextProjectionStorePort,
-    R: ToolRegistryPort,
-    X: ToolExecutorPort,
-    M: ChatModelPort,
-    Y: PolicyEvaluatorPort,
-    Z: BudgetLedgerPort,
-    Q: SandboxProfileCatalogPort,
-    K: ExtensionCatalogPort,
-    H: ExperienceRecordStorePort + LearningIntentStorePort,
-    I: ProfileFactStorePort,
-    J: SkillCandidateStorePort,
-    L: SkillRegistryStorePort,
-    G: GatewayBindingStorePort + ChannelStorePort,
-    U: StewardshipStorePort + AutonomyStorePort,
-{
-    pub fn task(
-        &self,
-    ) -> TaskAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
-        TaskAppService::new(
-            self.runtime_architecture_ref(),
-            self.task_store_ref(),
-            self,
-            self,
-        )
     }
 }

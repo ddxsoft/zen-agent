@@ -2,10 +2,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use time::OffsetDateTime;
 use zen_agent_domain::{
-    CompactionCheckpointId, CompressionLayer, LlmCompactionAttemptId,
-    LlmCompactionAttemptRecord, LlmCompactionAttemptState, LlmCompactionBreakerPolicy,
-    LlmCompactionBreakerReason, LlmCompactionMode, LlmCompactionPolicy,
-    LlmCompactionValidationFailure, SessionId,
+    CompactionCheckpointId, CompressionLayer, LlmCompactionAttemptId, LlmCompactionAttemptRecord,
+    LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
+    LlmCompactionMode, LlmCompactionPolicy, LlmCompactionValidationFailure, SessionId,
 };
 use zen_agent_ports::ContextProjectionStorePort;
 
@@ -14,8 +13,7 @@ use crate::session::workflow::compression::{
     CompactionSummarizerResult,
 };
 use crate::session::workflow::llm_compaction_breaker::{
-    apply_llm_compaction_attempt, plan_llm_compaction_attempt,
-    LlmCompactionAttemptDisposition,
+    apply_llm_compaction_attempt, plan_llm_compaction_attempt, LlmCompactionAttemptDisposition,
 };
 
 #[async_trait]
@@ -101,9 +99,7 @@ where
         return Ok(deterministic_output(input.deterministic_summary_text));
     }
 
-    let current = store
-        .get_llm_compaction_breaker(&input.session_id)
-        .await?;
+    let current = store.get_llm_compaction_breaker(&input.session_id).await?;
     let plan = plan_llm_compaction_attempt(
         input.policy,
         input.breaker_policy,
@@ -168,12 +164,8 @@ where
         input.checkpoint_id,
     )?;
     let attempt = store.insert_llm_compaction_attempt(attempt).await?;
-    let next_breaker = apply_llm_compaction_attempt(
-        input.breaker_policy,
-        &plan.breaker,
-        &attempt,
-        input.now,
-    )?;
+    let next_breaker =
+        apply_llm_compaction_attempt(input.breaker_policy, &plan.breaker, &attempt, input.now)?;
     store.upsert_llm_compaction_breaker(next_breaker).await?;
 
     Ok(ApplyLlmCompactionOutput {

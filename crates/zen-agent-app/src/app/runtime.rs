@@ -64,7 +64,7 @@ impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
 where
     S: SessionStorePort,
     E: RuntimeEventStorePort,
-    T: TaskStorePort,
+    T: TaskStorePort + zen_agent_ports::TaskGraphStorePort + zen_agent_ports::TaskDelegationPlanStorePort,
     TE: TaskEventStorePort,
     TC: ToolCallStorePort,
     AR: ApprovalRequestStorePort,
@@ -85,10 +85,7 @@ where
     G: GatewayBindingStorePort + ChannelStorePort,
     U: StewardshipStorePort + AutonomyStorePort,
 {
-    pub fn session(
-        &self,
-    ) -> SessionAppService<'_, S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>
-    {
+    pub fn session(&self) -> SessionAppService<'_, SessionRuntimeAppService<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U>> {
         self.runtime.session()
     }
 

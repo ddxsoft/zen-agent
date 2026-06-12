@@ -441,7 +441,7 @@ impl ToolService {
             &mut next_sequence_no,
         ));
         if let Some(side_effects) = &self.deps.side_effects {
-            side_effects.on_post_tool_use().await;
+            side_effects.on_pre_tool_use().await;
         }
         self.deps
             .journal

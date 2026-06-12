@@ -11,11 +11,10 @@ use zen_agent_domain::{
     AssistantTurnCompletedPayload, ChatCompletionOutcome, ChatCompletionRequest,
     ChatCompletionResult, CompactionCheckpointRecord, CompressionLayer, LlmCompactionAttemptRecord,
     LlmCompactionAttemptState, LlmCompactionBreakerPolicy, LlmCompactionBreakerReason,
-    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode,
-    LlmCompactionPolicy, ModelMessage, NormalizedProviderError, RuntimeEventId,
-    RuntimeEventKind, RuntimeEventRecord, SessionContextProjectionRecord, SessionId,
-    SessionLifecycleState, SessionRecord, ToolCallCompletedPayload,
-    ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
+    LlmCompactionBreakerRecord, LlmCompactionBreakerState, LlmCompactionMode, LlmCompactionPolicy,
+    ModelMessage, NormalizedProviderError, RuntimeEventId, RuntimeEventKind, RuntimeEventRecord,
+    SessionContextProjectionRecord, SessionId, SessionLifecycleState, SessionRecord,
+    ToolCallCompletedPayload, ToolOutputContextProjectionRecord, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::{ChatModelPort, ContextProjectionStorePort, SessionStorePort};
 
@@ -86,7 +85,9 @@ async fn app_service_can_be_built_with_enabled_llm_compaction_policy_for_tests()
         .with_llm_compaction_policy_for_test(policy);
     let session = app.start_session().await?;
 
-    let diagnostics = app.inspect_session(session.session_id.clone(), 0, 20).await?;
+    let diagnostics = app
+        .inspect_session(session.session_id.clone(), 0, 20)
+        .await?;
 
     assert_eq!(diagnostics.llm_compaction_policy_enabled, Some(true));
     assert_eq!(
@@ -460,8 +461,8 @@ async fn llm_compaction_orchestrator_records_stub_success_attempt() -> Result<()
 }
 
 #[tokio::test]
-async fn llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_error(
-) -> Result<()> {
+async fn llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_error() -> Result<()>
+{
     #[derive(Debug)]
     struct FailingSummarizer;
 
@@ -506,7 +507,10 @@ async fn llm_compaction_orchestrator_falls_back_and_updates_breaker_on_provider_
 
     assert_eq!(output.summary_text, "MICROCOMPACT CHECKPOINT");
     assert_eq!(output.mode, LlmCompactionMode::Fallback);
-    assert_eq!(output.fallback_reason.as_deref(), Some("provider_unavailable"));
+    assert_eq!(
+        output.fallback_reason.as_deref(),
+        Some("provider_unavailable")
+    );
     let latest = store
         .get_latest_llm_compaction_attempt(&session_id)
         .await?

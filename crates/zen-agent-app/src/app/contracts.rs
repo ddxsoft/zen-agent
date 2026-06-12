@@ -7,18 +7,20 @@ use zen_agent_domain::{
 };
 
 use super::core_types::{
-    ApprovedToolContinuationInput, ExecuteToolCallInput, LifecycleSkillAttachmentSideEffect,
-    PolicyToolApprovalOutcome, PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit,
-    PreparedInlinePromptSubmit, PreparedModelCallStart, PreparedModelCompletionAttempt,
-    PreparedModelCompletionAttemptResult, PreparedModelCompletionContinuation,
-    PreparedModelCompletionInput, PreparedModelPromptContext, PreparedModelPromptSubmit,
-    PreparedPromptGuardInput, PreparedPromptGuardOutcome, PreparedPromptSubmit,
-    PreparedTaskSubmitBranch, PromptContextSourceData, PromptContextSourceRequest,
-    PromptExecutionMode, RegisteredToolExecutionResult, RuntimeTaskTransitionOutcome,
-    TaskExecutionState, TaskTransitionInput, ToolCallExecutionOutcome,
+    ApprovedToolContinuationInput, ExecuteToolCallInput, PolicyToolApprovalOutcome,
+    PolicyToolApprovalRequest, PreparedBackgroundPromptSubmit, PreparedInlinePromptSubmit,
+    PreparedModelCallStart, PreparedModelCompletionAttempt, PreparedModelCompletionAttemptResult,
+    PreparedModelCompletionContinuation, PreparedModelPromptContext, PreparedModelPromptSubmit,
+    PreparedPromptGuardInput, PreparedPromptGuardOutcome,
+    PreparedSubmitEvidenceInput, PreparedSubmitEvidenceOutcome,
+    PreparedSubmitPromptContextInput, PreparedSubmitPromptContextOutcome,
+    PreparedSubmitSessionInput, PreparedSubmitSessionOutcome, PreparedSubmitSkillContextInput,
+    PreparedSubmitUserPromptInput, PromptContextSourceData,
+    PromptContextSourceRequest, PromptExecutionMode, RegisteredToolExecutionResult,
+    RuntimeTaskTransitionOutcome, TaskExecutionState, TaskTransitionInput,
+    TaskTransitionRecommendation, ToolCallExecutionOutcome, ToolTaskTransitionIntent,
 };
 use crate::session::api::SubmitPromptResult;
-use crate::session::workflow::replay::SessionPromptContext;
 use crate::session::workflow::skill_attachment::SkillAttachmentResolution;
 use crate::task::workflow::visible_tools::VisibleToolResolution;
 
@@ -141,6 +143,11 @@ pub(crate) trait PromptContextSources: Send + Sync {
 
 #[async_trait(?Send)]
 pub(crate) trait PromptSubmitExecutor {
+    async fn prepare_submit_session(
+        &self,
+        input: PreparedSubmitSessionInput,
+    ) -> Result<PreparedSubmitSessionOutcome>;
+
     async fn resolve_submit_skill_attachments(
         &self,
         session: &SessionRecord,
@@ -149,56 +156,60 @@ pub(crate) trait PromptSubmitExecutor {
 
     async fn load_submit_prompt_context(
         &self,
-        session: &SessionRecord,
-    ) -> Result<SessionPromptContext>;
+        input: PreparedSubmitPromptContextInput,
+    ) -> Result<PreparedSubmitPromptContextOutcome>;
 
-    async fn observe_user_prompt_submitted(&self);
+    async fn create_submit_prompt_task(
+        &self,
+        session: &SessionRecord,
+        prompt_text: String,
+    ) -> Result<TaskRecord>;
 
     async fn evaluate_prepared_submit_guard(
         &self,
         input: PreparedPromptGuardInput,
     ) -> Result<PreparedPromptGuardOutcome>;
 
-    async fn record_lifecycle_skill_attachment(
+    async fn record_submit_user_prompt(
         &self,
-        input: LifecycleSkillAttachmentSideEffect,
-    ) -> Result<()>;
+        input: PreparedSubmitUserPromptInput,
+    ) -> Result<i64>;
 
-    async fn execute_prepared_task_submit(
+    async fn record_submit_evidence(
         &self,
-        input: PreparedPromptSubmit,
-    ) -> Result<SubmitPromptResult>;
+        input: PreparedSubmitEvidenceInput,
+    ) -> Result<PreparedSubmitEvidenceOutcome>;
 
-    async fn resolve_prepared_submit_branch(
+    async fn record_submit_skill_context(
         &self,
-        input: &PreparedPromptSubmit,
-    ) -> Result<PreparedTaskSubmitBranch>;
+        input: PreparedSubmitSkillContextInput,
+    ) -> Result<i64>;
 
-    async fn execute_background_prompt_branch(
+    async fn prepare_inline_submit_task(
+        &self,
+        input: TaskTransitionInput,
+    ) -> Result<TaskExecutionState>;
+
+    async fn register_background_prompt(
         &self,
         input: PreparedBackgroundPromptSubmit,
     ) -> Result<SubmitPromptResult>;
 
-    async fn execute_tool_prompt_branch(
+    async fn execute_tool_prompt(
         &self,
         input: PreparedInlinePromptSubmit,
         tool_prompt: crate::task::workflow::tool_calls::ParsedToolPrompt,
     ) -> Result<SubmitPromptResult>;
 
-    async fn fail_retired_tool_alias(
+    async fn reject_retired_tool_alias(
         &self,
         input: PreparedInlinePromptSubmit,
     ) -> Result<SubmitPromptResult>;
 
-    async fn execute_approval_prompt_branch(
+    async fn request_prompt_approval(
         &self,
         input: PreparedInlinePromptSubmit,
         requested_action: String,
-    ) -> Result<SubmitPromptResult>;
-
-    async fn execute_model_prompt_branch(
-        &self,
-        input: PreparedInlinePromptSubmit,
     ) -> Result<SubmitPromptResult>;
 
     async fn prepare_model_prompt(
@@ -218,25 +229,51 @@ pub(crate) trait PromptSubmitExecutor {
         next_sequence_no: &mut i64,
     ) -> Result<()>;
 
-    async fn execute_model_turn_loop(
-        &self,
-        input: PreparedModelPromptSubmit,
-    ) -> Result<SubmitPromptResult>;
-
     async fn prepare_model_call_start(
         &self,
         input: PreparedModelPromptSubmit,
     ) -> Result<PreparedModelCallStart>;
 
+    async fn record_model_call_started(
+        &self,
+        input: &PreparedModelCallStart,
+        next_sequence_no: i64,
+    ) -> Result<i64>;
+
+    async fn resolve_visible_tools(
+        &self,
+        mode: PromptExecutionMode,
+    ) -> Result<VisibleToolResolution>;
+
+    async fn execute_tool_call(
+        &self,
+        input: ExecuteToolCallInput,
+    ) -> Result<ToolCallExecutionOutcome>;
+
+    async fn execute_approved_tool_call(
+        &self,
+        input: ApprovedToolContinuationInput,
+    ) -> Result<RegisteredToolExecutionResult>;
+
+    async fn observe_terminal_task(&self, task: &TaskRecord) -> Result<()>;
+
+    async fn apply_recommended_tool_transition(
+        &self,
+        session_id: &SessionId,
+        task: TaskRecord,
+        recommendation: TaskTransitionRecommendation,
+        next_sequence_no: i64,
+    ) -> Result<RuntimeTaskTransitionOutcome>;
+
+    async fn apply_tool_transition_intent(
+        &self,
+        intent: ToolTaskTransitionIntent,
+    ) -> Result<TaskExecutionState>;
+
     async fn handle_unsupported_model_tools(
         &self,
         input: PreparedModelCallStart,
         next_sequence_no: i64,
-    ) -> Result<SubmitPromptResult>;
-
-    async fn execute_model_completion(
-        &self,
-        input: PreparedModelCompletionInput,
     ) -> Result<SubmitPromptResult>;
 
     async fn execute_model_completion_with_reactive_retry(
@@ -256,11 +293,11 @@ pub(crate) trait RuntimeSideEffects: Send + Sync {
 
     async fn on_compaction_checkpoint(&self);
 
+    async fn on_pre_tool_use(&self);
+
     async fn on_post_tool_use(&self);
 
     async fn on_assistant_turn_completed(&self);
-
-    async fn on_task_terminal(&self, task: &TaskRecord) -> Result<()>;
 
     async fn on_prompt_completed(&self);
 }

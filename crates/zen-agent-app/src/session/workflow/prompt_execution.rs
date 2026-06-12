@@ -7,8 +7,7 @@ use zen_agent_domain::{
     NormalizedProviderError, PromptGuardSourceKind, PromptGuardVerdict,
     PromptGuardVerdictRecordedPayload, ProviderCostEstimatedPayload,
     ProviderErrorClassifiedPayload, ProviderUsageRecordedPayload, SkillContextAttachedPayload,
-    SkillContextSkippedPayload, TaskCreatedPayload, TaskStateChangedPayload,
-    UserPromptSubmittedPayload,
+    SkillContextSkippedPayload, TaskStateChangedPayload, UserPromptSubmittedPayload,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -98,10 +97,6 @@ impl PromptExecutionWorkflow {
 
     pub(crate) fn user_prompt_submitted_payload(prompt_text: String) -> UserPromptSubmittedPayload {
         UserPromptSubmittedPayload { prompt_text }
-    }
-
-    pub(crate) fn task_created_payload(input_text: String) -> TaskCreatedPayload {
-        TaskCreatedPayload { input_text }
     }
 
     pub(crate) fn skill_context_skipped_payload(

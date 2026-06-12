@@ -1,16 +1,19 @@
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::anyhow;
+use async_trait::async_trait;
 use uuid::Uuid;
 use zen_agent_domain::{
-    LlmCompactionBreakerPolicy, LlmCompactionPolicy, PersonalBudgetLimit, SessionId,
+    HookDryRunMode, HookLifecycleEvent, LlmCompactionBreakerPolicy, LlmCompactionPolicy,
+    PersonalBudgetLimit, SessionId,
 };
 use zen_agent_ports::{
     ApprovalRequestStorePort, AutonomyStorePort, BackgroundJobStorePort, BudgetLedgerPort,
     ChannelStorePort, ChatModelPort, ContextProjectionStorePort, CredentialPoolPort,
     ExecutableSourceLifecycleStorePort, ExperienceRecordStorePort, ExtensionCatalogPort,
     ExternalSourceTrustPolicyStorePort, GatewayBindingStorePort, HookLifecycleObserverPort,
-    HookRegistryPort, LearningIntentStorePort, McpClientPort, McpOperatorStorePort,
+    HookLifecycleObservationRequest, HookRegistryPort, LearningIntentStorePort, McpClientPort,
+    McpOperatorStorePort,
     MemoryEvidenceStorePort, MemoryStorePort, PolicyEvaluatorPort, ProfileFactStorePort,
     PromptGuardPort, RemoteRegistryCatalogPort, RemoteRegistryEvidenceStorePort,
     RemoteRegistryReviewStorePort, RuntimeEventStorePort, SandboxProfileCatalogPort,
@@ -21,9 +24,13 @@ use zen_agent_ports::{
 
 use crate::{
     app::{
-        contracts::{PromptSubmitExecutor, RuntimeEventJournal},
+        contracts::{PromptSubmitExecutor, RuntimeEventJournal, RuntimeSideEffects},
         coordinator::RuntimeCoordinator,
-        core_types::{PromptContextSourceData, PromptContextSourceRequest, ProviderCostEstimator},
+        core_types::{
+            ApprovalResponseResolution, ApprovalResponseResolutionInput, PromptContextSourceData,
+            PromptContextSourceRequest, ProviderCostEstimator, RuntimeTaskTransitionOutcome,
+            TaskExecutionState, TaskTransitionRecommendation, ToolTaskTransitionIntent,
+        },
         services::{
             autonomy::{AutonomyService, AutonomyServiceDeps},
             channel::{ChannelService, ChannelServiceDeps},
@@ -32,9 +39,7 @@ use crate::{
             learning::{LearningService, LearningServiceDeps},
             memory::{MemoryService, MemoryServiceDeps},
             prompt_context::{PromptContextService, PromptContextServiceDeps},
-            prompt_execution::{
-                NoopRuntimeSideEffects, PromptExecutionEngine, PromptExecutionEngineDeps,
-            },
+            prompt_execution::{PromptExecutionEngine, PromptExecutionEngineDeps},
             readiness::{ReadinessService, ReadinessServiceDeps},
             session::{SessionService, SessionServiceDeps},
             stewardship::{StewardshipService, StewardshipServiceDeps},
@@ -50,6 +55,7 @@ use crate::{
     },
     task::api::SchedulerTickResult,
     task::diagnostics::build_task_diagnostics_snapshot,
+    task::service::TaskAppRuntimePort,
     task::snapshot::{
         ApprovalRequestSnapshot, BackgroundJobSnapshot, RememberedApprovalDecisionSnapshot,
         TaskDiagnosticsSnapshot, TaskEventDeltaSnapshot, TaskRuntimeSnapshot, ToolCallSnapshot,
@@ -158,6 +164,64 @@ pub(crate) struct RuntimeServices {
     pub diagnostics: Arc<DiagnosticsService>,
 }
 
+#[derive(Clone)]
+struct RuntimeSideEffectBridgeDeps {
+    hook_lifecycle_observer: Option<Arc<dyn HookLifecycleObserverPort>>,
+}
+
+#[derive(Clone)]
+struct RuntimeSideEffectBridge {
+    deps: RuntimeSideEffectBridgeDeps,
+}
+
+impl RuntimeSideEffectBridge {
+    fn new(deps: RuntimeSideEffectBridgeDeps) -> Self {
+        Self { deps }
+    }
+
+    async fn observe_hook_lifecycle_best_effort(&self, event: HookLifecycleEvent) {
+        if let Some(observer) = self.deps.hook_lifecycle_observer.as_ref() {
+            let _ = observer
+                .observe_lifecycle_event(HookLifecycleObservationRequest {
+                    lifecycle_event: event,
+                    dry_run_mode: HookDryRunMode::InspectOnly,
+                })
+                .await;
+        }
+    }
+
+}
+
+#[async_trait]
+impl RuntimeSideEffects for RuntimeSideEffectBridge {
+    async fn on_user_prompt_submitted(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::UserPromptSubmitted)
+            .await;
+    }
+
+    async fn on_compaction_checkpoint(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::CompactionCheckpoint)
+            .await;
+    }
+
+    async fn on_pre_tool_use(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PreToolUse)
+            .await;
+    }
+
+    async fn on_post_tool_use(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::PostToolUse)
+            .await;
+    }
+
+    async fn on_assistant_turn_completed(&self) {
+        self.observe_hook_lifecycle_best_effort(HookLifecycleEvent::AssistantTurnCompleted)
+            .await;
+    }
+
+    async fn on_prompt_completed(&self) {}
+}
+
 impl RuntimeServices {
     pub(crate) fn build(
         handles: &RuntimeDependencyHandles,
@@ -221,6 +285,9 @@ impl RuntimeServices {
             workspace_root: workspace_root.clone(),
             local_approval_profile_id: "local".to_owned(),
         }));
+        let side_effects = Arc::new(RuntimeSideEffectBridge::new(RuntimeSideEffectBridgeDeps {
+            hook_lifecycle_observer: options.hook_lifecycle_observer.clone(),
+        }));
         let tool = Arc::new(ToolService::new(ToolServiceDeps {
             registry: handles.tool_registry.clone(),
             executor: handles.tool_executor.clone(),
@@ -235,7 +302,7 @@ impl RuntimeServices {
             model_supports_tools: handles.chat_model.supports_tools(),
             journal: session.clone(),
             approvals: task.clone(),
-            side_effects: None,
+            side_effects: Some(side_effects.clone()),
         }));
         let turn = Arc::new(TurnService::new(TurnServiceDeps {
             chat_model: handles.chat_model.clone(),
@@ -246,18 +313,9 @@ impl RuntimeServices {
             provider_cost_estimator: options.provider_cost_estimator.clone(),
             llm_compaction_policy: options.llm_compaction_policy.clone(),
             llm_compaction_breaker_policy: options.llm_compaction_breaker_policy.clone(),
-            side_effects: None,
+            side_effects: Some(side_effects.clone()),
         }));
-        let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps {
-            sessions: session.clone(),
-            tasks: task.clone(),
-            approvals: task.clone(),
-            tools: tool.clone(),
-            turns: turn.clone(),
-            context_sources: prompt_context.clone(),
-            journal: session.clone(),
-            side_effects: Arc::new(NoopRuntimeSideEffects),
-        }));
+        let prompt_execution = Arc::new(PromptExecutionEngine::new(PromptExecutionEngineDeps));
 
         Self {
             session,
@@ -552,6 +610,92 @@ impl RuntimeArchitecture {
             .await
     }
 
+    pub(crate) async fn apply_recommended_task_transition(
+        &self,
+        session_id: &zen_agent_domain::SessionId,
+        task: TaskRecord,
+        recommendation: TaskTransitionRecommendation,
+        next_sequence_no: i64,
+    ) -> anyhow::Result<RuntimeTaskTransitionOutcome> {
+        crate::app::contracts::TaskCommands::apply_runtime_transition(
+            &*self.services.task,
+            session_id,
+            task,
+            recommendation.next,
+            recommendation.reason,
+            next_sequence_no,
+        )
+        .await
+    }
+
+    pub(crate) async fn apply_tool_transition_intent(
+        &self,
+        intent: ToolTaskTransitionIntent,
+    ) -> anyhow::Result<TaskExecutionState> {
+        let task = match intent {
+            ToolTaskTransitionIntent::MarkToolRequested {
+                session_id,
+                task,
+                next_sequence_no,
+            } => {
+                crate::app::contracts::TaskCommands::mark_tool_requested_with_runtime_event(
+                    &*self.services.task,
+                    &session_id,
+                    task,
+                    next_sequence_no,
+                )
+                .await?
+                .task
+            }
+            ToolTaskTransitionIntent::MarkToolRequestedWithoutRuntimeEvent { task } => {
+                crate::app::contracts::TaskCommands::mark_tool_requested(
+                    &*self.services.task,
+                    task,
+                )
+                .await?
+                .task
+            }
+            ToolTaskTransitionIntent::MarkToolFailed {
+                session_id,
+                task,
+                reason,
+                next_sequence_no,
+            } => crate::app::contracts::TaskCommands::mark_tool_failed(
+                &*self.services.task,
+                &session_id,
+                task,
+                reason,
+                next_sequence_no,
+            )
+            .await?
+            .task,
+            ToolTaskTransitionIntent::MarkTaskFailed { task, reason } => {
+                crate::app::contracts::TaskCommands::mark_task_failed(
+                    &*self.services.task,
+                    task,
+                    reason,
+                )
+                .await?
+                .task
+            }
+        };
+        Ok(TaskExecutionState { task })
+    }
+
+    pub(crate) async fn create_prompt_task(
+        &self,
+        session: &SessionRecord,
+        prompt_text: String,
+    ) -> anyhow::Result<TaskRecord> {
+        Ok(crate::app::contracts::TaskCommands::create_prompt_task(
+            &*self.services.task,
+            session,
+            prompt_text,
+        )
+        .await?
+        .task)
+    }
+
     pub(crate) async fn get_approval_request(
         &self,
         approval_request_id: String,
@@ -709,34 +853,62 @@ impl RuntimeArchitecture {
         self.services.tool.list_task_tool_calls(task_id).await
     }
 
+    pub(crate) async fn execute_tool_runtime_call(
+        &self,
+        input: crate::app::core_types::ExecuteToolCallInput,
+    ) -> anyhow::Result<crate::app::core_types::ToolCallExecutionOutcome> {
+        crate::app::contracts::ToolRuntime::execute(&*self.services.tool, input).await
+    }
+
+    pub(crate) async fn execute_prepared_submit_for_session(
+        &self,
+        executor: &dyn crate::app::contracts::PromptSubmitExecutor,
+        input: crate::app::core_types::PreparedSubmitForSessionInput,
+    ) -> anyhow::Result<SubmitPromptResult> {
+        self.services
+            .prompt_execution
+            .execute_prepared_submit_for_session(executor, input)
+            .await
+    }
+
+    pub(crate) async fn execute_approved_tool_runtime_call(
+        &self,
+        input: crate::app::core_types::ApprovedToolContinuationInput,
+    ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionResult> {
+        crate::app::contracts::ToolRuntime::execute_approved(&*self.services.tool, input).await
+    }
+
     pub(crate) async fn execute_tool_call(
         &self,
+        executor: &dyn crate::app::contracts::PromptSubmitExecutor,
         input: crate::app::core_types::ExecuteToolCallInput,
     ) -> anyhow::Result<crate::app::core_types::RegisteredToolCallAppOutcome> {
         self.services
             .prompt_execution
-            .execute_tool_call(input)
+            .execute_tool_call(executor, input)
             .await
     }
 
     pub(crate) async fn execute_approved_tool_call(
         &self,
+        executor: &dyn crate::app::contracts::PromptSubmitExecutor,
         input: crate::app::core_types::ApprovedToolContinuationInput,
     ) -> anyhow::Result<crate::app::core_types::RegisteredToolExecutionOutcome> {
         self.services
             .prompt_execution
-            .execute_approved_tool_call(input)
+            .execute_approved_tool_call(executor, input)
             .await
     }
 
     pub(crate) async fn apply_recommended_tool_transition(
         &self,
+        executor: &dyn crate::app::contracts::PromptSubmitExecutor,
         session_id: &zen_agent_domain::SessionId,
         outcome: &mut crate::app::core_types::RegisteredToolExecutionOutcome,
     ) -> anyhow::Result<()> {
         self.services
             .prompt_execution
-            .apply_recommended_tool_transition(session_id, outcome)
+            .apply_recommended_tool_transition(executor, session_id, outcome)
             .await
     }
 
@@ -783,5 +955,126 @@ impl std::fmt::Debug for RuntimeArchitecture {
             .debug_struct("RuntimeArchitecture")
             .field("snapshot", &self.snapshot())
             .finish()
+    }
+}
+
+#[async_trait(?Send)]
+impl TaskAppRuntimePort for RuntimeArchitecture {
+    async fn get_task(&self, task_id: String) -> anyhow::Result<Option<TaskRuntimeSnapshot>> {
+        RuntimeArchitecture::get_task(self, task_id).await
+    }
+
+    async fn list_tasks(&self) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
+        RuntimeArchitecture::list_tasks(self).await
+    }
+
+    async fn list_session_tasks(
+        &self,
+        session_id: String,
+    ) -> anyhow::Result<Vec<TaskRuntimeSnapshot>> {
+        RuntimeArchitecture::list_session_tasks(self, session_id).await
+    }
+
+    async fn list_task_events(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
+        RuntimeArchitecture::list_task_events(self, task_id).await
+    }
+
+    async fn list_task_events_after(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+    ) -> anyhow::Result<Vec<TaskEventDeltaSnapshot>> {
+        RuntimeArchitecture::list_task_events_after(self, task_id, after_sequence_no).await
+    }
+
+    async fn inspect_task(
+        &self,
+        task_id: String,
+        after_sequence_no: i64,
+        limit: usize,
+    ) -> anyhow::Result<TaskDiagnosticsSnapshot> {
+        RuntimeArchitecture::inspect_task(self, task_id, after_sequence_no, limit).await
+    }
+
+    async fn list_task_tool_calls(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<ToolCallSnapshot>> {
+        RuntimeArchitecture::list_task_tool_calls(self, task_id).await
+    }
+
+    async fn get_background_job(
+        &self,
+        background_job_id: String,
+    ) -> anyhow::Result<Option<BackgroundJobSnapshot>> {
+        RuntimeArchitecture::get_background_job(self, background_job_id).await
+    }
+
+    async fn list_task_background_jobs(
+        &self,
+        task_id: String,
+    ) -> anyhow::Result<Vec<BackgroundJobSnapshot>> {
+        RuntimeArchitecture::list_task_background_jobs(self, task_id).await
+    }
+
+    async fn run_due_background_jobs_once(
+        &self,
+        now: time::OffsetDateTime,
+    ) -> anyhow::Result<SchedulerTickResult> {
+        RuntimeArchitecture::run_due_background_jobs_once(self, now).await
+    }
+
+    async fn get_approval_request(
+        &self,
+        approval_request_id: String,
+    ) -> anyhow::Result<Option<ApprovalRequestSnapshot>> {
+        RuntimeArchitecture::get_approval_request(self, approval_request_id).await
+    }
+
+    async fn remember_approval_decision_for_test(
+        &self,
+        pattern_key: String,
+        note: String,
+    ) -> anyhow::Result<()> {
+        RuntimeArchitecture::remember_approval_decision_for_test(self, pattern_key, note).await
+    }
+
+    async fn list_remembered_approvals(
+        &self,
+    ) -> anyhow::Result<Vec<RememberedApprovalDecisionSnapshot>> {
+        RuntimeArchitecture::list_remembered_approvals(self).await
+    }
+
+    async fn revoke_remembered_approval(
+        &self,
+        remembered_approval_id: String,
+    ) -> anyhow::Result<bool> {
+        RuntimeArchitecture::revoke_remembered_approval(self, remembered_approval_id).await
+    }
+
+    async fn cancel_task(
+        &self,
+        task_id: String,
+        note: String,
+    ) -> anyhow::Result<TaskRuntimeSnapshot> {
+        RuntimeArchitecture::cancel_task(self, task_id, note).await
+    }
+
+    async fn resolve_approval_response(
+        &self,
+        input: ApprovalResponseResolutionInput,
+    ) -> anyhow::Result<ApprovalResponseResolution> {
+        RuntimeArchitecture::resolve_approval_response(self, input).await
+    }
+
+    async fn complete_resolved_approval_without_tool_continuation(
+        &self,
+        resolution: ApprovalResponseResolution,
+    ) -> anyhow::Result<TaskRecord> {
+        RuntimeArchitecture::complete_resolved_approval_without_tool_continuation(self, resolution)
+            .await
     }
 }

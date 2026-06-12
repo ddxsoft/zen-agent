@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use zen_agent_domain::{
     ChatCompletionResult, MemoryEvidenceChunk, MemoryFailureCategory, MemoryRecallCitationPayload,
-    MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, SessionId,
-    SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
+    MemoryRecord, ModelMessage, ModelToolCall, PolicyDecision, ProfileFact, PromptGuardSourceKind,
+    SessionId, SessionRecord, SkillContextBlock, TaskLifecycleState, TaskRecord,
 };
 use zen_agent_ports::ChatModelCapabilityMetadata;
 
@@ -14,7 +14,7 @@ use crate::{
     channel::snapshot::ChannelPromptEvidenceSnapshot,
     session::workflow::{
         replay::SessionPromptContext,
-        skill_attachment::{ResolvedSkillAttachment, SkillAttachmentResolution},
+        skill_attachment::SkillAttachmentResolution,
         submit_prompt::PromptAssemblyTrace,
     },
     task::workflow::tool_calls::ParsedToolPrompt,
@@ -167,16 +167,77 @@ pub(crate) struct TaskExecutionState {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitSessionInput {
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitSessionOutcome {
+    pub session: SessionRecord,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitPromptContextInput {
+    pub session: SessionRecord,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitPromptContextOutcome {
+    pub prompt_context: SessionPromptContext,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitForSessionInput {
+    pub session: SessionRecord,
+    pub prompt_text: String,
+    pub skill_resolution: SkillAttachmentResolution,
+    pub gateway_ingress: Option<GatewayIngressContext>,
+    pub channel_evidence: Option<ChannelPromptEvidenceInput>,
+    pub prompt_mode: PromptExecutionMode,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitEvidenceInput {
+    pub session: SessionRecord,
+    pub planned_task: TaskRecord,
+    pub gateway_ingress: Option<GatewayIngressContext>,
+    pub channel_evidence: Option<ChannelPromptEvidenceInput>,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitEvidenceOutcome {
+    pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct PreparedPromptGuardInput {
     pub session: SessionRecord,
     pub prompt_text: String,
     pub planned_task: TaskRecord,
     pub next_sequence_no: i64,
+    pub source_kind: PromptGuardSourceKind,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedPromptGuardOutcome {
     pub planned_task: TaskRecord,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitUserPromptInput {
+    pub session: SessionRecord,
+    pub prompt_text: String,
+    pub next_sequence_no: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedSubmitSkillContextInput {
+    pub session: SessionRecord,
+    pub planned_task: TaskRecord,
+    pub skill_resolution: SkillAttachmentResolution,
     pub next_sequence_no: i64,
 }
 
@@ -190,12 +251,6 @@ pub(crate) struct PreparedPromptSubmit {
     pub next_sequence_no: i64,
     pub channel_evidence_snapshot: Option<ChannelPromptEvidenceSnapshot>,
     pub prompt_mode: PromptExecutionMode,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct LifecycleSkillAttachmentSideEffect {
-    pub session: SessionRecord,
-    pub attachment: ResolvedSkillAttachment,
 }
 
 #[derive(Debug, Clone)]
@@ -236,6 +291,12 @@ pub(crate) struct PreparedBackgroundPromptSubmit {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct PreparedApprovalPromptRequest {
+    pub inline: PreparedInlinePromptSubmit,
+    pub requested_action: String,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct PreparedModelPromptContext {
     pub inline: PreparedInlinePromptSubmit,
     pub messages: Vec<ModelMessage>,
@@ -256,17 +317,6 @@ pub(crate) struct PreparedModelCallStart {
     pub input: PreparedModelPromptSubmit,
     pub metadata: ChatModelCapabilityMetadata,
     pub model_supports_tools: bool,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct PreparedModelCompletionInput {
-    pub session: SessionRecord,
-    pub executing_task: TaskRecord,
-    pub messages: Vec<ModelMessage>,
-    pub next_sequence_no: i64,
-    pub prompt_mode: PromptExecutionMode,
-    pub metadata: ChatModelCapabilityMetadata,
-    pub tools: Vec<zen_agent_domain::ToolSpec>,
 }
 
 #[derive(Debug, Clone)]

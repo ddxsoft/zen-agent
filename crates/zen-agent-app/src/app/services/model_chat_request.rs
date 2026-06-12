@@ -1,0 +1,193 @@
+use anyhow::{anyhow, Result};
+use async_trait::async_trait;
+use tokio_stream::StreamExt;
+use zen_agent_domain::{
+    ChatCompletionOutcome, ChatCompletionRequest, ChatCompletionResult, ChatModelStreamEvent,
+    ModelMessage, ModelToolCall, SessionId,
+};
+use zen_agent_ports::{ChatModelCapabilityMetadata, ChatModelStream};
+
+pub(crate) struct ModelChatRequestInput {
+    pub session_id: SessionId,
+    pub task_id: String,
+    pub metadata: ChatModelCapabilityMetadata,
+    pub request: ChatCompletionRequest,
+}
+
+#[async_trait(?Send)]
+pub(crate) trait ModelChatRequestRuntimePort {
+    fn model_supports_streaming(&self) -> bool;
+
+    async fn complete_model_request(
+        &self,
+        request: ChatCompletionRequest,
+    ) -> Result<ChatCompletionResult>;
+
+    async fn stream_model_request(&self, request: ChatCompletionRequest)
+        -> Result<ChatModelStream>;
+
+    async fn record_stream_assistant_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> Result<()>;
+
+    async fn record_stream_assistant_thinking_delta(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        delta: String,
+        delta_index: u32,
+    ) -> Result<()>;
+
+    async fn record_stream_provider_usage(
+        &self,
+        session_id: &SessionId,
+        task_id: &str,
+        next_sequence_no: &mut i64,
+        metadata: &ChatModelCapabilityMetadata,
+        input_tokens: Option<u32>,
+        output_tokens: Option<u32>,
+        total_tokens: Option<u32>,
+    ) -> Result<()>;
+}
+
+pub(crate) struct ModelChatRequestService;
+
+impl ModelChatRequestService {
+    pub(crate) async fn execute_chat_model_request<R>(
+        runtime: &R,
+        input: ModelChatRequestInput,
+        next_sequence_no: &mut i64,
+    ) -> Result<ChatCompletionResult>
+    where
+        R: ModelChatRequestRuntimePort,
+    {
+        if !runtime.model_supports_streaming() {
+            return runtime.complete_model_request(input.request).await;
+        }
+
+        let ModelChatRequestInput {
+            session_id,
+            task_id,
+            metadata,
+            request,
+        } = input;
+        let mut stream = runtime.stream_model_request(request).await?;
+        let mut assistant_text = String::new();
+        let mut text_delta_index = 0_u32;
+        let mut thinking_delta_index = 0_u32;
+        let mut tool_calls = Vec::<ModelToolCall>::new();
+        let mut active_tool_call_id: Option<String> = None;
+        let mut active_tool_call_name: Option<String> = None;
+        let mut active_tool_call_arguments = String::new();
+
+        while let Some(event) = stream.next().await {
+            match event? {
+                ChatModelStreamEvent::MessageStarted => {}
+                ChatModelStreamEvent::AssistantTextDelta { delta } => {
+                    runtime
+                        .record_stream_assistant_delta(
+                            &session_id,
+                            &task_id,
+                            next_sequence_no,
+                            delta.clone(),
+                            text_delta_index,
+                        )
+                        .await?;
+                    text_delta_index += 1;
+                    assistant_text.push_str(&delta);
+                }
+                ChatModelStreamEvent::ThinkingDelta { delta } => {
+                    runtime
+                        .record_stream_assistant_thinking_delta(
+                            &session_id,
+                            &task_id,
+                            next_sequence_no,
+                            delta,
+                            thinking_delta_index,
+                        )
+                        .await?;
+                    thinking_delta_index += 1;
+                }
+                ChatModelStreamEvent::ToolCallStarted { id, name } => {
+                    active_tool_call_id = Some(id);
+                    active_tool_call_name = Some(name);
+                    active_tool_call_arguments.clear();
+                }
+                ChatModelStreamEvent::ToolCallArgumentsDelta { id, delta } => {
+                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                        active_tool_call_arguments.push_str(&delta);
+                    }
+                }
+                ChatModelStreamEvent::ToolCallEnded { id } => {
+                    if active_tool_call_id.as_deref() == Some(id.as_str()) {
+                        let tool_name = active_tool_call_name
+                            .take()
+                            .ok_or_else(|| anyhow!("streamed tool call ended without tool name"))?;
+                        tool_calls.push(ModelToolCall {
+                            tool_call_id: id,
+                            tool_name,
+                            arguments_json: active_tool_call_arguments.clone(),
+                        });
+                        active_tool_call_id = None;
+                        active_tool_call_arguments.clear();
+                    }
+                }
+                ChatModelStreamEvent::ToolCallsReady {
+                    tool_calls: ready_tool_calls,
+                } => {
+                    tool_calls.extend(ready_tool_calls);
+                }
+                ChatModelStreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                    total_tokens,
+                } => {
+                    runtime
+                        .record_stream_provider_usage(
+                            &session_id,
+                            &task_id,
+                            next_sequence_no,
+                            &metadata,
+                            input_tokens,
+                            output_tokens,
+                            total_tokens,
+                        )
+                        .await?;
+                }
+                ChatModelStreamEvent::MessageEnded { .. } => {}
+            }
+        }
+
+        Ok(ModelChatRequestOrchestrator::complete_streamed_response(
+            assistant_text,
+            tool_calls,
+        ))
+    }
+}
+
+pub(crate) struct ModelChatRequestOrchestrator;
+
+impl ModelChatRequestOrchestrator {
+    pub(crate) fn complete_streamed_response(
+        assistant_text: String,
+        tool_calls: Vec<ModelToolCall>,
+    ) -> ChatCompletionResult {
+        if !tool_calls.is_empty() {
+            return ChatCompletionResult {
+                outcome: ChatCompletionOutcome::ToolCalls { tool_calls },
+            };
+        }
+
+        ChatCompletionResult {
+            outcome: ChatCompletionOutcome::FinalAssistantMessage {
+                assistant_message: ModelMessage::assistant(assistant_text),
+            },
+        }
+    }
+}

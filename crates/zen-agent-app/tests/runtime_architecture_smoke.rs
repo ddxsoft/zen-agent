@@ -109,6 +109,25 @@ fn core_services_do_not_reference_compatibility_runtime() {
 }
 
 #[test]
+fn legacy_domain_services_do_not_retain_full_runtime_after_m2() {
+    for file in ["session/service.rs", "task/service.rs"] {
+        let source = app_source(file);
+        for forbidden in [
+            "SessionRuntimeAppService",
+            "RuntimeArchitecture",
+            "RuntimeCoordinator",
+            "RuntimeServices",
+            "RuntimeDependencyHandles",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{file} must not retain full runtime dependency: {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
 fn core_runtime_contracts_are_declared_as_object_safe_trait_boundaries() {
     let source = app_source("app/contracts.rs");
     for contract in [
@@ -269,8 +288,13 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "prompt execution workflow must own user prompt submitted payload construction"
     );
     assert!(
-        workflow.contains("task_created_payload"),
-        "prompt execution workflow must own prompt task created payload construction"
+        !workflow.contains("task_created_payload"),
+        "prompt execution workflow must not own task-created payload construction after task planning migration"
+    );
+    let task_service = app_source("app/services/task.rs");
+    assert!(
+        task_service.contains("TaskCreatedPayload"),
+        "TaskService must own prompt task-created payload construction"
     );
     assert!(
         workflow.contains("skill_context_skipped_payload"),
@@ -349,61 +373,76 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .nth(1)
         .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
         .expect("submit prompt body");
+    let evidence_body = runtime
+        .split("async fn record_submit_evidence")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .expect("submit evidence helper body");
+    let user_prompt_body = runtime
+        .split("async fn record_submit_user_prompt")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .expect("submit user prompt helper body");
+    let skill_context_body = runtime
+        .split("async fn record_submit_skill_context")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .expect("submit skill context helper body");
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_snapshot"),
-        "submit flow must delegate channel evidence snapshot construction to workflow"
+        evidence_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_snapshot"),
+        "submit evidence helper must delegate channel evidence snapshot construction to workflow"
     );
     assert!(
-        !submit_body.contains("ChannelPromptEvidenceSnapshot {"),
-        "submit flow must not construct channel evidence snapshots inline"
+        !evidence_body.contains("ChannelPromptEvidenceSnapshot {"),
+        "submit evidence helper must not construct channel evidence snapshots inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_recorded_payload"),
-        "submit flow must delegate channel evidence recorded payload construction to workflow"
+        evidence_body.contains("PromptExecutionWorkflow::channel_prompt_evidence_recorded_payload"),
+        "submit evidence helper must delegate channel evidence recorded payload construction to workflow"
     );
     assert!(
-        !submit_body.contains("ChannelPromptEvidenceRecordedPayload {"),
-        "submit flow must not construct channel evidence recorded payloads inline"
+        !evidence_body.contains("ChannelPromptEvidenceRecordedPayload {"),
+        "submit evidence helper must not construct channel evidence recorded payloads inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::gateway_ingress_received_payload"),
-        "submit flow must delegate gateway ingress payload construction to workflow"
+        evidence_body.contains("PromptExecutionWorkflow::gateway_ingress_received_payload"),
+        "submit evidence helper must delegate gateway ingress payload construction to workflow"
     );
     assert!(
-        !submit_body.contains("GatewayIngressReceivedPayload {"),
-        "submit flow must not construct gateway ingress payloads inline"
+        !evidence_body.contains("GatewayIngressReceivedPayload {"),
+        "submit evidence helper must not construct gateway ingress payloads inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::user_prompt_submitted_payload"),
-        "submit flow must delegate user prompt submitted payload construction to workflow"
+        user_prompt_body.contains("PromptExecutionWorkflow::user_prompt_submitted_payload"),
+        "submit user prompt helper must delegate user prompt submitted payload construction to workflow"
     );
     assert!(
-        !submit_body.contains("UserPromptSubmittedPayload {"),
-        "submit flow must not construct user prompt submitted payloads inline"
+        !user_prompt_body.contains("UserPromptSubmittedPayload {"),
+        "submit user prompt helper must not construct user prompt submitted payloads inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::task_created_payload"),
-        "submit flow must delegate prompt task created payload construction to workflow"
+        !submit_body.contains("PromptExecutionWorkflow::task_created_payload"),
+        "submit flow must not own prompt task-created payload construction after task planning migration"
     );
     assert!(
         !submit_body.contains("TaskCreatedPayload {"),
         "submit flow must not construct prompt task created payloads inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::skill_context_skipped_payload"),
-        "submit flow must delegate skill context skipped payload construction to workflow"
+        skill_context_body.contains("PromptExecutionWorkflow::skill_context_skipped_payload"),
+        "submit skill context helper must delegate skipped payload construction to workflow"
     );
     assert!(
-        !submit_body.contains("SkillContextSkippedPayload {"),
-        "submit flow must not construct skill context skipped payloads inline"
+        !skill_context_body.contains("SkillContextSkippedPayload {"),
+        "submit skill context helper must not construct skipped payloads inline"
     );
     assert!(
-        submit_body.contains("PromptExecutionWorkflow::skill_context_attached_payload"),
-        "submit flow must delegate skill context attached payload construction to workflow"
+        skill_context_body.contains("PromptExecutionWorkflow::skill_context_attached_payload"),
+        "submit skill context helper must delegate attached payload construction to workflow"
     );
     assert!(
-        !submit_body.contains("SkillContextAttachedPayload {"),
-        "submit flow must not construct skill context attached payloads inline"
+        !skill_context_body.contains("SkillContextAttachedPayload {"),
+        "submit skill context helper must not construct attached payloads inline"
     );
     let guard_body = runtime
         .split("async fn evaluate_prompt_guard_for_task")
@@ -425,18 +464,32 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         .and_then(|tail| tail.split("async fn prepare_inline_submit").next())
         .expect("engine model turn loop body");
     assert!(
-        engine_model_loop_body.contains("PromptExecutionWorkflow::model_call_started_payload"),
-        "model turn loop must delegate model call started payload construction to workflow"
+        engine_model_loop_body.contains("record_model_call_started"),
+        "model turn loop must delegate model call started event recording to executor"
     );
     assert!(
-        !engine_model_loop_body.contains("ModelCallStartedPayload {"),
+        !engine_model_loop_body.contains("PromptExecutionWorkflow::model_call_started_payload")
+            && !engine_model_loop_body.contains("ModelCallStartedPayload {"),
         "model turn loop must not construct model call started payloads inline"
     );
-    let provider_recovery_body = runtime
-        .split("async fn execute_model_completion_with_reactive_retry")
+    let model_call_started_body = runtime
+        .split("async fn record_model_call_started")
         .nth(1)
-        .and_then(|tail| tail.split("async fn execute_chat_model_request").next())
-        .expect("model completion provider recovery body");
+        .and_then(|tail| tail.split("async fn handle_unsupported_model_tools").next())
+        .expect("model call started recording body");
+    assert!(
+        model_call_started_body.contains("PromptExecutionWorkflow::model_call_started_payload"),
+        "model call started recording helper must delegate payload construction to workflow"
+    );
+    assert!(
+        !model_call_started_body.contains("ModelCallStartedPayload {"),
+        "model call started recording helper must not construct payloads inline"
+    );
+    let completion_retry_runtime_port_body = runtime
+        .split("ModelCompletionRetryRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelCallStartRuntimePort").next())
+        .expect("model completion retry runtime port adapter body");
     let tool_calls_runtime_port_body = runtime
         .split("ModelToolCallRuntimePort")
         .nth(1)
@@ -446,13 +499,13 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         })
         .expect("tool calls runtime port adapter body");
     assert!(
-        provider_recovery_body
+        completion_retry_runtime_port_body
             .contains("PromptExecutionWorkflow::provider_error_classified_payload"),
-        "model completion recovery must delegate provider error payload construction to workflow"
+        "model completion retry runtime port adapter must delegate provider error payload construction to workflow"
     );
     assert!(
-        !provider_recovery_body.contains("ProviderErrorClassifiedPayload {"),
-        "model completion recovery must not construct provider error payloads inline"
+        !completion_retry_runtime_port_body.contains("ProviderErrorClassifiedPayload {"),
+        "model completion retry runtime port adapter must not construct provider error payloads inline"
     );
     assert!(
         tool_calls_runtime_port_body
@@ -476,26 +529,27 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         !assistant_persist_body.contains("ModelCallCompletedPayload {"),
         "assistant turn persistence must not construct model call completed payloads inline"
     );
-    let chat_request_body = runtime
-        .split("async fn execute_chat_model_request")
-        .nth(1)
-        .and_then(|tail| tail.split("async fn record_provider_usage_and_cost").next())
-        .expect("chat model request body");
+    let chat_request_runtime_port_body = runtime
+        .split("ModelChatRequestRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelCompletionRetryRuntimePort").next())
+        .expect("chat model request runtime port adapter body");
     assert!(
-        chat_request_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
-        "chat model request must delegate assistant delta payload construction to workflow"
+        chat_request_runtime_port_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
+        "chat model request runtime port adapter must delegate assistant delta payload construction to workflow"
     );
     assert!(
-        !chat_request_body.contains("AssistantDeltaPayload {"),
-        "chat model request must not construct assistant delta payloads inline"
+        !chat_request_runtime_port_body.contains("AssistantDeltaPayload {"),
+        "chat model request runtime port adapter must not construct assistant delta payloads inline"
     );
     assert!(
-        chat_request_body.contains("PromptExecutionWorkflow::assistant_thinking_delta_payload"),
-        "chat model request must delegate assistant thinking delta payload construction to workflow"
+        chat_request_runtime_port_body
+            .contains("PromptExecutionWorkflow::assistant_thinking_delta_payload"),
+        "chat model request runtime port adapter must delegate assistant thinking delta payload construction to workflow"
     );
     assert!(
-        !chat_request_body.contains("AssistantThinkingDeltaPayload {"),
-        "chat model request must not construct assistant thinking delta payloads inline"
+        !chat_request_runtime_port_body.contains("AssistantThinkingDeltaPayload {"),
+        "chat model request runtime port adapter must not construct assistant thinking delta payloads inline"
     );
     assert!(
         assistant_persist_body.contains("PromptExecutionWorkflow::assistant_delta_payload"),
@@ -554,7 +608,7 @@ fn prompt_execution_workflow_module_exists_and_runtime_delegates_to_it() {
         "task state event helper must not construct task state payloads inline"
     );
     let approval_body = runtime
-        .split("async fn execute_approval_prompt")
+        .split("async fn create_prompt_approval_request")
         .nth(1)
         .and_then(|tail| tail.split("async fn register_background_prompt").next())
         .expect("approval prompt body");
@@ -698,10 +752,15 @@ fn prompt_execution_engine_is_wired_through_bounded_service_contracts() {
         "PromptExecutionEngine source must exist"
     );
     assert!(
-        engine.contains("pub sessions: Arc<dyn SessionRuntimeReader>")
-            && engine.contains("pub turns: Arc<dyn ModelTurnGateway>")
-            && engine.contains("pub side_effects: Arc<dyn RuntimeSideEffects>"),
-        "PromptExecutionEngine deps must be bounded by session/turn/side-effect contracts"
+        !engine.contains("pub sessions: Arc<dyn SessionRuntimeReader>")
+            && !engine.contains("pub journal: Arc<dyn RuntimeEventJournal>")
+            && !engine.contains("pub context_sources: Arc<dyn PromptContextSources>")
+            && !engine.contains("pub approvals: Arc<dyn ApprovalCommands>")
+            && !engine.contains("pub turns: Arc<dyn ModelTurnGateway>")
+            && !engine.contains("pub tasks: Arc<dyn TaskCommands>")
+            && !engine.contains("pub tools: Arc<dyn ToolRuntime>")
+            && !engine.contains("pub side_effects: Arc<dyn RuntimeSideEffects>"),
+        "PromptExecutionEngine deps must drop direct session reads, task commands, tool runtime, unused journal/context sources, approval request, model turn gateway, and terminal side-effect dependencies"
     );
     assert!(
         !engine.contains("StorePort") && !engine.contains("zen_agent_ports"),
@@ -770,6 +829,31 @@ fn tool_execution_outcomes_expose_task_transition_recommendations() {
 }
 
 #[test]
+fn runtime_services_wire_real_runtime_side_effects_into_core_workflow() {
+    let composition = app_source("app/composition.rs");
+    assert!(
+        composition.contains("struct RuntimeSideEffectBridge"),
+        "RuntimeServices must build a real RuntimeSideEffects bridge"
+    );
+    assert!(
+        composition.contains("impl RuntimeSideEffects for RuntimeSideEffectBridge"),
+        "RuntimeSideEffectBridge must implement the staged side-effects contract"
+    );
+    assert!(
+        composition.contains("side_effects: Some(side_effects.clone())"),
+        "ToolService and TurnService must receive the shared RuntimeSideEffects bridge"
+    );
+    assert!(
+        !composition.contains("side_effects: side_effects.clone()"),
+        "PromptExecutionEngine must not receive RuntimeSideEffects after terminal observation moved behind executor"
+    );
+    assert!(
+        !composition.contains("NoopRuntimeSideEffects"),
+        "RuntimeServices must not wire NoopRuntimeSideEffects into the core workflow"
+    );
+}
+
+#[test]
 fn prompt_execution_engine_owns_recommended_tool_transition_application() {
     let engine = app_source("app/services/prompt_execution.rs");
     assert!(
@@ -781,20 +865,34 @@ fn prompt_execution_engine_owns_recommended_tool_transition_application() {
         "PromptExecutionEngine must consume transition recommendations exactly once"
     );
     assert!(
-        engine.contains("apply_runtime_transition"),
-        "PromptExecutionEngine must apply recommended transitions through TaskCommands"
+        engine.contains(".apply_recommended_tool_transition(")
+            && !engine.contains(".deps.tasks")
+            && !engine.contains("TaskCommands"),
+        "PromptExecutionEngine must route recommended transitions through the submit executor"
+    );
+    assert!(
+        engine.contains(".apply_tool_transition_intent(")
+            && !engine.contains("mark_tool_requested")
+            && !engine.contains("mark_tool_failed")
+            && !engine.contains("mark_task_failed"),
+        "PromptExecutionEngine must route tool transition intents through the submit executor"
+    );
+    assert!(
+        engine.contains("observe_terminal_task") && !engine.contains(".deps.side_effects"),
+        "PromptExecutionEngine must delegate terminal task side effects through the submit executor"
     );
 
     let runtime = app_source("session_runtime.rs");
     assert!(
-        !runtime.contains("async fn apply_recommended_tool_transition"),
-        "compatibility session runtime must not keep local recommended transition application"
+        runtime.contains("async fn apply_recommended_tool_transition")
+            && runtime.contains(".apply_recommended_task_transition("),
+        "compatibility session runtime should expose only the submit-executor recommended transition port"
     );
 
     let composition = app_source("app/composition.rs");
     assert!(
         composition.contains(".prompt_execution")
-            && composition.contains(".apply_recommended_tool_transition(session_id, outcome)"),
+            && composition.contains(".apply_recommended_tool_transition(executor, session_id, outcome)"),
         "RuntimeArchitecture must route recommended transition application through PromptExecutionEngine"
     );
 }
@@ -805,17 +903,18 @@ fn runtime_architecture_routes_tool_execution_through_prompt_execution_engine() 
     assert!(
         engine.contains("execute_tool_call")
             && engine.contains("execute_approved_tool_call")
-            && engine.contains(".tools.execute(")
-            && engine.contains(".tools.execute_approved("),
-        "PromptExecutionEngine must expose tool execution entrypoints over ToolRuntime"
+            && engine.contains(".execute_tool_call(")
+            && engine.contains(".execute_approved_tool_call(")
+            && !engine.contains(".deps.tools"),
+        "PromptExecutionEngine must expose tool execution entrypoints through the submit executor"
     );
 
     let composition = app_source("app/composition.rs");
     assert!(
         composition.contains(".prompt_execution")
-            && composition.contains(".execute_tool_call(input)")
+            && composition.contains(".execute_tool_call(executor, input)")
             && composition.contains(".prompt_execution")
-            && composition.contains(".execute_approved_tool_call(input)"),
+            && composition.contains(".execute_approved_tool_call(executor, input)"),
         "RuntimeArchitecture tool execution methods must route through PromptExecutionEngine"
     );
     assert!(
@@ -891,11 +990,27 @@ fn coordinator_submit_flow_is_routed_through_prompt_execution_engine() {
 #[test]
 fn prompt_execution_engine_owns_submit_session_preparation() {
     let engine = app_source("app/services/prompt_execution.rs");
+    let execute_submit_body = engine
+        .split("pub(crate) async fn execute_submit_with_skills")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_prepared_task_submit").next())
+        .expect("prompt execution public submit body");
     assert!(
-        engine.contains(".sessions.get_session(&session_id)")
-            && engine.contains("SessionLifecycleState::Interrupted"),
-        "PromptExecutionEngine must own submit session lookup and interruption checks"
+        execute_submit_body.contains("prepare_submit_session(PreparedSubmitSessionInput {")
+            && execute_submit_body.contains("let session = prepared_session.session;"),
+        "PromptExecutionEngine must delegate submit session lookup and lifecycle checks through typed preparation"
     );
+    for forbidden in [
+        ".sessions.get_session",
+        "SessionLifecycleState::Interrupted",
+        "session not found",
+        "session interrupted",
+    ] {
+        assert!(
+            !execute_submit_body.contains(forbidden),
+            "PromptExecutionEngine public submit path must not inline session preparation detail: {forbidden}"
+        );
+    }
     assert!(
         engine.contains(".resolve_submit_skill_attachments(&session, &skill_names)")
             && engine.contains(".execute_prepared_task_submit(")
@@ -905,10 +1020,12 @@ fn prompt_execution_engine_owns_submit_session_preparation() {
 
     let contracts = app_source("app/contracts.rs");
     assert!(
-        contracts.contains("resolve_submit_skill_attachments")
-            && contracts.contains("load_submit_prompt_context")
-            && contracts.contains("execute_prepared_task_submit"),
-        "PromptSubmitExecutor must expose prepared-submit hooks instead of owning session preparation"
+        contracts.contains("prepare_submit_session")
+            && contracts.contains("PreparedSubmitSessionInput")
+            && contracts.contains("PreparedSubmitSessionOutcome")
+            && contracts.contains("resolve_submit_skill_attachments")
+            && contracts.contains("load_submit_prompt_context"),
+        "PromptSubmitExecutor must expose typed session preparation hooks"
     );
 
     let runtime = app_source("session_runtime.rs");
@@ -916,32 +1033,78 @@ fn prompt_execution_engine_owns_submit_session_preparation() {
         !runtime.contains("async fn legacy_execute_submit_with_skills"),
         "legacy skill-aware submit hook must be deleted after engine owns session preparation"
     );
-    let prepared_body = runtime
-        .split("async fn execute_model_prompt_remainder")
-        .nth(1)
-        .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
-        .expect("model prompt remainder");
     assert!(
-        !prepared_body.contains("session_store.get_session")
-            && !prepared_body.contains("SessionLifecycleState::Interrupted"),
-        "prepared submit compatibility hook must not own session preparation"
+        !runtime.contains("async fn execute_model_prompt_remainder"),
+        "prepared submit compatibility hook must be deleted after engine owns model turn entry"
     );
 }
 
 #[test]
 fn prompt_execution_engine_owns_public_prepared_submit_orchestration() {
     let engine = app_source("app/services/prompt_execution.rs");
+    let execute_submit_body = engine
+        .split("pub(crate) async fn execute_submit_with_skills")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_prepared_task_submit").next())
+        .expect("prompt execution public submit body");
     assert!(
-        engine.contains("load_submit_prompt_context(&session)")
-            && engine.contains(".tasks")
-            && engine.contains(".create_prompt_task(&session, prompt_text.clone())"),
-        "PromptExecutionEngine must load submit context before creating the public prompt task"
+        execute_submit_body.contains("load_submit_prompt_context(PreparedSubmitPromptContextInput {")
+            && execute_submit_body.contains("let prompt_context = prompt_context.prompt_context;")
+            && execute_submit_body.contains("create_submit_prompt_task(&session, prompt_text.clone())"),
+        "PromptExecutionEngine must load submit context through a typed input/outcome before delegating public prompt task creation"
     );
     assert!(
-        engine.contains("RuntimeEventKind::UserPromptSubmitted")
-            && engine.contains("RuntimeEventKind::SkillContextSkipped")
-            && engine.contains("RuntimeEventKind::SkillContextAttached"),
-        "PromptExecutionEngine must own public submit and skill runtime-event orchestration"
+        !execute_submit_body.contains("load_submit_prompt_context(&session)"),
+        "PromptExecutionEngine public submit path must not use untyped prompt-context loading"
+    );
+    assert!(
+        !execute_submit_body.contains(".deps")
+            || !execute_submit_body.contains(".tasks")
+            || !execute_submit_body.contains(".create_prompt_task("),
+        "PromptExecutionEngine public submit path must not create prompt tasks directly through TaskCommands"
+    );
+    for forbidden in [".deps.journal", ".deps.side_effects"] {
+        assert!(
+            !execute_submit_body.contains(forbidden),
+            "PromptExecutionEngine public submit path must not directly use runtime event or side-effect deps: {forbidden}"
+        );
+    }
+    assert!(
+        execute_submit_body.contains("record_submit_user_prompt("),
+        "PromptExecutionEngine must delegate public user prompt recording through the submit executor"
+    );
+    for forbidden in [
+        "RuntimeEventKind::UserPromptSubmitted",
+        "user_prompt_submitted_payload",
+        "on_user_prompt_submitted",
+        "observe_user_prompt_submitted",
+    ] {
+        assert!(
+            !execute_submit_body.contains(forbidden),
+            "PromptExecutionEngine public submit path must not inline user prompt detail: {forbidden}"
+        );
+    }
+    assert!(
+        execute_submit_body.contains("record_submit_skill_context("),
+        "PromptExecutionEngine must delegate public skill context recording through the submit executor"
+    );
+    for forbidden in [
+        "RuntimeEventKind::SkillContextSkipped",
+        "RuntimeEventKind::SkillContextAttached",
+        "skill_context_skipped_payload",
+        "skill_context_attached_payload",
+        "record_lifecycle_skill_attachment",
+    ] {
+        assert!(
+            !execute_submit_body.contains(forbidden),
+            "PromptExecutionEngine public submit path must not inline skill context detail: {forbidden}"
+        );
+    }
+    assert!(
+        engine.contains("PreparedSubmitUserPromptInput {")
+            && engine.contains("PreparedSubmitPromptContextInput {")
+            && engine.contains("PreparedSubmitSkillContextInput {"),
+        "PromptExecutionEngine should pass typed submit inputs"
     );
     assert!(
         engine.contains(".execute_prepared_task_submit("),
@@ -951,9 +1114,12 @@ fn prompt_execution_engine_owns_public_prepared_submit_orchestration() {
     let contracts = app_source("app/contracts.rs");
     assert!(
         contracts.contains("load_submit_prompt_context")
-            && contracts.contains("execute_prepared_task_submit")
-            && contracts.contains("PreparedPromptSubmit"),
-        "PromptSubmitExecutor must expose context-load and prepared-task continuation hooks"
+            && contracts.contains("PreparedSubmitPromptContextInput")
+            && contracts.contains("PreparedSubmitPromptContextOutcome")
+            && contracts.contains("create_submit_prompt_task")
+            && contracts.contains("record_submit_user_prompt")
+            && contracts.contains("record_submit_skill_context"),
+        "PromptSubmitExecutor must expose context-load and branch continuation hooks"
     );
 
     let runtime = app_source("session_runtime.rs");
@@ -977,22 +1143,228 @@ fn prompt_execution_engine_owns_prepared_submit_branch_selection() {
     );
 
     let runtime = app_source("session_runtime.rs");
-    let remainder = runtime
-        .split("async fn execute_model_prompt_remainder")
-        .nth(1)
-        .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
-        .expect("model prompt remainder");
-    for parser in [
-        "parse_background_echo_prompt",
-        "parse_background_unsupported_prompt",
-        "parse_tool_prompt",
-        "parse_approval_prompt",
-    ] {
+    assert!(
+        !runtime.contains("async fn execute_prepared_task_submit")
+            && !runtime.contains("async fn execute_model_prompt_branch"),
+        "runtime must not keep whole prepared-submit/model-branch dispatchers"
+    );
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_prepared_task_submit_bridge() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+
+    assert!(
+        !contracts.contains("execute_prepared_task_submit"),
+        "PromptSubmitExecutor must not expose the old whole prepared-task submit bridge"
+    );
+    assert!(
+        !runtime.contains("async fn execute_prepared_task_submit"),
+        "session_runtime must not keep the old prepared-task submit branch dispatcher"
+    );
+}
+
+#[test]
+fn prompt_execution_engine_no_longer_delegates_branch_selection_to_runtime() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+    let engine = app_source("app/services/prompt_execution.rs");
+
+    assert!(
+        !contracts.contains("resolve_prepared_submit_branch"),
+        "PromptSubmitExecutor must not expose prepared-submit branch selection"
+    );
+    assert!(
+        !runtime.contains("async fn resolve_prepared_submit_branch"),
+        "session_runtime must not own prepared-submit branch selection"
+    );
+    assert!(
+        engine.contains("parse_background_echo_prompt")
+            && engine.contains("parse_background_unsupported_prompt")
+            && engine.contains("parse_tool_prompt")
+            && engine.contains("parse_approval_prompt"),
+        "PromptExecutionEngine must own prepared-submit branch parser calls"
+    );
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_background_branch_bridge() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+    let engine = app_source("app/services/prompt_execution.rs");
+
+    assert!(
+        !contracts.contains("execute_background_prompt_branch"),
+        "PromptSubmitExecutor must not expose a whole background-branch bridge"
+    );
+    assert!(
+        !runtime.contains("async fn execute_background_prompt_branch"),
+        "session_runtime must not keep a whole background-branch bridge"
+    );
+    assert!(
+        contracts.contains("register_background_prompt")
+            && engine.contains(".register_background_prompt("),
+        "background branch should use the narrow background registration command"
+    );
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_tool_branch_bridge() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+    let engine = app_source("app/services/prompt_execution.rs");
+
+    assert!(
+        !contracts.contains("execute_tool_prompt_branch"),
+        "PromptSubmitExecutor must not expose a whole tool-branch bridge"
+    );
+    assert!(
+        !runtime.contains("async fn execute_tool_prompt_branch"),
+        "session_runtime must not keep a whole tool-branch bridge"
+    );
+    assert!(
+        contracts.contains("execute_tool_prompt(") && engine.contains(".execute_tool_prompt("),
+        "tool branch should use the narrow tool prompt execution command"
+    );
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_approval_or_retired_tool_branch_bridges() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+    let engine = app_source("app/services/prompt_execution.rs");
+
+    for forbidden in ["fail_retired_tool_alias", "execute_approval_prompt_branch"] {
         assert!(
-            !remainder.contains(parser),
-            "runtime prepared submit remainder must not own branch parser: {parser}"
+            !contracts.contains(forbidden),
+            "PromptSubmitExecutor must not expose whole-branch command: {forbidden}"
+        );
+        assert!(
+            !runtime.contains(&format!("async fn {forbidden}")),
+            "session_runtime must not keep whole-branch command: {forbidden}"
         );
     }
+    assert!(
+        contracts.contains("reject_retired_tool_alias")
+            && engine.contains(".reject_retired_tool_alias(")
+            && contracts.contains("request_prompt_approval")
+            && engine.contains(".request_prompt_approval("),
+        "retired-tool and approval branches should use narrow command names"
+    );
+}
+
+#[test]
+fn retired_tool_alias_rejection_uses_task_transition_input() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn reject_retired_tool_alias")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn request_prompt_approval").next())
+        .expect("retired tool alias rejection body");
+    assert!(
+        body.contains("TaskTransitionInput {")
+            && body.contains("TaskLifecycleState::Failed")
+            && body.contains("\"retired tool alias\""),
+        "retired tool alias rejection should delegate task failure through a transition input"
+    );
+    for forbidden in ["task_event_store", ".transition_task("] {
+        assert!(
+            !body.contains(forbidden),
+            "retired tool alias rejection must not inline task-event transition detail: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn request_prompt_approval_uses_prepared_approval_request() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn request_prompt_approval")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn prepare_model_prompt").next())
+        .expect("request prompt approval body");
+    assert!(
+        body.contains("PreparedApprovalPromptRequest {")
+            && body.contains("execute_prepared_approval_prompt("),
+        "request_prompt_approval should delegate through a prepared approval request"
+    );
+    for forbidden in ["task_event_store", "list_task_events("] {
+        assert!(
+            !body.contains(forbidden),
+            "request_prompt_approval must not inline task-event loading: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn approval_prompt_helper_uses_narrow_command_name() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("async fn execute_approval_prompt"),
+        "session_runtime must not keep the old approval prompt execution helper name"
+    );
+    assert!(
+        runtime.contains("async fn create_prompt_approval_request")
+            && runtime.contains("create_prompt_approval_request("),
+        "approval prompt path should use a narrow approval request command name"
+    );
+}
+
+#[test]
+fn prepared_approval_prompt_uses_task_event_loader() {
+    let runtime = app_source("session_runtime.rs");
+    let body = runtime
+        .split("async fn execute_prepared_approval_prompt")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn register_background_prompt").next())
+        .expect("prepared approval prompt body");
+    assert!(
+        body.contains("load_inline_task_events("),
+        "prepared approval prompt should delegate task event loading"
+    );
+    for forbidden in ["task_event_store", "list_task_events("] {
+        assert!(
+            !body.contains(forbidden),
+            "prepared approval prompt must not directly load task events: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn session_runtime_does_not_keep_dead_prepared_submit_helpers() {
+    let runtime = app_source("session_runtime.rs");
+    for forbidden in [
+        "#[allow(dead_code)]\r\n    async fn execute_model_prompt_remainder",
+        "#[allow(dead_code)]\n    async fn execute_model_prompt_remainder",
+        "#[allow(dead_code)]\r\n    async fn prepare_inline_prompt_submit",
+        "#[allow(dead_code)]\n    async fn prepare_inline_prompt_submit",
+    ] {
+        assert!(
+            !runtime.contains(forbidden),
+            "session_runtime must delete dead prepared-submit helper copy: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_model_prompt_branch_bridge() {
+    let contracts = app_source("app/contracts.rs");
+    let runtime = app_source("session_runtime.rs");
+    let engine = app_source("app/services/prompt_execution.rs");
+
+    assert!(
+        !contracts.contains("execute_model_prompt_branch("),
+        "PromptSubmitExecutor must not expose the old whole model-prompt branch bridge"
+    );
+    assert!(
+        !runtime.contains("async fn execute_model_prompt_branch"),
+        "session_runtime must not keep the old model-prompt branch bridge"
+    );
+    assert!(
+        engine.contains("async fn execute_model_prompt_branch("),
+        "PromptExecutionEngine should retain the private model-prompt branch owner"
+    );
 }
 
 #[test]
@@ -1010,27 +1382,42 @@ fn prompt_execution_engine_owns_model_prompt_orchestration() {
     assert!(
         contracts.contains("prepare_model_prompt")
             && contracts.contains("emit_model_context_signal")
-            && contracts.contains("append_inline_execution_started")
-            && contracts.contains("execute_model_turn_loop"),
+            && contracts.contains("append_inline_execution_started"),
         "PromptSubmitExecutor must expose narrow model prompt hooks"
     );
 
     let runtime = app_source("session_runtime.rs");
-    let model_remainder = runtime
-        .split("async fn execute_model_prompt_remainder")
-        .nth(1)
-        .and_then(|tail| tail.split("async fn prepare_legacy_inline_submit").next())
-        .expect("model prompt remainder");
-    for forbidden in [
-        "build_prompt_context_snapshot_from_loaded_context",
-        "emit_context_signal(",
-        "append_task_state_changed_event(",
-    ] {
-        assert!(
-            !model_remainder.contains(forbidden),
-            "runtime model remainder must not own model orchestration step: {forbidden}"
-        );
-    }
+    assert!(
+        !runtime.contains("async fn execute_model_prompt_remainder")
+            && !runtime.contains("async fn execute_model_prompt_branch"),
+        "runtime must not keep model prompt orchestration bridge copies"
+    );
+}
+
+#[test]
+fn session_runtime_inline_submit_adapter_is_not_legacy_named() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("prepare_legacy_inline_submit"),
+        "inline submit compatibility adapter must not retain legacy naming"
+    );
+    assert!(
+        !runtime.contains("async fn prepare_inline_prompt_submit"),
+        "session runtime should not keep the old inline submit adapter after engine owns inline preparation"
+    );
+}
+
+#[test]
+fn session_runtime_model_call_start_adapter_is_not_legacy_named() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("prepare_legacy_model_call_start"),
+        "model call start compatibility adapter must not retain legacy naming"
+    );
+    assert!(
+        runtime.contains("ModelCallStartService::prepare_model_call_start"),
+        "session runtime should delegate model call start through the extracted service"
+    );
 }
 
 #[test]
@@ -1042,12 +1429,6 @@ fn prompt_execution_engine_owns_model_turn_loop_entrypoint() {
         "PromptExecutionEngine must expose and call the model turn loop entrypoint"
     );
 
-    let contracts = app_source("app/contracts.rs");
-    assert!(
-        contracts.contains("execute_model_turn_loop"),
-        "PromptSubmitExecutor must expose the model loop as a compatibility hook"
-    );
-
     let runtime = app_source("session_runtime.rs");
     assert!(
         !runtime
@@ -1056,9 +1437,43 @@ fn prompt_execution_engine_owns_model_turn_loop_entrypoint() {
                 .contains("async fn execute_model_turn_loop(\n        &self,\n        session:"),
         "SessionRuntimeAppService must not own the target-named model loop entrypoint"
     );
+}
+
+#[test]
+fn prompt_submit_executor_no_longer_exposes_model_turn_loop_hook() {
+    let contracts = app_source("app/contracts.rs");
+    let prompt_submit_executor = contracts
+        .split("trait PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("trait RuntimeSideEffects").next())
+        .expect("PromptSubmitExecutor body");
     assert!(
-        runtime.contains("async fn legacy_execute_model_turn_loop("),
-        "remaining runtime model loop implementation must be explicitly legacy-named"
+        !prompt_submit_executor.contains("execute_model_turn_loop"),
+        "PromptSubmitExecutor must not expose the model loop as a compatibility hook"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    let prompt_submit_impl = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .expect("PromptSubmitExecutor impl body");
+    assert!(
+        !prompt_submit_impl.contains("async fn execute_model_turn_loop"),
+        "SessionRuntimeAppService PromptSubmitExecutor impl must not retain the model loop hook"
+    );
+}
+
+#[test]
+fn session_runtime_no_longer_retains_legacy_model_turn_loop_helper() {
+    let runtime = app_source("session_runtime.rs");
+    assert!(
+        !runtime.contains("legacy_execute_model_turn_loop"),
+        "SessionRuntimeAppService must not retain a legacy model turn loop helper"
+    );
+    assert!(
+        runtime.contains("ModelTurnLoopService::execute_model_turn_loop"),
+        "remaining compatibility paths should call the extracted model turn loop service directly"
     );
 }
 
@@ -1067,31 +1482,32 @@ fn prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate() {
     let engine = app_source("app/services/prompt_execution.rs");
     assert!(
         engine.contains("prepare_model_call_start")
-            && engine.contains("RuntimeEventKind::ModelCallStarted")
-            && engine.contains(".tools")
-            && engine.contains(".visible_tools(")
+            && engine.contains("record_model_call_started")
+            && engine.contains(".resolve_visible_tools(")
+            && !engine.contains(".deps.tools")
             && engine.contains("would_be_visible_without_model_capability_count")
             && engine.contains("handle_unsupported_model_tools"),
-        "PromptExecutionEngine must own model call start, visible tools, and unsupported tool capability gate"
+        "PromptExecutionEngine must own model call start and unsupported tool capability gate while resolving visible tools through the submit executor"
+    );
+    assert!(
+        !engine.contains(".deps.journal") && !engine.contains("RuntimeEventKind::ModelCallStarted"),
+        "PromptExecutionEngine must not append model-call-start runtime events directly"
     );
 
     let contracts = app_source("app/contracts.rs");
     assert!(
         contracts.contains("prepare_model_call_start")
+            && contracts.contains("record_model_call_started")
             && contracts.contains("execute_model_completion")
             && contracts.contains("handle_unsupported_model_tools"),
         "PromptSubmitExecutor must expose narrow model-call hooks"
     );
 
-    let runtime = app_source("session_runtime.rs");
-    let legacy_loop = runtime
-        .split("async fn legacy_execute_model_turn_loop_common")
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+    let legacy_loop = model_turn_loop_service
+        .split("impl ModelTurnLoopService")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn prepare_legacy_model_call_start")
-                .next()
-        })
-        .expect("legacy model loop common body");
+        .expect("model turn loop service body");
     for forbidden in [
         "resolve_visible_tools_for_prompt_mode",
         "would_be_visible_without_model_capability_count",
@@ -1105,16 +1521,137 @@ fn prompt_execution_engine_owns_model_call_start_and_tool_visibility_gate() {
 }
 
 #[test]
+fn model_call_start_runtime_adapter_delegates_to_service() {
+    let runtime = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let model_call_start_service = app_source("app/services/model_call_start.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_call_start;"),
+        "app services module should expose model call start service"
+    );
+    assert!(
+        model_call_start_service.contains("pub(crate) struct ModelCallStartService")
+            && model_call_start_service.contains("pub(crate) struct ModelCallStartInput")
+            && model_call_start_service.contains("pub(crate) struct ModelCallStartOutcome")
+            && model_call_start_service.contains("pub(crate) trait ModelCallStartRuntimePort")
+            && model_call_start_service.contains("pub(crate) struct ModelCallStartOrchestrator"),
+        "model call start seam should live outside session_runtime"
+    );
+
+    let adapter_body = runtime
+        .split("async fn prepare_model_call_start")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_model_completion_with_reactive_retry").next())
+        .expect("model call start runtime adapter body");
+    assert!(
+        adapter_body.contains("ModelCallStartService::prepare_model_call_start"),
+        "runtime model call start adapter should delegate to the model call start service"
+    );
+    for forbidden in [
+        "RuntimeEventKind::ModelCallStarted",
+        "PromptExecutionWorkflow::model_call_started_payload",
+        "resolve_visible_tools_for_prompt_mode",
+        "would_be_visible_without_model_capability_count",
+        "unsupported_capability",
+        "RuntimeEventKind::ProviderErrorClassified",
+        "TaskLifecycleState::Failed",
+        "transition_task(",
+    ] {
+        assert!(
+            !adapter_body.contains(forbidden),
+            "runtime model call start adapter must not inline delegated detail: {forbidden}"
+        );
+    }
+
+    let service_body = model_call_start_service
+        .split("impl ModelCallStartService")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ModelCallStartOrchestrator").next())
+        .expect("model call start service body");
+    for required in [
+        "prepare_model_call_start",
+        "ModelCallStartInput {",
+        "model_call_capabilities",
+        "record_model_call_started",
+        "resolve_model_call_visible_tools",
+        "fail_unsupported_model_call_tools",
+        "ModelCallStartOrchestrator::requires_tool_capability",
+        "ModelCallStartOrchestrator::unsupported_tools_error",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model call start service must own call-start orchestration detail: {required}"
+        );
+    }
+
+    let orchestrator_body = model_call_start_service
+        .split("impl ModelCallStartOrchestrator")
+        .nth(1)
+        .expect("model call start orchestrator body");
+    for required in [
+        "fn requires_tool_capability",
+        "would_be_visible_without_model_capability_count",
+        "fn unsupported_tools_error",
+        "unsupported_capability",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model call start orchestrator must own unsupported-tool mapping detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelCallStartRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelLoopContextRuntimePort").next())
+        .expect("model call start runtime port impl body");
+    for required in [
+        "capability_metadata",
+        "supports_tools",
+        "RuntimeEventKind::ModelCallStarted",
+        "PromptExecutionWorkflow::model_call_started_payload",
+        "resolve_visible_tools_for_prompt_mode",
+        "RuntimeEventKind::ProviderErrorClassified",
+        "PromptExecutionWorkflow::provider_error_classified_payload",
+        "TaskLifecycleState::Failed",
+        "transition_task",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime model call start port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelCallStartOrchestrator")
+            && !runtime.contains("struct ModelCallStartInput"),
+        "session_runtime must not define model call start seam types"
+    );
+}
+
+#[test]
 fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
     let runtime = app_source("session_runtime.rs");
-    let legacy_loop = runtime
-        .split("async fn legacy_execute_model_turn_loop_common")
+    let services_mod = app_source("app/services/mod.rs");
+    let retry_service = app_source("app/services/model_completion_retry.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_completion_retry;"),
+        "app services module should expose model completion retry service"
+    );
+    assert!(
+        retry_service.contains("pub(crate) struct ModelCompletionRetryService")
+            && retry_service.contains("pub(crate) struct ModelCompletionRetryInput")
+            && retry_service.contains("pub(crate) trait ModelCompletionRetryRuntimePort")
+            && retry_service.contains("pub(crate) struct ModelCompletionRetryOrchestrator"),
+        "model completion retry seam should live outside session_runtime"
+    );
+
+    let legacy_loop = model_turn_loop_service
+        .split("impl ModelTurnLoopService")
         .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn prepare_legacy_model_call_start")
-                .next()
-        })
-        .expect("legacy model loop common body");
+        .expect("model turn loop service body");
 
     assert!(
         legacy_loop.contains("execute_model_completion_with_reactive_retry"),
@@ -1133,6 +1670,399 @@ fn legacy_model_turn_loop_delegates_completion_request_and_provider_recovery() {
             "legacy model loop common must not inline completion recovery detail: {forbidden}"
         );
     }
+
+    let helper_body = runtime
+        .split("async fn execute_model_completion_with_reactive_retry")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn execute_chat_model_request").next())
+        .expect("model completion retry helper body");
+    assert!(
+        helper_body
+            .contains("ModelCompletionRetryService::execute_model_completion_with_reactive_retry"),
+        "runtime model completion retry helper should delegate orchestration to the retry service"
+    );
+    for forbidden in [
+        "execute_chat_model_request(",
+        "normalize_provider_error",
+        "RuntimeEventKind::ProviderErrorClassified",
+        "RuntimeEventKind::ReactiveRetryAttemptRecorded",
+        "get_latest_compaction_checkpoint",
+        "prepare_reactive_retry_compaction",
+        "apply_optional_llm_compaction_to_reactive_retry",
+        "insert_compaction_checkpoint",
+        "HookLifecycleEvent::CompactionCheckpoint",
+        "TaskLifecycleState::Failed",
+    ] {
+        assert!(
+            !helper_body.contains(forbidden),
+            "runtime completion retry helper must not inline delegated detail: {forbidden}"
+        );
+    }
+
+    let service_body = retry_service
+        .split("impl ModelCompletionRetryService")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ModelCompletionRetryOrchestrator").next())
+        .expect("model completion retry service body");
+    for required in [
+        "execute_model_completion_with_reactive_retry",
+        "ModelCompletionRetryInput {",
+        "execute_model_completion_request",
+        "record_provider_error_classified",
+        "prepare_reactive_retry_compaction",
+        "apply_reactive_retry_compaction",
+        "record_reactive_retry_attempt",
+        "record_retry_model_call_started",
+        "fail_model_completion_task",
+        "ModelCompletionRetryOrchestrator::normalize_provider_error",
+        "ModelCompletionRetryOrchestrator::should_reactive_retry",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model completion retry service must own retry orchestration detail: {required}"
+        );
+    }
+
+    let orchestrator_body = retry_service
+        .split("impl ModelCompletionRetryOrchestrator")
+        .nth(1)
+        .expect("model completion retry orchestrator body");
+    for required in [
+        "fn normalize_provider_error",
+        "fn should_reactive_retry",
+        "prompt_too_long",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model completion retry orchestrator must own error mapping detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelCompletionRetryRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelCallStartRuntimePort").next())
+        .expect("model completion retry runtime port impl body");
+    for required in [
+        "execute_chat_model_request",
+        "PromptExecutionWorkflow::provider_error_classified_payload",
+        "get_latest_compaction_checkpoint",
+        "apply_optional_llm_compaction_to_reactive_retry",
+        "insert_compaction_checkpoint",
+        "HookLifecycleEvent::CompactionCheckpoint",
+        "RuntimeEventKind::ReactiveRetryAttemptRecorded",
+        "PromptExecutionWorkflow::model_call_started_payload",
+        "TaskLifecycleState::Failed",
+        "transition_task",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime completion retry port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelCompletionRetryOrchestrator")
+            && !runtime.contains("struct ModelCompletionRetryInput"),
+        "session_runtime must not define model completion retry seam types"
+    );
+}
+
+#[test]
+fn legacy_chat_model_request_delegates_streaming_state_machine() {
+    let runtime = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let chat_request_service = app_source("app/services/model_chat_request.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_chat_request;"),
+        "app services module should expose model chat request service"
+    );
+    assert!(
+        chat_request_service.contains("pub(crate) struct ModelChatRequestService")
+            && chat_request_service.contains("pub(crate) struct ModelChatRequestInput")
+            && chat_request_service.contains("pub(crate) trait ModelChatRequestRuntimePort")
+            && chat_request_service.contains("pub(crate) struct ModelChatRequestOrchestrator"),
+        "model chat request seam should live outside session_runtime"
+    );
+
+    let helper_body = runtime
+        .split("async fn execute_chat_model_request")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn record_provider_usage_and_cost").next())
+        .expect("chat model request helper body");
+    assert!(
+        helper_body.contains("ModelChatRequestService::execute_chat_model_request"),
+        "runtime chat model request helper should delegate orchestration to the chat request service"
+    );
+    for forbidden in [
+        "supports_streaming",
+        "chat_model.complete",
+        "chat_model.stream",
+        "ChatModelStreamEvent::",
+        "active_tool_call_id",
+        "assistant_text.push_str",
+        "ModelMessage::assistant",
+        "ChatCompletionOutcome::ToolCalls",
+        "RuntimeEventKind::AssistantDelta",
+        "RuntimeEventKind::AssistantThinkingDelta",
+        "record_provider_usage_and_cost",
+    ] {
+        assert!(
+            !helper_body.contains(forbidden),
+            "runtime chat model request helper must not inline delegated streaming detail: {forbidden}"
+        );
+    }
+
+    let service_body = chat_request_service
+        .split("impl ModelChatRequestService")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ModelChatRequestOrchestrator").next())
+        .expect("model chat request service body");
+    for required in [
+        "execute_chat_model_request",
+        "ModelChatRequestInput {",
+        "model_supports_streaming",
+        "complete_model_request",
+        "stream_model_request",
+        "record_stream_assistant_delta",
+        "record_stream_assistant_thinking_delta",
+        "record_stream_provider_usage",
+        "ChatModelStreamEvent::AssistantTextDelta",
+        "ChatModelStreamEvent::ToolCallEnded",
+        "ChatModelStreamEvent::Usage",
+        "ModelChatRequestOrchestrator::complete_streamed_response",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model chat request service must own streaming orchestration detail: {required}"
+        );
+    }
+
+    let orchestrator_body = chat_request_service
+        .split("impl ModelChatRequestOrchestrator")
+        .nth(1)
+        .expect("model chat request orchestrator body");
+    for required in [
+        "fn complete_streamed_response",
+        "ChatCompletionOutcome::ToolCalls",
+        "ModelMessage::assistant",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model chat request orchestrator must own streamed response mapping: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelChatRequestRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelCompletionRetryRuntimePort").next())
+        .expect("model chat request runtime port impl body");
+    for required in [
+        "supports_streaming",
+        "chat_model.complete",
+        "chat_model.stream",
+        "PromptExecutionWorkflow::assistant_delta_payload",
+        "PromptExecutionWorkflow::assistant_thinking_delta_payload",
+        "record_provider_usage_and_cost",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime chat request port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelChatRequestOrchestrator")
+            && !runtime.contains("struct ModelChatRequestInput"),
+        "session_runtime must not define model chat request seam types"
+    );
+}
+
+#[test]
+fn model_turn_loop_state_machine_is_owned_by_service() {
+    let runtime = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_turn_loop;"),
+        "app services module should expose model turn loop service"
+    );
+    assert!(
+        model_turn_loop_service.contains("pub(crate) struct ModelTurnLoopService")
+            && model_turn_loop_service.contains("pub(crate) struct ModelTurnLoopInput")
+            && model_turn_loop_service.contains("pub(crate) enum ModelTurnLoopInitialCompletion")
+            && model_turn_loop_service.contains("pub(crate) trait ModelTurnLoopRuntimePort"),
+        "model turn loop seam should live outside session_runtime"
+    );
+
+    assert!(
+        !runtime.contains("async fn legacy_execute_model_turn_loop_common"),
+        "compatibility runtime must not retain the model turn loop state machine"
+    );
+
+    let service_body = model_turn_loop_service
+        .split("impl ModelTurnLoopService")
+        .nth(1)
+        .expect("model turn loop service body");
+    for required in [
+        "for turn_index in 0..MAX_MODEL_TOOL_TURNS",
+        "emit_repeated_model_loop_context_signal",
+        "ModelTurnLoopInitialCompletion::Completion",
+        "ModelTurnLoopInitialCompletion::ModelCall",
+        "prepare_model_call_start",
+        "execute_model_completion_with_reactive_retry",
+        "ChatCompletionOutcome::FinalAssistantMessage",
+        "complete_final_assistant_model_turn",
+        "ChatCompletionOutcome::ToolCalls",
+        "handle_model_tool_calls_outcome",
+        "LegacyModelToolCallsOutcome::Continue",
+        "fail_exhausted_model_tool_loop",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model turn loop service must own loop orchestration detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelTurnLoopRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelLoopControlRuntimePort").next())
+        .expect("model turn loop runtime port impl body");
+    for required in [
+        "ModelCallStartService::prepare_model_call_start",
+        "execute_model_completion_with_reactive_retry",
+        "complete_final_assistant_model_turn",
+        "handle_model_tool_calls_outcome",
+        "fail_exhausted_model_tool_loop",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime model turn loop port adapter must forward side effects: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelTurnLoopInput")
+            && !runtime.contains("enum ModelTurnLoopInitialCompletion"),
+        "session_runtime must not define model turn loop seam types"
+    );
+}
+
+#[test]
+fn legacy_model_turn_loop_delegates_repeated_context_signal() {
+    let runtime = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let model_loop_context_service = app_source("app/services/model_loop_context.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_loop_context;"),
+        "app services module should expose model loop context service"
+    );
+    assert!(
+        model_loop_context_service.contains("pub(crate) struct ModelLoopContextService")
+            && model_loop_context_service.contains("pub(crate) struct ModelLoopContextSignalInput")
+            && model_loop_context_service.contains("pub(crate) trait ModelLoopContextRuntimePort")
+            && model_loop_context_service
+                .contains("pub(crate) struct ModelLoopContextOrchestrator"),
+        "model loop context seam should live outside session_runtime"
+    );
+
+    let legacy_loop = model_turn_loop_service
+        .split("impl ModelTurnLoopService")
+        .nth(1)
+        .expect("model turn loop service body");
+    assert!(
+        legacy_loop.contains("emit_repeated_model_loop_context_signal"),
+        "legacy model loop should delegate repeated context signal orchestration to a narrow helper"
+    );
+    for forbidden in [
+        "runtime_event_store",
+        "build_prompt_pressure_trace_for_messages",
+        "prompt_pressure_input",
+        "emit_context_signal(",
+    ] {
+        assert!(
+            !legacy_loop.contains(forbidden),
+            "legacy model loop must not inline repeated context signal detail: {forbidden}"
+        );
+    }
+
+    let helper_body = runtime
+        .split("async fn emit_repeated_model_loop_context_signal")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn fail_exhausted_model_tool_loop").next())
+        .expect("repeated context signal helper body");
+    assert!(
+        helper_body.contains("ModelLoopContextService::emit_repeated_model_loop_context_signal"),
+        "runtime repeated context signal helper should delegate to the model loop context service"
+    );
+    for forbidden in [
+        "runtime_event_store",
+        "build_prompt_pressure_trace_for_messages",
+        "prompt_pressure_input",
+        "emit_context_signal(",
+    ] {
+        assert!(
+            !helper_body.contains(forbidden),
+            "runtime repeated context signal helper must not inline delegated detail: {forbidden}"
+        );
+    }
+
+    let service_body = model_loop_context_service
+        .split("impl ModelLoopContextService")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ModelLoopContextOrchestrator").next())
+        .expect("model loop context service body");
+    for required in [
+        "emit_repeated_model_loop_context_signal",
+        "ModelLoopContextSignalInput {",
+        "load_model_loop_events",
+        "model_loop_pressure_input",
+        "emit_model_loop_context_signal",
+        "ModelLoopContextOrchestrator::build_repeated_context_trace",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model loop context service must own repeated context orchestration detail: {required}"
+        );
+    }
+
+    let orchestrator_body = model_loop_context_service
+        .split("impl ModelLoopContextOrchestrator")
+        .nth(1)
+        .expect("model loop context orchestrator body");
+    for required in [
+        "fn build_repeated_context_trace",
+        "build_prompt_pressure_trace_for_messages",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model loop context orchestrator must own context trace mapping detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelLoopContextRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelLoopControlRuntimePort").next())
+        .expect("model loop context runtime port impl body");
+    for required in [
+        "runtime_event_store",
+        "prompt_pressure_input",
+        "emit_context_signal",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime model loop context port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelLoopContextOrchestrator")
+            && !runtime.contains("struct ModelLoopContextSignalInput"),
+        "session_runtime must not define model loop context seam types"
+    );
 }
 
 #[test]
@@ -1152,31 +2082,46 @@ fn prompt_execution_engine_owns_initial_model_completion_attempt_orchestration()
             && contracts.contains("continue_model_completion_after_attempt"),
         "PromptSubmitExecutor must expose narrow attempt and continuation hooks"
     );
+    let prompt_submit_executor = contracts
+        .split("trait PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("trait RuntimeSideEffects").next())
+        .expect("PromptSubmitExecutor body");
+    assert!(
+        !prompt_submit_executor.contains("async fn execute_model_completion("),
+        "PromptSubmitExecutor must not expose the old whole model-completion hook"
+    );
 
     let runtime = app_source("session_runtime.rs");
-    let compatibility_completion = runtime
-        .split("async fn execute_model_completion(")
-        .nth(1)
-        .and_then(|tail| {
-            tail.split("async fn execute_model_completion_with_reactive_retry")
-                .next()
-        })
-        .expect("compatibility execute_model_completion body");
     assert!(
-        compatibility_completion.contains("execute_model_completion_with_reactive_retry")
-            && compatibility_completion.contains("continue_model_completion_after_attempt"),
-        "runtime compatibility completion hook should compose narrow attempt and continuation hooks"
-    );
-    assert!(
-        !compatibility_completion.contains("legacy_execute_model_turn_loop_common"),
-        "runtime compatibility completion hook must not call the legacy loop directly"
+        !runtime.contains("async fn execute_model_completion("),
+        "session_runtime must not keep the old whole model-completion hook"
     );
 }
 
 #[test]
 fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
     let runtime = app_source("session_runtime.rs");
-    let final_branch = runtime
+    let services_mod = app_source("app/services/mod.rs");
+    let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_assistant_completion;"),
+        "app services module should expose model assistant completion service"
+    );
+    assert!(
+        assistant_completion_service.contains("pub(crate) struct ModelAssistantCompletionService")
+            && assistant_completion_service
+                .contains("pub(crate) struct FinalAssistantCompletionInput")
+            && assistant_completion_service
+                .contains("pub(crate) trait ModelAssistantCompletionRuntimePort")
+            && assistant_completion_service
+                .contains("pub(crate) struct ModelAssistantCompletionOrchestrator"),
+        "model assistant completion seam should live outside session_runtime"
+    );
+
+    let final_branch = model_turn_loop_service
         .split("ChatCompletionOutcome::FinalAssistantMessage")
         .nth(1)
         .and_then(|tail| tail.split("ChatCompletionOutcome::ToolCalls").next())
@@ -1202,14 +2147,95 @@ fn legacy_model_turn_loop_delegates_final_assistant_completion_branch() {
         .split("async fn complete_final_assistant_model_turn")
         .nth(1)
         .and_then(|tail| {
-            tail.split("async fn prepare_legacy_model_call_start")
+            tail.split("async fn handle_model_tool_calls_outcome")
                 .next()
         })
         .expect("final assistant completion helper body");
     assert!(
-        helper_body.contains("persist_assistant_turn_and_complete_task")
-            && helper_body.contains("SubmitPromptResult {"),
-        "final assistant completion helper must own assistant persistence and submit result assembly"
+        helper_body.contains("ModelAssistantCompletionService::complete_final_assistant_model_turn"),
+        "runtime final assistant completion helper should delegate orchestration to the model assistant completion service"
+    );
+    for forbidden in [
+        "persist_assistant_turn_and_complete_task",
+        "SubmitPromptResult {",
+        "assistant reply persisted",
+        "approval_request_id: None",
+    ] {
+        assert!(
+            !helper_body.contains(forbidden),
+            "runtime final assistant helper must not inline delegated completion detail: {forbidden}"
+        );
+    }
+
+    let service_body = assistant_completion_service
+        .split("impl ModelAssistantCompletionService")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("impl ModelAssistantCompletionOrchestrator")
+                .next()
+        })
+        .expect("model assistant completion service body");
+    for required in [
+        "complete_final_assistant_model_turn",
+        "FinalAssistantCompletionInput",
+        "persist_final_assistant_turn",
+        "ModelAssistantCompletionOrchestrator::complete_submit_result",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model assistant completion service must own final assistant orchestration detail: {required}"
+        );
+    }
+    assert!(
+        !service_body.contains("SubmitPromptResult {"),
+        "model assistant completion service must not inline pure submit-result mapping"
+    );
+
+    let input_constructor_body = assistant_completion_service
+        .split("impl FinalAssistantCompletionInput")
+        .nth(1)
+        .and_then(|tail| tail.split("#[async_trait").next())
+        .expect("final assistant completion input constructors");
+    assert!(
+        input_constructor_body.contains("model_assistant")
+            && input_constructor_body.contains("\"assistant reply persisted\""),
+        "final assistant completion input should own model assistant completion defaults"
+    );
+
+    let orchestrator_body = assistant_completion_service
+        .split("impl ModelAssistantCompletionOrchestrator")
+        .nth(1)
+        .expect("model assistant completion orchestrator body");
+    for required in [
+        "fn complete_submit_result",
+        "SubmitPromptResult {",
+        "approval_request_id: None",
+        "background_job_id: None",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model assistant completion orchestrator must own result mapping detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelAssistantCompletionRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelToolCallRuntimePort").next())
+        .expect("model assistant completion runtime port impl body");
+    for required in [
+        "persist_assistant_turn_and_complete_task",
+        "supports_streaming",
+    ] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime final assistant port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelAssistantCompletionOrchestrator")
+            && !runtime.contains("struct FinalAssistantCompletionInput"),
+        "session_runtime must not define model assistant completion seam types"
     );
 }
 
@@ -1218,6 +2244,7 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
     let runtime = app_source("session_runtime.rs");
     let services_mod = app_source("app/services/mod.rs");
     let model_tool_call_service = app_source("app/services/model_tool_call.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
 
     assert!(
         services_mod.contains("pub(crate) mod model_tool_call;"),
@@ -1238,10 +2265,9 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
         "session_runtime must not define model tool-call orchestration seam types"
     );
 
-    let tool_calls_branch = runtime
+    let tool_calls_branch = model_turn_loop_service
         .split("ChatCompletionOutcome::ToolCalls { tool_calls } =>")
         .nth(1)
-        .and_then(|tail| tail.split("async fn complete_final_assistant_model_turn").next())
         .expect("tool calls outcome branch");
 
     assert!(
@@ -1384,6 +2410,121 @@ fn legacy_model_turn_loop_delegates_tool_calls_completion_branch() {
 }
 
 #[test]
+fn legacy_model_turn_loop_delegates_loop_exhaustion_failure() {
+    let runtime = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let model_loop_control_service = app_source("app/services/model_loop_control.rs");
+    let model_turn_loop_service = app_source("app/services/model_turn_loop.rs");
+
+    assert!(
+        services_mod.contains("pub(crate) mod model_loop_control;"),
+        "app services module should expose model loop control service"
+    );
+    assert!(
+        model_loop_control_service.contains("pub(crate) struct ModelLoopControlService")
+            && model_loop_control_service.contains("pub(crate) struct ModelLoopExhaustedInput")
+            && model_loop_control_service.contains("pub(crate) trait ModelLoopControlRuntimePort")
+            && model_loop_control_service
+                .contains("pub(crate) struct ModelLoopControlOrchestrator"),
+        "model loop control seam should live outside session_runtime"
+    );
+
+    let legacy_loop = model_turn_loop_service
+        .split("impl ModelTurnLoopService")
+        .nth(1)
+        .expect("model turn loop service body");
+    assert!(
+        legacy_loop.contains("fail_exhausted_model_tool_loop"),
+        "legacy model loop should delegate loop exhaustion failure to a narrow helper"
+    );
+    for forbidden in [
+        "TaskLifecycleState::Failed",
+        "model tool loop exhausted",
+        "transition_task(",
+    ] {
+        assert!(
+            !legacy_loop.contains(forbidden),
+            "legacy model loop must not inline loop exhaustion failure detail: {forbidden}"
+        );
+    }
+
+    let helper_body = runtime
+        .split("async fn fail_exhausted_model_tool_loop")
+        .nth(1)
+        .and_then(|tail| {
+            tail.split("async fn complete_final_assistant_model_turn")
+                .next()
+        })
+        .expect("loop exhaustion helper body");
+    assert!(
+        helper_body.contains("ModelLoopControlService::fail_exhausted_model_tool_loop"),
+        "runtime loop exhaustion helper should delegate orchestration to the model loop control service"
+    );
+    for forbidden in [
+        "TaskLifecycleState::Failed",
+        "model tool loop exhausted",
+        "MAX_MODEL_TOOL_TURNS",
+        "transition_task(",
+    ] {
+        assert!(
+            !helper_body.contains(forbidden),
+            "runtime loop exhaustion helper must not inline delegated detail: {forbidden}"
+        );
+    }
+
+    let service_body = model_loop_control_service
+        .split("impl ModelLoopControlService")
+        .nth(1)
+        .and_then(|tail| tail.split("impl ModelLoopControlOrchestrator").next())
+        .expect("model loop control service body");
+    for required in [
+        "fail_exhausted_model_tool_loop",
+        "ModelLoopExhaustedInput {",
+        "fail_model_loop_task",
+        "ModelLoopControlOrchestrator::exhausted_reason",
+        "ModelLoopControlOrchestrator::exhausted_error",
+    ] {
+        assert!(
+            service_body.contains(required),
+            "model loop control service must own loop exhaustion orchestration detail: {required}"
+        );
+    }
+
+    let orchestrator_body = model_loop_control_service
+        .split("impl ModelLoopControlOrchestrator")
+        .nth(1)
+        .expect("model loop control orchestrator body");
+    for required in [
+        "fn exhausted_reason",
+        "model tool loop exhausted",
+        "fn exhausted_error",
+        "MAX_MODEL_TOOL_TURNS",
+    ] {
+        assert!(
+            orchestrator_body.contains(required),
+            "model loop control orchestrator must own loop exhaustion mapping detail: {required}"
+        );
+    }
+
+    let port_impl_body = runtime
+        .split("ModelLoopControlRuntimePort")
+        .nth(2)
+        .and_then(|tail| tail.split("ModelAssistantCompletionRuntimePort").next())
+        .expect("model loop control runtime port impl body");
+    for required in ["TaskLifecycleState::Failed", "transition_task"] {
+        assert!(
+            port_impl_body.contains(required),
+            "runtime loop control port adapter must own runtime side effect detail: {required}"
+        );
+    }
+    assert!(
+        !runtime.contains("struct ModelLoopControlOrchestrator")
+            && !runtime.contains("struct ModelLoopExhaustedInput"),
+        "session_runtime must not define model loop control seam types"
+    );
+}
+
+#[test]
 fn tool_runtime_failures_use_typed_outcomes_not_transition_errors() {
     let core_types = app_source("app/core_types.rs");
     assert!(
@@ -1521,21 +2662,9 @@ fn approved_tool_continuation_task_preparation_is_owned_by_task_service() {
 fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
     let source = app_source("task/service.rs");
     for forbidden in [
-        "self.runtime.get_task(",
-        "self.runtime.list_tasks(",
-        "self.runtime.list_session_tasks(",
-        "self.runtime.list_task_events(",
-        "self.runtime.list_task_events_after(",
-        "self.runtime.list_task_tool_calls(",
-        "self.runtime.get_background_job(",
-        "self.runtime.list_task_background_jobs(",
-        "self.runtime.run_due_background_jobs_once(",
-        "self.runtime.get_approval_request(",
-        "self.runtime.remember_approval_decision_for_test(",
-        "self.runtime.list_remembered_approvals(",
-        "self.runtime.revoke_remembered_approval(",
-        "self.runtime.cancel_task(",
         "self.runtime.task_store_ref()",
+        "SessionRuntimeAppService",
+        "RuntimeArchitecture",
     ] {
         assert!(
             !source.contains(forbidden),
@@ -1543,8 +2672,12 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
         );
     }
     assert!(
-        source.contains("architecture: &'a RuntimeArchitecture"),
-        "TaskAppService must hold the runtime architecture for migrated methods"
+        source.contains("trait TaskAppRuntimePort"),
+        "TaskAppService must define a narrow runtime port for migrated methods"
+    );
+    assert!(
+        source.contains("runtime: &'a dyn TaskAppRuntimePort"),
+        "TaskAppService must hold the narrow runtime port for migrated methods"
     );
     assert!(
         source.contains("task_store: &'a T"),
@@ -1577,9 +2710,9 @@ fn task_app_service_routes_migrated_methods_through_runtime_architecture() {
 fn task_diagnostics_are_routed_through_runtime_architecture() {
     let task_facade = app_source("task/service.rs");
     assert!(
-        task_facade.contains("self.architecture")
+        task_facade.contains("self.runtime")
             && task_facade.contains(".inspect_task(task_id, after_sequence_no, limit)"),
-        "TaskAppService::inspect_task must route through RuntimeArchitecture"
+        "TaskAppService::inspect_task must route through TaskAppRuntimePort"
     );
     assert!(
         !task_facade.contains("trait TaskDiagnosticsReader"),
@@ -1664,68 +2797,164 @@ fn task_approval_with_options_is_orchestrated_before_continuation_bridge() {
 }
 
 #[test]
-fn remaining_session_runtime_task_bridges_are_marked_legacy() {
+fn approved_tool_continuation_bridge_uses_target_service_entrypoint() {
     let task_source = app_source("task/service.rs");
     let runtime_source = app_source("session_runtime.rs");
+    let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
 
     assert!(
-        task_source.contains("legacy_continue_approved_tool_response"),
-        "approved tool continuation bridge must call a legacy-named compatibility runtime helper"
+        !task_source.contains("legacy_continue_approved_tool_response"),
+        "approved tool continuation bridge must not call a legacy-named compatibility runtime helper"
     );
     assert!(
-        task_source.contains("legacy_observe_terminal_approval_task"),
-        "terminal observer bridge must call a legacy-named compatibility runtime helper"
+        !runtime_source.contains("pub(crate) async fn legacy_continue_approved_tool_response"),
+        "compatibility runtime approved-tool continuation helper must no longer be legacy-named"
     );
     assert!(
-        runtime_source.contains("pub(crate) async fn legacy_continue_approved_tool_response"),
-        "compatibility runtime approved-tool continuation helper must be explicitly legacy-named"
+        runtime_source.contains("pub(crate) async fn continue_approved_tool_response"),
+        "compatibility runtime should expose the target-style approved continuation adapter"
     );
     assert!(
-        runtime_source.contains("pub(crate) async fn legacy_observe_terminal_approval_task"),
-        "compatibility runtime terminal observer helper must be explicitly legacy-named"
+        approved_tool_service.contains("continue_after_approved_tool"),
+        "approved tool continuation service should own the full approved-tool continuation entrypoint"
     );
     assert!(
-        !runtime_source.contains("pub(crate) async fn continue_approved_tool_response"),
-        "compatibility runtime must not expose target-style approved continuation naming"
+        !task_source.contains("legacy_observe_terminal_approval_task"),
+        "terminal observer bridge must not call a legacy-named compatibility runtime helper"
     );
     assert!(
-        !runtime_source.contains("pub(crate) async fn observe_terminal_approval_task"),
-        "compatibility runtime must not expose target-style terminal observer naming"
+        !runtime_source.contains("pub(crate) async fn legacy_observe_terminal_approval_task"),
+        "compatibility runtime terminal observer helper must no longer be legacy-named"
+    );
+    assert!(
+        runtime_source.contains("pub(crate) async fn observe_terminal_approval_task"),
+        "compatibility runtime should expose the target-style terminal observer adapter"
     );
 }
 
 #[test]
-fn task8_remaining_legacy_bridges_are_explicitly_task9_task10_blocked() {
+fn approved_tool_continuation_service_owns_remaining_model_loop_continuation() {
     let runtime_source = app_source("session_runtime.rs");
+    let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
     let continuation_start = runtime_source
-        .find("pub(crate) async fn legacy_continue_approved_tool_response")
-        .expect("legacy approved continuation bridge should remain explicit");
+        .find("pub(crate) async fn continue_approved_tool_response")
+        .expect("approved continuation adapter should remain explicit");
     let terminal_start = runtime_source
-        .find("pub(crate) async fn legacy_observe_terminal_approval_task")
-        .expect("legacy terminal observer bridge should remain explicit");
+        .find("pub(crate) async fn observe_terminal_approval_task")
+        .expect("terminal observer adapter should remain after approved continuation");
     let continuation_body = &runtime_source[continuation_start..terminal_start];
     assert!(
-        continuation_body.contains("Task 9/10 blocked"),
-        "legacy approved continuation bridge must carry an explicit Task 9/10 blocked marker"
+        !continuation_body.contains("Task 9/10 blocked"),
+        "approved continuation adapter should no longer be marked as a Task 9/10 legacy blocker"
     );
-
-    for task9_or_task10_dependency in [
-        "load_or_rebuild_session_prompt_context",
-        "build_replay_events_with_compacted_tool_outputs",
-        "emit_context_signal",
-        "execute_model_turn_loop",
-        "persist_assistant_turn_and_complete_task",
+    assert!(
+        !continuation_body.contains("execute_model_turn_loop"),
+        "approved continuation adapter must not directly enter the model turn loop"
+    );
+    assert!(
+        approved_tool_service.contains("continue_after_approved_tool")
+            && approved_tool_service.contains("continue_approved_tool_model_loop"),
+        "approved tool continuation service must own the remaining model loop continuation"
+    );
+    for moved_dependency in [
+        "load_approved_tool_prompt_context",
+        "build_approved_tool_replay_events",
+        "emit_approved_tool_context_signal",
+        "assemble_replay_messages_with_trace",
+        "execute_approved_tool_call",
+        "apply_approved_tool_transition",
+        "complete_stub_tool_result",
     ] {
         assert!(
-            continuation_body.contains(task9_or_task10_dependency),
-            "legacy approved continuation bridge must document its Task 9/10 dependency: {task9_or_task10_dependency}"
+            approved_tool_service.contains(moved_dependency),
+            "approved tool continuation service must own moved replay dependency: {moved_dependency}"
         );
     }
     assert!(
-        runtime_source.contains("Task 9/10 blocked: terminal observer side effects")
-            && runtime_source.contains("project_terminal_experience_for_task"),
-        "legacy terminal observer bridge depends on observer side effects that Task 9/10 must route through CoreRuntimeObservers"
+        !runtime_source.contains("Task 9/10 blocked: terminal observer side effects"),
+        "terminal observer side effects should no longer be marked as a Task 9/10 legacy blocker"
     );
+}
+
+#[test]
+fn approved_tool_continuation_delegates_stub_tool_completion_to_assistant_service() {
+    let runtime_source = app_source("session_runtime.rs");
+    let assistant_completion_service = app_source("app/services/model_assistant_completion.rs");
+    let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
+    let continuation_start = runtime_source
+        .find("pub(crate) async fn continue_approved_tool_response")
+        .expect("approved continuation adapter should remain explicit");
+    let terminal_start = runtime_source
+        .find("pub(crate) async fn observe_terminal_approval_task")
+        .expect("terminal observer adapter should remain after approved continuation");
+    let continuation_body = &runtime_source[continuation_start..terminal_start];
+
+    assert!(
+        approved_tool_service.contains("complete_stub_tool_result"),
+        "approved tool continuation service should delegate stub-tool completion through its runtime port"
+    );
+    assert!(
+        runtime_source.contains("ModelAssistantCompletionService::complete_final_assistant_model_turn")
+            && runtime_source.contains("FinalAssistantCompletionInput::stub_tool_completion"),
+        "approved tool continuation runtime port should use the assistant completion service and stub-tool input constructor"
+    );
+    assert!(
+        !continuation_body.contains("persist_assistant_turn_and_complete_task"),
+        "approved tool continuation must not inline assistant turn persistence"
+    );
+    assert!(
+        assistant_completion_service.contains("\"tool result persisted\"")
+            && assistant_completion_service.contains("write_assistant_delta: Some(true)"),
+        "assistant completion service must preserve stub-tool completion reason and assistant delta behavior"
+    );
+}
+
+#[test]
+fn approved_tool_continuation_delegates_model_loop_replay_preparation_to_service() {
+    let runtime_source = app_source("session_runtime.rs");
+    let services_mod = app_source("app/services/mod.rs");
+    let approved_tool_service = app_source("app/services/approved_tool_continuation.rs");
+    let continuation_start = runtime_source
+        .find("pub(crate) async fn continue_approved_tool_response")
+        .expect("approved continuation adapter should remain explicit");
+    let terminal_start = runtime_source
+        .find("pub(crate) async fn observe_terminal_approval_task")
+        .expect("terminal observer adapter should remain after approved continuation");
+    let continuation_body = &runtime_source[continuation_start..terminal_start];
+
+    assert!(
+        services_mod.contains("pub(crate) mod approved_tool_continuation;"),
+        "app services module should expose approved tool continuation service"
+    );
+    assert!(
+        approved_tool_service.contains("pub(crate) struct ApprovedToolContinuationService")
+            && approved_tool_service.contains("pub(crate) struct ApprovedToolModelLoopReplayInput")
+            && approved_tool_service.contains("pub(crate) struct ApprovedToolModelLoopReplay")
+            && approved_tool_service.contains("pub(crate) trait ApprovedToolContinuationRuntimePort"),
+        "approved tool continuation replay seam should live outside session_runtime"
+    );
+    assert!(
+        continuation_body.contains("ApprovedToolContinuationService::continue_after_approved_tool"),
+        "approved tool continuation adapter should delegate full continuation through the service"
+    );
+    assert!(
+        approved_tool_service.contains("ApprovedToolContinuationService::prepare_model_loop_replay"),
+        "approved tool continuation service should delegate model-loop replay preparation through its replay helper"
+    );
+    for forbidden in [
+        "load_or_rebuild_session_prompt_context",
+        "list_memories_for_context",
+        "list_active_profile_facts_for_context",
+        "build_recovery_note(",
+        "build_replay_events_with_compacted_tool_outputs",
+        "assemble_replay_messages_with_trace",
+        "emit_context_signal(",
+    ] {
+        assert!(
+            !continuation_body.contains(forbidden),
+            "approved tool continuation bridge must not inline replay preparation detail: {forbidden}"
+        );
+    }
 }
 
 #[test]
@@ -1742,15 +2971,369 @@ fn legacy_core_runtime_method_bodies_are_removed_after_m2() {
     let source = app_source("session_runtime.rs");
     for needle in [
         "async fn submit_prompt_for_session",
-        "async fn execute_model_turn_loop",
-        "async fn execute_registered_tool_request",
         "async fn transition_task",
-        "async fn register_background_prompt",
-        "async fn execute_background_job",
     ] {
         assert!(
             !source.contains(needle),
             "legacy runtime method body remains: {needle}"
+        );
+    }
+}
+
+#[test]
+fn background_prompt_registration_runtime_method_is_only_an_architecture_adapter() {
+    let source = app_source("session_runtime.rs");
+    let body = source
+        .split("async fn register_background_prompt")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn transition_task").next())
+        .expect("background prompt registration adapter body");
+    assert!(
+        body.contains("self.runtime_architecture")
+            && body.contains(".register_background_prompt(")
+            && body.contains(".await"),
+        "background prompt registration should be routed through RuntimeArchitecture"
+    );
+    for forbidden in [
+        "background_job_store",
+        "append_event(",
+        "BackgroundJobScheduled",
+        "TaskLifecycleState::WaitingBackground",
+        "BackgroundJobRecord",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "background prompt registration adapter must not inline background orchestration detail: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn task_transition_runtime_method_delegates_state_change_to_architecture() {
+    let source = app_source("session_runtime.rs");
+    let body = source
+        .split("async fn transition_task(")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn project_terminal_experience_for_task").next())
+        .expect("task transition adapter body");
+    assert!(
+        source.contains(".transition_task_record(task, next, reason)"),
+        "task transition runtime method should delegate state changes through RuntimeArchitecture"
+    );
+    for forbidden in [
+        "TaskStateChangedPayload",
+        "append_task_event(",
+        "TaskEventKind::TaskStateChanged",
+        "TaskLifecycleState::Queued",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "task transition runtime method must not inline task-state event detail: {forbidden}"
+        );
+    }
+    assert!(
+        body.contains("project_terminal_experience_for_task"),
+        "remaining blocker is terminal experience projection side effect"
+    );
+}
+
+#[test]
+fn submit_prompt_for_session_is_only_a_prepared_submit_adapter() {
+    let source = app_source("session_runtime.rs");
+    let body = source
+        .split("async fn submit_prompt_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn build_prompt_context_snapshot").next())
+        .expect("submit prompt for session body");
+
+    assert!(
+        body.contains(".execute_prepared_submit_for_session("),
+        "session runtime submit_prompt_for_session should delegate prepared submit orchestration"
+    );
+    for forbidden in [
+        "load_or_rebuild_session_prompt_context",
+        "create_prompt_task(",
+        "record_submit_evidence(",
+        "record_submit_user_prompt(",
+        "evaluate_prepared_submit_guard(",
+        "record_submit_skill_context(",
+        "PromptSubmitExecutor::execute_prepared_task_submit",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "session runtime submit adapter must not inline prepared submit orchestration: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn submit_prompt_for_session_delegates_prompt_task_planning() {
+    let source = app_source("app/services/prompt_execution.rs");
+    let body = source
+        .split("pub(crate) async fn execute_prepared_submit_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("let evidence = executor").next())
+        .expect("submit prompt planning body");
+    assert!(
+        body.contains(".create_submit_prompt_task(")
+            && body.contains("&session")
+            && body.contains("prompt_text.clone()"),
+        "prepared submit orchestration should delegate prompt task planning through executor"
+    );
+    for forbidden in [
+        "task_store",
+        "create_task(TaskRecord",
+        "append_task_event(TaskEventRecord",
+        "TaskLifecycleState::Queued",
+        "TaskEventKind::TaskCreated",
+        "PromptExecutionWorkflow::task_created_payload",
+        "TaskLifecycleState::Planned",
+        "\"prompt accepted\"",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "submit prompt planning must not inline task planning detail: {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn submit_prompt_for_session_delegates_gateway_channel_evidence_recording() {
+    let source = app_source("session_runtime.rs");
+    let body = source
+        .split("async fn submit_prompt_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("self.runtime_event_store\r\n            .append_event(RuntimeEventRecord").next())
+        .or_else(|| {
+            source
+                .split("async fn submit_prompt_for_session")
+                .nth(1)
+                .and_then(|tail| tail.split("self.runtime_event_store\n            .append_event(RuntimeEventRecord").next())
+        })
+        .expect("submit prompt evidence body");
+    assert!(
+        body.contains("record_submit_evidence("),
+        "submit prompt should delegate gateway/channel evidence recording"
+    );
+
+    let evidence_helper = source
+        .split("async fn record_submit_evidence")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .expect("submit evidence helper body");
+    for required in [
+        "GatewayIngressReceived",
+        "channel_prompt_evidence_snapshot",
+        "ChannelPromptEvidenceRecorded",
+        "GoalMemoryLinkKind::ChannelEvidence",
+        "record_goal_memory_link_idempotent",
+    ] {
+        assert!(
+            evidence_helper.contains(required),
+            "submit evidence helper must own evidence detail: {required}"
+        );
+    }
+}
+
+#[test]
+fn submit_prompt_for_session_delegates_user_prompt_event_recording() {
+    let source = app_source("app/services/prompt_execution.rs");
+    let body = source
+        .split("pub(crate) async fn execute_prepared_submit_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("let guard = self").next())
+        .expect("submit prompt user event body");
+    assert!(
+        body.contains(".record_submit_user_prompt("),
+        "prepared submit orchestration should delegate user prompt event and hook observation"
+    );
+    for forbidden in [
+        "RuntimeEventKind::UserPromptSubmitted",
+        "user_prompt_submitted_payload",
+        "HookLifecycleEvent::UserPromptSubmitted",
+        "observe_hook_lifecycle_best_effort",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "submit prompt body must not inline user prompt event detail: {forbidden}"
+        );
+    }
+
+    let runtime = app_source("session_runtime.rs");
+    let helper = runtime
+        .split("async fn record_submit_user_prompt")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn record_submit_skill_context").next())
+        .expect("submit user prompt helper body");
+    for required in [
+        "RuntimeEventKind::UserPromptSubmitted",
+        "user_prompt_submitted_payload",
+        "HookLifecycleEvent::UserPromptSubmitted",
+        "observe_hook_lifecycle_best_effort",
+    ] {
+        assert!(
+            helper.contains(required),
+            "submit user prompt helper must own user prompt event detail: {required}"
+        );
+    }
+}
+
+#[test]
+fn submit_executor_no_longer_exposes_user_prompt_side_effect_hook() {
+    let contracts = app_source("app/contracts.rs");
+    let prompt_submit_executor = contracts
+        .split("trait PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("trait RuntimeSideEffects").next())
+        .expect("PromptSubmitExecutor body");
+    assert!(
+        !prompt_submit_executor.contains("observe_user_prompt_submitted"),
+        "PromptSubmitExecutor should not expose a separate user-prompt side-effect hook after record_submit_user_prompt owns the event and hook observation"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    let prompt_submit_impl = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .expect("PromptSubmitExecutor impl body");
+    assert!(
+        !prompt_submit_impl.contains("async fn observe_user_prompt_submitted"),
+        "SessionRuntimeAppService PromptSubmitExecutor impl should not keep the old user-prompt side-effect hook"
+    );
+}
+
+#[test]
+fn submit_executor_no_longer_exposes_lifecycle_skill_side_effect_hook() {
+    let contracts = app_source("app/contracts.rs");
+    let prompt_submit_executor = contracts
+        .split("trait PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("trait RuntimeSideEffects").next())
+        .expect("PromptSubmitExecutor body");
+    assert!(
+        !prompt_submit_executor.contains("record_lifecycle_skill_attachment"),
+        "PromptSubmitExecutor should not expose a separate lifecycle skill side-effect hook after record_submit_skill_context owns skill context recording"
+    );
+
+    let runtime = app_source("session_runtime.rs");
+    let prompt_submit_impl = runtime
+        .split("impl<S, E, T, TE, TC, AR, BJ, N, P, R, X, M, Y, Z, Q, K, H, I, J, L, G, U> PromptSubmitExecutor")
+        .nth(1)
+        .and_then(|tail| tail.split("#[cfg(test)]").next())
+        .expect("PromptSubmitExecutor impl body");
+    assert!(
+        !prompt_submit_impl.contains("async fn record_lifecycle_skill_attachment"),
+        "SessionRuntimeAppService PromptSubmitExecutor impl should not keep the old lifecycle skill side-effect hook"
+    );
+}
+
+#[test]
+fn submit_prompt_for_session_delegates_prompt_guard_orchestration() {
+    let source = app_source("app/services/prompt_execution.rs");
+    let body = source
+        .split("pub(crate) async fn execute_prepared_submit_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("record_submit_skill_context(").next())
+        .expect("submit prompt guard body");
+    assert!(
+        body.contains(".evaluate_prepared_submit_guard(")
+            && body.contains("PreparedPromptGuardInput {")
+            && body.contains("source_kind: PromptExecutionWorkflow::prompt_guard_source_kind("),
+        "prepared submit orchestration should delegate guard evaluation and failed-task orchestration"
+    );
+    for forbidden in [
+        "evaluate_prompt_guard_for_task",
+        "PromptGuardVerdictOutcome",
+        "transition_task_and_record_runtime_event",
+        "prompt guard review required",
+        "prompt guard blocked",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "submit prompt must not inline prompt guard orchestration detail: {forbidden}"
+        );
+    }
+
+    let runtime = app_source("session_runtime.rs");
+    let helper = runtime
+        .split("async fn evaluate_prepared_submit_guard")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn record_submit_user_prompt").next())
+        .expect("prepared prompt guard helper body");
+    for required in [
+        "source_kind",
+        "evaluate_prompt_guard_for_task",
+        "PromptGuardVerdictOutcome",
+        "transition_task_and_record_runtime_event",
+    ] {
+        assert!(
+            helper.contains(required),
+            "prepared prompt guard helper must own guard detail: {required}"
+        );
+    }
+}
+
+#[test]
+fn submit_prompt_for_session_delegates_skill_context_recording() {
+    let source = app_source("app/services/prompt_execution.rs");
+    let body = source
+        .split("pub(crate) async fn execute_prepared_submit_for_session")
+        .nth(1)
+        .and_then(|tail| tail.split("self.execute_prepared_task_submit").next())
+        .expect("submit prompt skill context body");
+    assert!(
+        body.contains(".record_submit_skill_context("),
+        "prepared submit orchestration should delegate skill context event recording"
+    );
+    for forbidden in [
+        "for skipped in &skill_resolution.skipped",
+        "for attachment in &skill_resolution.attached",
+        "RuntimeEventKind::SkillContextSkipped",
+        "RuntimeEventKind::SkillContextAttached",
+        "skill_context_skipped_payload",
+        "skill_context_attached_payload",
+        "GoalMemoryLinkKind::SkillVersion",
+        "record_goal_memory_link_idempotent",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "submit prompt must not inline skill context detail: {forbidden}"
+        );
+    }
+
+    let runtime = app_source("session_runtime.rs");
+    let helper = runtime
+        .split("async fn record_submit_skill_context")
+        .nth(1)
+        .and_then(|tail| tail.split("async fn submit_prompt_for_session").next())
+        .expect("submit skill context helper body");
+    for required in [
+        "RuntimeEventKind::SkillContextSkipped",
+        "RuntimeEventKind::SkillContextAttached",
+        "skill_context_skipped_payload",
+        "skill_context_attached_payload",
+        "GoalMemoryLinkKind::SkillVersion",
+        "record_goal_memory_link_idempotent",
+    ] {
+        assert!(
+            helper.contains(required),
+            "submit skill context helper must own skill context detail: {required}"
+        );
+    }
+}
+
+#[test]
+fn migrated_core_runtime_method_bodies_are_removed_after_m2() {
+    let source = app_source("session_runtime.rs");
+    for needle in [
+        "async fn execute_model_turn_loop",
+        "async fn execute_registered_tool_request",
+        "async fn execute_background_job",
+    ] {
+        assert!(
+            !source.contains(needle),
+            "migrated runtime method body must not return to session_runtime: {needle}"
         );
     }
 }
@@ -1767,7 +3350,7 @@ async fn runtime_service_dependency_counts_match_m1_design() -> anyhow::Result<(
             ("turn".to_owned(), 9),
             ("task".to_owned(), 7),
             ("tool".to_owned(), 14),
-            ("prompt_execution".to_owned(), 8),
+            ("prompt_execution".to_owned(), 0),
             ("memory".to_owned(), 2),
             ("prompt_context".to_owned(), 4),
             ("learning".to_owned(), 5),
